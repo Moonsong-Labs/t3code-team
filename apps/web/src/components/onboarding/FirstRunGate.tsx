@@ -1,3 +1,5 @@
+import { deferTeamWebOnboarding } from "../team/directTeamWeb.logic";
+import { useDirectTeamWeb, usePrimaryTeamWebPending } from "../team/useDirectTeamWeb";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -74,6 +76,9 @@ export function FirstRunGate({
   readonly hostedStatic: boolean;
   readonly children: React.ReactNode;
 }) {
+  const directTeamWeb = useDirectTeamWeb();
+  const primaryTeamPending = usePrimaryTeamWebPending();
+  enabled = enabled && !directTeamWeb;
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hydrationStatus = useClientSettingsHydrationStatus();
@@ -113,7 +118,7 @@ export function FirstRunGate({
       threads: soleThread === null ? [] : [soleThread],
     });
 
-  const { decision: nextDecision, persistCompletion } = hostedStatic
+  const normalDecision = hostedStatic
     ? resolveHostedFirstRunDecision(hydrated)
     : resolveFirstRunDecision({
         enabled,
@@ -132,6 +137,11 @@ export function FirstRunGate({
         projectCount: projects.length,
         threadCount,
       });
+
+  const { decision: nextDecision, persistCompletion } = deferTeamWebOnboarding(
+    normalDecision,
+    primaryTeamPending,
+  );
 
   if (hydrated) {
     const transitioned = transitionFirstRunGateState(gateState, {
@@ -164,10 +174,10 @@ export function FirstRunGate({
   const wizardOwnsRoute = pathname === "/";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- navigates from the home route to /welcome when the gate decides on the wizard
   useEffect(() => {
-    if (decision === "wizard" && wizardOwnsRoute) {
+    if (!primaryTeamPending && !directTeamWeb && decision === "wizard" && wizardOwnsRoute) {
       void navigate({ to: "/welcome", replace: true });
     }
-  }, [decision, navigate, wizardOwnsRoute]);
+  }, [decision, navigate, wizardOwnsRoute, primaryTeamPending, directTeamWeb]);
 
   if (settingsReadFailed) {
     return <FirstRunRecovery reason="settings" retrying={hydrationStatus === "retrying"} />;

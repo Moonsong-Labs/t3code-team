@@ -15,6 +15,7 @@ import "~/index.css";
 
 let settings = { ...DEFAULT_CLIENT_SETTINGS };
 let catalogReady = true;
+let primaryTeamPending = false;
 let teamStates = new Map<EnvironmentId, TeamEnvironmentState>();
 let environments: Array<{
   environmentId: EnvironmentId;
@@ -101,6 +102,16 @@ function resetSettings() {
   return { [Symbol.dispose]: () => closeTeamJoinDialog() };
 }
 describe("TeamUsageModeGate", () => {
+  it("waits for the primary team snapshot before offering a personal workspace", async () => {
+    primaryTeamPending = true;
+    try {
+      await using _screen = await render(fixture());
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      primaryTeamPending = false;
+    }
+  });
+
   it("waits for authentication on a hosted static app, then requires the usage choice", async () => {
     using _settings = resetSettings();
     await using screen = await render(fixture(true));
@@ -268,3 +279,8 @@ describe("TeamUsageModeGate", () => {
     await expect.element(page.getByTestId("team-company-gate")).not.toBeInTheDocument();
   });
 });
+
+vi.mock("./useDirectTeamWeb", () => ({
+  useDirectTeamWeb: () => false,
+  usePrimaryTeamWebPending: () => primaryTeamPending,
+}));
