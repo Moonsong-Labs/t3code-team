@@ -166,15 +166,12 @@ export function UpstreamSetupGate({ children }: { children: React.ReactNode }) {
               <UpstreamSetup status={status} onRefresh={setStatus} />
             ) : error ? (
               <>
-                <p role="alert">{gt("Could not check upstream T3 Code. Please try again.")}</p>
                 <Button onClick={() => window.location.reload()}>{gt("Check again")}</Button>
                 <Button variant="outline" onClick={() => setContinueWithoutImport(true)}>
                   {gt("Continue without importing")}
                 </Button>
               </>
-            ) : (
-              gt("Checking upstream T3 Code…")
-            )}
+            ) : null}
           </DialogPanel>
         </DialogPopup>
       </Dialog>

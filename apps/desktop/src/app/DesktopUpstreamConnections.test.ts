@@ -140,3 +140,11 @@ it.effect("merges legacy SSH targets and leaves colliding Team connections autho
     expect(result?.remoteEnvironmentsNeedingReauth).toBe(1);
   }),
 );
+
+it.effect("accepts legacy registry documents without records as empty", () =>
+  Effect.gen(function* () {
+    using f = fixture();
+    NodeFS.writeFileSync(NodePath.join(f.root, "saved-environments.json"), '{"version":1}');
+    expect(yield* prepare(f.root, null)).toBeUndefined();
+  }),
+);

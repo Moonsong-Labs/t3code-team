@@ -16,7 +16,11 @@ const encryptedJson = Schema.fromJsonString(
   Schema.Struct({ version: Schema.Literal(1), encryptedCatalog: Schema.String }),
 );
 const legacyJson = Schema.fromJsonString(
-  Schema.Struct({ records: Schema.Array(PersistedSavedEnvironmentRecordSchema) }),
+  Schema.Struct({
+    records: Schema.Array(PersistedSavedEnvironmentRecordSchema).pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed([])),
+    ),
+  }),
 );
 
 export class UpstreamConnectionCatalogError extends Schema.TaggedError<UpstreamConnectionCatalogError>()(

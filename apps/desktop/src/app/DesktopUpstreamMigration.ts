@@ -277,7 +277,11 @@ export async function completeUpstreamSetup(
       }
 
       const registry = NodePath.join(stage, "saved-environments.json");
-      const document = readDocument(registry);
+      const document = NodeFS.existsSync(
+        NodePath.join(paths.upstreamPath, "saved-environments.json"),
+      )
+        ? readDocument(registry)
+        : {};
       if (Array.isArray(document.records)) {
         document.records = document.records.map((record: unknown) => {
           if (typeof record !== "object" || record === null) return record;
@@ -305,7 +309,10 @@ export async function completeUpstreamSetup(
     const now = DateTime.formatIso(DateTime.nowUnsafe());
     const clientFile = NodePath.join(stage, "client-settings.json");
     const rawClient =
-      mode === "separate" ? readSettingsDocument(clientFile) : readDocument(clientFile);
+      mode === "separate" ||
+      !NodeFS.existsSync(NodePath.join(paths.upstreamPath, "client-settings.json"))
+        ? readSettingsDocument(clientFile)
+        : readDocument(clientFile);
     const client =
       typeof rawClient.settings === "object" &&
       rawClient.settings !== null &&

@@ -311,3 +311,16 @@ it("ignores a reused runtime PID once the upstream ownership lock is free", () =
   db.close();
   expect(getUpstreamMigrationStatus(f.paths).running).toBe(false);
 });
+
+it("preserves Team legacy tokens and ignores malformed Team legacy preferences when upstream has no matching files", async () => {
+  for (const content of ['{"version":1,"records":[{"encryptedBearerToken":"team-secret"}]}', "{"]) {
+    using f = fixture();
+    f.write("settings.json", {});
+    const registry = NodePath.join(f.paths.targetPath, "saved-environments.json");
+    NodeFS.writeFileSync(registry, content);
+    NodeFS.writeFileSync(NodePath.join(f.paths.targetPath, "client-settings.json"), "{");
+    const result = await completeUpstreamSetup(f.paths, "unified");
+    expect(result.remoteEnvironmentsNeedingReauth).toBe(0);
+    expect(NodeFS.readFileSync(registry, "utf8")).toBe(content);
+  }
+});
