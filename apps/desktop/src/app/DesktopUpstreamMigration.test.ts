@@ -237,3 +237,33 @@ it("recovers committed WAL rows entirely on the copied database without modifyin
     db.close();
   }
 });
+
+it("refuses a source userdata symlink into Team for both setup modes without changing either home", async () => {
+  using f = fixture();
+  f.write("client-settings.json", { personalWorkspaceEnabled: true }, f.paths.targetPath);
+  NodeFS.rmdirSync(f.paths.upstreamPath);
+  NodeFS.symlinkSync(f.paths.targetPath, f.paths.upstreamPath);
+  const beforeUpstream = snapshot(NodePath.dirname(f.paths.upstreamPath));
+  const beforeTeam = snapshot(f.paths.targetPath);
+  for (const mode of ["separate", "unified"] as const)
+    await expect(completeUpstreamSetup(f.paths, mode)).rejects.toThrow("upstream directory alias");
+  expect(snapshot(NodePath.dirname(f.paths.upstreamPath))).toEqual(beforeUpstream);
+  expect(snapshot(f.paths.targetPath)).toEqual(beforeTeam);
+});
+
+it("keeps existing Team catalogs and refuses modern upstream catalogs unless prepared", async () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  f.write("connection-catalog.json", { version: 1, encryptedCatalog: "team" }, f.paths.targetPath);
+  await completeUpstreamSetup(f.paths, "unified");
+  expect(
+    NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"), "utf8"),
+  ).toContain("team");
+  f.write("connection-catalog.json", { version: 1, encryptedCatalog: "foreign" });
+  await expect(completeUpstreamSetup(f.paths, "unified", true)).rejects.toThrow(
+    "must be decrypted",
+  );
+  expect(
+    NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"), "utf8"),
+  ).toContain("team");
+});

@@ -70,11 +70,15 @@ function UpstreamSetup({
           count: result.remoteEnvironmentsNeedingReauth,
         }),
       );
-    } catch {
+    } catch (cause) {
       setError(
-        gt(
-          "Setup could not complete. Quit upstream T3 Code, check again, and retry. Your original data is preserved.",
-        ),
+        cause instanceof Error && cause.message.includes("upstream connection catalog")
+          ? gt(
+              "The encrypted upstream connection catalog could not be imported. Your data and existing Team connections are unchanged. Use the separate app until your upstream remote connection details can be recovered.",
+            )
+          : gt(
+              "Setup could not complete. Quit upstream T3 Code, check again, and retry. Your original data is preserved.",
+            ),
       );
       setBusy(false);
     }

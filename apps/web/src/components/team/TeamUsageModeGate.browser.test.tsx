@@ -383,3 +383,26 @@ it("shows the current mode in Settings and confirms a late import over local dat
   await page.getByRole("button", { name: "Confirm import and restart", exact: true }).click();
   expect(bridge.complete).toHaveBeenCalledWith({ mode: "unified", allowOverwrite: true });
 });
+
+it("explains unreadable upstream catalogs without leaving the user stuck in import", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  bridge.complete.mockRejectedValue(
+    new Error("The upstream connection catalog cannot be decrypted or imported."),
+  );
+  await using _screen = await render(fixture());
+  await page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }).click();
+  await expect
+    .element(
+      page.getByText(
+        "The encrypted upstream connection catalog could not be imported. Your data and existing Team connections are unchanged. Use the separate app until your upstream remote connection details can be recovered.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true }),
+    )
+    .toBeEnabled();
+});

@@ -289,11 +289,14 @@ function connectionId(prefix: "bearer" | "ssh", environmentId: string): string {
   return `${prefix}:${environmentId}`;
 }
 
-const migrateSavedEnvironmentRecords = Effect.fn(
+export const migrateSavedEnvironmentRecords = Effect.fn(
   "desktop.connectionCatalogStore.migrateSavedEnvironmentRecords",
 )(function* (
   records: readonly PersistedSavedEnvironmentRecord[],
-  savedEnvironments: DesktopSavedEnvironments.DesktopSavedEnvironments["Service"],
+  savedEnvironments: Pick<
+    DesktopSavedEnvironments.DesktopSavedEnvironments["Service"],
+    "getSecret"
+  >,
   catalogPath: string,
 ): Effect.fn.Return<
   RuntimeConnectionCatalogDocumentType,

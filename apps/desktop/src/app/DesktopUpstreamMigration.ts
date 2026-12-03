@@ -13,6 +13,7 @@ export interface MigrationPaths {
 }
 
 const dataNames = [
+  "connection-catalog.json",
   "statev2.sqlite",
   "settings.json",
   "client-settings.json",
@@ -77,18 +78,20 @@ const canonical = (file: string): string =>
     : NodePath.join(canonical(NodePath.dirname(file)), NodePath.basename(file));
 function isTargetSafe(paths: MigrationPaths): boolean {
   if (paths.homeOverridden) return false;
-  const target = canonical(paths.targetPath);
+  const destinations = [canonical(paths.targetPath), canonical(NodePath.dirname(paths.targetPath))];
   return [
+    paths.upstreamPath,
     NodePath.dirname(paths.upstreamPath),
     ...["t3code", "T3 Code (Alpha)", "T3 Code"].map((name) =>
       NodePath.join(paths.appDataDirectory, name),
     ),
   ].every((source) => {
     const upstream = canonical(source);
-    return (
-      target !== upstream &&
-      !target.startsWith(upstream + NodePath.sep) &&
-      !upstream.startsWith(target + NodePath.sep)
+    return destinations.every(
+      (target) =>
+        target !== upstream &&
+        !target.startsWith(upstream + NodePath.sep) &&
+        !upstream.startsWith(target + NodePath.sep),
     );
   });
 }
@@ -181,6 +184,10 @@ export async function completeUpstreamSetup(
   paths: MigrationPaths,
   mode: "separate" | "unified",
   allowOverwrite = false,
+  connections?: {
+    readonly document: { readonly version: number; readonly encryptedCatalog: string };
+    readonly remoteEnvironmentsNeedingReauth: number;
+  },
 ): Promise<CompleteUpstreamSetupResult> {
   assertMigrationAllowed(paths, mode, allowOverwrite);
   NodeFS.mkdirSync(NodePath.dirname(paths.targetPath), { recursive: true });
@@ -198,7 +205,14 @@ export async function completeUpstreamSetup(
         verbatimSymlinks: true,
       });
     if (mode === "unified") {
-      for (const name of dataNames.filter((name) => name !== "statev2.sqlite")) {
+      if (
+        NodeFS.existsSync(NodePath.join(paths.upstreamPath, "connection-catalog.json")) &&
+        !connections
+      )
+        throw new Error("The upstream connection catalog must be decrypted before importing.");
+      for (const name of dataNames.filter(
+        (name) => name !== "statev2.sqlite" && name !== "connection-catalog.json",
+      )) {
         const source = NodePath.join(paths.upstreamPath, name);
         if (!NodeFS.existsSync(source)) continue;
         NodeFS.rmSync(NodePath.join(stage, name), { recursive: true, force: true });
@@ -235,7 +249,7 @@ export async function completeUpstreamSetup(
           NodeFS.rmSync(snapshot, { recursive: true, force: true });
         }
       }
-      NodeFS.rmSync(NodePath.join(stage, "connection-catalog.json"), { force: true });
+
       const registry = NodePath.join(stage, "saved-environments.json");
       const document = readDocument(registry);
       if (Array.isArray(document.records)) {
@@ -249,6 +263,10 @@ export async function completeUpstreamSetup(
         });
         writeDocument(registry, document);
       }
+    }
+    if (mode === "unified" && connections) {
+      writeDocument(NodePath.join(stage, "connection-catalog.json"), connections.document);
+      remoteEnvironmentsNeedingReauth = connections.remoteEnvironmentsNeedingReauth;
     }
     for (const name of NodeFS.readdirSync(stage)) {
       if (

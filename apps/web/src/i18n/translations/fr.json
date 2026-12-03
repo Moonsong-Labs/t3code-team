@@ -13062,6 +13062,7 @@
   ],
   "54a20570364a9c48": "Supprimer l’équipe définitivement",
   "b2f362c7e726f68d": "Importation terminée. {count} environnements distants nécessitent une nouvelle authentification. Redémarrage…",
+  "5cb79392dbdf29a2": "Impossible d’importer le catalogue chiffré des connexions de T3 Code. Vos données et vos connexions Team existantes sont inchangées. Utilisez l’application séparée jusqu’à ce que les informations de vos connexions distantes T3 Code puissent être récupérées.",
   "cffa44b9ffb7b486": "La configuration a échoué. Quittez T3 Code, vérifiez à nouveau, puis réessayez. Vos données d’origine sont préservées.",
   "649846294b055acb": "Gardez T3 Code pour votre usage personnel ou importez ses données dans T3 Code Team. Les données et les worktrees de T3 Code restent en place comme sauvegarde.",
   "1895e7ef127078ac": "Application séparée : équipes uniquement (recommandé)",

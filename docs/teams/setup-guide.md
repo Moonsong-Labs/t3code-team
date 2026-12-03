@@ -285,3 +285,12 @@ and offers a later import. Replacing existing local data requires confirmation;
 a recovery copy of the previous Team state is kept beside `userdata`. A custom
 `T3CODE_HOME` disables automatic upstream setup and import. Existing configured
 Team installs are not prompted again.
+
+Existing Team remote connections are preserved during a late import. Current
+upstream connection catalogs are imported only when the operating system can
+decrypt them; imported credentials and device-bound authorizations are cleared.
+If the catalog cannot be decrypted, import stops before replacing personal data
+instead of silently losing connection targets. Keep using the separate app until
+you have recovered your upstream remote connection details. Older
+`saved-environments.json` registries retain their targets without copying their
+Keychain-encrypted tokens.

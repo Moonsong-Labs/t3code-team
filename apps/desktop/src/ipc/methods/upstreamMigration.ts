@@ -1,3 +1,5 @@
+import { DesktopConnectionCatalogStore } from "../../app/DesktopConnectionCatalogStore.ts";
+import { prepareMigrationConnections } from "../../app/DesktopUpstreamConnections.ts";
 import {
   CompleteUpstreamSetupInputSchema,
   CompleteUpstreamSetupResultSchema,
@@ -57,9 +59,22 @@ export const completeUpstreamSetup = makeIpcMethod({
           try: () => Migration.assertMigrationAllowed(location, input.mode, input.allowOverwrite),
           catch: failure,
         });
+        const connections =
+          input.mode === "unified"
+            ? yield* prepareMigrationConnections(
+                location.upstreamPath,
+                Option.getOrNull(yield* (yield* DesktopConnectionCatalogStore).get),
+              )
+            : undefined;
         yield* backend.stop();
         const result = yield* Effect.tryPromise({
-          try: () => Migration.completeUpstreamSetup(location, input.mode, input.allowOverwrite),
+          try: () =>
+            Migration.completeUpstreamSetup(
+              location,
+              input.mode,
+              input.allowOverwrite,
+              connections,
+            ),
           catch: failure,
         }).pipe(Effect.onError(() => backend.start.pipe(Effect.ignore)));
         yield* (yield* DesktopAppSettings).load;
