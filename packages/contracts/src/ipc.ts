@@ -1121,6 +1121,7 @@ export const UpstreamMigrationStatusSchema = Schema.Struct({
   completedAt: Schema.NullOr(Schema.String),
   imported: Schema.Boolean,
   hasLocalPersonalData: Schema.Boolean,
+  importAvailable: Schema.optionalKey(Schema.Boolean),
   remoteEnvironmentsNeedingReauth: Schema.optionalKey(Schema.Number),
 });
 export type UpstreamMigrationStatus = typeof UpstreamMigrationStatusSchema.Type;

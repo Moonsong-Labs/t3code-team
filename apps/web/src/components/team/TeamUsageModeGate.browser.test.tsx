@@ -306,6 +306,7 @@ function upstreamBridge(running = false) {
     completedAt: null,
     imported: false,
     hasLocalPersonalData: false,
+    importAvailable: true,
   };
   const complete = vi.fn(async () => ({
     mode: "unified",
@@ -405,4 +406,32 @@ it("explains unreadable upstream catalogs without leaving the user stuck in impo
       page.getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true }),
     )
     .toBeEnabled();
+});
+
+it("offers recovery when native status fails and hides unavailable late imports", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  bridge.get.mockRejectedValue(new Error("unreadable preferences"));
+  await using screen = await render(fixture());
+  await page.getByRole("button", { name: "Continue without importing", exact: true }).click();
+  await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+  bridge.get.mockResolvedValue({ ...bridge.status, setupRequired: false, importAvailable: false });
+  await screen.rerender(<UpstreamMigrationSettings personalEnabled={false} />);
+  await expect.element(page.getByText("Separate: Teams only", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Import data from upstream T3 Code", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("does not claim upstream was detected before its status resolves", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  const pending = Promise.withResolvers<typeof bridge.status>();
+  bridge.get.mockReturnValue(pending.promise);
+  await using _screen = await render(fixture());
+  await expect
+    .element(page.getByText("Your upstream T3 Code installation was detected.", { exact: true }))
+    .not.toBeInTheDocument();
+  pending.resolve({ ...bridge.status, setupRequired: false });
+  await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
 });

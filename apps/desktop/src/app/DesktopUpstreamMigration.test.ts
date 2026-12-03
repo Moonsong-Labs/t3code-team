@@ -267,3 +267,47 @@ it("keeps existing Team catalogs and refuses modern upstream catalogs unless pre
     NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"), "utf8"),
   ).toContain("team");
 });
+
+it("requires confirmation for v2 threads and local Team state and reports imports unavailable for custom homes", async () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(f.paths.targetPath, "statev2.sqlite"));
+  db.exec(
+    "CREATE TABLE orchestration_v2_projection_threads (id TEXT); INSERT INTO orchestration_v2_projection_threads VALUES ('thread'); CREATE TABLE team_workspaces (id TEXT); INSERT INTO team_workspaces VALUES ('team')",
+  );
+  db.close();
+  expect(getUpstreamMigrationStatus(f.paths).hasLocalPersonalData).toBe(true);
+  await expect(completeUpstreamSetup(f.paths, "unified")).rejects.toThrow("Confirm replacement");
+  expect(getUpstreamMigrationStatus({ ...f.paths, homeOverridden: true }).importAvailable).toBe(
+    false,
+  );
+});
+
+it("recovers malformed Team preference files through separate setup without modifying upstream", async () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  NodeFS.writeFileSync(NodePath.join(f.paths.targetPath, "desktop-settings.json"), "{");
+  NodeFS.writeFileSync(NodePath.join(f.paths.targetPath, "client-settings.json"), "{");
+  expect(getUpstreamMigrationStatus(f.paths).setupRequired).toBe(true);
+  const before = snapshot(f.paths.upstreamPath);
+  await completeUpstreamSetup(f.paths, "separate");
+  expect(getUpstreamMigrationStatus(f.paths).setupRequired).toBe(false);
+  expect(snapshot(f.paths.upstreamPath)).toEqual(before);
+  expect(
+    NodeFS.readdirSync(NodePath.dirname(f.paths.targetPath)).filter((name) =>
+      name.endsWith("-previous"),
+    ),
+  ).toEqual([]);
+});
+
+it("ignores a reused runtime PID once the upstream ownership lock is free", () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  f.write("server-runtime.json", { pid: process.pid });
+  const db = new NodeSqlite.DatabaseSync(
+    NodePath.join(f.paths.upstreamPath, "server-owner.sqlite"),
+  );
+  db.exec("CREATE TABLE owner (id INTEGER)");
+  db.close();
+  expect(getUpstreamMigrationStatus(f.paths).running).toBe(false);
+});

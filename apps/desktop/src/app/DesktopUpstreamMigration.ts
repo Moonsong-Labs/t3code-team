@@ -33,6 +33,17 @@ const readDocument = (file: string): Record<string, unknown> => {
     throw error;
   }
 };
+const readSettingsDocument = (file: string): Record<string, unknown> => {
+  try {
+    return readDocument(file);
+  } catch {
+    return {};
+  }
+};
+const copyable = (file: string): boolean => {
+  const info = NodeFS.lstatSync(file);
+  return info.isFile() || info.isDirectory() || info.isSymbolicLink();
+};
 const writeDocument = (file: string, value: Record<string, unknown>) => {
   NodeFS.rmSync(file, { force: true });
   NodeFS.writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
@@ -46,6 +57,7 @@ function upstreamIsRunning(upstreamPath: string): boolean {
       const db = new NodeSqlite.DatabaseSync(lock, { readOnly: true });
       try {
         db.prepare("SELECT count(*) FROM sqlite_master").get();
+        return false;
       } finally {
         db.close();
       }
@@ -72,10 +84,11 @@ function upstreamIsRunning(upstreamPath: string): boolean {
   return false;
 }
 
-const canonical = (file: string): string =>
-  NodeFS.existsSync(file)
-    ? NodeFS.realpathSync(file)
-    : NodePath.join(canonical(NodePath.dirname(file)), NodePath.basename(file));
+const canonical = (file: string): string => {
+  if (NodeFS.existsSync(file)) return NodeFS.realpathSync(file);
+  const parent = NodePath.dirname(file);
+  return parent === file ? file : NodePath.join(canonical(parent), NodePath.basename(file));
+};
 function isTargetSafe(paths: MigrationPaths): boolean {
   if (paths.homeOverridden) return false;
   const destinations = [canonical(paths.targetPath), canonical(NodePath.dirname(paths.targetPath))];
@@ -102,7 +115,14 @@ function hasLocalData(targetPath: string): boolean {
   try {
     const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
     try {
-      for (const table of ["projection_projects", "projection_threads"]) {
+      for (const table of [
+        "projection_projects",
+        "projection_threads",
+        "orchestration_v2_projection_projects",
+        "orchestration_v2_projection_threads",
+        "team_workspaces",
+        "team_local_bindings",
+      ]) {
         if (
           db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) &&
           db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()
@@ -119,10 +139,12 @@ function hasLocalData(targetPath: string): boolean {
 }
 
 export function getUpstreamMigrationStatus(paths: MigrationPaths): UpstreamMigrationStatus {
-  const desktop = readDocument(NodePath.join(paths.targetPath, "desktop-settings.json"));
-  const rawClient = readDocument(NodePath.join(paths.targetPath, "client-settings.json"));
+  const desktop = readSettingsDocument(NodePath.join(paths.targetPath, "desktop-settings.json"));
+  const rawClient = readSettingsDocument(NodePath.join(paths.targetPath, "client-settings.json"));
   const client =
-    typeof rawClient.settings === "object" && rawClient.settings !== null
+    typeof rawClient.settings === "object" &&
+    rawClient.settings !== null &&
+    !Array.isArray(rawClient.settings)
       ? (rawClient.settings as Record<string, unknown>)
       : rawClient;
   const dataFiles = dataNames.filter((name) =>
@@ -140,7 +162,7 @@ export function getUpstreamMigrationStatus(paths: MigrationPaths): UpstreamMigra
     running: detected && upstreamIsRunning(paths.upstreamPath),
     setupRequired:
       detected &&
-      !paths.homeOverridden &&
+      isTargetSafe(paths) &&
       !desktop.upstreamSetupCompletedAt &&
       !client.usageModeConfiguredAt,
     mode:
@@ -156,7 +178,10 @@ export function getUpstreamMigrationStatus(paths: MigrationPaths): UpstreamMigra
       typeof desktop.upstreamRemoteEnvironmentsNeedingReauth === "number"
         ? desktop.upstreamRemoteEnvironmentsNeedingReauth
         : 0,
-    hasLocalPersonalData: isTargetSafe(paths) && hasLocalData(paths.targetPath),
+    hasLocalPersonalData:
+      isTargetSafe(paths) &&
+      (Boolean(client.usageModeConfiguredAt) || hasLocalData(paths.targetPath)),
+    importAvailable: isTargetSafe(paths),
   };
 }
 
@@ -203,6 +228,7 @@ export async function completeUpstreamSetup(
         recursive: true,
         dereference: false,
         verbatimSymlinks: true,
+        filter: copyable,
       });
     if (mode === "unified") {
       if (
@@ -222,7 +248,7 @@ export async function completeUpstreamSetup(
             recursive: true,
             dereference: false,
             verbatimSymlinks: true,
-            filter: (file) => !/(?:\.pid|\.lock)$/.test(file),
+            filter: (file) => copyable(file) && !/(?:\.pid|\.lock)$/.test(file),
           });
       }
       const database = NodePath.join(paths.upstreamPath, "statev2.sqlite");
@@ -278,9 +304,12 @@ export async function completeUpstreamSetup(
     }
     const now = DateTime.formatIso(DateTime.nowUnsafe());
     const clientFile = NodePath.join(stage, "client-settings.json");
-    const rawClient = readDocument(clientFile);
+    const rawClient =
+      mode === "separate" ? readSettingsDocument(clientFile) : readDocument(clientFile);
     const client =
-      typeof rawClient.settings === "object" && rawClient.settings !== null
+      typeof rawClient.settings === "object" &&
+      rawClient.settings !== null &&
+      !Array.isArray(rawClient.settings)
         ? (rawClient.settings as Record<string, unknown>)
         : rawClient;
     writeDocument(clientFile, {
@@ -290,7 +319,7 @@ export async function completeUpstreamSetup(
     });
     const desktopFile = NodePath.join(stage, "desktop-settings.json");
     writeDocument(desktopFile, {
-      ...readDocument(desktopFile),
+      ...readSettingsDocument(desktopFile),
       localEnvironmentEnabled: true,
       upstreamInstallMode: mode,
       upstreamSetupCompletedAt: now,
@@ -313,7 +342,8 @@ export async function completeUpstreamSetup(
       if (moved) NodeFS.renameSync(previous, paths.targetPath);
       throw error;
     }
-    // Keep the previous Team state as a recovery backup for late imports.
+    if (moved && mode === "separate") NodeFS.rmSync(previous, { recursive: true, force: true });
+    // Keep the previous Team state as a recovery backup for imports.
     return { mode, imported: mode === "unified", remoteEnvironmentsNeedingReauth, restarted: true };
   } finally {
     NodeFS.rmSync(stage, { recursive: true, force: true });

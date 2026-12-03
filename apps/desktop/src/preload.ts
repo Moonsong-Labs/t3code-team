@@ -572,6 +572,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
   },
-  getUpstreamMigrationStatus: () => ipcRenderer.invoke("desktop:get-upstream-migration-status"),
-  completeUpstreamSetup: (input) => ipcRenderer.invoke("desktop:complete-upstream-setup", input),
+  getUpstreamMigrationStatus: () =>
+    ipcRenderer.invoke(IpcChannels.GET_UPSTREAM_MIGRATION_STATUS_CHANNEL),
+  completeUpstreamSetup: (input) =>
+    ipcRenderer.invoke(IpcChannels.COMPLETE_UPSTREAM_SETUP_CHANNEL, input),
 } satisfies DesktopBridge);

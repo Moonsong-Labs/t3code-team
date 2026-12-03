@@ -66,9 +66,11 @@ function UpstreamSetup({
         allowOverwrite: confirm,
       });
       setError(
-        gt("Import complete. {count} remote environments need re-authentication. Restarting…", {
-          count: result.remoteEnvironmentsNeedingReauth,
-        }),
+        result.imported
+          ? gt("Import complete. {count} remote environments need re-authentication. Restarting…", {
+              count: result.remoteEnvironmentsNeedingReauth,
+            })
+          : gt("Setup complete. Restarting…"),
       );
     } catch (cause) {
       setError(
@@ -116,7 +118,7 @@ function UpstreamSetup({
         {confirm ? (
           <p role="alert">
             {gt(
-              "Import will replace existing local personal data in T3 Code Team. A recovery copy will be kept. Remote environments will need re-authentication. Continue?",
+              "Import will replace existing local data and server settings in T3 Code Team. A recovery copy will be kept. Remote environments will need re-authentication. Continue?",
             )}
           </p>
         ) : null}
@@ -145,14 +147,18 @@ function UpstreamSetup({
 export function UpstreamSetupGate({ children }: { children: React.ReactNode }) {
   const gt = useGT();
   const { status, setStatus, loading, error } = useUpstreamMigrationStatus();
-  if (loading || error || status?.setupRequired)
+  const [continueWithoutImport, setContinueWithoutImport] = useState(false);
+  if (loading) return null;
+  if (!continueWithoutImport && (error || status?.setupRequired))
     return (
       <Dialog open disablePointerDismissal onOpenChange={() => {}}>
         <DialogPopup showCloseButton={false} className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{gt("Choose how to use T3 Code Team")}</DialogTitle>
             <DialogDescription>
-              {gt("Your upstream T3 Code installation was detected.")}
+              {status?.setupRequired
+                ? gt("Your upstream T3 Code installation was detected.")
+                : gt("Could not check upstream T3 Code. Please try again.")}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -162,6 +168,9 @@ export function UpstreamSetupGate({ children }: { children: React.ReactNode }) {
               <>
                 <p role="alert">{gt("Could not check upstream T3 Code. Please try again.")}</p>
                 <Button onClick={() => window.location.reload()}>{gt("Check again")}</Button>
+                <Button variant="outline" onClick={() => setContinueWithoutImport(true)}>
+                  {gt("Continue without importing")}
+                </Button>
               </>
             ) : (
               gt("Checking upstream T3 Code…")
@@ -180,14 +189,14 @@ export function UpstreamMigrationSettings({ personalEnabled }: { personalEnabled
     <SettingsRow
       title={personalEnabled ? gt("Unified: Personal + Teams") : gt("Separate: Teams only")}
     >
-      {status?.imported ? (
+      {status?.imported && (status.remoteEnvironmentsNeedingReauth ?? 0) > 0 ? (
         <p>
           {gt("{count} imported remote environments need re-authentication.", {
             count: status.remoteEnvironmentsNeedingReauth ?? 0,
           })}
         </p>
       ) : null}
-      {status?.detected && !status.imported ? (
+      {status?.detected && !status.imported && status.importAvailable !== false ? (
         <UpstreamSetup status={status} onRefresh={setStatus} late />
       ) : null}
     </SettingsRow>

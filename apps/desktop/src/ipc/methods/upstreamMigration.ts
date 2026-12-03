@@ -5,7 +5,8 @@ import {
   CompleteUpstreamSetupResultSchema,
   UpstreamMigrationStatusSchema,
 } from "@t3tools/contracts";
-import * as Config from "effect/Config";
+import { trimmedString } from "../../app/DesktopConfig.ts";
+import * as IpcChannels from "../channels.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,7 +20,7 @@ import { makeIpcMethod } from "../DesktopIpc.ts";
 
 const paths = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment;
-  const override = yield* Config.option(Config.String("T3CODE_HOME"));
+  const override = yield* trimmedString("T3CODE_HOME");
   return {
     upstreamPath: environment.path.join(environment.homeDirectory, ".t3", "userdata"),
     targetPath: environment.stateDir,
@@ -34,7 +35,7 @@ class UpstreamMigrationError extends Schema.TaggedError<UpstreamMigrationError>(
 const failure = (cause: unknown) => new UpstreamMigrationError({ cause });
 const mutex = Semaphore.makeUnsafe(1);
 export const getUpstreamMigrationStatus = makeIpcMethod({
-  channel: "desktop:get-upstream-migration-status",
+  channel: IpcChannels.GET_UPSTREAM_MIGRATION_STATUS_CHANNEL,
   payload: Schema.Void,
   result: UpstreamMigrationStatusSchema,
   handler: Effect.fn("desktop.upstreamMigration.status")(function* () {
@@ -46,7 +47,7 @@ export const getUpstreamMigrationStatus = makeIpcMethod({
   }),
 });
 export const completeUpstreamSetup = makeIpcMethod({
-  channel: "desktop:complete-upstream-setup",
+  channel: IpcChannels.COMPLETE_UPSTREAM_SETUP_CHANNEL,
   payload: CompleteUpstreamSetupInputSchema,
   result: CompleteUpstreamSetupResultSchema,
   handler: Effect.fn("desktop.upstreamMigration.complete")(function* (input) {
@@ -66,6 +67,7 @@ export const completeUpstreamSetup = makeIpcMethod({
                 Option.getOrNull(yield* (yield* DesktopConnectionCatalogStore).get),
               )
             : undefined;
+        const wasRunning = (yield* backend.snapshot).desiredRunning;
         yield* backend.stop();
         const result = yield* Effect.tryPromise({
           try: () =>
@@ -76,7 +78,9 @@ export const completeUpstreamSetup = makeIpcMethod({
               connections,
             ),
           catch: failure,
-        }).pipe(Effect.onError(() => backend.start.pipe(Effect.ignore)));
+        }).pipe(
+          Effect.onError(() => (wasRunning ? backend.start.pipe(Effect.ignore) : Effect.void)),
+        );
         yield* (yield* DesktopAppSettings).load;
         yield* lifecycle.relaunch("upstream-setup-completed");
         return result;

@@ -37,14 +37,14 @@ export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnection
     const legacyPath = path.join(upstreamPath, "saved-environments.json");
     const modern = yield* fs.exists(modernPath);
     if (!modern && !(yield* fs.exists(legacyPath))) return undefined;
-    if (!(yield* storage.isEncryptionAvailable))
-      return yield* new UpstreamConnectionCatalogError({ cause: "Secure storage unavailable" });
     const current =
       currentJson === null
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
         : yield* Schema.decodeEffect(catalogJson)(currentJson);
     const incoming = yield* Effect.gen(function* () {
       if (modern) {
+        if (!(yield* storage.isEncryptionAvailable))
+          return yield* new UpstreamConnectionCatalogError({ cause: "Secure storage unavailable" });
         const envelope = yield* Schema.decodeEffect(encryptedJson)(
           yield* fs.readFileString(modernPath),
         );
@@ -58,6 +58,9 @@ export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnection
         modernPath,
       );
     }).pipe(Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause })));
+    if (!modern && incoming.targets.length === 0) return undefined;
+    if (!(yield* storage.isEncryptionAvailable))
+      return yield* new UpstreamConnectionCatalogError({ cause: "Secure storage unavailable" });
     const existingEnvironments = new Set(current.targets.map((target) => target.environmentId));
     const existingConnections = new Set(current.profiles.map((profile) => profile.connectionId));
     const blockedEnvironments = new Set(
