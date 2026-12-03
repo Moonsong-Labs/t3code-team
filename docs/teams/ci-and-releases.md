@@ -30,7 +30,7 @@ Because `teams-ci.yml` and `teams-release.yml` carry `github.repository != 'ping
 
 ## 2. Fork self-update & installer references
 
-`scripts/build-desktop-artifact.ts` reads `GITHUB_REPOSITORY` (or `T3CODE_DESKTOP_UPDATE_REPOSITORY`) when generating `electron-updater` config, and the following fork references point to `librelois/t3code` so packaged desktop apps and Linux servers never self-update back to upstream:
+`scripts/build-desktop-artifact.ts` reads `GITHUB_REPOSITORY` (or `T3CODE_DESKTOP_UPDATE_REPOSITORY`) when generating `electron-updater` config, and the following fork references point to `Moonsong-Labs/t3code-team` so packaged desktop apps and Linux servers never self-update back to upstream:
 
 | File                                                                                                                                        | What it controls                                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
