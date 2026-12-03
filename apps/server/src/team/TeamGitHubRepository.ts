@@ -4,6 +4,7 @@ import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 
 import {
+  AuthSessionId,
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_WEB_BASE_URL,
   TeamId,
@@ -24,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
+import * as ServerConfig from "../config.ts";
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { runTeamMigrations } from "./migrations.ts";
 
@@ -183,7 +185,24 @@ function decryptGitHubSecretEnvelope(
 export const readTeamGitHubSecret = Effect.fn("TeamGitHubRepository.readSecret")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
   secretKey: string,
+  credentialRepository?: TeamGitHubRepository["Service"],
 ): Effect.fn.Return<StoredTeamGitHubSecret | null, TeamOperationError> {
+  const repository = credentialRepository
+    ? Option.some(credentialRepository)
+    : yield* Effect.serviceOption(TeamGitHubRepository);
+  if (secretKey.startsWith("team-github-member-") && Option.isNone(repository)) {
+    return yield* new TeamOperationError({
+      code: "internal",
+      message: "Member GitHub credential storage is unavailable.",
+    });
+  }
+  if (
+    Option.isSome(repository) &&
+    repository.value.singleAccountMode &&
+    secretKey.startsWith("team-github-member-")
+  ) {
+    return yield* repository.value.readEphemeralSecret(secretKey);
+  }
   const raw = yield* secrets.get(secretKey).pipe(
     Effect.mapError(
       () =>
@@ -207,7 +226,25 @@ export const writeTeamGitHubSecret = Effect.fn("TeamGitHubRepository.writeSecret
   secrets: ServerSecretStore.ServerSecretStore["Service"],
   secretKey: string,
   payload: StoredTeamGitHubSecret,
+  credentialRepository?: TeamGitHubRepository["Service"],
+  sessionId?: AuthSessionId,
 ): Effect.fn.Return<void, TeamOperationError> {
+  const repository = credentialRepository
+    ? Option.some(credentialRepository)
+    : yield* Effect.serviceOption(TeamGitHubRepository);
+  if (secretKey.startsWith("team-github-member-") && Option.isNone(repository)) {
+    return yield* new TeamOperationError({
+      code: "internal",
+      message: "Member GitHub credential storage is unavailable.",
+    });
+  }
+  if (
+    Option.isSome(repository) &&
+    repository.value.singleAccountMode &&
+    secretKey.startsWith("team-github-member-")
+  ) {
+    return yield* repository.value.writeEphemeralSecret(secretKey, payload, sessionId);
+  }
   const key = yield* getOrCreateEncryptionKey(secrets, true);
   if (key === null) {
     return yield* new TeamOperationError({
@@ -242,7 +279,24 @@ export const writeTeamGitHubSecret = Effect.fn("TeamGitHubRepository.writeSecret
 export const removeTeamGitHubSecret = Effect.fn("TeamGitHubRepository.removeSecret")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
   secretKey: string,
+  credentialRepository?: TeamGitHubRepository["Service"],
 ): Effect.fn.Return<void, TeamOperationError> {
+  const repository = credentialRepository
+    ? Option.some(credentialRepository)
+    : yield* Effect.serviceOption(TeamGitHubRepository);
+  if (secretKey.startsWith("team-github-member-") && Option.isNone(repository)) {
+    return yield* new TeamOperationError({
+      code: "internal",
+      message: "Member GitHub credential storage is unavailable.",
+    });
+  }
+  if (
+    Option.isSome(repository) &&
+    repository.value.singleAccountMode &&
+    secretKey.startsWith("team-github-member-")
+  ) {
+    return yield* repository.value.removeEphemeralSecret(secretKey);
+  }
   yield* secrets.remove(secretKey).pipe(
     Effect.mapError(
       () =>
@@ -790,6 +844,7 @@ export interface StoredGitHubAppConfigRecord {
 
 export function stripMemberGitHubSecretKey(record: StoredMemberGitHubRecord): TeamGitHubIdentity {
   return {
+    ...(record.ephemeral ? { ephemeral: true } : {}),
     authMethod: record.authMethod,
     githubLogin: record.githubLogin,
     githubName: record.githubName,
@@ -934,11 +989,24 @@ export interface UpdateMemberRefreshStateInput {
 export class TeamGitHubRepository extends Context.Service<
   TeamGitHubRepository,
   {
+    readonly singleAccountMode: boolean;
+    readonly readEphemeralSecret: (key: string) => Effect.Effect<StoredTeamGitHubSecret | null>;
+    readonly writeEphemeralSecret: (
+      key: string,
+      payload: StoredTeamGitHubSecret,
+      sessionId?: AuthSessionId,
+    ) => Effect.Effect<void, TeamOperationError>;
+    readonly removeEphemeralSecret: (key: string) => Effect.Effect<void>;
+    readonly sessionConnected: (sessionId: AuthSessionId) => Effect.Effect<void>;
+    readonly sessionDisconnected: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<ReadonlyArray<StoredMemberGitHubRecord>>;
     readonly getMemberCredential: (
       memberId: TeamMemberId,
     ) => Effect.Effect<Option.Option<StoredMemberGitHubRecord>, TeamGitHubRepositoryError>;
     readonly upsertMemberCredential: (
       record: StoredMemberGitHubRecord,
+      sessionId?: AuthSessionId,
     ) => Effect.Effect<StoredMemberGitHubRecord, TeamGitHubRepositoryError>;
     readonly updateMemberCredentialRefreshState: (
       input: UpdateMemberRefreshStateInput,
@@ -972,6 +1040,14 @@ export class TeamGitHubRepository extends Context.Service<
 >()("t3/team/TeamGitHubRepository") {}
 
 const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const singleAccountMode = !config.teamHubOnly;
+  const connections = new Map<AuthSessionId, number>();
+  const shares = new Map<AuthSessionId, StoredMemberGitHubRecord>();
+  const ephemeralSecrets = new Map<string, StoredTeamGitHubSecret>();
+  const secretSessions = new Map<string, AuthSessionId>();
+  const currentShare = (memberId: TeamMemberId) =>
+    [...shares.values()].findLast((record) => record.memberId === memberId);
   const sql = yield* SqlClient.SqlClient;
   yield* runTeamMigrations();
 
@@ -979,8 +1055,57 @@ const make = Effect.gen(function* () {
     effect.pipe(Effect.mapError((cause) => new TeamGitHubRepositoryError({ operation, cause })));
 
   return TeamGitHubRepository.of({
+    singleAccountMode,
+    readEphemeralSecret: Effect.fn("TeamGitHubRepository.readEphemeralSecret")((key) =>
+      Effect.sync(() => ephemeralSecrets.get(key) ?? null),
+    ),
+    writeEphemeralSecret: Effect.fn("TeamGitHubRepository.writeEphemeralSecret")(
+      function* (key, payload, sessionId) {
+        const owner = sessionId ?? secretSessions.get(key);
+        if (owner === undefined || !connections.has(owner)) {
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "Keep T3 Code connected while sharing GitHub.",
+          });
+        }
+        secretSessions.set(key, owner);
+        ephemeralSecrets.set(key, payload);
+      },
+    ),
+    removeEphemeralSecret: Effect.fn("TeamGitHubRepository.removeEphemeralSecret")((key) =>
+      Effect.sync(() => {
+        ephemeralSecrets.delete(key);
+        secretSessions.delete(key);
+      }),
+    ),
+    sessionConnected: Effect.fn("TeamGitHubRepository.sessionConnected")((sessionId) =>
+      Effect.sync(() => {
+        connections.set(sessionId, (connections.get(sessionId) ?? 0) + 1);
+      }),
+    ),
+    sessionDisconnected: Effect.fn("TeamGitHubRepository.sessionDisconnected")((sessionId) =>
+      Effect.sync(() => {
+        const count = (connections.get(sessionId) ?? 0) - 1;
+        if (count > 0) {
+          connections.set(sessionId, count);
+          return [];
+        }
+        connections.delete(sessionId);
+        for (const [key, owner] of secretSessions) {
+          if (owner !== sessionId) continue;
+          secretSessions.delete(key);
+          ephemeralSecrets.delete(key);
+        }
+        const record = shares.get(sessionId);
+        shares.delete(sessionId);
+        if (!record) return [];
+        ephemeralSecrets.delete(record.secretKey);
+        return [record];
+      }),
+    ),
     getMemberCredential: Effect.fn("TeamGitHubRepository.getMemberCredential")(
       function* (memberId) {
+        if (singleAccountMode) return Option.fromNullishOr(currentShare(memberId));
         return yield* wrap(
           "getMemberCredential",
           sql<MemberCredentialRow>`
@@ -1000,7 +1125,24 @@ const make = Effect.gen(function* () {
     ),
 
     upsertMemberCredential: Effect.fn("TeamGitHubRepository.upsertMemberCredential")(
-      function* (record) {
+      function* (record, sessionId) {
+        if (singleAccountMode) {
+          if (sessionId === undefined || !connections.has(sessionId)) {
+            return yield* new TeamGitHubRepositoryError({
+              operation: "upsertMemberCredential",
+              cause: "The sharing WebSocket is disconnected.",
+            });
+          }
+          const previous = shares.get(sessionId);
+          if (previous) {
+            ephemeralSecrets.delete(previous.secretKey);
+            secretSessions.delete(previous.secretKey);
+          }
+          const next = { ...record, ephemeral: true };
+          shares.delete(sessionId);
+          shares.set(sessionId, next);
+          return next;
+        }
         const tokenExpiresAt = record.tokenExpiresAt ?? null;
         const hasRefreshToken = record.hasRefreshToken === true ? 1 : 0;
         const needsReconnect = record.needsReconnect === true ? 1 : 0;
@@ -1070,6 +1212,26 @@ const make = Effect.gen(function* () {
     updateMemberCredentialRefreshState: Effect.fn(
       "TeamGitHubRepository.updateMemberCredentialRefreshState",
     )(function* (input) {
+      if (singleAccountMode) {
+        if (currentShare(input.memberId)?.secretKey !== input.expectedSecretKey)
+          return Option.none();
+        const entry = [...shares.entries()].find(
+          ([, record]) =>
+            record.memberId === input.memberId && record.secretKey === input.expectedSecretKey,
+        );
+        if (!entry) return Option.none();
+        const [sessionId, record] = entry;
+        const { tokenExpiresAt: _expires, reconnectReason: _reason, ...baseRecord } = record;
+        const next = {
+          ...baseRecord,
+          ...(input.tokenExpiresAt !== null ? { tokenExpiresAt: input.tokenExpiresAt } : {}),
+          hasRefreshToken: input.hasRefreshToken,
+          needsReconnect: input.needsReconnect,
+          ...(input.reconnectReason !== null ? { reconnectReason: input.reconnectReason } : {}),
+        };
+        shares.set(sessionId, next);
+        return Option.some(next);
+      }
       // Preserves `updated_at` so active turn leases continue seamlessly across server-side token refreshes,
       // while guarding with `secret_key` CAS so stale refreshes never clobber a disconnect or PAT/OAuth rotation.
       return yield* wrap(
@@ -1102,6 +1264,16 @@ const make = Effect.gen(function* () {
 
     deleteMemberCredential: Effect.fn("TeamGitHubRepository.deleteMemberCredential")(
       function* (memberId, updatedAt) {
+        if (singleAccountMode) {
+          const record = currentShare(memberId);
+          for (const [sessionId, share] of shares) {
+            if (share.memberId !== memberId) continue;
+            shares.delete(sessionId);
+            ephemeralSecrets.delete(share.secretKey);
+            secretSessions.delete(share.secretKey);
+          }
+          return Option.fromNullishOr(record?.secretKey);
+        }
         const nextUpdatedAt = updatedAt ?? DateTime.formatIso(yield* DateTime.now);
         return yield* wrap(
           "deleteMemberCredential",

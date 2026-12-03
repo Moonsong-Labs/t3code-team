@@ -72,41 +72,44 @@ const fixture = Effect.gen(function* () {
 
 const layer = Schedules.layer.pipe(Layer.provideMerge(dependencies));
 
-it.effect("MCP disable-only requests use the pause path with omitted tool fields", () =>
-  Effect.gen(function* () {
-    const { schedules, id } = yield* fixture;
-    const pauseOnly = {
-      ...schedules,
-      upsert: () => Effect.die("A disable-only request must not edit the task."),
-    };
-    yield* Mcp.OrchestratorMcpService.pipe(
-      Effect.flatMap((mcp) =>
-        mcp.updateScheduledTask(client, {
-          scheduledTaskId: id,
-          enabled: false,
-          prompt: undefined,
-          title: undefined,
-          schedule: undefined,
-          freshSession: undefined,
-          bindToCurrentThread: undefined,
-        }),
-      ),
-      Effect.provide(Mcp.layer),
-      Effect.provideService(Schedules.ScheduledTaskService, pauseOnly),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, client),
-      Effect.provide(
-        Layer.mock(TeamService.TeamService)({
-          isTeamConfigured: () => Effect.succeed(true),
-          resolveMemberIdForSession: () =>
-            Effect.sync(() => Option.some(TeamMemberId.make("modo"))),
-          assertActorIsActiveMember: () => Effect.void,
-          assertActorCanMutateScheduledTask: (_actor, _taskId, _threadId, options) =>
-            Effect.sync(() => expect(options?.action).toBe("pause")),
-        }),
-      ),
-    );
-    expect((yield* schedules.list()).tasks[0]?.enabled).toBe(false);
-  }).pipe(Effect.provide(layer)),
+it.effect.each([true, false])(
+  "MCP disable-only requests use the pause path with omitted tool fields (enabled=%s)",
+  (enabled) =>
+    Effect.gen(function* () {
+      const { schedules, id } = yield* fixture;
+      if (!enabled) yield* schedules.setEnabled({ id, enabled: false });
+      const pauseOnly = {
+        ...schedules,
+        upsert: () => Effect.die("A disable-only request must not edit the task."),
+      };
+      yield* Mcp.OrchestratorMcpService.pipe(
+        Effect.flatMap((mcp) =>
+          mcp.updateScheduledTask(client, {
+            scheduledTaskId: id,
+            enabled: false,
+            prompt: undefined,
+            title: undefined,
+            schedule: undefined,
+            freshSession: undefined,
+            bindToCurrentThread: undefined,
+          }),
+        ),
+        Effect.provide(Mcp.layer),
+        Effect.provideService(Schedules.ScheduledTaskService, pauseOnly),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, client),
+        Effect.provide(
+          Layer.mock(TeamService.TeamService)({
+            isTeamConfigured: () => Effect.succeed(true),
+            resolveMemberIdForSession: () =>
+              Effect.sync(() => Option.some(TeamMemberId.make("modo"))),
+            assertActorIsActiveMember: () => Effect.void,
+            assertActorCanMutateScheduledTask: (_actor, _taskId, _threadId, options) =>
+              Effect.sync(() => expect(options?.action).toBe("pause")),
+          }),
+        ),
+      );
+      expect((yield* schedules.list()).tasks[0]?.enabled).toBe(false);
+    }).pipe(Effect.provide(layer)),
 );
 
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>

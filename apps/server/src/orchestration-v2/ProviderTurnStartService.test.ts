@@ -28,6 +28,9 @@ import {
   TurnItemId,
   ProjectId,
   EnvironmentId,
+  EnvironmentAuthorizationError,
+  TeamId,
+  TeamViewId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
@@ -47,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as TeamService from "../team/TeamService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -475,6 +479,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly teamService?: Partial<TeamService.TeamService["Service"]>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1356,6 +1361,9 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.teamService === undefined
+          ? Layer.empty
+          : Layer.mock(TeamService.TeamService)(input.teamService),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -3533,6 +3541,55 @@ effectIt.effect.each([
       expect.objectContaining({ sentByPerson: false }),
     );
   }),
+);
+
+effectIt.effect.each([false, true])(
+  "checks the actual provider before starting a team schedule (attributed=%s)",
+  (attributed) =>
+    Effect.gen(function* () {
+      const taskId = ScheduledTaskId.make("shared-accounts-task");
+      const principal = {
+        taskId,
+        teamId: TeamId.make("trusted"),
+        projectId: ProjectId.make("project"),
+        environmentId: EnvironmentId.make("shared"),
+        viewId: TeamViewId.make("default"),
+        mcpAccessLevel: "minimal" as const,
+      };
+      const authorize = vi.fn<TeamService.TeamService["Service"]["authorizeMemberScheduledRun"]>(
+        () =>
+          Effect.fail(
+            new EnvironmentAuthorizationError({
+              requiredScope: "orchestration:operate",
+              message: "Shared team scheduled tasks must use a team provider.",
+            }),
+          ),
+      );
+      const harness = makeLocalCommandHarness({
+        text: "Run the shared schedule",
+        scheduledTaskId: taskId,
+        teamService: {
+          isTeamConfigured: () => Effect.succeed(true),
+          resolveTurnPrincipal: () =>
+            Effect.succeed(
+              attributed
+                ? Option.some({ kind: "team_automation" as const, principal })
+                : Option.none(),
+            ),
+          requireTeamAutomationTurn: () => Effect.succeedSome(principal),
+          authorizeMemberScheduledRun: authorize,
+        },
+      });
+      yield* harness.start;
+      expect(authorize).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          taskId,
+          providerInstanceId: harness.projection().runs.at(-1)!.modelSelection.instanceId,
+        }),
+      );
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    }),
 );
 
 for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {

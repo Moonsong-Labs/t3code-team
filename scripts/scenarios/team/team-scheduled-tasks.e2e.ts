@@ -16,7 +16,6 @@ import {
 } from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -497,6 +496,35 @@ async function checkSingleServer(viteUrl: string) {
     })
     .toContain("Admin Secret");
 
+  await runPromise(
+    Effect.gen(function* () {
+      const token = yield* Effect.promise(() =>
+        issueMemberToken(alice, topology.teamServer.origin),
+      );
+      const owner = yield* rpcClientForToken(topology.teamServer.origin, token);
+      const state = yield* owner["team.getState"]({});
+      const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+        threadId: ThreadId.make(adminSecretThreadId),
+      });
+      yield* owner["team.assignProject"]({ projectId: projection.thread.projectId });
+      yield* owner["team.upsertProvider"]({
+        providerInstanceId: probeInstanceId,
+        displayName: "Shared Automation Probe",
+        driver: ProviderDriverKind.make("acpRegistry"),
+        deliveryStrategy: "remote-only",
+        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+      });
+      yield* owner["server.updateSettings"]({
+        patch: {
+          defaultModelSelection: {
+            instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
+            model: "default",
+          },
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
+
   // 3. Personal env hides virtual "personal" team in Scheduled Tasks UI.
   await charlie.open("/settings/scheduled-tasks");
   const scopeFilter = charlie.page.getByTestId("scheduled-tasks-team-env-filter");
@@ -511,31 +539,42 @@ async function checkSingleServer(viteUrl: string) {
   expect(optionTexts.some((text) => /personal/i.test(text))).toBe(false);
   await charlie.page.keyboard.press("Escape");
 
-  // 4. Alice (owner) creates a minimal team scheduled task on (team, env) ->
+  // 4. Charlie (modo) creates a minimal team scheduled task on (team, env) ->
   //    chooses team ownership and uses the minimal MCP defaults.
-  await alice.open("/settings/scheduled-tasks");
-  await alice.page.getByRole("button", { name: "New task" }).click();
-  const dialog = alice.page.getByRole("dialog", { name: "New task" });
+  await charlie.open("/settings/scheduled-tasks");
+  await charlie.page.getByRole("button", { name: "New task" }).click();
+  const dialog = charlie.page.getByRole("dialog", { name: "New task" });
   await dialog.waitFor({ state: "visible", timeout: 15_000 });
   // Ensure Team Server is selected in "Runs on".
   await dialog.locator("#scheduled-task-environment").click();
-  await alice.page.getByRole("option", { name: /Automation Corp/ }).click();
+  await charlie.page.getByRole("option", { name: /Automation Corp/ }).click();
 
   await dialog
     .getByTestId("scheduled-task-team-view")
     .waitFor({ state: "visible", timeout: 10_000 });
-  await dialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
-  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
+  await dialog.getByTestId("single-account-shared-accounts-warning").waitFor({ state: "visible" });
+  expect(await dialog.getByRole("combobox", { name: "Scheduled task ownership" }).count()).toBe(0);
 
+  expect(await dialog.getByTestId("scheduled-task-team-locked").count()).toBe(0);
+  expect(await dialog.getByTestId("scheduled-task-team-mcp-access").count()).toBe(0);
   await dialog.locator("#scheduled-task-title").fill("Daily Triage");
   await dialog.locator("#scheduled-task-workspace").click();
-  await alice.page.getByRole("option", { name: "Use the project checkout" }).click();
+  await charlie.page.getByRole("option", { name: "Use the project checkout" }).click();
   await dialog.locator("#scheduled-task-prompt").fill("Run daily triage DO_GIT_PUSH");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await dialog.waitFor({ state: "hidden", timeout: 15_000 });
-  await alice.page
+  await charlie.page
     .getByRole("heading", { name: "Daily Triage" })
     .waitFor({ state: "visible", timeout: 15_000 });
+
+  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await charlie.page.getByRole("menuitem", { name: "Edit" }).click();
+  const moderatorEdit = charlie.page.getByRole("dialog", { name: "Edit task" });
+  await moderatorEdit
+    .locator("#scheduled-task-prompt")
+    .fill("Moderator edited daily triage DO_GIT_PUSH");
+  await moderatorEdit.getByRole("button", { name: "Save task" }).click();
+  await moderatorEdit.waitFor({ state: "hidden" });
 
   // 5. Regular Bob sees "Daily Triage" in Read-only mode (cannot toggle, run, or delete).
   await bob.open("/settings/scheduled-tasks");
@@ -567,9 +606,9 @@ async function checkSingleServer(viteUrl: string) {
   fakeGitHub.reset();
 
   const recordsBeforeRun1 = readProbeRecords(probeLogPath).length;
-  await alice.open("/settings/scheduled-tasks");
-  await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
-  await alice.page.getByRole("menuitem", { name: "Run now" }).click();
+  await charlie.open("/settings/scheduled-tasks");
+  await charlie.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
+  await charlie.page.getByRole("menuitem", { name: "Run now" }).click();
 
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
@@ -714,8 +753,9 @@ async function checkSingleServer(viteUrl: string) {
   await ownerDialog
     .locator("#scheduled-task-prompt")
     .fill("Elevated release check HOLD_TURN:t4 DO_GIT_PUSH");
-  await ownerDialog.getByRole("combobox", { name: "Scheduled task ownership" }).click();
-  await alice.page.getByRole("option", { name: "Team scheduled task" }).click();
+  await ownerDialog
+    .getByTestId("single-account-shared-accounts-warning")
+    .waitFor({ state: "visible" });
   await ownerDialog.getByTestId("scheduled-task-team-locked").click();
   await ownerDialog.getByTestId("scheduled-task-team-mcp-access").click();
   await alice.page.getByRole("option", { name: /Elevated/ }).click();
@@ -806,134 +846,65 @@ async function checkSingleServer(viteUrl: string) {
   const origin = topology.teamServer.origin;
   const bobToken = await issueMemberToken(bob, origin);
   const aliceToken = await issueMemberToken(alice, origin);
-  const scheduleForBob = (delayMs: number, title: string) =>
-    runPromise(
-      Effect.gen(function* () {
-        const owner = yield* rpcClientForToken(origin, aliceToken);
-        const creator = yield* rpcClientForToken(origin, bobToken);
-        const state = yield* owner["team.getState"]({});
-        const team = state.team!;
-        const probe = makeTeamProviderInstanceId(team.id, probeInstanceId);
-        const result = yield* creator["scheduledTasks.upsert"]({
-          title,
-          prompt: "Offline member schedule DO_GIT_PUSH",
-          enabled: true,
-          schedule: {
-            type: "once",
-            runAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { milliseconds: delayMs })),
-          },
-          projectId: memberProjectId,
-          threadMode: "new_thread",
-          workspaceStrategy: { type: "root" },
-          modelSelection: { instanceId: probe, model: "default" },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          teamMeta: { ownerKind: "member" },
-        });
-        expect(
-          (yield* Effect.result(owner["scheduledTasks.runNow"]({ id: result.task.id })))._tag,
-        ).toBe("Failure");
-        return result.task.id;
-      }).pipe(Effect.scoped),
-    );
-
-  const memberProjectId = await runPromise(
+  const modoToken = await issueMemberToken(charlie, origin);
+  await runPromise(
     Effect.gen(function* () {
-      const owner = yield* rpcClientForToken(origin, aliceToken);
       const creator = yield* rpcClientForToken(origin, bobToken);
+      const owner = yield* rpcClientForToken(origin, aliceToken);
+      const state = yield* owner["team.getState"]({});
+      expect(state.singleAccountMode).toBe(true);
       const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
         threadId: ThreadId.make(adminSecretThreadId),
       });
-      const projectId = projection.thread.projectId;
-      yield* owner["team.assignProject"]({ projectId });
-      yield* owner["team.upsertProvider"]({
-        providerInstanceId: probeInstanceId,
-        displayName: "Scheduled member probe",
-        driver: ProviderDriverKind.make("acpRegistry"),
-        deliveryStrategy: "proxy",
-        upstreamBaseUrl: "http://127.0.0.1:1",
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
-      });
-      yield* creator["team.connectMyGitHub"]({
-        token: fakeGitHub.tokens.bob,
-        apiBaseUrl: fakeGitHub.origin,
-      });
-      return projectId;
-    }).pipe(Effect.scoped),
-  );
-
-  const firstMemberRecord = readProbeRecords(probeLogPath).length;
-  fakeGitHub.reset();
-  await bob.page.close();
-  await scheduleForBob(8_000, "Member nightly");
-  await expect
-    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 35_000 })
-    .toBeGreaterThanOrEqual(firstMemberRecord + 1);
-  const memberRecord = readProbeRecords(probeLogPath)[firstMemberRecord]!;
-  expect(memberRecord.gitAuthorName).toBe("Bob Regular");
-  expect(memberRecord.commitStatus).toBe(0);
-  expect(memberRecord.pushStatus).toBe(0);
-  expect(
-    NodeChildProcess.spawnSync("git", [
-      "--git-dir",
-      fakeGitHub.bareRepoPath,
-      "show-ref",
-      "--verify",
-      `refs/heads/auto-turn-${memberRecord.turnNum}`,
-    ]).status,
-  ).toBe(0);
-  expect(fakeGitHub.gitRequests().some((request) => request.token === fakeGitHub.tokens.bob)).toBe(
-    true,
-  );
-
-  fakeGitHub.revokeToken(fakeGitHub.tokens.bob);
-  const revokedTaskId = await scheduleForBob(8_000, "Revoked member grant");
-  await expect
-    .poll(
-      () =>
-        runPromise(
-          Effect.gen(function* () {
-            const owner = yield* rpcClientForToken(origin, aliceToken);
-            const tasks = yield* owner["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
-            const failedTask = Option.getOrUndefined(tasks)?.tasks.find(
-              (task) => task.id === revokedTaskId,
-            );
-            return {
-              status: failedTask?.lastRunStatus,
-              error: failedTask?.lastRunError,
-            };
-          }).pipe(Effect.scoped),
-        ),
-      { timeout: 35_000 },
-    )
-    .toMatchObject({
-      status: "failed",
-      error: expect.stringContaining("GitHub reconnect required"),
-    });
-  expect(readProbeRecords(probeLogPath)).toHaveLength(firstMemberRecord + 1);
-  const needsReconnect = await runPromise(
-    Effect.gen(function* () {
-      const creator = yield* rpcClientForToken(origin, bobToken);
-      return (yield* creator["team.getState"]({})).myGitHubIdentity?.needsReconnect;
-    }).pipe(Effect.scoped),
-  );
-  expect(needsReconnect).toBe(true);
-
-  const moderationTaskId = await scheduleForBob(3_600_000, "Member moderation");
-  await runPromise(
-    Effect.gen(function* () {
-      const owner = yield* rpcClientForToken(origin, aliceToken);
-      const creator = yield* rpcClientForToken(origin, bobToken);
-      const paused = yield* owner["scheduledTasks.setEnabled"]({
-        id: moderationTaskId,
-        enabled: false,
-      });
-      expect(paused.task.enabled).toBe(false);
-      const pausedError = yield* Effect.flip(
-        creator["scheduledTasks.runNow"]({ id: moderationTaskId }),
+      const moderator = yield* rpcClientForToken(origin, modoToken);
+      const rejected = yield* Effect.result(
+        creator["scheduledTasks.upsert"]({
+          title: "Personal shared-server task",
+          prompt: "Check issues",
+          enabled: true,
+          projectId: projection.thread.projectId,
+          schedule: { type: "webhook", signature: null },
+          workspaceStrategy: { type: "root" },
+          modelSelection: {
+            instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
+            model: "default",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          teamMeta: { ownerKind: "member" },
+        }),
       );
-      expect(pausedError.message).toContain("Enable the member-owned task");
-      yield* owner["scheduledTasks.delete"]({ id: moderationTaskId });
+      const sharedInput = {
+        title: "Rejected privilege",
+        prompt: "Check issues",
+        enabled: true,
+        projectId: projection.thread.projectId,
+        schedule: { type: "webhook" as const, signature: null },
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: {
+          instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
+          model: "default",
+        },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        teamMeta: { ownerKind: "team" as const },
+      };
+      expect((yield* Effect.result(creator["scheduledTasks.upsert"](sharedInput)))._tag).toBe(
+        "Failure",
+      );
+      for (const privilege of [{ locked: true }, { mcpAccessLevel: "elevated" as const }]) {
+        expect(
+          (yield* Effect.result(
+            moderator["scheduledTasks.upsert"]({
+              ...sharedInput,
+              teamMeta: { ...sharedInput.teamMeta, ...privilege },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+      }
+      expect(rejected._tag).toBe("Failure");
+      if (rejected._tag === "Failure")
+        expect(rejected.failure.message).toContain("local environment");
     }).pipe(Effect.scoped),
   );
 }
@@ -1051,6 +1022,15 @@ async function checkAttachedRunner(viteUrl: string) {
         },
         teamMeta: { ...scheduleInput.teamMeta, ownerKind: "team" },
       });
+      const moderator = yield* rpcClientForToken(hub.origin, modoToken);
+      expect(
+        (yield* Effect.result(
+          moderator["scheduledTasks.upsert"]({
+            ...scheduleInput,
+            teamMeta: { ...scheduleInput.teamMeta, ownerKind: "team" },
+          }),
+        ))._tag,
+      ).toBe("Failure");
       return { task, teamTask };
     }).pipe(Effect.scoped),
   );

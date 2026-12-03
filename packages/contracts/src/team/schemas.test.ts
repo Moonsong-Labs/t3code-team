@@ -860,6 +860,56 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
     });
   });
 
+  it("allows moderators to manage only non-privileged team schedules in single-account mode", () => {
+    for (const singleAccountMode of [false, true]) {
+      for (const actor of [owner, admin, modo, regular]) {
+        const manager = actor.role === "owner" || actor.role === "admin";
+        expect(canManageTeamScheduledTasks(actor.role, { singleAccountMode })).toBe(
+          manager || (singleAccountMode && actor.role === "modo"),
+        );
+        for (const locked of [false, true])
+          for (const mcpAccessLevel of ["minimal", "elevated"] as const) {
+            const input = {
+              singleAccountMode,
+              member: actor,
+              environment: openEnv,
+              view: openView,
+            };
+            const meta = {
+              ownerKind: "team" as const,
+              ownerMemberId: null,
+              locked,
+              mcpAccessLevel,
+            };
+            const allowed =
+              manager ||
+              (singleAccountMode &&
+                actor.role === "modo" &&
+                !locked &&
+                mcpAccessLevel !== "elevated");
+            for (const action of ["manage", "pause", "delete"] as const) {
+              expect(
+                canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, action }),
+              ).toBe(allowed || (actor.role === "modo" && action === "pause"));
+            }
+            expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta })).toBe(allowed);
+            expect(
+              canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, nextLocked: true }),
+            ).toBe(manager);
+            expect(
+              canMemberMutateTeamScheduledTask({
+                ...input,
+                existingMeta: meta,
+                nextMcpAccessLevel: "elevated",
+              }),
+            ).toBe(manager);
+            expect(
+              canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, view: adminView }),
+            ).toBe(manager);
+          }
+      }
+    }
+  });
   it("enforces scheduled-task RBAC and anti-escalation across owner, admin, modo, and regular", () => {
     expect(canManageTeamScheduledTasks("owner")).toBe(true);
     expect(canManageTeamScheduledTasks("admin")).toBe(true);

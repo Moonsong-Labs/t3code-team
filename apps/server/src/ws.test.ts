@@ -901,6 +901,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(SecretResolver.SecretResolver)({}),
   Layer.mock(GuestShareService.GuestShareService)({}),
   Layer.mock(TeamService.TeamService)({
+    memberSocketConnected: () => Effect.void,
+    memberSocketDisconnected: () => Effect.void,
     isTeamConfigured: () => Effect.succeed(false),
     assertCanReadThread: () => Effect.void,
     assertCanPostInThread: () => Effect.void,

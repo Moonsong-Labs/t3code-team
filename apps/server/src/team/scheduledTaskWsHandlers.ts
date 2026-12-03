@@ -341,7 +341,7 @@ export function makeScheduledTaskMutationHandlers({
             Effect.gen(function* () {
               const target = yield* loadRunnerTarget(input.id);
               if (target !== null) {
-                const isPausing = !input.enabled && (yield* runnerTaskEnabled(input.id));
+                const isPausing = !input.enabled;
                 const current = input.enabled ? yield* readAttachedTask(target, input.id) : null;
                 yield* teamService.assertCanMutateScheduledTask(currentSessionId, input.id, null, {
                   action: isPausing ? "pause" : "manage",
@@ -377,7 +377,7 @@ export function makeScheduledTaskMutationHandlers({
                 currentSessionId,
                 input.id,
                 existing?.threadId ? ThreadId.make(existing.threadId) : null,
-                { action: !input.enabled && existing?.enabled ? "pause" : "manage" },
+                { action: !input.enabled ? "pause" : "manage" },
               );
               const result = yield* scheduledTasks.setEnabled(input);
               if (!result.task.webhook) return result;

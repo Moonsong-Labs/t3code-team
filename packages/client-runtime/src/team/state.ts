@@ -57,6 +57,7 @@ import { subscribe } from "../rpc/client.ts";
 import { createEnvironmentRpcCommand, followStreamInEnvironment } from "../state/runtime.ts";
 
 export interface TeamEnvironmentState {
+  readonly singleAccountMode?: boolean;
   readonly team: TeamWorkspace | null;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -112,6 +113,7 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   skills: [],
   preprompts: [],
   assetsRevision: 0,
+  singleAccountMode: false,
   myGitHubIdentity: null,
   automationGitHubIdentity: null,
   githubAppConfig: null,
@@ -220,6 +222,7 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     skills: snapshot.skills ?? [],
     preprompts: snapshot.preprompts ?? [],
     assetsRevision: snapshot.assetsRevision ?? 0,
+    singleAccountMode: snapshot.singleAccountMode ?? false,
     myGitHubIdentity: snapshot.myGitHubIdentity ?? null,
     automationGitHubIdentity: snapshot.automationGitHubIdentity ?? null,
     githubAppConfig: snapshot.githubAppConfig ?? null,
@@ -934,6 +937,18 @@ export function createTeamEnvironmentAtoms<R, E>(
     revokeMyMobilePairingLink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:revoke-my-mobile-pairing-link",
       tag: TEAM_WS_METHODS.teamRevokeMyMobilePairingLink,
+    }),
+    readLocalGitHubShare: createEnvironmentRpcCommand(runtime, {
+      label: "team:read-local-github-share",
+      tag: TEAM_WS_METHODS.teamReadLocalGitHubShare,
+    }),
+    saveLocalGitHubShare: createEnvironmentRpcCommand(runtime, {
+      label: "team:save-local-github-share",
+      tag: TEAM_WS_METHODS.teamSaveLocalGitHubShare,
+    }),
+    clearLocalGitHubShare: createEnvironmentRpcCommand(runtime, {
+      label: "team:clear-local-github-share",
+      tag: TEAM_WS_METHODS.teamClearLocalGitHubShare,
     }),
     connectMyGitHub: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:connect-my-github",

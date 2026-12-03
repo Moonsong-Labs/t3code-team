@@ -120,7 +120,9 @@ export class ServerConfig extends Context.Service<
 >()("t3/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
-    baseDirOrPrefix: string | { readonly prefix: string },
+    baseDirOrPrefix:
+      | string
+      | { readonly prefix: string; readonly teamHubOnly?: boolean; readonly mode?: RuntimeMode },
   ) => layerTest(cwd, baseDirOrPrefix);
 }
 
@@ -229,7 +231,9 @@ export const ensureServerDirectories = Effect.fn(function* (derivedPaths: Server
 
 const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
   cwd: string,
-  baseDirOrPrefix: string | { readonly prefix: string },
+  baseDirOrPrefix:
+    | string
+    | { readonly prefix: string; readonly teamHubOnly?: boolean; readonly mode?: RuntimeMode },
 ) {
   const devUrl = undefined;
   const fs = yield* FileSystem.FileSystem;
@@ -259,7 +263,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     cwd,
     baseDir,
     ...derivedPaths,
-    mode: "web",
+    mode: typeof baseDirOrPrefix === "string" ? "web" : (baseDirOrPrefix.mode ?? "web"),
     autoBootstrapProjectFromCwd: false,
     logWebSocketEvents: false,
     tailscaleServeEnabled: false,
@@ -277,11 +281,17 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     devAllowedOrigins: [],
     noBrowser: false,
     startupPresentation: "browser",
+    teamHubOnly:
+      typeof baseDirOrPrefix === "string" ? false : (baseDirOrPrefix.teamHubOnly ?? false),
   });
 });
 
-export const layerTest = (cwd: string, baseDirOrPrefix: string | { readonly prefix: string }) =>
-  Layer.effect(ServerConfig, makeTest(cwd, baseDirOrPrefix));
+export const layerTest = (
+  cwd: string,
+  baseDirOrPrefix:
+    | string
+    | { readonly prefix: string; readonly teamHubOnly?: boolean; readonly mode?: RuntimeMode },
+) => Layer.effect(ServerConfig, makeTest(cwd, baseDirOrPrefix));
 
 export const resolveStaticDir = Effect.fn(function* () {
   const { join, resolve } = yield* Path.Path;

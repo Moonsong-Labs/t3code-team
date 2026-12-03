@@ -28,7 +28,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -653,27 +652,33 @@ test("unmodified upstream mobile client inherits member identity via standard pa
         for (const ownerKind of ["team", "member"] as const) {
           const ownClient = ownerKind === "team" ? aliceWsClient : mobileClient;
           const rawTitle = `Nightly ${ownerKind}`;
-          const { task } = yield* ownClient["scheduledTasks.upsert"]({
-            title: rawTitle,
-            prompt: "Run the scheduled check",
-            enabled: true,
-            schedule: { type: "interval", everyMs: 3_600_000 },
-            projectId: ProjectId.make(teamProjectId),
-            threadMode: "new_thread",
-            workspaceStrategy: { type: "root" },
-            modelSelection: { instanceId: replayInstance, model: "dev-replay-multi-turn" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            teamMeta: { ownerKind },
-          });
+          const saved = yield* Effect.result(
+            ownClient["scheduledTasks.upsert"]({
+              title: rawTitle,
+              prompt: "Run the scheduled check",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 3_600_000 },
+              projectId: ProjectId.make(teamProjectId),
+              threadMode: "new_thread",
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: replayInstance, model: "dev-replay-multi-turn" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              teamMeta: { ownerKind },
+            }),
+          );
           if (ownerKind === "member") {
-            expect(
-              (yield* Effect.exit(aliceWsClient["scheduledTasks.runNow"]({ id: task.id })))._tag,
-            ).toBe("Failure");
+            expect(saved._tag).toBe("Failure");
+            if (saved._tag === "Failure")
+              expect(saved.failure.message).toContain("local environment");
+            continue;
           }
+          if (saved._tag === "Failure")
+            throw new Error("Could not create the shared team schedule.");
+          const { task } = saved.success;
           const run = yield* ownClient["scheduledTasks.runNow"]({ id: task.id });
           expect(run.task.lastRunStatus).toBe("succeeded");
-          const prefix = ownerKind === "team" ? "scheduled" : "bob (scheduled)";
+          const prefix = "scheduled";
           const snapshot = yield* Effect.promise(() =>
             fetchShellSnapshotHttp({
               origin: topology.teamServer.origin,
@@ -699,23 +704,6 @@ test("unmodified upstream mobile client inherits member identity via standard pa
             title: `${prefix}: ${prefix}: Nightly renamed`,
           });
           expect(yield* Effect.promise(getTitle)).toBe(`${prefix}: Nightly renamed`);
-          if (ownerKind === "member") {
-            const paused = yield* aliceWsClient["scheduledTasks.setEnabled"]({
-              id: task.id,
-              enabled: false,
-            });
-            expect(paused.task.enabled).toBe(false);
-            const runWhilePaused = yield* Effect.flip(
-              ownClient["scheduledTasks.runNow"]({ id: task.id }),
-            );
-            expect(runWhilePaused.message).toContain("Enable the member-owned task");
-            const state = yield* ownClient["scheduledTasks.subscribe"]({}).pipe(Stream.runHead);
-            const unchanged = Option.getOrUndefined(state)?.tasks.find(
-              (candidate) => candidate.id === task.id,
-            );
-            expect(unchanged?.lastRunAt).toBe(paused.task.lastRunAt);
-            expect(unchanged?.lastRunStatus).toBe(paused.task.lastRunStatus);
-          }
         }
 
         yield* Fiber.interrupt(shellFiber);

@@ -19,6 +19,7 @@ export type EnvironmentConnectionPhase =
 
 export interface EnvironmentConnectionPresentation {
   readonly phase: EnvironmentConnectionPhase;
+  readonly generation?: number;
   readonly error: string | null;
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
   readonly i18nError?: MarkedText;
@@ -79,7 +80,7 @@ export function presentConnectionState(
         ...failureError(state.lastFailure),
       };
     case "connected":
-      return { phase: "connected", error: null, traceId: null };
+      return { phase: "connected", generation: state.generation, error: null, traceId: null };
     case "backoff":
       return {
         phase: "reconnecting",

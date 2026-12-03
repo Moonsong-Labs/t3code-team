@@ -137,6 +137,29 @@ describe("presentations with providers", () => {
     }
   });
 
+  it("publishes a new socket generation even when the reconnect phase was not observed", () => {
+    const h = harness();
+    const atom = h.full.presentationsAtom;
+    const stop = h.registry.subscribe(atom, () => {});
+    try {
+      h.registry.set(
+        h.state,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected", generation: 1 }),
+      );
+      const first = h.registry.get(atom).get(FIRST);
+      h.registry.set(
+        h.state,
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected", generation: 2 }),
+      );
+      const next = h.registry.get(atom).get(FIRST);
+      expect(next?.connection.generation).toBe(2);
+      expect(next).not.toBe(first);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+
   it("follows refused routes when nothing else about the connection changes", () => {
     const h = harness();
     const atom = h.full.presentationsWithProvidersAtom;

@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthSessionId,
   DEFAULT_GITHUB_API_BASE_URL,
   TeamId,
   TeamMemberId,
@@ -49,9 +50,10 @@ function startMockGitHubApi(
   });
 }
 
-const testPersistenceLayer = () => {
+const testPersistenceLayer = (teamHubOnly = true) => {
   const base = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-team-gh-repo-test-",
+    teamHubOnly,
   }).pipe(
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
   );
@@ -60,12 +62,81 @@ const testPersistenceLayer = () => {
     base,
     sqliteLayer,
     TeamRepository.layer.pipe(Layer.provide(sqliteLayer)),
-    TeamGitHubRepository.layer.pipe(Layer.provide(sqliteLayer)),
+    TeamGitHubRepository.layer.pipe(Layer.provide(sqliteLayer), Layer.provide(base)),
     ServerSecretStore.layer.pipe(Layer.provide(base)),
   );
 };
 
 describe("TeamGitHubRepository", () => {
+  it.live(
+    "keeps independent connection shares in RAM, ignores stale disk rows, and evicts on the last socket",
+    () =>
+      Effect.gen(function* () {
+        const repo = yield* TeamGitHubRepository.TeamGitHubRepository;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const sql = yield* SqlClient.SqlClient;
+        const teamId = TeamId.make("trusted-team");
+        const memberId = TeamMemberId.make("alice");
+        const sessionA = AuthSessionId.make("desktop");
+        const sessionB = AuthSessionId.make("mobile");
+        const now = "2026-12-03T00:00:00.000Z";
+        const keyA = TeamGitHubRepository.teamMemberGitHubSecretKey(teamId, memberId) + "-A";
+        const keyB = keyA + "-B";
+        const payload = {
+          authMethod: "github_app" as const,
+          accessToken: "access",
+          refreshToken: "refresh",
+          apiBaseUrl: DEFAULT_GITHUB_API_BASE_URL,
+          githubLogin: "alice",
+          githubName: null,
+          githubEmail: null,
+        };
+        const record = {
+          memberId,
+          teamId,
+          authMethod: "github_app" as const,
+          githubLogin: "alice",
+          githubName: null,
+          githubEmail: null,
+          apiBaseUrl: DEFAULT_GITHUB_API_BASE_URL,
+          secretKey: keyA,
+          connectedAt: now,
+          updatedAt: now,
+        };
+        yield* repo.sessionConnected(sessionA);
+        yield* repo.sessionConnected(sessionA);
+        yield* repo.sessionConnected(sessionB);
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, keyA, payload, repo, sessionA);
+        yield* repo.upsertMemberCredential(record, sessionA);
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(
+          secrets,
+          keyB,
+          { ...payload, accessToken: "mobile" },
+          repo,
+          sessionB,
+        );
+        yield* repo.upsertMemberCredential({ ...record, secretKey: keyB }, sessionB);
+        expect((yield* sql`SELECT * FROM team_github_member_credentials`).length).toBe(0);
+        expect(Option.isNone(yield* secrets.get(keyA))).toBe(true);
+        expect(Option.isNone(yield* secrets.get("team-github-encryption-key-v1"))).toBe(true);
+        expect(yield* repo.sessionDisconnected(sessionA)).toEqual([]);
+        expect((yield* repo.readEphemeralSecret(keyA))?.accessToken).toBe("access");
+        expect((yield* repo.sessionDisconnected(sessionA)).length).toBe(1);
+        expect(yield* repo.readEphemeralSecret(keyA)).toBeNull();
+        expect((yield* repo.readEphemeralSecret(keyB))?.accessToken).toBe("mobile");
+        expect(Option.isSome(yield* repo.getMemberCredential(memberId))).toBe(true);
+        yield* repo.sessionDisconnected(sessionB);
+        expect(Option.isNone(yield* repo.getMemberCredential(memberId))).toBe(true);
+        expect(yield* repo.readEphemeralSecret(keyB)).toBeNull();
+        expect(
+          (yield* Effect.result(
+            TeamGitHubRepository.writeTeamGitHubSecret(secrets, keyA, payload, repo, sessionA),
+          ))._tag,
+        ).toBe("Failure");
+        expect(yield* repo.readEphemeralSecret(keyA)).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(testPersistenceLayer(false))),
+  );
+
   it.live("normalizes GitHub API base URLs and enforces SSRF/destination policy", () =>
     Effect.gen(function* () {
       const defaultUrl = yield* TeamGitHubRepository.normalizeGitHubApiBaseUrl();

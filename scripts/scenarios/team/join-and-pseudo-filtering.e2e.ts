@@ -148,7 +148,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   expect(
     await alice.page.locator("aside, [data-sidebar='sidebar']").first().textContent(),
   ).not.toContain("Fix login bug");
-  await alice.open(aliceThreadPath);
+  await alice.page.goto(`${alice.origin}${aliceThreadPath}`, { waitUntil: "domcontentloaded" });
   await expect
     .poll(() => alice.page.getByTestId("workspace-team").getAttribute("aria-selected"))
     .toBe("true");

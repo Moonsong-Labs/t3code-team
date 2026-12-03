@@ -38,10 +38,12 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { isElectron } from "~/env";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
-import { teamEnvironment } from "~/state/team";
+import { teamEnvironment, useTeamStatesByEnvironment } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -51,6 +53,11 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
+import {
+  cancelPendingTeamGitHubShare,
+  isTeamGitHubShareEnabled,
+  setTeamGitHubShareEnabled,
+} from "./TeamGitHubShareCoordinator";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 
 const GITHUB_OAUTH_CALLBACK_PATH = "/api/team/github/oauth/callback";
@@ -90,6 +97,8 @@ function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
 
 export function TeamGitHubSettingsSection({
   memberOnly = false,
+  singleAccountMode = false,
+  teamId,
   environmentId,
   serverBaseUrl,
   currentMember,
@@ -99,6 +108,8 @@ export function TeamGitHubSettingsSection({
   githubAppConfig,
 }: {
   readonly memberOnly?: boolean;
+  readonly singleAccountMode?: boolean;
+  readonly teamId?: string;
   readonly environmentId: EnvironmentId;
   readonly serverBaseUrl: string;
   readonly currentMember: TeamMember | null;
@@ -108,6 +119,25 @@ export function TeamGitHubSettingsSection({
   readonly githubAppConfig: TeamGitHubAppConfig | null;
 }) {
   const gt = useGT();
+  const localEnvironmentId = usePrimaryEnvironmentId();
+  const localTeamState = useTeamStatesByEnvironment().get(localEnvironmentId ?? environmentId);
+  const canRemember =
+    isElectron &&
+    localEnvironmentId !== null &&
+    localEnvironmentId !== environmentId &&
+    localTeamState?.team == null &&
+    singleAccountMode &&
+    teamId !== undefined;
+  const [rememberOnDevice, setRememberOnDevice] = useState(() =>
+    teamId ? isTeamGitHubShareEnabled(teamId) : true,
+  );
+  const saveShare = useAtomCommand(teamEnvironment.saveLocalGitHubShare, { reportFailure: false });
+  const clearShare = useAtomCommand(teamEnvironment.clearLocalGitHubShare, {
+    reportFailure: false,
+  });
+  const canSaveShare = useAtomValue(
+    teamEnvironment.saveLocalGitHubShare.permissionAtom(localEnvironmentId ?? environmentId),
+  );
   const canConnectMineScope = useAtomValue(
     teamEnvironment.connectMyGitHub.permissionAtom(environmentId),
   );
@@ -397,6 +427,20 @@ export function TeamGitHubSettingsSection({
     }
   };
 
+  const disableRememberedShare = async () => {
+    if (!canRemember || !teamId) return;
+    cancelPendingTeamGitHubShare(teamId);
+    setRememberOnDevice(false);
+    if (canSaveShare && localEnvironmentId) {
+      const cleared = await clearShare({ environmentId: localEnvironmentId, input: { teamId } });
+      if (cleared._tag === "Failure")
+        reportError(
+          gt("Could not disable GitHub auto-share on this device"),
+          squashAtomCommandFailure(cleared),
+        );
+    }
+  };
+
   const handleStartBrowserOAuth = async () => {
     setStartingOAuth(true);
     // Reserve a browser tab synchronously before awaiting the RPC so browsers do not block the popup.
@@ -415,6 +459,7 @@ export function TeamGitHubSettingsSection({
     });
     setStartingOAuth(false);
     if (result._tag === "Success") {
+      await disableRememberedShare();
       const authorizeUrl = result.value.authorizeUrl;
       setOAuthConfirmationCode("");
       setPendingOAuth({
@@ -510,6 +555,7 @@ export function TeamGitHubSettingsSection({
     const flow = result.value;
     setActiveDeviceFlow(flow);
     const abortController = new AbortController();
+    await disableRememberedShare();
     devicePollAbortRef.current = abortController;
 
     void (async () => {
@@ -612,6 +658,26 @@ export function TeamGitHubSettingsSection({
     });
     setSavingMine(false);
     if (result._tag === "Success") {
+      if (canRemember && canSaveShare && rememberOnDevice && localEnvironmentId && teamId) {
+        const saved = await saveShare({
+          environmentId: localEnvironmentId,
+          input: {
+            teamId,
+            credential: {
+              authMethod: "pat",
+              token,
+              apiBaseUrl: myApiBaseUrlInput.trim() || null,
+              githubName: myGitNameInput.trim() || null,
+              githubEmail: myGitEmailInput.trim() || null,
+            },
+          },
+        });
+        if (saved._tag === "Failure")
+          reportError(
+            gt("Could not save GitHub auto-share on this device"),
+            squashAtomCommandFailure(saved),
+          );
+      }
       setMyTokenInput("");
       setPendingOAuth(null);
       stopDevicePolling();
@@ -639,6 +705,10 @@ export function TeamGitHubSettingsSection({
     );
     if (!confirmed) return;
 
+    if (teamId) cancelPendingTeamGitHubShare(teamId);
+    setRememberOnDevice(false);
+    // Local storage cleanup must never delay revoking the credential on the shared server.
+    void disableRememberedShare();
     setDisconnectingMine(true);
     stopDevicePolling();
     setActiveDeviceFlow(null);
@@ -756,11 +826,52 @@ export function TeamGitHubSettingsSection({
       title={gt("GitHub identity")}
       icon={<GitBranchIcon className="size-4" />}
     >
+      {singleAccountMode ? (
+        <div className="space-y-2 px-4 py-3" data-testid="team-single-account-mode">
+          <Badge variant="warning">{gt("Single-Account · Trusted Team")}</Badge>
+          <p className="text-sm text-muted-foreground">
+            {gt(
+              "Agents and the team server share one OS account, without OS-level privilege separation. Use this mode only with trusted teammates. Your GitHub credential stays in server memory while your app is connected and is cleared on disconnect.",
+            )}
+          </p>
+          {canRemember && canSaveShare ? (
+            <label className="flex items-center gap-2 text-sm">
+              <Switch
+                checked={rememberOnDevice}
+                onCheckedChange={(checked) => {
+                  setRememberOnDevice(checked);
+                  if (teamId) setTeamGitHubShareEnabled(teamId, checked);
+                  if (!checked && localEnvironmentId && teamId)
+                    void clearShare({ environmentId: localEnvironmentId, input: { teamId } }).then(
+                      (result) => {
+                        if (result._tag === "Success") cancelPendingTeamGitHubShare(teamId);
+                        if (result._tag === "Failure")
+                          reportError(
+                            gt("Could not disable GitHub auto-share on this device"),
+                            squashAtomCommandFailure(result),
+                          );
+                      },
+                    );
+                }}
+              />
+              <span>
+                {gt("Remember my PAT on this device and automatically share it when reconnecting")}
+              </span>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
       <SettingsRow
         title={gt("Your GitHub identity")}
-        description={gt(
-          "Stored encrypted for your member account only and never shared with colleagues. Forwarded dynamically per turn via a local credential broker (never as a static GH_TOKEN) and revoked immediately when a turn ends, is interrupted, or is steered.",
-        )}
+        description={
+          singleAccountMode
+            ? gt(
+                "Shared temporarily by your connected app. No personal GitHub token is saved on the team server.",
+              )
+            : gt(
+                "Stored encrypted for your member account only and never shared with colleagues. Forwarded dynamically per turn via a local credential broker (never as a static GH_TOKEN) and revoked immediately when a turn ends, is interrupted, or is steered.",
+              )
+        }
         control={
           needsReconnect ? (
             <Badge variant="warning" size="sm" data-testid="team-my-github-status">

@@ -1,3 +1,4 @@
+import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local mock GitHub OAuth & REST API server for Phase 7b tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
@@ -532,6 +533,7 @@ function swapAllowedGitHubOriginsEnv(value: string | undefined): string | undefi
 
 function makeFullTestLayer(options?: {
   readonly onSecretSet?: (key: string) => Effect.Effect<void>;
+  readonly teamHubOnly?: boolean;
 }) {
   const platform = Layer.mergeAll(
     NodeServices.layer,
@@ -540,6 +542,7 @@ function makeFullTestLayer(options?: {
   );
   const base = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-team-gh-oauth-test-",
+    teamHubOnly: options?.teamHubOnly ?? true,
   }).pipe(Layer.provideMerge(platform));
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
   const rawSecrets = ServerSecretStore.layer.pipe(Layer.provide(base));
@@ -570,7 +573,10 @@ function makeFullTestLayer(options?: {
   );
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
   const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
-  const githubRepo = TeamGitHubRepository.layer.pipe(Layer.provide(persistence));
+  const githubRepo = TeamGitHubRepository.layer.pipe(
+    Layer.provide(persistence),
+    Layer.provide(base),
+  );
   const teamService = TeamService.layer.pipe(
     Layer.provideMerge(teamRepo),
     Layer.provideMerge(assetsRepo),
@@ -585,6 +591,228 @@ function makeFullTestLayer(options?: {
 }
 
 describe("TeamGitHubOAuth (Phase 7b)", () => {
+  it.live(
+    "refreshes GitHub App shares only in RAM, ignores stale device refresh failures, and revokes leases on disconnect",
+    () => {
+      const memberSecretWrites: string[] = [];
+      return Effect.gen(function* () {
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(startMockOAuthGitHubServer),
+          (server) => Effect.promise(server.close),
+        );
+        yield* Effect.acquireRelease(
+          Effect.sync(() => swapAllowedGitHubOriginsEnv(mock.baseUrl)),
+          (previous) =>
+            Effect.sync(() => {
+              swapAllowedGitHubOriginsEnv(previous);
+            }),
+        );
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const repo = yield* TeamGitHubRepository.TeamGitHubRepository;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+        const session = yield* sessions.issue({ subject: "trusted-alice" });
+        const init = yield* team.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { name: "Trusted", ownerPseudo: "alice" },
+        });
+        yield* team.memberSocketConnected(session.sessionId);
+        yield* team.setGitHubAppConfig({
+          sessionId: session.sessionId,
+          payload: {
+            mode: "github_app",
+            clientId: "Iv1.trusted",
+            clientSecret: "app-secret",
+            webBaseUrl: mock.baseUrl,
+            apiBaseUrl: mock.baseUrl,
+            enabled: true,
+          },
+        });
+        const started = yield* team.startGitHubOAuth({
+          sessionId: session.sessionId,
+          payload: { redirectBaseUrl: "http://127.0.0.1:41999" },
+        });
+        mock.registerAuthCode({
+          code: "trusted-code",
+          codeChallenge: new URL(started.authorizeUrl).searchParams.get("code_challenge")!,
+          login: "alice-app",
+          name: "Alice",
+          email: "alice@example.com",
+          expiresIn: 60,
+          withRefreshToken: true,
+        });
+        yield* team.completeGitHubOAuthCallback({
+          code: "trusted-code",
+          state: started.state,
+          callbackSessionId: session.sessionId,
+        });
+        const record = Option.getOrThrow(yield* repo.getMemberCredential(init.owner.id));
+        expect(record.ephemeral).toBe(true);
+        mock.setNextExpiresIn(28_800);
+        const credential = yield* TeamGitHubOAuth.resolveFreshMemberGitHubCredential({
+          teamId: init.team.id,
+          memberId: init.owner.id,
+          githubRepo: repo,
+          secrets,
+        });
+        expect(credential?.refreshed).toBe(true);
+        expect(mock.refreshHits()).toBe(1);
+        expect(memberSecretWrites).toEqual([]);
+        expect(Option.isNone(yield* secrets.get(record.secretKey))).toBe(true);
+        const threadId = ThreadId.make("trusted-turn");
+        yield* team.recordThreadCreated({ sessionId: session.sessionId, threadId });
+        yield* broker.activateLocalTurnLease({
+          threadId,
+          turnId: "trusted-run",
+          providerSessionId: ProviderSessionId.make("trusted-provider"),
+          authorKind: "member",
+          authorMemberId: init.owner.id,
+        });
+        expect(yield* broker.hasActiveTurnLease({ threadId, turnId: "trusted-run" })).toBe(true);
+        const currentSecret = yield* repo.readEphemeralSecret(record.secretKey);
+        yield* repo.writeEphemeralSecret(record.secretKey, {
+          ...currentSecret!,
+          expiresAt: "2000-01-01T00:00:00.000Z",
+        });
+        mock.setRefreshRevoked(true);
+        const refreshGate = mock.holdNextRefresh();
+        const refreshFiber = yield* Effect.forkChild(
+          broker.resolveMcpCredential({ authorKind: "member", authorMemberId: init.owner.id }),
+        );
+        yield* Effect.promise(() => refreshGate.entered);
+        const secondSession = yield* sessions.issue({ subject: "trusted-alice-second-device" });
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        yield* teamRepo.bindSession({
+          sessionId: secondSession.sessionId,
+          teamId: init.team.id,
+          memberId: init.owner.id,
+          boundAt: IsoDateTime.make(DateTime.formatIso(yield* DateTime.now)),
+        });
+        yield* team.memberSocketConnected(secondSession.sessionId);
+        mock.registerPat("fresh-device-pat", {
+          login: "alice-second-device",
+          name: "Alice",
+          email: "alice@example.com",
+        });
+        yield* team.connectMyGitHub({
+          sessionId: secondSession.sessionId,
+          payload: { token: "fresh-device-pat", apiBaseUrl: mock.baseUrl },
+        });
+        expect(yield* broker.hasActiveTurnLease({ threadId, turnId: "trusted-run" })).toBe(false);
+        yield* broker.activateLocalTurnLease({
+          threadId,
+          turnId: "second-device-run",
+          providerSessionId: ProviderSessionId.make("second-device-provider"),
+          authorKind: "member",
+          authorMemberId: init.owner.id,
+        });
+        refreshGate.release();
+        yield* Fiber.join(refreshFiber);
+        expect(yield* broker.hasActiveTurnLease({ threadId, turnId: "second-device-run" })).toBe(
+          true,
+        );
+        expect((yield* team.getState(secondSession.sessionId)).myGitHubIdentity).toMatchObject({
+          authMethod: "pat",
+          githubLogin: "alice-second-device",
+        });
+        expect(
+          (yield* team.getState(secondSession.sessionId)).myGitHubIdentity?.needsReconnect,
+        ).not.toBe(true);
+        yield* team.memberSocketDisconnected(session.sessionId);
+        expect(yield* repo.readEphemeralSecret(record.secretKey)).toBeNull();
+        expect((yield* team.getState(secondSession.sessionId)).myGitHubIdentity?.githubLogin).toBe(
+          "alice-second-device",
+        );
+        yield* broker.activateLocalTurnLease({
+          threadId,
+          turnId: "final-run",
+          providerSessionId: ProviderSessionId.make("final-provider"),
+          authorKind: "member",
+          authorMemberId: init.owner.id,
+        });
+        yield* team.memberSocketDisconnected(secondSession.sessionId);
+        expect(yield* broker.hasActiveTurnLease({ threadId, turnId: "final-run" })).toBe(false);
+        expect((yield* team.getState(secondSession.sessionId)).myGitHubIdentity).toBeNull();
+        yield* team.memberSocketConnected(session.sessionId);
+        yield* team.connectMyGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "fresh-device-pat", apiBaseUrl: mock.baseUrl },
+        });
+        const beforeDelete = Option.getOrThrow(yield* repo.getMemberCredential(init.owner.id));
+        yield* team.deleteTeam({
+          sessionId: session.sessionId,
+          payload: { confirmTeamName: "Trusted" },
+        });
+        expect(Option.isNone(yield* repo.getMemberCredential(init.owner.id))).toBe(true);
+        expect(yield* repo.readEphemeralSecret(beforeDelete.secretKey)).toBeNull();
+        expect(memberSecretWrites).toEqual([]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          makeFullTestLayer({
+            teamHubOnly: false,
+            onSecretSet: (key) =>
+              Effect.sync(() => {
+                if (key.startsWith("team-github-member-")) memberSecretWrites.push(key);
+              }),
+          }),
+        ),
+      );
+    },
+  );
+  it.live.each([false, true])(
+    "removes superseded automation PATs from disk (teamHubOnly=%s)",
+    (teamHubOnly) =>
+      Effect.gen(function* () {
+        const mock = yield* Effect.acquireRelease(
+          Effect.promise(startMockOAuthGitHubServer),
+          (server) => Effect.promise(server.close),
+        );
+        yield* Effect.acquireRelease(
+          Effect.sync(() => swapAllowedGitHubOriginsEnv(mock.baseUrl)),
+          (previous) =>
+            Effect.sync(() => {
+              swapAllowedGitHubOriginsEnv(previous);
+            }),
+        );
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const repo = yield* TeamGitHubRepository.TeamGitHubRepository;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const session = yield* sessions.issue({ subject: "automation-owner" });
+        const init = yield* team.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { name: "Automation", ownerPseudo: "owner" },
+        });
+        mock.registerPat("old-automation-pat", {
+          login: "bot",
+          name: "Bot",
+          email: "bot@example.com",
+        });
+        mock.registerPat("new-automation-pat", {
+          login: "bot",
+          name: "Bot",
+          email: "bot@example.com",
+        });
+        yield* team.setAutomationGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "old-automation-pat", apiBaseUrl: mock.baseUrl },
+        });
+        const oldRecord = Option.getOrThrow(yield* repo.getAutomationCredential(init.team.id));
+        expect(Option.isSome(yield* secrets.get(oldRecord.secretKey))).toBe(true);
+        yield* team.setAutomationGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "new-automation-pat", apiBaseUrl: mock.baseUrl },
+        });
+        const newRecord = Option.getOrThrow(yield* repo.getAutomationCredential(init.team.id));
+        expect(newRecord.secretKey).not.toBe(oldRecord.secretKey);
+        expect(Option.isNone(yield* secrets.get(oldRecord.secretKey))).toBe(true);
+        expect(Option.isSome(yield* secrets.get(newRecord.secretKey))).toBe(true);
+        yield* team.clearAutomationGitHub({ sessionId: session.sessionId });
+        expect(Option.isNone(yield* secrets.get(newRecord.secretKey))).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(makeFullTestLayer({ teamHubOnly }))),
+  );
   it.live(
     "enforces admin-only app config, encrypts client_secret, completes PKCE S256 browser callback, and rejects replayed state",
     () =>

@@ -234,6 +234,12 @@ vi.mock(import("../../state/team"), async (original) => ({
       tag: "revokeMyMobilePairingLink",
       permissionAtom: () => alwaysAllowedAtom,
     },
+    readLocalGitHubShare: { tag: "readLocalGitHubShare", permissionAtom: () => alwaysAllowedAtom },
+    saveLocalGitHubShare: { tag: "saveLocalGitHubShare", permissionAtom: () => alwaysAllowedAtom },
+    clearLocalGitHubShare: {
+      tag: "clearLocalGitHubShare",
+      permissionAtom: () => alwaysAllowedAtom,
+    },
     connectMyGitHub: { tag: "connectMyGitHub", permissionAtom: () => alwaysAllowedAtom },
     disconnectMyGitHub: { tag: "disconnectMyGitHub", permissionAtom: () => alwaysAllowedAtom },
     setAutomationGitHub: { tag: "setAutomationGitHub", permissionAtom: () => alwaysAllowedAtom },

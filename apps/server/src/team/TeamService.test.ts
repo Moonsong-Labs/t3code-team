@@ -63,11 +63,13 @@ const testClient: AuthClientMetadata = {
   label: "Test App",
 };
 
-const makeTestLayer = () => {
+const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const base = ServerConfig.layerTest(process.cwd(), { prefix: "t3-team-test-" }).pipe(
-    Layer.provideMerge(platform),
-  );
+  const base = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-team-test-",
+    teamHubOnly,
+    mode,
+  }).pipe(Layer.provideMerge(platform));
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
   const secretStore = ServerSecretStore.layer.pipe(Layer.provide(base));
   const authDeps = Layer.mergeAll(
@@ -80,6 +82,7 @@ const makeTestLayer = () => {
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
   const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
   const githubRepo = TeamGitHubRepository.layer.pipe(
+    Layer.provide(base),
     Layer.provide(persistence),
     Layer.provide(secretStore),
   );
@@ -95,6 +98,303 @@ const makeTestLayer = () => {
 };
 
 describe("TeamService", () => {
+  it.effect("stores auto-share only in a personal desktop backend and clears it", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const sessions = yield* SessionStore.SessionStore;
+      const desktop = yield* sessions.issue({ subject: "desktop-bootstrap" });
+      const credential = { token: "local-pat" };
+      yield* team.saveLocalGitHubShare(desktop.sessionId, "remote-team", credential);
+      expect(yield* team.readLocalGitHubShare(desktop.sessionId, "remote-team")).toEqual(
+        credential,
+      );
+      const remote = yield* sessions.issue({ subject: "paired-remote" });
+      expect(
+        (yield* Effect.result(team.readLocalGitHubShare(remote.sessionId, "remote-team")))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          team.saveLocalGitHubShare(remote.sessionId, "remote-team", credential),
+        ))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(team.clearLocalGitHubShare(remote.sessionId, "remote-team")))._tag,
+      ).toBe("Failure");
+      expect(yield* team.readLocalGitHubShare(desktop.sessionId, "remote-team")).toEqual(
+        credential,
+      );
+      yield* team.clearLocalGitHubShare(desktop.sessionId, "remote-team");
+      expect(yield* team.readLocalGitHubShare(desktop.sessionId, "remote-team")).toBeNull();
+      const session = yield* sessions.issue({ subject: "owner" });
+      yield* team.initializeTeam({
+        sessionId: session.sessionId,
+        payload: { name: "Shared", ownerPseudo: "alice" },
+      });
+      expect(
+        (yield* Effect.result(
+          team.saveLocalGitHubShare(desktop.sessionId, "remote-team", credential),
+        ))._tag,
+      ).toBe("Failure");
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false, "desktop"))),
+  );
+
+  it.effect.each([false, true])(
+    "enforces moderator schedule rights with teamHubOnly=%s",
+    (teamHubOnly) =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const ownerSession = yield* sessions.issue({ subject: "owner" });
+        const init = yield* service.initializeTeam({
+          sessionId: ownerSession.sessionId,
+          payload: { name: "Schedules", ownerPseudo: "alice" },
+        });
+        const invite = yield* service.createInvite({
+          sessionId: ownerSession.sessionId,
+          payload: { role: "modo", prefilledPseudo: "charlie" },
+        });
+        const redeemed = yield* service.redeemInvite({
+          token: invite.token,
+          pseudo: "charlie",
+          client: testClient,
+        });
+        const modoSession = yield* sessions.verify(redeemed.accessToken);
+        const regularInvite = yield* service.createInvite({
+          sessionId: ownerSession.sessionId,
+          payload: { role: "regular", prefilledPseudo: "bob" },
+        });
+        const regular = yield* service.redeemInvite({
+          token: regularInvite.token,
+          pseudo: "bob",
+          client: testClient,
+        });
+        const regularSession = yield* sessions.verify(regular.accessToken);
+        const input = {
+          title: "Triage",
+          prompt: "Check issues",
+          enabled: true,
+          teamMeta: { ownerKind: "team" as const },
+          schedule: { type: "webhook" as const, signature: null },
+          projectId: ProjectId.make("schedule-project"),
+          threadId: null,
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make(`team:${init.team.id}:shared`),
+            model: "default",
+          },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          creationSource: "web" as const,
+        };
+        const authorize = (sessionId: AuthSessionId, teamMeta = input.teamMeta) =>
+          service.authorizeScheduledTaskUpsert({
+            sessionId,
+            input: { ...input, teamMeta },
+            existingTask: null,
+          });
+        expect((yield* Effect.result(authorize(modoSession.sessionId)))._tag).toBe(
+          teamHubOnly ? "Failure" : "Success",
+        );
+        expect((yield* Effect.result(authorize(regularSession.sessionId)))._tag).toBe("Failure");
+        const plan = Option.getOrThrow(yield* authorize(ownerSession.sessionId));
+        const id = ScheduledTaskId.make("team-schedule");
+        yield* service.saveScheduledTaskMeta({ ...plan, taskId: id });
+        for (const action of ["manage", "pause", "delete"] as const) {
+          expect(
+            (yield* Effect.result(
+              service.assertCanMutateScheduledTask(modoSession.sessionId, id, null, { action }),
+            ))._tag,
+          ).toBe(!teamHubOnly || action === "pause" ? "Success" : "Failure");
+        }
+        expect(
+          (yield* Effect.result(
+            service.assertCanMutateScheduledTask(modoSession.sessionId, id, null, {
+              isRunNow: true,
+            }),
+          ))._tag,
+        ).toBe(teamHubOnly ? "Failure" : "Success");
+        expect(
+          (yield* Effect.result(
+            service.assertCanReadScheduledTaskWebhooks(modoSession.sessionId, id),
+          ))._tag,
+        ).toBe(teamHubOnly ? "Failure" : "Success");
+        expect(
+          (yield* Effect.result(
+            service.saveScheduledTaskMeta({
+              ...plan,
+              taskId: id,
+              actorMemberId: redeemed.member.id,
+            }),
+          ))._tag,
+        ).toBe(teamHubOnly ? "Failure" : "Success");
+        if (!teamHubOnly) {
+          const { teamMeta: _teamMeta, ...withoutOwnerKind } = input;
+          expect(
+            Option.getOrThrow(
+              yield* service.authorizeScheduledTaskUpsert({
+                sessionId: modoSession.sessionId,
+                input: withoutOwnerKind,
+                existingTask: null,
+              }),
+            ).ownerKind,
+          ).toBe("team");
+          for (const sessionId of [
+            ownerSession.sessionId,
+            modoSession.sessionId,
+            regularSession.sessionId,
+          ]) {
+            expect(
+              (yield* Effect.result(
+                service.authorizeScheduledTaskUpsert({
+                  sessionId,
+                  input: { ...input, teamMeta: { ownerKind: "member" } },
+                  existingTask: null,
+                }),
+              ))._tag,
+            ).toBe("Failure");
+          }
+        }
+        for (const privilege of [{ locked: true }, { mcpAccessLevel: "elevated" as const }]) {
+          expect(
+            (yield* Effect.result(
+              service.authorizeScheduledTaskUpsert({
+                sessionId: modoSession.sessionId,
+                input: { ...input, teamMeta: { ...input.teamMeta, ...privilege } },
+                existingTask: null,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          yield* service.saveScheduledTaskMeta({
+            ...plan,
+            taskId: id,
+            locked: privilege.locked ?? false,
+            mcpAccessLevel: privilege.mcpAccessLevel ?? "minimal",
+          });
+          for (const action of ["manage", "delete"] as const)
+            expect(
+              (yield* Effect.result(
+                service.assertCanMutateScheduledTask(modoSession.sessionId, id, null, { action }),
+              ))._tag,
+            ).toBe("Failure");
+          yield* service.assertCanMutateScheduledTask(modoSession.sessionId, id, null, {
+            action: "pause",
+          });
+          expect(
+            (yield* Effect.result(
+              service.assertCanMutateScheduledTask(modoSession.sessionId, id, null, {
+                isRunNow: true,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          expect(
+            (yield* Effect.result(
+              service.assertCanReadScheduledTaskWebhooks(modoSession.sessionId, id),
+            ))._tag,
+          ).toBe("Failure");
+          expect(
+            (yield* Effect.result(
+              service.saveScheduledTaskMeta({
+                ...plan,
+                taskId: id,
+                actorMemberId: redeemed.member.id,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(teamHubOnly))),
+  );
+  it.effect("single-account teams reject personal schedules and local token persistence", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const sessions = yield* SessionStore.SessionStore;
+      const session = yield* sessions.issue({ subject: "trusted-owner" });
+      const init = yield* team.initializeTeam({
+        sessionId: session.sessionId,
+        payload: { name: "Trusted", ownerPseudo: "alice" },
+      });
+      expect((yield* team.getState(session.sessionId)).singleAccountMode).toBe(true);
+      const input = {
+        title: "Personal",
+        prompt: "Check issues",
+        enabled: true,
+        teamMeta: { ownerKind: "member" as const },
+        schedule: { type: "webhook" as const, signature: null },
+        projectId: ProjectId.make("local-schedule"),
+        threadId: null,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("devReplay"), model: "multi-turn" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        creationSource: "web" as const,
+      };
+      const denied = yield* Effect.result(
+        team.authorizeScheduledTaskUpsert({
+          sessionId: session.sessionId,
+          input,
+          existingTask: null,
+        }),
+      );
+      expect(denied._tag).toBe("Failure");
+      if (denied._tag === "Failure") expect(denied.failure.message).toContain("local environment");
+      const teamInput = { ...input, teamMeta: { ownerKind: "team" as const } };
+      expect(
+        (yield* Effect.result(
+          team.authorizeScheduledTaskUpsert({
+            sessionId: session.sessionId,
+            input: teamInput,
+            existingTask: null,
+          }),
+        ))._tag,
+      ).toBe("Failure");
+      const plan = Option.getOrThrow(
+        yield* team.authorizeScheduledTaskUpsert({
+          sessionId: session.sessionId,
+          input: {
+            ...teamInput,
+            modelSelection: {
+              ...input.modelSelection,
+              instanceId: ProviderInstanceId.make(`team:${init.team.id}:shared`),
+            },
+          },
+          existingTask: null,
+        }),
+      );
+      const taskId = ScheduledTaskId.make("legacy-personal");
+      yield* team.saveScheduledTaskMeta({
+        ...plan,
+        taskId,
+        ownerKind: "member",
+        ownerMemberId: init.owner.id,
+      });
+      expect(
+        (yield* Effect.result(
+          team.assertCanMutateScheduledTask(session.sessionId, taskId, null, { isRunNow: true }),
+        ))._tag,
+      ).toBe("Failure");
+      yield* team.assertCanMutateScheduledTask(session.sessionId, taskId, null, {
+        action: "pause",
+      });
+      yield* team.assertCanMutateScheduledTask(session.sessionId, taskId, null, {
+        action: "delete",
+      });
+      expect(
+        (yield* Effect.result(
+          team.authorizeMemberScheduledRun({
+            taskId,
+            threadId: null,
+            providerInstanceId: input.modelSelection.instanceId,
+          }),
+        ))._tag,
+      ).toBe("Failure");
+
+      expect(
+        (yield* Effect.result(
+          team.saveLocalGitHubShare(session.sessionId, init.team.id, { token: "personal" }),
+        ))._tag,
+      ).toBe("Failure");
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect("operates as a no-op in personal mode when no team is configured", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;
@@ -3420,7 +3720,7 @@ describe("TeamService", () => {
         expect(demoteEvents[0]).toBe("pair:start");
         expect(demoteEvents[1]).toBe("pair:remote-minted");
         expect(demoteEvents.slice(2).every((e) => e.startsWith("revoke:"))).toBe(true);
-      }).pipe(Effect.provide(makeTestLayer())),
+      }).pipe(Effect.provide(makeTestLayer(false))),
   );
 
   it.effect(

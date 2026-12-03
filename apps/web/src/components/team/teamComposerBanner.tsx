@@ -285,12 +285,18 @@ export function teamMissingGitHubComposerBannerItem(
         )}
       </span>
     ),
-    description: resolve(
-      msg(
-        "Git push, pull requests, issues, and CI are unavailable until you connect your GitHub account.",
-        { $id: "team.github.missing.description" },
-      ),
-    ),
+    description: teamState.singleAccountMode
+      ? resolve(
+          msg(
+            "Connect GitHub for this session. Your personal credential is cleared from the team server when your app disconnects.",
+          ),
+        )
+      : resolve(
+          msg(
+            "Git push, pull requests, issues, and CI are unavailable until you connect your GitHub account.",
+            { $id: "team.github.missing.description" },
+          ),
+        ),
     actions: (
       <Button
         size="xs"

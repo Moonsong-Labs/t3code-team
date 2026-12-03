@@ -1,5 +1,17 @@
 # Team Owner Production Setup Guide
 
+## Single-Account (Trusted Team) and Split Hub/Runner
+
+Without `--team-hub-only`, a configured Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
+
+Personal GitHub PAT, OAuth, and GitHub App user credentials stay in server memory, bound to the WebSocket session that shared them. Closing the app or losing its last socket immediately removes that session's access and refresh tokens and revokes its member's active GitHub leases. Overlapping reconnect sockets are counted independently. Another connected device can keep its own share. Old persisted member credentials are never read in this mode. Refresh happens only while a share remains connected.
+
+The desktop app can remember a PAT in its **personal local backend's** secret store and share it automatically on reconnect. Disconnect GitHub clears that local auto-share. Browser-only sign-in lasts for the active connection; reconnect and sign in again. OAuth and Device Flow also remain temporary on the shared server. The team automation GitHub account and team GitHub App configuration remain persisted.
+
+Personal scheduled tasks must run in a local environment. The shared server refuses creating, editing, enabling, running, or firing member-owned tasks; legacy tasks can still be paused or deleted. Owners, admins, and moderators can choose the shared environment for **non-privileged team-owned** tasks, which use shared team model providers and the optional team automation GitHub account. They never use a member's personal GitHub connection. Locked or elevated tasks remain owner/admin-only; moderators can only pause such readable tasks in an emergency. In Split Hub/Runner mode, team-owned tasks remain owner/admin-only. Choose a local environment for personal accounts.
+
+**Split Hub/Runner** (`--team-hub-only`) keeps the dedicated privileged hub account and unprivileged runner account. Member GitHub credentials remain encrypted on the hub and support offline refresh for runner-hosted member scheduled tasks. Use this topology when OS-level isolation is required; see [Hub/Runner deployment](./hub-runner-deployment.md).
+
 This guide walks a team **owner** (or **admin**) through setting up a T3 Code Team Server cleanly for production: hosting & HTTPS, team creation, shared model providers, creating and registering a production **GitHub App**, configuring Views & environments, onboarding teammates, and connecting mobile clients.
 
 ---
@@ -51,7 +63,7 @@ Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Pr
 
 Each teammate authenticates with their own GitHub account so commits, pushes, PRs, and reviews happen under their real GitHub identity (via the per-turn credential broker).
 
-**Creating a GitHub App is strongly recommended over an OAuth App** because it gives fine-grained repository permissions, short-lived 8-hour user tokens paired with **6-month `refresh_token`s** that the Team Server auto-refreshes offline (essential for member-owned scheduled tasks), and built-in **Device Flow**.
+**Creating a GitHub App is strongly recommended over an OAuth App** because it gives fine-grained repository permissions, short-lived 8-hour user tokens paired with **6-month `refresh_token`s** that the Team Server refreshes while connected in Single-Account mode, or offline in Split Hub/Runner mode, and built-in **Device Flow**.
 
 ### 4.1 Create the GitHub App on GitHub
 
@@ -128,7 +140,7 @@ Team-owned scheduled tasks (`scheduled: <title>`, created by `owner`/`admin`) **
 
 - If your team-owned scheduled tasks need GitHub access (e.g. triaging issues or opening automated PRs), configure a dedicated bot/service account fine-grained PAT under **Team Automation GitHub Account** in **Settings → Teams → Providers & GitHub**.
 - If you leave it unconfigured, team-owned scheduled tasks still run cleanly with **no GitHub credentials** (ideal for read-only analysis, checks, or reporting).
-- Member-owned scheduled tasks (`<pseudo> (scheduled): <title>`) automatically use the creator's own GitHub connection (auto-refreshed offline via the GitHub App `refresh_token`).
+- In Split Hub/Runner mode, member-owned scheduled tasks (`<pseudo> (scheduled): <title>`) automatically use the creator's own GitHub connection (auto-refreshed offline via the GitHub App `refresh_token`).
 
 ---
 
@@ -156,12 +168,12 @@ Open **Settings → Teams → Overview & Members → Invites**:
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
 2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
 
-| Role          | Typical use                    | Key permissions                                                                                                                                                                        |
-| ------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`owner`**   | Team creator / principal admin | Full control, transfer ownership, delete team (at least one active `owner` is always required).                                                                                        |
-| **`admin`**   | Infrastructure / lead admin    | Manage Views, lock threads, Team Providers, GitHub App/Automation account, Environments/ACLs, Team-owned scheduled tasks, Team logo, invite up to `admin`.                             |
-| **`modo`**    | Tech lead / moderator          | Invite up to `modo`, move thread Views, manage Team Skills & Pre-prompts, `Interrupt` unlocked turns, pause/delete member scheduled tasks, emergency-pause team-owned scheduled tasks. |
-| **`regular`** | Standard team member           | Create local & remote team threads, follow/unfollow & per-member snooze, leave Thread Notes, create/manage own member scheduled tasks (`<pseudo> (scheduled): `).                      |
+| Role          | Typical use                    | Key permissions                                                                                                                                                                                                                                                         |
+| ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`owner`**   | Team creator / principal admin | Full control, transfer ownership, delete team (at least one active `owner` is always required).                                                                                                                                                                         |
+| **`admin`**   | Infrastructure / lead admin    | Manage Views, lock threads, Team Providers, GitHub App/Automation account, Environments/ACLs, Team-owned scheduled tasks, Team logo, invite up to `admin`.                                                                                                              |
+| **`modo`**    | Tech lead / moderator          | Invite up to `modo`, move thread Views, manage Team Skills & Pre-prompts, `Interrupt` unlocked turns, pause/delete member scheduled tasks, manage non-privileged team-owned scheduled tasks in Single-Account mode; emergency-pause readable team tasks in either mode. |
+| **`regular`** | Standard team member           | Create local & remote team threads, follow/unfollow & per-member snooze, leave Thread Notes, create/manage own member scheduled tasks (`<pseudo> (scheduled): `).                                                                                                       |
 
 ---
 
@@ -171,8 +183,8 @@ Open **Settings → Teams → Overview & Members → Invites**:
   - Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`antigravity`, `codex`, `claudeAgent`, etc.). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
   - Add **`thread`**-scoped pre-prompts (injected once per session, prefix-cached) and short **`turn`**-scoped pre-prompts (re-injected every turn; keep Codex turn pre-prompts under 4,000 bytes).
 - **Scheduled Tasks** (**Settings → Scheduled Tasks**):
-  - **Team-owned (`scheduled: <title>`):** Created/edited/run by `owner`/`admin`; paused in emergencies by `modo`; uses Team Automation GitHub account (or none).
-  - **Member-owned (`<pseudo> (scheduled): <title>`):** Created by any active member; visible to everyone with View + Environment access (webhooks redacted); editable/`Run now` strictly by the creator; pausable/deletable by `owner`/`admin`/`modo`; inherits creator's live permissions and offline auto-refreshed GitHub credentials (fails closed with a reconnect alert if the creator's GitHub grant expires/revokes).
+  - **Team-owned (`scheduled: <title>`):** Created/edited/run by `owner`/`admin`, and by `modo` for non-privileged tasks in Single-Account mode. Locked/elevated tasks and Split Hub/Runner team tasks stay owner/admin-only; moderators can pause readable tasks in emergencies. Uses the Team Automation GitHub account (or none).
+  - **Member-owned (`<pseudo> (scheduled): <title>`, Split Hub/Runner only on shared infrastructure):** Created by any active member; visible to everyone with View + Environment access (webhooks redacted); editable/`Run now` strictly by the creator; pausable/deletable by `owner`/`admin`/`modo`; inherits creator's live permissions and offline auto-refreshed GitHub credentials (fails closed with a reconnect alert if the creator's GitHub grant expires/revokes).
 
 ---
 

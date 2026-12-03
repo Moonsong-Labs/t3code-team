@@ -3,6 +3,7 @@ import { selectTeamWorkspace } from "./ui-helpers.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import {
   ProviderDriverKind,
@@ -836,4 +837,52 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   expect(unconfigured.githubSearch.result?.isError).toBe(true);
   expect(JSON.stringify(unconfigured.githubSearch)).toContain("Connect GitHub in Settings");
   expect(fakeGitHub.apiRequests()).toEqual([]);
+  await bob.open("/settings/teams");
+  await selectTeamSettingsTab(bob.page, "providers");
+  await bob.page.getByTestId("team-my-github-advanced-toggle").click();
+  await bob.page.getByTestId("team-my-github-api-url-input").fill(fakeGitHub.origin);
+  await bob.page.getByTestId("team-my-github-token-input").fill(fakeGitHub.tokens.bob);
+  await bob.page.getByTestId("team-my-github-save").click();
+  await bob.page.getByTestId("team-my-github-login").waitFor({ state: "visible" });
+  const database = new NodeSqlite.DatabaseSync(
+    NodePath.join(topology.teamServer.home, "userdata", "statev2.sqlite"),
+    { readOnly: true },
+  );
+  try {
+    expect(
+      database.prepare("SELECT count(*) AS count FROM team_github_member_credentials").get(),
+    ).toEqual({ count: 0 });
+  } finally {
+    database.close();
+  }
+  expect(
+    NodeFS.readdirSync(NodePath.join(topology.teamServer.home, "userdata", "secrets")).some(
+      (name) => name.startsWith("team-github-member-"),
+    ),
+  ).toBe(false);
+  await bob.open("/");
+  await selectTeamWorkspace(bob.page);
+  await bob.page.getByRole("button", { name: "New thread" }).first().click();
+  await bobComposer.waitFor({ state: "visible" });
+  await bobComposer.fill("Disconnect socket HOLD_TURN 5");
+  await bobComposer.press("Enter");
+  await expect
+    .poll(() =>
+      readProbeRecords(probeLogPath).some((record) =>
+        record.promptText.includes("Disconnect socket HOLD_TURN 5"),
+      ),
+    )
+    .toBe(true);
+  const socketTurn = readProbeRecords(probeLogPath).find((record) =>
+    record.promptText.includes("Disconnect socket HOLD_TURN 5"),
+  )!;
+  expect(queryCapturedGhToken(socketTurn).stdout.trim()).toBe(fakeGitHub.tokens.bob);
+  await bob.page.close();
+  await expect.poll(() => queryCapturedGhToken(socketTurn).status).not.toBe(0);
+  expect(queryCapturedAskpass(socketTurn, fakeGitHub.origin).status).not.toBe(0);
+  NodeFS.writeFileSync(
+    NodePath.join(projectDir, `github-probe-release-${socketTurn.turnNum}`),
+    "ok",
+    "utf8",
+  );
 });

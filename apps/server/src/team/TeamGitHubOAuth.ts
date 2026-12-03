@@ -1171,6 +1171,7 @@ export const resolveFreshMemberGitHubCredential = Effect.fn(
     const secret = yield* TeamGitHubRepository.readTeamGitHubSecret(
       input.secrets,
       record.secretKey,
+      input.githubRepo,
     ).pipe(Effect.orElseSucceed(() => null));
     if (secret === null) {
       return null;
@@ -1227,9 +1228,11 @@ export const resolveFreshMemberGitHubCredential = Effect.fn(
         if (Option.isNone(updatedOpt)) {
           return;
         }
-        yield* TeamGitHubRepository.removeTeamGitHubSecret(input.secrets, record.secretKey).pipe(
-          Effect.ignore,
-        );
+        yield* TeamGitHubRepository.removeTeamGitHubSecret(
+          input.secrets,
+          record.secretKey,
+          input.githubRepo,
+        ).pipe(Effect.ignore);
         if (input.onRefreshRevoked) {
           yield* input.onRefreshRevoked(input.memberId).pipe(Effect.ignore);
         }
@@ -1494,7 +1497,12 @@ export const resolveFreshMemberGitHubCredential = Effect.fn(
             clientId: appConfig.clientId,
           };
           const writeResult = yield* Effect.result(
-            TeamGitHubRepository.writeTeamGitHubSecret(input.secrets, record.secretKey, nextSecret),
+            TeamGitHubRepository.writeTeamGitHubSecret(
+              input.secrets,
+              record.secretKey,
+              nextSecret,
+              input.githubRepo,
+            ),
           );
           if (writeResult._tag === "Failure") {
             return false;
@@ -1515,6 +1523,7 @@ export const resolveFreshMemberGitHubCredential = Effect.fn(
             yield* TeamGitHubRepository.removeTeamGitHubSecret(
               input.secrets,
               record.secretKey,
+              input.githubRepo,
             ).pipe(Effect.ignore);
             return false;
           }

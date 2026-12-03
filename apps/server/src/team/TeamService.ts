@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 digest for invite token hashing.
 import * as NodeCrypto from "node:crypto";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
@@ -30,6 +31,7 @@ import {
   canMemberInterruptTeamTurn,
   canMemberLeaveTeamThreadNote,
   canMemberManageTeamQueuedRun,
+  canManageTeamScheduledTasks,
   canMemberMutateTeamScheduledTask,
   canMemberPromoteTeamQueuedRun,
   canMemberReadTeamScheduledTask,
@@ -94,7 +96,7 @@ import {
   type TeamClearAutomationGitHubResult,
   type TeamClearGitHubAppConfigResult,
   type TeamCompleteGitHubOAuthInput,
-  type TeamConnectMyGitHubInput,
+  TeamConnectMyGitHubInput,
   type TeamConsumeAcceptedNotesInput,
   type TeamConsumeAcceptedNotesResult,
   type TeamCreateInviteInput,
@@ -450,6 +452,21 @@ const isTeamAdminOrOwner = (member: TeamMember | null): boolean =>
 export class TeamService extends Context.Service<
   TeamService,
   {
+    readonly readLocalGitHubShare: (
+      sessionId: AuthSessionId,
+      teamId: string,
+    ) => Effect.Effect<TeamConnectMyGitHubInput | null, TeamOperationError>;
+    readonly saveLocalGitHubShare: (
+      sessionId: AuthSessionId,
+      teamId: string,
+      credential: TeamConnectMyGitHubInput,
+    ) => Effect.Effect<void, TeamOperationError>;
+    readonly clearLocalGitHubShare: (
+      sessionId: AuthSessionId,
+      teamId: string,
+    ) => Effect.Effect<void, TeamOperationError>;
+    readonly memberSocketConnected: (sessionId: AuthSessionId) => Effect.Effect<void>;
+    readonly memberSocketDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void>;
     readonly isTeamConfigured: () => Effect.Effect<boolean>;
     readonly getState: (
       sessionId: AuthSessionId,
@@ -1308,6 +1325,9 @@ export class TeamService extends Context.Service<
   }
 >()("t3/team/TeamService") {}
 
+const decodeLocalGitHubShare = Schema.decodeEffect(Schema.fromJsonString(TeamConnectMyGitHubInput));
+const encodeLocalGitHubShare = Schema.encodeEffect(Schema.fromJsonString(TeamConnectMyGitHubInput));
+
 const make = Effect.gen(function* () {
   const repository = yield* TeamRepository.TeamRepository;
   const sessionStore = yield* SessionStore.SessionStore;
@@ -1322,6 +1342,9 @@ const make = Effect.gen(function* () {
   const httpClientOption = yield* Effect.serviceOption(HttpClient.HttpClient);
   const secretStoreOption = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const singleAccountMode = !Option.getOrUndefined(serverConfigOption)?.teamHubOnly;
+  const personalScheduleMessage =
+    "Personal scheduled tasks must run in your local environment in single-account team mode.";
   const authSessionsOption = yield* Effect.serviceOption(AuthSessions.AuthSessionRepository);
   const environmentAuthOption = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
   const pairingGrantStoreOption = yield* Effect.serviceOption(PairingGrantStore.PairingGrantStore);
@@ -1909,6 +1932,7 @@ const make = Effect.gen(function* () {
 
     return {
       team,
+      singleAccountMode,
       currentMember,
       members,
       invites,
@@ -2644,6 +2668,7 @@ const make = Effect.gen(function* () {
               yield* TeamGitHubRepository.removeTeamGitHubSecret(
                 secretStoreOption.value,
                 removedSecretKeyOpt.value,
+                Option.getOrUndefined(githubRepositoryOption),
               ).pipe(Effect.ignore);
             }
           }
@@ -2838,6 +2863,7 @@ const make = Effect.gen(function* () {
                   yield* TeamGitHubRepository.removeTeamGitHubSecret(
                     secretStoreOption.value,
                     removedSecretKeyOpt.value,
+                    Option.getOrUndefined(githubRepositoryOption),
                   ).pipe(Effect.ignore);
                 }
               }
@@ -3154,6 +3180,11 @@ const make = Effect.gen(function* () {
         }
 
         for (const member of members) {
+          if (Option.isSome(githubRepositoryOption)) {
+            yield* githubRepositoryOption.value
+              .deleteMemberCredential(member.id)
+              .pipe(Effect.mapError(toInternalError));
+          }
           TeamGitHubOAuth.purgeMemberPendingGitHubOAuthFlows(githubOAuthFlowStore, member.id);
           yield* notifyGitHubCredentialChanged({
             kind: "member",
@@ -3173,14 +3204,17 @@ const make = Effect.gen(function* () {
             clearTeamProviderRefreshLock(secretKey);
           }
           for (const secretKey of cleanupResult.githubSecretKeys) {
-            yield* TeamGitHubRepository.removeTeamGitHubSecret(secrets, secretKey).pipe(
-              Effect.ignore,
-            );
+            yield* TeamGitHubRepository.removeTeamGitHubSecret(
+              secrets,
+              secretKey,
+              Option.getOrUndefined(githubRepositoryOption),
+            ).pipe(Effect.ignore);
           }
           if (cleanupResult.githubAppClientSecretKey) {
             yield* TeamGitHubRepository.removeTeamGitHubSecret(
               secrets,
               cleanupResult.githubAppClientSecretKey,
+              Option.getOrUndefined(githubRepositoryOption),
             ).pipe(Effect.ignore);
           }
         }
@@ -5614,6 +5648,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         let canSeeWebhook = canMemberSeeTeamScheduledTaskWebhook({
+          singleAccountMode,
           member,
           environment,
           view,
@@ -5824,6 +5859,7 @@ const make = Effect.gen(function* () {
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
       !canMemberSeeTeamScheduledTaskWebhook({
+        singleAccountMode,
         member,
         environment: metaEnvironment,
         view,
@@ -5927,7 +5963,11 @@ const make = Effect.gen(function* () {
       existingMeta?.ownerKind ??
       (args.existingTask !== null
         ? "team"
-        : (args.input.teamMeta?.ownerKind ?? (isTeamAdminOrOwner(member) ? "team" : "member")));
+        : (args.input.teamMeta?.ownerKind ??
+          (canManageTeamScheduledTasks(member.role, { singleAccountMode }) ? "team" : "member")));
+    if (singleAccountMode && ownerKind === "member") {
+      return yield* teamPostAuthError(personalScheduleMessage);
+    }
     const ownerMemberId =
       ownerKind === "member" ? (existingMeta?.ownerMemberId ?? member.id) : null;
     if (
@@ -5940,9 +5980,11 @@ const make = Effect.gen(function* () {
         "Scheduled task ownership cannot be changed or assigned to someone else.",
       );
     }
-    if (ownerKind === "team" && !isTeamAdminOrOwner(member)) {
+    if (ownerKind === "team" && !canManageTeamScheduledTasks(member.role, { singleAccountMode })) {
       return yield* teamPostAuthError(
-        "Only team owners and admins can create or edit team-owned scheduled tasks.",
+        singleAccountMode
+          ? "Only team owners, admins, and moderators can create or edit non-privileged team-owned scheduled tasks."
+          : "Only team owners and admins can create or edit team-owned scheduled tasks.",
       );
     }
     if (ownerKind === "member" && args.actor.kind === "team_automation") {
@@ -5993,6 +6035,7 @@ const make = Effect.gen(function* () {
         const existingView = Option.getOrNull(existingViewOpt) ?? Option.getOrNull(defaultViewOpt);
         if (
           !canMemberMutateTeamScheduledTask({
+            singleAccountMode,
             member,
             environment: existingEnv,
             view: existingView,
@@ -6088,7 +6131,7 @@ const make = Effect.gen(function* () {
       return yield* teamPostAuthError("You do not have permission to create threads in this view.");
     }
     if (
-      (ownerKind === "member" || args.attachedRunner) &&
+      (singleAccountMode || ownerKind === "member" || args.attachedRunner) &&
       !isTeamProviderInstanceIdForTeam(args.input.modelSelection.instanceId, team.id)
     ) {
       return yield* teamPostAuthError("This scheduled task must use a team provider.");
@@ -6159,7 +6202,14 @@ const make = Effect.gen(function* () {
         (Option.isNone(actor) ||
           actor.value.status !== "active" ||
           actor.value.teamId !== input.teamId ||
-          ((input.ownerKind === "team" || input.locked) && !isTeamAdminOrOwner(actor.value))))
+          (input.ownerKind === "team" &&
+            !canManageTeamScheduledTasks(actor.value.role, { singleAccountMode })) ||
+          ((input.locked ||
+            input.mcpAccessLevel === "elevated" ||
+            (Option.isSome(existing) &&
+              existing.value.ownerKind === "team" &&
+              (existing.value.locked || existing.value.mcpAccessLevel === "elevated"))) &&
+            !canManagePrivilegedTeamScheduledTasks(actor.value.role))))
     ) {
       return yield* new TeamRepository.TeamRepositoryError({
         operation: "persistScheduledTaskMeta",
@@ -6298,6 +6348,14 @@ const make = Effect.gen(function* () {
       }
       return;
     }
+    if (
+      singleAccountMode &&
+      meta.ownerKind === "member" &&
+      options?.action !== "pause" &&
+      options?.action !== "delete"
+    ) {
+      return yield* teamPostAuthError(personalScheduleMessage);
+    }
     const environmentId = meta.environmentId;
     const viewId = meta.viewId;
     const [envOption, viewOption, defaultViewOption] = yield* Effect.all([
@@ -6332,6 +6390,7 @@ const make = Effect.gen(function* () {
     if (
       (actor.kind === "team_automation" && meta.ownerKind === "member") ||
       !canMemberMutateTeamScheduledTask({
+        singleAccountMode,
         member,
         environment,
         view,
@@ -7878,6 +7937,23 @@ const make = Effect.gen(function* () {
         .pipe(
           Effect.mapError(() => teamPostAuthError("Could not verify scheduled task ownership.")),
         );
+      if (singleAccountMode) {
+        if (Option.isSome(meta) && meta.value.ownerKind === "member") {
+          return yield* teamPostAuthError(personalScheduleMessage);
+        }
+        const workspace = yield* repository
+          .getWorkspace()
+          .pipe(
+            Effect.mapError(() => teamPostAuthError("Could not verify the scheduled task team.")),
+          );
+        if (
+          Option.isSome(workspace) &&
+          (input.providerInstanceId === undefined ||
+            !isTeamProviderInstanceIdForTeam(input.providerInstanceId, workspace.value.id))
+        ) {
+          return yield* teamPostAuthError("Shared team scheduled tasks must use a team provider.");
+        }
+      }
       if (Option.isNone(meta) || meta.value.ownerKind !== "member") {
         return input.expectedMemberId === undefined
           ? null
@@ -12095,6 +12171,7 @@ const make = Effect.gen(function* () {
             yield* TeamGitHubRepository.removeTeamGitHubSecret(
               secrets,
               latest.value.secretKey,
+              Option.getOrUndefined(githubRepositoryOption),
             ).pipe(Effect.ignore);
             yield* onIdentityUpdated(
               TeamGitHubRepository.stripMemberGitHubSecretKey(updated.value),
@@ -12120,6 +12197,10 @@ const make = Effect.gen(function* () {
     }
     const authMethod = input.payload.authMethod ?? "pat";
     const { githubRepo, secrets, httpClient } = yield* requireGitHubDeps();
+    const credentialGeneration = TeamGitHubOAuth.getMemberOAuthGeneration(
+      githubOAuthFlowStore,
+      actor.id,
+    );
     const verified = yield* TeamGitHubRepository.verifyGitHubToken({
       httpClient,
       token: input.payload.token,
@@ -12131,6 +12212,15 @@ const make = Effect.gen(function* () {
       team.id,
       actor.id,
       Effect.gen(function* () {
+        if (
+          TeamGitHubOAuth.getMemberOAuthGeneration(githubOAuthFlowStore, actor.id) !==
+          credentialGeneration
+        ) {
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "GitHub connection was cancelled or replaced.",
+          });
+        }
         const latestActor = yield* requireActiveMember(input.sessionId);
         if (latestActor.teamId !== team.id) {
           return yield* new TeamOperationError({
@@ -12145,34 +12235,47 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(toInternalError));
         const secretRevision = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 12);
         const secretKey = `${TeamGitHubRepository.teamMemberGitHubSecretKey(team.id, actor.id)}-${secretRevision}`;
-        yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, secretKey, {
-          authMethod,
-          accessToken: input.payload.token.trim(),
-          apiBaseUrl: verified.apiBaseUrl,
-          githubLogin: verified.githubLogin,
-          githubName: verified.githubName,
-          githubEmail: verified.githubEmail,
-        });
-        const stored = yield* githubRepo
-          .upsertMemberCredential({
-            memberId: actor.id,
-            teamId: team.id,
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(
+          secrets,
+          secretKey,
+          {
             authMethod,
+            accessToken: input.payload.token.trim(),
+            apiBaseUrl: verified.apiBaseUrl,
             githubLogin: verified.githubLogin,
             githubName: verified.githubName,
             githubEmail: verified.githubEmail,
-            apiBaseUrl: verified.apiBaseUrl,
-            secretKey,
-            connectedAt: Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso,
-            updatedAt: nowIso,
-            tokenExpiresAt: null,
-            hasRefreshToken: false,
-            needsReconnect: false,
-            reconnectReason: null,
-          })
+          },
+          Option.getOrUndefined(githubRepositoryOption),
+          input.sessionId,
+        );
+        const stored = yield* githubRepo
+          .upsertMemberCredential(
+            {
+              memberId: actor.id,
+              teamId: team.id,
+              authMethod,
+              githubLogin: verified.githubLogin,
+              githubName: verified.githubName,
+              githubEmail: verified.githubEmail,
+              apiBaseUrl: verified.apiBaseUrl,
+              secretKey,
+              connectedAt: Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso,
+              updatedAt: nowIso,
+              tokenExpiresAt: null,
+              hasRefreshToken: false,
+              needsReconnect: false,
+              reconnectReason: null,
+            },
+            input.sessionId,
+          )
           .pipe(
             Effect.onError(() =>
-              TeamGitHubRepository.removeTeamGitHubSecret(secrets, secretKey).pipe(Effect.ignore),
+              TeamGitHubRepository.removeTeamGitHubSecret(
+                secrets,
+                secretKey,
+                Option.getOrUndefined(githubRepositoryOption),
+              ).pipe(Effect.ignore),
             ),
             Effect.mapError(toInternalError),
           );
@@ -12183,10 +12286,15 @@ const make = Effect.gen(function* () {
           teamId: team.id,
           memberId: actor.id,
         });
-        if (Option.isSome(existingOpt) && existingOpt.value.secretKey !== secretKey) {
+        if (
+          !singleAccountMode &&
+          Option.isSome(existingOpt) &&
+          existingOpt.value.secretKey !== secretKey
+        ) {
           yield* TeamGitHubRepository.removeTeamGitHubSecret(
             secrets,
             existingOpt.value.secretKey,
+            Option.getOrUndefined(githubRepositoryOption),
           ).pipe(Effect.ignore);
         }
         const identity = TeamGitHubRepository.stripMemberGitHubSecretKey(stored);
@@ -12232,6 +12340,7 @@ const make = Effect.gen(function* () {
         yield* TeamGitHubRepository.removeTeamGitHubSecret(
           secrets,
           Option.getOrElse(removedSecretKeyOpt, () => fallbackSecretKey),
+          Option.getOrUndefined(githubRepositoryOption),
         ).pipe(Effect.ignore);
         yield* notifyGitHubCredentialChanged({
           kind: "member",
@@ -12275,14 +12384,19 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(toInternalError));
     const secretRevision = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 12);
     const secretKey = `${TeamGitHubRepository.teamAutomationGitHubSecretKey(team.id)}-${secretRevision}`;
-    yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, secretKey, {
-      authMethod,
-      accessToken: input.payload.token.trim(),
-      apiBaseUrl: verified.apiBaseUrl,
-      githubLogin: verified.githubLogin,
-      githubName: verified.githubName,
-      githubEmail: verified.githubEmail,
-    });
+    yield* TeamGitHubRepository.writeTeamGitHubSecret(
+      secrets,
+      secretKey,
+      {
+        authMethod,
+        accessToken: input.payload.token.trim(),
+        apiBaseUrl: verified.apiBaseUrl,
+        githubLogin: verified.githubLogin,
+        githubName: verified.githubName,
+        githubEmail: verified.githubEmail,
+      },
+      Option.getOrUndefined(githubRepositoryOption),
+    );
     const stored = yield* githubRepo
       .upsertAutomationCredential({
         teamId: team.id,
@@ -12298,7 +12412,11 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.onError(() =>
-          TeamGitHubRepository.removeTeamGitHubSecret(secrets, secretKey).pipe(Effect.ignore),
+          TeamGitHubRepository.removeTeamGitHubSecret(
+            secrets,
+            secretKey,
+            Option.getOrUndefined(githubRepositoryOption),
+          ).pipe(Effect.ignore),
         ),
         Effect.mapError(toInternalError),
       );
@@ -12307,9 +12425,11 @@ const make = Effect.gen(function* () {
       teamId: team.id,
     });
     if (Option.isSome(existingOpt) && existingOpt.value.secretKey !== secretKey) {
-      yield* TeamGitHubRepository.removeTeamGitHubSecret(secrets, existingOpt.value.secretKey).pipe(
-        Effect.ignore,
-      );
+      yield* TeamGitHubRepository.removeTeamGitHubSecret(
+        secrets,
+        existingOpt.value.secretKey,
+        Option.getOrUndefined(githubRepositoryOption),
+      ).pipe(Effect.ignore);
     }
     const identity = TeamGitHubRepository.stripAutomationGitHubSecretKey(stored);
     yield* publish({
@@ -12339,6 +12459,7 @@ const make = Effect.gen(function* () {
     yield* TeamGitHubRepository.removeTeamGitHubSecret(
       secrets,
       Option.getOrElse(removedSecretKeyOpt, () => fallbackSecretKey),
+      Option.getOrUndefined(githubRepositoryOption),
     ).pipe(Effect.ignore);
     yield* notifyGitHubCredentialChanged({
       kind: "automation",
@@ -12450,6 +12571,7 @@ const make = Effect.gen(function* () {
 
   const persistMemberOAuthCredential = Effect.fn("TeamService.persistMemberOAuthCredential")(
     function* (input: {
+      readonly sessionId: AuthSessionId;
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
       readonly mode: TeamGitHubOAuthMode;
@@ -12484,44 +12606,57 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(toInternalError));
           const secretRevision = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 12);
           const secretKey = `${TeamGitHubRepository.teamMemberGitHubSecretKey(input.teamId, input.memberId)}-${secretRevision}`;
-          yield* TeamGitHubRepository.writeTeamGitHubSecret(secrets, secretKey, {
-            authMethod: input.mode,
-            accessToken: input.tokenSet.accessToken,
-            ...(input.tokenSet.refreshToken !== null
-              ? { refreshToken: input.tokenSet.refreshToken }
-              : {}),
-            ...(input.tokenSet.expiresAt !== null ? { expiresAt: input.tokenSet.expiresAt } : {}),
-            ...(input.tokenSet.refreshTokenExpiresAt !== null
-              ? { refreshTokenExpiresAt: input.tokenSet.refreshTokenExpiresAt }
-              : {}),
-            tokenEndpoint: `${input.webBaseUrl}/login/oauth/access_token`,
-            webBaseUrl: input.webBaseUrl,
-            clientId: input.clientId,
-            apiBaseUrl: verified.apiBaseUrl,
-            githubLogin: verified.githubLogin,
-            githubName: verified.githubName,
-            githubEmail: verified.githubEmail,
-          });
-          const stored = yield* githubRepo
-            .upsertMemberCredential({
-              memberId: input.memberId,
-              teamId: input.teamId,
+          yield* TeamGitHubRepository.writeTeamGitHubSecret(
+            secrets,
+            secretKey,
+            {
               authMethod: input.mode,
+              accessToken: input.tokenSet.accessToken,
+              ...(input.tokenSet.refreshToken !== null
+                ? { refreshToken: input.tokenSet.refreshToken }
+                : {}),
+              ...(input.tokenSet.expiresAt !== null ? { expiresAt: input.tokenSet.expiresAt } : {}),
+              ...(input.tokenSet.refreshTokenExpiresAt !== null
+                ? { refreshTokenExpiresAt: input.tokenSet.refreshTokenExpiresAt }
+                : {}),
+              tokenEndpoint: `${input.webBaseUrl}/login/oauth/access_token`,
+              webBaseUrl: input.webBaseUrl,
+              clientId: input.clientId,
+              apiBaseUrl: verified.apiBaseUrl,
               githubLogin: verified.githubLogin,
               githubName: verified.githubName,
               githubEmail: verified.githubEmail,
-              apiBaseUrl: verified.apiBaseUrl,
-              secretKey,
-              connectedAt: Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso,
-              updatedAt: nowIso,
-              tokenExpiresAt: input.tokenSet.expiresAt,
-              hasRefreshToken: input.tokenSet.refreshToken !== null,
-              needsReconnect: false,
-              reconnectReason: null,
-            })
+            },
+            Option.getOrUndefined(githubRepositoryOption),
+            input.sessionId,
+          );
+          const stored = yield* githubRepo
+            .upsertMemberCredential(
+              {
+                memberId: input.memberId,
+                teamId: input.teamId,
+                authMethod: input.mode,
+                githubLogin: verified.githubLogin,
+                githubName: verified.githubName,
+                githubEmail: verified.githubEmail,
+                apiBaseUrl: verified.apiBaseUrl,
+                secretKey,
+                connectedAt: Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso,
+                updatedAt: nowIso,
+                tokenExpiresAt: input.tokenSet.expiresAt,
+                hasRefreshToken: input.tokenSet.refreshToken !== null,
+                needsReconnect: false,
+                reconnectReason: null,
+              },
+              input.sessionId,
+            )
             .pipe(
               Effect.onError(() =>
-                TeamGitHubRepository.removeTeamGitHubSecret(secrets, secretKey).pipe(Effect.ignore),
+                TeamGitHubRepository.removeTeamGitHubSecret(
+                  secrets,
+                  secretKey,
+                  Option.getOrUndefined(githubRepositoryOption),
+                ).pipe(Effect.ignore),
               ),
               Effect.mapError(toInternalError),
             );
@@ -12530,10 +12665,15 @@ const make = Effect.gen(function* () {
             teamId: input.teamId,
             memberId: input.memberId,
           });
-          if (Option.isSome(existingOpt) && existingOpt.value.secretKey !== secretKey) {
+          if (
+            !singleAccountMode &&
+            Option.isSome(existingOpt) &&
+            existingOpt.value.secretKey !== secretKey
+          ) {
             yield* TeamGitHubRepository.removeTeamGitHubSecret(
               secrets,
               existingOpt.value.secretKey,
+              Option.getOrUndefined(githubRepositoryOption),
             ).pipe(Effect.ignore);
           }
           const identity = TeamGitHubRepository.stripMemberGitHubSecretKey(stored);
@@ -12619,18 +12759,22 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.onError(() =>
           newlyWrittenSecretKey !== null
-            ? TeamGitHubRepository.removeTeamGitHubSecret(secrets, newlyWrittenSecretKey).pipe(
-                Effect.ignore,
-              )
+            ? TeamGitHubRepository.removeTeamGitHubSecret(
+                secrets,
+                newlyWrittenSecretKey,
+                Option.getOrUndefined(githubRepositoryOption),
+              ).pipe(Effect.ignore)
             : Effect.void,
         ),
         Effect.mapError(toInternalError),
       );
 
     if (existingSecretKey !== null && existingSecretKey !== nextSecretKey) {
-      yield* TeamGitHubRepository.removeTeamGitHubSecret(secrets, existingSecretKey).pipe(
-        Effect.ignore,
-      );
+      yield* TeamGitHubRepository.removeTeamGitHubSecret(
+        secrets,
+        existingSecretKey,
+        Option.getOrUndefined(githubRepositoryOption),
+      ).pipe(Effect.ignore);
     }
     TeamGitHubOAuth.purgeTeamPendingGitHubOAuthFlows(githubOAuthFlowStore, team.id);
 
@@ -12664,6 +12808,7 @@ const make = Effect.gen(function* () {
       yield* TeamGitHubRepository.removeTeamGitHubSecret(
         secrets,
         removedOpt.value.clientSecretKey,
+        Option.getOrUndefined(githubRepositoryOption),
       ).pipe(Effect.ignore);
     }
     TeamGitHubOAuth.purgeTeamPendingGitHubOAuthFlows(githubOAuthFlowStore, team.id);
@@ -12759,6 +12904,7 @@ const make = Effect.gen(function* () {
         codeVerifier: input.pending.codeVerifier,
       });
       return yield* persistMemberOAuthCredential({
+        sessionId: input.pending.sessionId,
         teamId: input.pending.teamId,
         memberId: input.pending.memberId,
         mode: input.pending.mode,
@@ -12931,6 +13077,7 @@ const make = Effect.gen(function* () {
       return outcome.result;
     }
     const identity = yield* persistMemberOAuthCredential({
+      sessionId: input.sessionId,
       teamId: team.id,
       memberId: actor.id,
       mode: outcome.flow.mode,
@@ -13014,7 +13161,105 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const localShareStore = Effect.fn("TeamService.localShareStore")(function* (
+    sessionId: AuthSessionId,
+    teamId: string,
+  ) {
+    const caller = (yield* sessionStore.listActive().pipe(Effect.mapError(toInternalError))).find(
+      (session) => session.sessionId === sessionId,
+    );
+    if (
+      caller?.subject !== "desktop-bootstrap" ||
+      Option.getOrUndefined(serverConfigOption)?.mode !== "desktop" ||
+      Option.isSome(yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError))) ||
+      Option.isNone(secretStoreOption)
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "GitHub auto-share credentials can only be stored on your personal desktop backend, never on a team server.",
+      });
+    }
+    if (!/^[a-zA-Z0-9_-]{1,200}$/.test(teamId))
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Invalid team identifier.",
+      });
+    return { secrets: secretStoreOption.value, key: `local-team-github-share-${teamId}` };
+  });
+  const readLocalGitHubShare = Effect.fn("TeamService.readLocalGitHubShare")(function* (
+    sessionId: AuthSessionId,
+    teamId: string,
+  ) {
+    const { secrets, key } = yield* localShareStore(sessionId, teamId);
+    const stored = yield* secrets.get(key).pipe(Effect.mapError(toInternalError));
+    if (Option.isNone(stored)) return null;
+    return yield* decodeLocalGitHubShare(new TextDecoder().decode(stored.value)).pipe(
+      Effect.mapError(toInternalError),
+    );
+  });
+  const saveLocalGitHubShare = Effect.fn("TeamService.saveLocalGitHubShare")(function* (
+    sessionId: AuthSessionId,
+    teamId: string,
+    credential: TeamConnectMyGitHubInput,
+  ) {
+    const { secrets, key } = yield* localShareStore(sessionId, teamId);
+    yield* secrets
+      .set(
+        key,
+        new TextEncoder().encode(
+          yield* encodeLocalGitHubShare(credential).pipe(Effect.mapError(toInternalError)),
+        ),
+      )
+      .pipe(Effect.mapError(toInternalError));
+  });
+  const clearLocalGitHubShare = Effect.fn("TeamService.clearLocalGitHubShare")(function* (
+    sessionId: AuthSessionId,
+    teamId: string,
+  ) {
+    const { secrets, key } = yield* localShareStore(sessionId, teamId);
+    yield* secrets.remove(key).pipe(Effect.mapError(toInternalError));
+  });
+
+  const memberSocketConnected = (sessionId: AuthSessionId) =>
+    Option.isSome(githubRepositoryOption)
+      ? githubRepositoryOption.value.sessionConnected(sessionId)
+      : Effect.void;
+  const memberSocketDisconnected = Effect.fn("TeamService.memberSocketDisconnected")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    if (Option.isNone(githubRepositoryOption)) return;
+    const records = yield* githubRepositoryOption.value.sessionDisconnected(sessionId);
+    for (const record of records) {
+      yield* notifyGitHubCredentialChanged({
+        kind: "member",
+        teamId: record.teamId,
+        memberId: record.memberId,
+      });
+      yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
+        record.teamId,
+        record.memberId,
+        Effect.gen(function* () {
+          const remaining = yield* githubRepositoryOption.value
+            .getMemberCredential(record.memberId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          yield* publishMemberGitHubIdentityUpdate({
+            memberId: record.memberId,
+            identity: Option.isSome(remaining)
+              ? TeamGitHubRepository.stripMemberGitHubSecretKey(remaining.value)
+              : null,
+          });
+        }),
+      );
+    }
+  });
+
   return TeamService.of({
+    readLocalGitHubShare,
+    saveLocalGitHubShare,
+    clearLocalGitHubShare,
+    memberSocketConnected,
+    memberSocketDisconnected,
     isTeamConfigured,
     getState,
     streamState,

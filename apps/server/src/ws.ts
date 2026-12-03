@@ -5316,7 +5316,9 @@ export const layer = Layer.unwrap(
           ),
         );
         return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
+          sessions
+            .markConnected(session.sessionId)
+            .pipe(Effect.andThen(teamService.memberSocketConnected(session.sessionId))),
           () =>
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,
@@ -5332,7 +5334,8 @@ export const layer = Layer.unwrap(
             ),
           () =>
             Deferred.succeed(socketClosed, undefined).pipe(
-              Effect.andThen(sessions.markDisconnected(session.sessionId)),
+              Effect.andThen(teamService.memberSocketDisconnected(session.sessionId)),
+              Effect.ensuring(sessions.markDisconnected(session.sessionId)),
             ),
         );
       }).pipe(

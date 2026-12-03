@@ -180,9 +180,11 @@ export function canManageTeamGitHubAppConfig(role: TeamRole): boolean {
   return isTeamAdminRole(role);
 }
 
-/** Managing team-owned scheduled tasks requires owner or admin. */
-export function canManageTeamScheduledTasks(role: TeamRole): boolean {
-  return isTeamAdminRole(role);
+export function canManageTeamScheduledTasks(
+  role: TeamRole,
+  options?: { readonly singleAccountMode?: boolean },
+): boolean {
+  return isTeamAdminRole(role) || (options?.singleAccountMode === true && role === "modo");
 }
 
 /** Creating/editing/deleting locked or elevated-MCP team scheduled tasks is restricted to owner/admin. */
@@ -513,6 +515,7 @@ export type TeamScheduledTaskAction = "manage" | "pause" | "delete";
 type ScheduledTaskOwner = Partial<Pick<TeamScheduledTaskMeta, "ownerKind" | "ownerMemberId">>;
 
 export function canMemberMutateTeamScheduledTask(input: {
+  readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
@@ -525,17 +528,25 @@ export function canMemberMutateTeamScheduledTask(input: {
 }): boolean {
   const { member, existingMeta, action = "manage" } = input;
   if (!member || !canMemberReadTeamScheduledTask(input)) return false;
-  const admin = canManageTeamScheduledTasks(member.role);
+  const admin = canManagePrivilegedTeamScheduledTasks(member.role);
   if (existingMeta?.ownerKind === "member") {
     if (existingMeta.ownerMemberId !== member.id) {
       return action !== "manage" && (admin || member.role === "modo");
     }
     return input.nextMcpAccessLevel !== "elevated" && (input.nextLocked !== true || admin);
   }
-  return admin || (action === "pause" && member.role === "modo" && existingMeta != null);
+  if (admin || (action === "pause" && member.role === "modo" && existingMeta != null)) return true;
+  return (
+    canManageTeamScheduledTasks(member.role, input) &&
+    existingMeta?.locked !== true &&
+    existingMeta?.mcpAccessLevel !== "elevated" &&
+    input.nextLocked !== true &&
+    input.nextMcpAccessLevel !== "elevated"
+  );
 }
 
 export function canMemberSeeTeamScheduledTaskWebhook(input: {
+  readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
@@ -549,6 +560,9 @@ export function canMemberSeeTeamScheduledTaskWebhook(input: {
     environment: input.environment,
     view: input.view,
     existingMeta: input.meta ?? null,
+    ...(input.singleAccountMode !== undefined
+      ? { singleAccountMode: input.singleAccountMode }
+      : {}),
   });
 }
 
@@ -1143,6 +1157,7 @@ export type TeamGitHubAppConfigUpdatedPayload = typeof TeamGitHubAppConfigUpdate
  * Safe read model for a connected GitHub identity. Never includes raw tokens or secrets.
  */
 export const TeamGitHubIdentity = Schema.Struct({
+  ephemeral: Schema.optionalKey(Schema.Boolean),
   authMethod: TeamGitHubAuthMethod,
   githubLogin: TrimmedNonEmptyString,
   githubName: Schema.NullOr(TrimmedNonEmptyString),
@@ -1183,7 +1198,7 @@ export type TeamAutomationGitHubIdentityUpdatedPayload =
 
 export const TeamConnectMyGitHubInput = Schema.Struct({
   authMethod: Schema.optionalKey(TeamGitHubAuthMethod),
-  /** Write-only GitHub token (fine-grained PAT in Phase 7a); encrypted in ServerSecretStore. */
+  /** Write-only GitHub token; connection-scoped in trusted-team mode. */
   token: TrimmedNonEmptyString,
   /** Optional GitHub API base URL (defaults to https://api.github.com; supports GHE / testing). */
   apiBaseUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
@@ -1420,6 +1435,7 @@ export function resolveTeamQueuedMessageNotificationRecipients(input: {
 }
 
 export const TeamStateSnapshot = Schema.Struct({
+  singleAccountMode: Schema.optionalKey(Schema.Boolean),
   team: Schema.NullOr(TeamWorkspace),
   currentMember: Schema.NullOr(TeamMember),
   members: Schema.Array(TeamMember),

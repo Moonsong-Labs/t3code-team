@@ -1295,7 +1295,15 @@ export async function startTeamTopology(input: {
         context,
         page,
         open: async (targetPath = "/") => {
-          await page.goto(`${allocation.origin}${targetPath}`, { waitUntil: "domcontentloaded" });
+          if (page.url().startsWith(`${allocation.origin}/`)) {
+            // Routine app navigation must preserve connection-scoped GitHub shares; goto tests a disconnect instead.
+            await page.evaluate((path) => {
+              window.history.pushState(window.history.state, "", path);
+              window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+            }, targetPath);
+          } else {
+            await page.goto(`${allocation.origin}${targetPath}`, { waitUntil: "domcontentloaded" });
+          }
         },
         project: (title, files = {}, options) =>
           createProjectWithOrigin({

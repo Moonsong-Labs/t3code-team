@@ -767,6 +767,11 @@ export function TeamsSettings({
         </SettingsSection>
       ) : (
         <>
+          {teamState.singleAccountMode ? (
+            <p role="status" className="text-sm text-warning-foreground">
+              {gt("Single-Account · Trusted Team")}
+            </p>
+          ) : null}
           <div
             role="tablist"
             aria-label={gt("Team settings sections")}
@@ -1293,6 +1298,7 @@ export function TeamsSettings({
                 views={teamState.views}
               />
               <TeamEnvironmentsSettingsSection
+                singleAccountMode={teamState.singleAccountMode ?? false}
                 key={`envs:${selectedEnvironmentId}`}
                 environmentId={selectedEnvironmentId}
                 currentMember={currentMember}
@@ -1318,6 +1324,8 @@ export function TeamsSettings({
                 providers={teamState.providers}
               />
               <TeamGitHubSettingsSection
+                singleAccountMode={teamState.singleAccountMode ?? false}
+                {...(teamState.team ? { teamId: teamState.team.id } : {})}
                 key={`github:${selectedEnvironmentId}`}
                 environmentId={selectedEnvironmentId}
                 serverBaseUrl={serverBaseUrl}

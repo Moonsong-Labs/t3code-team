@@ -132,10 +132,11 @@ function startFakeGitHubServer() {
   });
 }
 
-function makeBrokerStack() {
+function makeBrokerStack(teamHubOnly = true) {
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
   const base = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-team-gh-broker-test-",
+    teamHubOnly,
   }).pipe(Layer.provideMerge(platform));
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
   const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
@@ -147,7 +148,10 @@ function makeBrokerStack() {
   );
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
   const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
-  const githubRepo = TeamGitHubRepository.layer.pipe(Layer.provide(persistence));
+  const githubRepo = TeamGitHubRepository.layer.pipe(
+    Layer.provide(persistence),
+    Layer.provide(base),
+  );
   const teamService = TeamService.layer.pipe(
     Layer.provideMerge(teamRepo),
     Layer.provideMerge(assetsRepo),
@@ -457,6 +461,62 @@ describe("TeamGitHubBroker", () => {
         activeRunId = null;
         expect(yield* broker.resolveMcpCredential(input)).toBeNull();
       }).pipe(Effect.scoped, Effect.provide(makeBrokerStack().pipe(Layer.provide(projection))));
+    },
+  );
+
+  it.live(
+    "evicts connection GitHub credentials and denies active-turn access immediately on disconnect",
+    () => {
+      let activeRunId: RunId | null = null;
+      const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: (threadId) => Effect.sync(() => liveThreadShell(threadId, { activeRunId })),
+        getRun: () => Effect.undefined,
+      });
+      return Effect.gen(function* () {
+        const fake = yield* Effect.acquireRelease(Effect.promise(startFakeGitHubServer), (server) =>
+          Effect.promise(server.close),
+        );
+        yield* withAllowedGitHubOrigins([fake.baseUrl]);
+        const sessions = yield* SessionStore.SessionStore;
+        const teams = yield* TeamService.TeamService;
+        const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+        const session = yield* sessions.issue({ subject: "alice" });
+        const { owner } = yield* teams.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { name: "Acme", ownerPseudo: "alice" },
+        });
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* teams.connectMyGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+        });
+        const threadId = ThreadId.make("pre-lease-thread");
+        yield* teams.recordThreadCreated({ sessionId: session.sessionId, threadId });
+        const input = { threadId, authorKind: "member" as const, authorMemberId: owner.id };
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        activeRunId = RunId.make("pre-lease-run");
+        yield* teams.recordTurnAuthoredByMember({
+          threadId,
+          turnId: activeRunId,
+          memberId: owner.id,
+        });
+        expect((yield* broker.resolveMcpCredential(input))?.token).toBe("PAT_ALICE");
+        expect(
+          yield* broker.resolveMcpCredential({
+            ...input,
+            authorKind: "team_automation",
+            authorMemberId: null,
+          }),
+        ).toBeNull();
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        expect((yield* teams.getState(session.sessionId)).myGitHubIdentity).toBeNull();
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        activeRunId = null;
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(makeBrokerStack(false).pipe(Layer.provide(projection))),
+      );
     },
   );
 
@@ -2153,6 +2213,7 @@ describe("TeamGitHubBroker", () => {
         );
         const teamBase = ServerConfig.layerTest(process.cwd(), {
           prefix: "t3-team-gh-two-server-team-",
+          teamHubOnly: true,
         }).pipe(Layer.provideMerge(platform));
         const teamPersistence = SqlitePersistence.layerMemory.pipe(Layer.provide(teamBase));
         const teamSecrets = ServerSecretStore.layer.pipe(Layer.provide(teamBase));
@@ -2175,7 +2236,10 @@ describe("TeamGitHubBroker", () => {
         );
         const teamRepo = TeamRepository.layer.pipe(Layer.provide(teamPersistence));
         const teamAssetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(teamPersistence));
-        const teamGithubRepo = TeamGitHubRepository.layer.pipe(Layer.provide(teamPersistence));
+        const teamGithubRepo = TeamGitHubRepository.layer.pipe(
+          Layer.provide(teamPersistence),
+          Layer.provide(teamBase),
+        );
         const teamServiceLayer = TeamService.layer.pipe(
           Layer.provideMerge(teamRepo),
           Layer.provideMerge(teamAssetsRepo),

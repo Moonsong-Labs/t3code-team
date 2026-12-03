@@ -1150,22 +1150,29 @@ export const layer = Layer.effect(
         const authorizeTeamRun =
           teamServiceForRun === null
             ? Effect.succeed(null)
-            : teamServiceForRun
-                .authorizeMemberScheduledRun({
-                  taskId: active.id,
-                  taskTitle: active.title,
-                  threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
-                  providerInstanceId: active.modelSelection.instanceId,
-                  requireEnabled: true,
-                  expectedCreatedAt: active.createdAt,
-                })
-                .pipe(
-                  Effect.tapError((error) =>
-                    error.requiredPermission === "team:scheduled_owner_inactive"
-                      ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
-                      : Effect.void,
-                  ),
-                );
+            : Effect.gen(function* () {
+                const providerInstanceId =
+                  active.threadId === null
+                    ? active.modelSelection.instanceId
+                    : (yield* threadManagement.getThreadShell(ThreadId.make(active.threadId)))
+                        ?.modelSelection.instanceId;
+                return yield* teamServiceForRun
+                  .authorizeMemberScheduledRun({
+                    taskId: active.id,
+                    taskTitle: active.title,
+                    threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+                    ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+                    requireEnabled: true,
+                    expectedCreatedAt: active.createdAt,
+                  })
+                  .pipe(
+                    Effect.tapError((error) =>
+                      error.requiredPermission === "team:scheduled_owner_inactive"
+                        ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                  );
+              });
 
         const prepareAttachedRunner = Effect.fn("ScheduledTaskService.prepareAttachedRunner")(
           function* (existingThreadId: ThreadId | null) {

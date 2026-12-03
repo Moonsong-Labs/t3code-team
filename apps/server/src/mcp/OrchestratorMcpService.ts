@@ -2631,7 +2631,6 @@ const make = Effect.gen(function* () {
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
-          existing.enabled &&
           input.enabled === false &&
           Object.entries(input).every(
             ([key, value]) => value === undefined || key === "scheduledTaskId" || key === "enabled",

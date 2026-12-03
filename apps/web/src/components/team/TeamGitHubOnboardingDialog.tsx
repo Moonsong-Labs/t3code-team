@@ -63,6 +63,8 @@ export function TeamGitHubOnboardingDialog() {
         <DialogPanel>
           <TeamGitHubSettingsSection
             memberOnly
+            singleAccountMode={state.singleAccountMode ?? false}
+            {...(state.team ? { teamId: state.team.id } : {})}
             environmentId={environmentId}
             serverBaseUrl={serverBaseUrl ?? ""}
             currentMember={state.currentMember}

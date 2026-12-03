@@ -23,6 +23,7 @@ import { TeamForkThreadDialogHost } from "../components/team/TeamForkThreadDialo
 import { TeamUsageModeGate } from "../components/team/TeamUsageModeGate";
 import { TeamGitHubOnboardingDialog } from "../components/team/TeamGitHubOnboardingDialog";
 import { TeamJoinDialogHost } from "../components/team/TeamJoinDialog";
+import { TeamGitHubShareCoordinator } from "../components/team/TeamGitHubShareCoordinator";
 import { TeamLocalThreadSyncCoordinator } from "../components/team/TeamLocalThreadSyncCoordinator";
 import { TeamGitHubReconnectNotice } from "../components/team/TeamGitHubReconnectNotice";
 import { TeamShortcutCoordinator } from "../components/team/TeamShortcutCoordinator";
@@ -219,6 +220,7 @@ function RootRouteBranch() {
       <TeamJoinDialogHost />
       <TeamForkThreadDialogHost />
       <TeamLocalThreadSyncCoordinator />
+      <TeamGitHubShareCoordinator />
       <TeamGitHubReconnectNotice />
       <TeamShortcutCoordinator />
       <ProjectCloneToastCoordinator />

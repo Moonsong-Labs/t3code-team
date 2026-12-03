@@ -103,12 +103,14 @@ interface EnvAccessDraft {
 const NEW_PEER_SENTINEL = "__new_peer__";
 
 export function TeamEnvironmentsSettingsSection({
+  singleAccountMode = false,
   environmentId,
   currentMember,
   members,
   memberById,
   environments,
 }: {
+  readonly singleAccountMode?: boolean;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -348,9 +350,15 @@ export function TeamEnvironmentsSettingsSection({
     >
       <SettingsRow
         title={gt("Team execution environments")}
-        description={gt(
-          "Configure who can launch and execute threads on the default team server and any attached remote environments.",
-        )}
+        description={
+          singleAccountMode
+            ? gt(
+                "The default team server runs agents under the same OS account as the team service. Use a local environment for personal scheduled tasks.",
+              )
+            : gt(
+                "Configure who can launch and execute threads on the default team server and any attached remote environments.",
+              )
+        }
       >
         <div className="mt-2 space-y-2 pb-3" data-testid="team-environments-list">
           {environments.length === 0 ? (

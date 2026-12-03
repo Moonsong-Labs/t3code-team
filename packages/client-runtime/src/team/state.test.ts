@@ -1738,7 +1738,51 @@ describe("team client-runtime state and presentation", () => {
 
     // Scheduled task RBAC for modo: can create & mutate minimal task, cannot configure privileged or mutate elevated task.
     expect(canCurrentMemberCreateTeamScheduledTask(state, envId)).toBe(true);
+    expect(
+      canCurrentMemberCreateTeamScheduledTask({ ...state, singleAccountMode: true }, envId),
+    ).toBe(true);
+    expect(
+      canCurrentMemberCreateTeamScheduledTask(
+        { ...state, singleAccountMode: true, currentMember: alice },
+        envId,
+      ),
+    ).toBe(true);
     expect(canCurrentMemberConfigurePrivilegedTeamScheduledTask(state)).toBe(false);
+    const sharedTeamState = {
+      ...state,
+      singleAccountMode: true,
+      scheduledTaskMetaByTaskId: new Map(state.scheduledTaskMetaByTaskId),
+    };
+    sharedTeamState.scheduledTaskMetaByTaskId.set(taskMinId, {
+      ...state.scheduledTaskMetaByTaskId.get(taskMinId)!,
+      ownerKind: "team",
+      ownerMemberId: null,
+    });
+    for (const action of ["manage", "pause", "delete"] as const) {
+      expect(
+        canCurrentMemberMutateTeamScheduledTask({
+          teamState: sharedTeamState,
+          taskId: taskMinId,
+          environmentId: envId,
+          action,
+        }),
+      ).toBe(true);
+      expect(
+        canCurrentMemberMutateTeamScheduledTask({
+          teamState: sharedTeamState,
+          taskId: taskElevId,
+          environmentId: envId,
+          action,
+        }),
+      ).toBe(action === "pause");
+    }
+    expect(
+      canCurrentMemberCreateTeamScheduledTask(
+        { ...sharedTeamState, currentMember: { ...state.currentMember!, role: "regular" } },
+        envId,
+      ),
+    ).toBe(false);
+
     expect(
       canCurrentMemberMutateTeamScheduledTask({
         teamState: state,

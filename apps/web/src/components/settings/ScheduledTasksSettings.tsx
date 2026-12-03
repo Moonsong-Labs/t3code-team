@@ -529,6 +529,19 @@ export function ScheduledTasksSettings(target: {
           </Button>
         }
       >
+        {[...teamStates.values()].some((state) => state.singleAccountMode && state.team) ? (
+          <p
+            role="status"
+            data-testid="single-account-personal-schedule-note"
+            className="text-sm text-muted-foreground"
+          >
+            <T>
+              Personal scheduled tasks must run in your local environment. In a web-only session,
+              connect a local environment to use personal accounts. Owners, admins, and moderators
+              can create non-privileged team scheduled tasks on the shared server.
+            </T>
+          </p>
+        ) : null}
         {scope.kind === "unavailable" ? (
           <SettingsSection title={gt("Unavailable selection")}>
             <SettingsRow title={scope.message} />
@@ -1786,12 +1799,15 @@ function ScheduledTaskEditorForm({
       ? teamState?.memberById.get(taskMeta.ownerMemberId)
       : teamState?.currentMember
     )?.pseudo ?? "me";
+  const singleAccountMode = teamState?.singleAccountMode === true;
   const ownerKind =
     draft.editingId !== null
       ? (taskMeta?.ownerKind ?? "team")
-      : isPrivilegedTeamRole
-        ? newOwnerKind
-        : "member";
+      : singleAccountMode
+        ? "team"
+        : isPrivilegedTeamRole
+          ? newOwnerKind
+          : "member";
   const canMutateThisTask =
     canOperate &&
     (draft.editingId === null
@@ -1859,7 +1875,7 @@ function ScheduledTaskEditorForm({
     : null;
   const teamId = teamState?.team?.id;
   const providers =
-    teamId && (ownerKind === "member" || rpcEnvironmentId !== environmentId)
+    teamId && (singleAccountMode || ownerKind === "member" || rpcEnvironmentId !== environmentId)
       ? allProviders.filter(({ instanceId }) => isTeamProviderInstanceIdForTeam(instanceId, teamId))
       : filterProviderEntriesForTeamProject({
           entries: allProviders,
@@ -2182,10 +2198,11 @@ function ScheduledTaskEditorForm({
           ) : null}
           {isTeamEnv ? (
             <TeamScheduledTaskOwnerField
+              singleAccountMode={singleAccountMode}
               ownerKind={ownerKind}
               pseudo={taskOwnerPseudo}
               disabled={saving || readOnly}
-              {...(isPrivilegedTeamRole && draft.editingId === null
+              {...(!singleAccountMode && isPrivilegedTeamRole && draft.editingId === null
                 ? { onChange: setNewOwnerKind }
                 : {})}
             />

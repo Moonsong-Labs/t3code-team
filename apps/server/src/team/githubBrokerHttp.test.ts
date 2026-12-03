@@ -126,6 +126,7 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
       const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
       const base = ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-team-gh-http-test-",
+        teamHubOnly: true,
       }).pipe(Layer.provideMerge(platform));
       const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
       const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
@@ -143,7 +144,10 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
       );
       const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
       const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
-      const githubRepo = TeamGitHubRepository.layer.pipe(Layer.provide(persistence));
+      const githubRepo = TeamGitHubRepository.layer.pipe(
+        Layer.provide(persistence),
+        Layer.provide(base),
+      );
       const teamService = TeamService.layer.pipe(
         Layer.provideMerge(teamRepo),
         Layer.provideMerge(assetsRepo),
@@ -1152,6 +1156,7 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
       const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
       const base = ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-team-gh-http-clock-test-",
+        teamHubOnly: true,
       }).pipe(Layer.provideMerge(platform));
       const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
       const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
@@ -1163,7 +1168,10 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
       );
       const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
       const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
-      const githubRepo = TeamGitHubRepository.layer.pipe(Layer.provide(persistence));
+      const githubRepo = TeamGitHubRepository.layer.pipe(
+        Layer.provide(persistence),
+        Layer.provide(base),
+      );
       const teamService = TeamService.layer.pipe(
         Layer.provideMerge(teamRepo),
         Layer.provideMerge(assetsRepo),

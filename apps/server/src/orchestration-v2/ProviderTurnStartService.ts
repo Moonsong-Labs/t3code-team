@@ -1281,37 +1281,49 @@ export const layer: Layer.Layer<
                 userMessageId: run.userMessageId,
                 ...(continuedFromRunId === undefined ? {} : { continuedFromRunId }),
               })).pipe(Option.map((memberId) => ({ kind: "member" as const, memberId })));
-        if (Option.isSome(resolvedPrincipal) && resolvedPrincipal.value.kind === "member") {
+        const taskToAuthorize =
+          scheduledAutomationTaskId ??
+          (Option.isSome(resolvedPrincipal) && resolvedPrincipal.value.kind === "team_automation"
+            ? resolvedPrincipal.value.principal.taskId
+            : null);
+        const expectedScheduledMemberId =
+          Option.isSome(resolvedPrincipal) && resolvedPrincipal.value.kind === "member"
+            ? resolvedPrincipal.value.memberId
+            : undefined;
+        if (
+          taskToAuthorize !== null &&
+          typeof teamServiceOption.value.authorizeMemberScheduledRun === "function"
+        ) {
+          const authorized = yield* Effect.result(
+            teamServiceOption.value.authorizeMemberScheduledRun({
+              taskId: taskToAuthorize,
+              ...(expectedScheduledMemberId === undefined
+                ? {}
+                : { expectedMemberId: expectedScheduledMemberId }),
+              threadId: projection.thread.id,
+              providerInstanceId: run.modelSelection.instanceId,
+              requireEnabled: true,
+            }),
+          );
           if (
-            scheduledAutomationTaskId !== null &&
-            typeof teamServiceOption.value.authorizeMemberScheduledRun === "function"
+            authorized._tag === "Failure" ||
+            (expectedScheduledMemberId !== undefined &&
+              authorized.success !== expectedScheduledMemberId)
           ) {
-            const authorized = yield* Effect.result(
-              teamServiceOption.value.authorizeMemberScheduledRun({
-                taskId: scheduledAutomationTaskId,
-                expectedMemberId: resolvedPrincipal.value.memberId,
-                threadId: projection.thread.id,
-                providerInstanceId: run.modelSelection.instanceId,
-                requireEnabled: true,
-              }),
-            );
-            if (
-              authorized._tag === "Failure" ||
-              authorized.success !== resolvedPrincipal.value.memberId
-            ) {
-              const message =
-                authorized._tag === "Failure"
-                  ? authorized.failure.message
-                  : "Scheduled task ownership could not be verified.";
-              yield* settleStartFailure({
-                signal: "team-turn-attribution-persist-failed",
-                title: "Scheduled task could not start",
-                error: new Error(message),
-                message,
-              });
-              return;
-            }
+            const message =
+              authorized._tag === "Failure"
+                ? authorized.failure.message
+                : "Scheduled task ownership could not be verified.";
+            yield* settleStartFailure({
+              signal: "team-turn-attribution-persist-failed",
+              title: "Scheduled task could not start",
+              error: new Error(message),
+              message,
+            });
+            return;
           }
+        }
+        if (Option.isSome(resolvedPrincipal) && resolvedPrincipal.value.kind === "member") {
           // Persist resolved attribution onto run.id so multi-hop continuations and active-turn checks stay authoritative.
           const persisted = yield* Effect.result(
             teamServiceOption.value.requireTurnAuthoredByMember({

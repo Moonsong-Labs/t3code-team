@@ -54,10 +54,12 @@ export function TeamScheduledTaskOwnerBadge({
 
 export function TeamScheduledTaskOwnerField({
   ownerKind,
+  singleAccountMode = false,
   pseudo,
   onChange,
   disabled,
 }: {
+  readonly singleAccountMode?: boolean;
   readonly ownerKind: TeamThreadOwnerKind;
   readonly pseudo: string;
   readonly onChange?: (ownerKind: TeamThreadOwnerKind) => void;
@@ -66,7 +68,18 @@ export function TeamScheduledTaskOwnerField({
   const gt = useGT();
   return (
     <div className="space-y-2">
-      {onChange ? (
+      {singleAccountMode ? (
+        <div
+          role="alert"
+          data-testid="single-account-shared-accounts-warning"
+          className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-foreground"
+        >
+          {gt(
+            "This scheduled task runs on the shared team server using the team's shared model providers and team automation GitHub account, if configured. It does not use your personal accounts or personal GitHub connection. Choose your local environment to use your personal accounts.",
+          )}
+        </div>
+      ) : null}
+      {onChange && !singleAccountMode ? (
         <Select
           value={ownerKind}
           disabled={disabled}

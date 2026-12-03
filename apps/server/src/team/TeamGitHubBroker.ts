@@ -1838,6 +1838,7 @@ const make = Effect.gen(function* () {
         const secret = yield* TeamGitHubRepository.readTeamGitHubSecret(
           secretsOption.value,
           recordOpt.value.secretKey,
+          Option.getOrUndefined(githubRepoOption),
         ).pipe(Effect.orElseSucceed(() => null));
         if (!secret || secret.accessToken.trim().length === 0) return null;
         return {

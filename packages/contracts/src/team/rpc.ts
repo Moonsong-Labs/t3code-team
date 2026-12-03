@@ -168,6 +168,9 @@ export const TEAM_WS_METHODS = {
   teamCreateMobilePairingLink: "team.createMobilePairingLink",
   teamListMyMobilePairingLinks: "team.listMyMobilePairingLinks",
   teamRevokeMyMobilePairingLink: "team.revokeMyMobilePairingLink",
+  teamReadLocalGitHubShare: "team.readLocalGitHubShare",
+  teamSaveLocalGitHubShare: "team.saveLocalGitHubShare",
+  teamClearLocalGitHubShare: "team.clearLocalGitHubShare",
   teamConnectMyGitHub: "team.connectMyGitHub",
   teamDisconnectMyGitHub: "team.disconnectMyGitHub",
   teamSetAutomationGitHub: "team.setAutomationGitHub",
@@ -227,6 +230,9 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamSyncLocalBinding]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamRemoveLocalBinding]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamNotifyLocalAssetsUpdated]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamReadLocalGitHubShare]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamSaveLocalGitHubShare]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamClearLocalGitHubShare]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamConnectMyGitHub]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamDisconnectMyGitHub]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamSetAutomationGitHub]: AuthAccessWriteScope,
@@ -626,6 +632,21 @@ const WsTeamCancelGitHubDeviceFlowRpc = Rpc.make(TEAM_WS_METHODS.teamCancelGitHu
 });
 
 export const TeamWsRpcGroup = RpcGroup.make(
+  Rpc.make(TEAM_WS_METHODS.teamReadLocalGitHubShare, {
+    payload: Schema.Struct({ teamId: Schema.String }),
+    success: Schema.NullOr(TeamConnectMyGitHubInput),
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamSaveLocalGitHubShare, {
+    payload: Schema.Struct({ teamId: Schema.String, credential: TeamConnectMyGitHubInput }),
+    success: Schema.Void,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamClearLocalGitHubShare, {
+    payload: Schema.Struct({ teamId: Schema.String }),
+    success: Schema.Void,
+    error: TeamRpcError,
+  }),
   WsTeamGetStateRpc,
   WsTeamSubscribeStateRpc,
   WsTeamInitializeRpc,
