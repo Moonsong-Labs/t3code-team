@@ -1,3 +1,4 @@
+import { UpstreamMigrationSettings } from "./UpstreamSetup";
 import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -624,6 +625,7 @@ export function TeamsSettings({
     <SettingsPageContainer>
       {!onboarding && !directTeamWeb ? (
         <SettingsSection title={gt("Workspaces", { $id: "team.usage.workspaces" })}>
+          <UpstreamMigrationSettings personalEnabled={personalEnabled} />
           <SettingsRow
             id="teams-personal-workspace"
             title={gt("Enable personal workspace (me)", { $id: "team.usage.toggle" })}

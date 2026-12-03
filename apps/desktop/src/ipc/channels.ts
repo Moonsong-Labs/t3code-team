@@ -155,3 +155,6 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+
+export const GET_UPSTREAM_MIGRATION_STATUS_CHANNEL = "desktop:get-upstream-migration-status";
+export const COMPLETE_UPSTREAM_SETUP_CHANNEL = "desktop:complete-upstream-setup";

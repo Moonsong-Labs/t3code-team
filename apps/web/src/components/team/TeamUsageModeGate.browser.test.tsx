@@ -1,3 +1,4 @@
+import { UpstreamMigrationSettings } from "./UpstreamSetup";
 import { RegistryContext } from "@effect/atom-react";
 import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -24,6 +25,14 @@ let environments: Array<{
 const save = vi.fn(async (patch) => {
   settings = { ...settings, ...patch };
 });
+vi.mock("../settings/settingsLayout", () => ({
+  SettingsRow: ({ title, children }: { title: string; children?: React.ReactNode }) => (
+    <section>
+      <h3>{title}</h3>
+      {children}
+    </section>
+  ),
+}));
 vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: () => settings,
   useClientSettingsHydrated: () => true,
@@ -284,3 +293,145 @@ vi.mock("./useDirectTeamWeb", () => ({
   useDirectTeamWeb: () => false,
   usePrimaryTeamWebPending: () => primaryTeamPending,
 }));
+
+function upstreamBridge(running = false) {
+  const status = {
+    detected: true,
+    upstreamPath: "/isolated/upstream/userdata",
+    dataFiles: ["statev2.sqlite"],
+    electronProfiles: [],
+    running,
+    setupRequired: true,
+    mode: null,
+    completedAt: null,
+    imported: false,
+    hasLocalPersonalData: false,
+    importAvailable: true,
+  };
+  const complete = vi.fn(async () => ({
+    mode: "unified",
+    imported: true,
+    remoteEnvironmentsNeedingReauth: 2,
+    restarted: true,
+  }));
+  const get = vi.fn(async () => ({ ...status }));
+  vi.stubGlobal("desktopBridge", {
+    getUpstreamMigrationStatus: get,
+    completeUpstreamSetup: complete,
+  });
+  return { status, complete, get, [Symbol.dispose]: () => vi.unstubAllGlobals() };
+}
+
+it("blocks onboarding for detected upstream data and offers the separate default", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  await using _screen = await render(fixture());
+  await expect
+    .element(
+      page.getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(page.getByTestId("team-usage-personal")).not.toBeInTheDocument();
+  await page
+    .getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true })
+    .click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "separate", allowOverwrite: false });
+});
+
+it("refuses unified import while upstream is running and retries after checking again", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge(true);
+  await using _screen = await render(fixture());
+  await expect
+    .element(page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }))
+    .toBeDisabled();
+  await expect
+    .element(
+      page.getByText("Upstream T3 Code is running. Quit it before importing your data.", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+  bridge.status.running = false;
+  await page.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }))
+    .toBeEnabled();
+  await page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }).click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "unified", allowOverwrite: false });
+  await expect
+    .element(
+      page.getByText("Import complete. 2 remote environments need re-authentication. Restarting…", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+});
+
+it("shows the current mode in Settings and confirms a late import over local data", async () => {
+  using bridge = upstreamBridge();
+  bridge.status.setupRequired = false;
+  bridge.status.hasLocalPersonalData = true;
+  await using _screen = await render(<UpstreamMigrationSettings personalEnabled={false} />);
+  await expect.element(page.getByText("Separate: Teams only", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Import data from upstream T3 Code", exact: true })
+    .click();
+  expect(bridge.complete).not.toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("button", { name: "Confirm import and restart", exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Confirm import and restart", exact: true }).click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "unified", allowOverwrite: true });
+});
+
+it("explains unreadable upstream catalogs without leaving the user stuck in import", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  bridge.complete.mockRejectedValue(
+    new Error("The upstream connection catalog cannot be decrypted or imported."),
+  );
+  await using _screen = await render(fixture());
+  await page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }).click();
+  await expect
+    .element(
+      page.getByText(
+        "The encrypted upstream connection catalog could not be imported. Your data and existing Team connections are unchanged. Use the separate app until your upstream remote connection details can be recovered.",
+        { exact: true },
+      ),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      page.getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true }),
+    )
+    .toBeEnabled();
+});
+
+it("offers recovery when native status fails and hides unavailable late imports", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  bridge.get.mockRejectedValue(new Error("unreadable preferences"));
+  await using screen = await render(fixture());
+  await page.getByRole("button", { name: "Continue without importing", exact: true }).click();
+  await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+  bridge.get.mockResolvedValue({ ...bridge.status, setupRequired: false, importAvailable: false });
+  await screen.rerender(<UpstreamMigrationSettings personalEnabled={false} />);
+  await expect.element(page.getByText("Separate: Teams only", { exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Import data from upstream T3 Code", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("does not claim upstream was detected before its status resolves", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  const pending = Promise.withResolvers<typeof bridge.status>();
+  bridge.get.mockReturnValue(pending.promise);
+  await using _screen = await render(fixture());
+  await expect
+    .element(page.getByText("Your upstream T3 Code installation was detected.", { exact: true }))
+    .not.toBeInTheDocument();
+  pending.resolve({ ...bridge.status, setupRequired: false });
+  await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+});

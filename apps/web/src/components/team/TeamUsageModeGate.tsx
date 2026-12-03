@@ -1,3 +1,4 @@
+import { UpstreamSetupGate } from "./UpstreamSetup";
 import { useDirectTeamWeb, usePrimaryTeamWebPending } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { parseTeamJoinLink } from "@t3tools/contracts";
@@ -31,7 +32,7 @@ import {
   type TeamJoinDialogRequest,
 } from "./teamJoinDialogState";
 
-export function TeamUsageModeGate({
+function TeamUsageModeGateContent({
   inviteRequest,
   requireConnectedEnvironment = false,
 }: {
@@ -258,5 +259,13 @@ export function TeamUsageModeGate({
         </DialogPanel>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+export function TeamUsageModeGate(props: Parameters<typeof TeamUsageModeGateContent>[0]) {
+  return (
+    <UpstreamSetupGate>
+      <TeamUsageModeGateContent {...props} />
+    </UpstreamSetupGate>
   );
 }

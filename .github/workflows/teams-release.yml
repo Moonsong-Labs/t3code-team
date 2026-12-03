@@ -51,7 +51,7 @@ jobs:
   resolve_commit:
     name: Resolve release commit
     if: >-
-      github.repository != 'pingdotgg/t3code' &&
+      github.repository == 'Moonsong-Labs/t3code-team' &&
       (github.event_name != 'schedule' || (vars.ENABLE_NIGHTLY_SCHEDULE == 'true' && vars.PAUSE_NIGHTLY != 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -829,7 +829,7 @@ jobs:
     name: Check the update feed
     needs: [preflight, release]
     if: >-
-      !cancelled() && github.repository != 'pingdotgg/t3code' &&
+      !cancelled() && github.repository == 'Moonsong-Labs/t3code-team' &&
       ((github.event_name == 'schedule' && vars.ENABLE_NIGHTLY_SCHEDULE == 'true' && vars.PAUSE_NIGHTLY != 'true') ||
         needs.preflight.outputs.release_channel == 'nightly')
     runs-on: ubuntu-24.04

@@ -1,3 +1,4 @@
+import { getUpstreamMigrationStatus, completeUpstreamSetup } from "./methods/upstreamMigration.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
 
@@ -96,6 +97,8 @@ import {
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* ipc.handle(getUpstreamMigrationStatus);
+  yield* ipc.handle(completeUpstreamSetup);
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();
 
