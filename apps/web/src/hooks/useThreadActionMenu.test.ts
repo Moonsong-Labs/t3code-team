@@ -20,6 +20,7 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   teamSnoozeAllowed: undefined as boolean | undefined,
+  teamPinAllowed: undefined as boolean | undefined,
   effects: [] as string[],
   completed: deferred<void>(),
   show: vi.fn<
@@ -81,10 +82,17 @@ vi.mock("../state/team", () => ({
   },
 }));
 vi.mock("../components/team/threadSnooze", () => ({
+  overlayTeamThreadSnooze: (thread: unknown) => thread,
+  readTeamThreadPinAccess: () =>
+    state.teamPinAllowed === undefined ? null : { canPin: state.teamPinAllowed },
   readTeamThreadSnoozeAccess: () =>
     state.teamSnoozeAllowed === undefined ? null : { canSnooze: state.teamSnoozeAllowed },
   readTeamSnoozeActionPermission: (_ref: unknown, action: string) =>
-    action.startsWith("snooze:") ? state.teamSnoozeAllowed : undefined,
+    action === "pin" || action === "unpin"
+      ? state.teamPinAllowed
+      : action.startsWith("snooze:")
+        ? state.teamSnoozeAllowed
+        : undefined,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
@@ -185,6 +193,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.teamSnoozeAllowed = undefined;
+  state.teamPinAllowed = undefined;
   state.effects = [];
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
@@ -211,6 +220,15 @@ describe("thread menu permissions", () => {
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(state.effects).toEqual(["snoozeThread"]);
+  });
+
+  it.each(["pin", "unpin"] as const)("executes team %s with read access only", async (action) => {
+    state.teamPinAllowed = true;
+    state.teamSnoozeAllowed = false;
+    state.show.mockResolvedValue(action);
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toEqual([action === "pin" ? "pinThread" : "confirmAndUnpinThread"]);
   });
 
   it("offers find only to a header that can open it, without task permission", async () => {

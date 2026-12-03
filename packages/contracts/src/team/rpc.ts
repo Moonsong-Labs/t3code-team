@@ -94,6 +94,9 @@ import {
   TeamSyncLocalThreadResult,
   TeamThreadAttribution,
   TeamThreadFollowInput,
+  TeamThreadPinInput,
+  TeamThreadPinReorderInput,
+  TeamThreadPinState,
   TeamThreadSnoozeInput,
   TeamThreadUnsnoozeInput,
   TeamThreadSnoozeResult,
@@ -134,6 +137,9 @@ export const TEAM_WS_METHODS = {
   teamSetThreadView: "team.setThreadView",
   teamSetThreadLocked: "team.setThreadLocked",
   teamListThreadAttributions: "team.listThreadAttributions",
+  teamPinThread: "team.pinThread",
+  teamUnpinThread: "team.unpinThread",
+  teamReorderPinnedThread: "team.reorderPinnedThread",
   teamSnoozeThread: "team.snoozeThread",
   teamUnsnoozeThread: "team.unsnoozeThread",
   teamFollowThread: "team.followThread",
@@ -203,6 +209,9 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamDeleteView]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamSetThreadView]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamSetThreadLocked]: AuthOrchestrationOperateScope,
+  [TEAM_WS_METHODS.teamPinThread]: AuthOrchestrationReadScope,
+  [TEAM_WS_METHODS.teamUnpinThread]: AuthOrchestrationReadScope,
+  [TEAM_WS_METHODS.teamReorderPinnedThread]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamSnoozeThread]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamUnsnoozeThread]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamFollowThread]: AuthOrchestrationReadScope,
@@ -362,6 +371,21 @@ const WsTeamListThreadAttributionsRpc = Rpc.make(TEAM_WS_METHODS.teamListThreadA
   error: TeamRpcError,
 });
 
+const WsTeamPinThreadRpc = Rpc.make(TEAM_WS_METHODS.teamPinThread, {
+  payload: TeamThreadPinInput,
+  success: Schema.NullOr(TeamThreadPinState),
+  error: TeamRpcError,
+});
+const WsTeamUnpinThreadRpc = Rpc.make(TEAM_WS_METHODS.teamUnpinThread, {
+  payload: TeamThreadPinInput,
+  success: Schema.NullOr(TeamThreadPinState),
+  error: TeamRpcError,
+});
+const WsTeamReorderPinnedThreadRpc = Rpc.make(TEAM_WS_METHODS.teamReorderPinnedThread, {
+  payload: TeamThreadPinReorderInput,
+  success: Schema.NullOr(TeamThreadPinState),
+  error: TeamRpcError,
+});
 const WsTeamSnoozeThreadRpc = Rpc.make(TEAM_WS_METHODS.teamSnoozeThread, {
   payload: TeamThreadSnoozeInput,
   success: TeamThreadSnoozeResult,
@@ -669,6 +693,9 @@ export const TeamWsRpcGroup = RpcGroup.make(
   WsTeamSetThreadViewRpc,
   WsTeamSetThreadLockedRpc,
   WsTeamListThreadAttributionsRpc,
+  WsTeamPinThreadRpc,
+  WsTeamUnpinThreadRpc,
+  WsTeamReorderPinnedThreadRpc,
   WsTeamSnoozeThreadRpc,
   WsTeamUnsnoozeThreadRpc,
   WsTeamFollowThreadRpc,

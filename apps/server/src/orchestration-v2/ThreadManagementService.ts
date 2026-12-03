@@ -518,11 +518,13 @@ export interface ThreadManagementServiceShape {
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
+    readonly onSettled?: Effect.Effect<void>;
   }) => Effect.Effect<void, ThreadManagementFailure>;
   readonly settleThread: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly byOwnAgent: boolean;
+    readonly onSettled?: Effect.Effect<void>;
   }) => Effect.Effect<
     { readonly sequence: number } | { readonly settlesWhenTurnEnds: true },
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1346,6 +1348,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         expectedLatestRunId: latest.id,
       }).pipe(
+        Effect.tap(() => input.onSettled ?? Effect.void),
         Effect.as(true),
         // A notification can start between the projection read and the guarded dispatch.
         Effect.catchTags({
@@ -1379,6 +1382,7 @@ const make = Effect.gen(function* () {
         projectId: shell.projectId,
         threadId: shell.id,
         runId: shell.activeRunId,
+        ...(input.onSettled === undefined ? {} : { onSettled: input.onSettled }),
       }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(layerScope));
       return { settlesWhenTurnEnds: true } as const;
     }
@@ -1387,6 +1391,7 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
     });
+    yield* input.onSettled ?? Effect.void;
     return { sequence: result.sequence };
   });
 

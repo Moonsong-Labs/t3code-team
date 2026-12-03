@@ -880,6 +880,7 @@ it.effect.each([
     const subscribed = yield* Deferred.make<void>();
     const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
     const replayRejected = yield* Deferred.make<void>();
+    let pinCleared = false;
     let sequence = 0;
     let sequenceReads = 0;
     let rejectedCommandId: CommandId | undefined;
@@ -977,11 +978,19 @@ it.effect.each([
       Effect.provide(layerTest),
     );
     const fiber = yield* service
-      .settleAfterRun({ projectId, threadId, runId })
+      .settleAfterRun({
+        projectId,
+        threadId,
+        runId,
+        onSettled: Effect.sync(() => {
+          pinCleared = true;
+        }),
+      })
       .pipe(Effect.forkChild);
     if (followUp !== "none") {
       yield* Deferred.await(subscribed);
       expect(dispatched).toEqual([]);
+      expect(pinCleared).toBe(false);
       nextRun.status =
         followUp === "failed-notification"
           ? "failed"
@@ -998,6 +1007,7 @@ it.effect.each([
     if (followUp === "replayed-notification") {
       yield* Deferred.await(replayRejected);
       expect(dispatched).toEqual([]);
+      expect(pinCleared).toBe(false);
       sequence = 2;
       yield* Queue.offer(events, {
         sequence,
@@ -1006,6 +1016,7 @@ it.effect.each([
     }
     yield* Fiber.join(fiber);
     expect(dispatched).toEqual(settles ? ["thread.settle"] : []);
+    expect(pinCleared).toBe(settles);
   }),
 );
 

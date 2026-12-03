@@ -372,15 +372,35 @@ const requiredScopesForRpcCall = (
 export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
+  memberPinsEnabled: Effect.Effect<boolean> = Effect.succeed(false),
 ) =>
-  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) => {
-    const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
-    const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
-    if (requiredScope !== undefined) return Effect.fail(rpcAuthorizationError(requiredScope));
-    return onAuthorized === undefined
-      ? effect
-      : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
-  });
+  Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) =>
+    Effect.gen(function* () {
+      const command =
+        rpc._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand
+          ? (payload as OrchestrationV2Command)
+          : null;
+      if (
+        command !== null &&
+        (command.type === "thread.pin" ||
+          command.type === "thread.unpin" ||
+          command.type === "thread.pin.reorder") &&
+        (yield* memberPinsEnabled)
+      ) {
+        if (!scopes.includes(AuthOrchestrationReadScope))
+          return yield* rpcAuthorizationError(AuthOrchestrationReadScope);
+        return yield* onAuthorized === undefined
+          ? effect
+          : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+      }
+      const requiredScopes = requiredScopesForRpcCall(rpc._tag, payload);
+      const requiredScope = requiredScopes.find((scope) => !scopes.includes(scope));
+      if (requiredScope !== undefined) return yield* rpcAuthorizationError(requiredScope);
+      return yield* onAuthorized === undefined
+        ? effect
+        : Effect.tap(effect, () => onAuthorized(rpc._tag, payload));
+    }),
+  );
 
 /** Retrying can install or restart tools even though ordinary listing is readable. */
 export const requiredScopeForDeviceList = (input: DeviceListInput): AuthEnvironmentScope =>

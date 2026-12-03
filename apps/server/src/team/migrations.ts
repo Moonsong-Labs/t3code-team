@@ -871,6 +871,23 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
         END`;
     }),
   },
+  {
+    id: 18,
+    name: "member_thread_pins",
+    up: Effect.fn("TeamMigrations.memberThreadPins")(function* (sql) {
+      yield* sql`CREATE TABLE team_member_thread_pins (
+        team_id TEXT NOT NULL, member_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+        pinned_at TEXT NOT NULL, pin_order_key TEXT, updated_at TEXT NOT NULL,
+        PRIMARY KEY (team_id, member_id, thread_id)
+      )`;
+      yield* sql`CREATE INDEX idx_team_member_thread_pins_member ON team_member_thread_pins(team_id, member_id)`;
+      yield* sql`CREATE INDEX idx_team_member_thread_pins_thread ON team_member_thread_pins(team_id, thread_id)`;
+      yield* sql`CREATE TRIGGER team_member_thread_pins_tombstone AFTER UPDATE OF deleted_at ON orchestration_v2_projection_threads
+        WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM team_member_thread_pins WHERE thread_id = NEW.thread_id; END`;
+      yield* sql`CREATE TRIGGER team_member_thread_pins_delete AFTER DELETE ON orchestration_v2_projection_threads
+        BEGIN DELETE FROM team_member_thread_pins WHERE thread_id = OLD.thread_id; END`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

@@ -122,7 +122,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as TeamService from "../team/TeamService.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import { assertLocalAgentMcpExecutionAllowed } from "../team/hubOnly.ts";
-import { makeThreadSnoozeOverlay } from "../team/threadSnooze.ts";
+import { makeThreadPinOverlay, makeThreadSnoozeOverlay } from "../team/threadSnooze.ts";
 import * as TeamMcpAccess from "../team/mcpAccess.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -3851,7 +3851,10 @@ const make = Effect.gen(function* () {
       const readableThreadIds = yield* TeamMcpAccess.filterReadableThreadIds(
         rawProjectThreads.map((thread) => thread.id),
       );
-      const overlaySnooze = makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes());
+      const snooze = makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes());
+      const pin = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins());
+      const overlaySnooze = <T extends { readonly id: ThreadId }>(thread: T): T =>
+        pin(snooze(thread));
       const projectThreads = rawProjectThreads
         .filter((thread) => readableThreadIds.has(thread.id))
         .map(overlaySnooze);
@@ -3940,9 +3943,9 @@ const make = Effect.gen(function* () {
         shell: rawShell,
         runCount,
       } = yield* loadReadableThread(scope, input.threadId, runLimit);
-      const shell = makeThreadSnoozeOverlay(
-        yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]),
-      )(rawShell);
+      const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
+        makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
+      );
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;

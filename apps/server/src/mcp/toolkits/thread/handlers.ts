@@ -70,6 +70,9 @@ const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
 const topOfPinnedRunKey = Effect.fn("mcp.topOfPinnedRunKey")(function* (
   threads: Pick<ThreadManagement.ThreadManagementService["Service"], "listActiveShellIndex">,
 ) {
+  const memberPins = yield* TeamMcpAccess.loadThreadPins();
+  if (memberPins !== null)
+    return topOfPinnedRunOrderKey(memberPins.map((pin) => pin.pinOrderKey)) ?? undefined;
   const index = yield* threads.listActiveShellIndex().pipe(Effect.orElseSucceed(() => null));
   if (index === null) return undefined;
   const pinnedKeys = index.flatMap((entry) => (entry.pinnedAt == null ? [] : [entry.pinOrderKey]));
@@ -537,6 +540,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       if (
+        input.action !== "pin" &&
+        input.action !== "unpin" &&
         input.action !== "mark_unread" &&
         input.action !== "snooze" &&
         input.action !== "unsnooze"
@@ -545,8 +550,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       if (input.action === "settle") {
+        const onSettled = yield* TeamMcpAccess.settlementPinCleanup(common.threadId);
         return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id, onSettled })
           .pipe(Effect.mapError(dispatchFailure));
       }
       let command: OrchestrationV2Command;

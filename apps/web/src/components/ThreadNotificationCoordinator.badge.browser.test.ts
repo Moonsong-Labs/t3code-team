@@ -570,6 +570,7 @@ it("gates team thread notifications by creator, follow state, and completing tur
     invites: [],
     threadAttributions: [attribution],
     followedThreadIds: new Set(),
+    pinnedByThreadId: new Map(),
     snoozedByThreadId: new Map(),
     latestTurnByThreadId: new Map([[threadId, aliceRun1]]),
     turnAuthorByTurnId: new Map([[aliceRun1.turnId, aliceRun1]]),
@@ -631,6 +632,7 @@ it("gates team thread notifications by creator, follow state, and completing tur
   state.teamStates.set("one", {
     ...baseTeamState,
     followedThreadIds: new Set([threadId]),
+    pinnedByThreadId: new Map(),
     snoozedByThreadId: new Map([
       [
         threadId,
@@ -765,6 +767,7 @@ it("defers notifications and sound across team stream races without leaking coll
     invites: [],
     threadAttributions: [attribution],
     followedThreadIds: new Set(),
+    pinnedByThreadId: new Map(),
     snoozedByThreadId: new Map(),
     latestTurnByThreadId: new Map([[threadId, aliceRun1]]),
     turnAuthorByTurnId: new Map([[aliceRun1.turnId, aliceRun1]]),

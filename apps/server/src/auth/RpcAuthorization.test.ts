@@ -1029,3 +1029,57 @@ it.effect("requires provider management to send /logout through chat", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+it.effect.each([true, false])(
+  "read-scoped generic pins require Team Mode (%s)",
+  (memberPinsEnabled) =>
+    Effect.gen(function* () {
+      const method = ORCHESTRATION_V2_WS_METHODS.dispatchCommand;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+        ),
+      );
+      const handled: string[] = [];
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            group.toLayerHandler(method, (command) =>
+              Effect.sync(() => {
+                handled.push(command.type);
+                return { sequence: 1 };
+              }),
+            ),
+            RpcAuthorization.layer(
+              [AuthOrchestrationReadScope],
+              undefined,
+              Effect.succeed(memberPinsEnabled),
+            ),
+          ),
+        ),
+      );
+      for (const type of ["thread.pin", "thread.unpin", "thread.pin.reorder"] as const) {
+        const request = client[method]({
+          type,
+          commandId: CommandId.make(type),
+          threadId: ThreadId.make("pin"),
+          orderKey: "a0",
+        });
+        if (memberPinsEnabled) yield* request;
+        else
+          expect(yield* request.pipe(Effect.flip)).toMatchObject({
+            requiredPermission: AuthOrchestrationOperateScope,
+          });
+      }
+      expect(
+        yield* client[method]({
+          type: "thread.archive",
+          commandId: CommandId.make("archive"),
+          threadId: ThreadId.make("pin"),
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
+      expect(handled).toEqual(
+        memberPinsEnabled ? ["thread.pin", "thread.unpin", "thread.pin.reorder"] : [],
+      );
+    }),
+);

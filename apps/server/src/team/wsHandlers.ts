@@ -163,6 +163,15 @@ export function makeTeamWsRpcHandlers(
       teamService
         .listThreadAttributions(sessionId)
         .pipe(Effect.map((attributions) => ({ attributions }))),
+    [TEAM_WS_METHODS.teamPinThread]: (
+      payload: Parameters<typeof teamService.pinThread>[0]["payload"],
+    ) => teamService.pinThread({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamUnpinThread]: (
+      payload: Parameters<typeof teamService.unpinThread>[0]["payload"],
+    ) => teamService.unpinThread({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamReorderPinnedThread]: (
+      payload: Parameters<typeof teamService.reorderPinnedThread>[0]["payload"],
+    ) => teamService.reorderPinnedThread({ sessionId, payload }),
     [TEAM_WS_METHODS.teamSnoozeThread]: (
       payload: Parameters<typeof teamService.snoozeThread>[0]["payload"],
     ) => teamService.snoozeThread({ sessionId, payload }),
@@ -410,6 +419,12 @@ export const recordTeamDispatchEvents = (
   Effect.forEach(
     storedEvents,
     ({ event }) => {
+      if (event.type === "thread.settled" && command?.type === "thread.settle") {
+        return teamService.clearActorThreadPinAfterSettlement(
+          { kind: "session", sessionId },
+          command.threadId,
+        );
+      }
       if (event.type === "thread.created") {
         return teamService.recordThreadCreated({
           sessionId,
@@ -646,7 +661,7 @@ export const adaptThreadStreamForSession = <E, R>(
     teamService.subscribeAccessChanges().pipe(
       Stream.filterEffect((change) =>
         options?.upstreamCompat === true &&
-        change.type === "memberSnooze" &&
+        (change.type === "memberSnooze" || change.type === "memberPin") &&
         change.threadId === threadId
           ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
           : Effect.succeed(false),
@@ -689,6 +704,27 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
     sessionId: AuthSessionId,
     command: OrchestrationV2Command,
   ) {
+    if (
+      command.type === "thread.pin" ||
+      command.type === "thread.unpin" ||
+      command.type === "thread.pin.reorder"
+    ) {
+      if (!(yield* teamService.isTeamConfigured())) return false;
+      yield* teamService.updateActorThreadPin({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        action:
+          command.type === "thread.pin"
+            ? "pin"
+            : command.type === "thread.unpin"
+              ? "unpin"
+              : "reorder",
+        ...("orderKey" in command && command.orderKey !== undefined
+          ? { orderKey: command.orderKey }
+          : {}),
+      });
+      return true;
+    }
     if (command.type === "thread.metadata.update" && command.limitRecovery?.snooze !== undefined) {
       if (!(yield* teamService.isTeamConfigured())) return false;
       const { threadId, limitRecovery } = command;
@@ -902,6 +938,7 @@ export const guardThreadScopedStreamForSession = <A, E, R>(
             if (
               change.type === "memberVisibility" ||
               change.type === "memberFollow" ||
+              change.type === "memberPin" ||
               change.type === "memberSnooze" ||
               change.type === "memberPseudo" ||
               (change.type === "threadView" && change.threadId !== threadId)

@@ -2561,6 +2561,7 @@
   "ce12d88ccfbf1221": "Échec du réordonnancement des fils actifs",
   "bfbb62b05e014f62": "Échec du réordonnancement des fils épinglés",
   "195a5029df504a1e": "Échec du report du fil",
+  "d2ee549d632bc46e": "Épingler ({count})",
   "8af746628aa06e30": "Clore ({count})",
   "c12debf08e59743e": "Reporter ({count})",
   "5b0d7be35b711cff": "Personnalisé…",

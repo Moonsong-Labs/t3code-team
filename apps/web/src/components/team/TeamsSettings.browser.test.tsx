@@ -70,6 +70,7 @@ const makeTeamState = (
     views: [defaultView],
     invites: [],
     threadAttributions: [],
+    pinnedByThreadId: new Map(),
     snoozedByThreadId: new Map(),
     followedThreadIds: new Set(),
     latestTurnByThreadId: new Map(),

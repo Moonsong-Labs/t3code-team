@@ -23,7 +23,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { TeamService } from "./TeamService.ts";
-import { makeThreadSnoozeOverlay, overlayCompatRecoverySnooze } from "./threadSnooze.ts";
+import {
+  makeThreadPinOverlay,
+  makeThreadSnoozeOverlay,
+  overlayCompatRecoverySnooze,
+} from "./threadSnooze.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 
 export interface TeamThreadTitlePrefixContext {
@@ -145,6 +149,7 @@ export function formatUpstreamCompatReadOnlyViewBlockedMessage(): string {
 }
 
 export interface UpstreamCompatTitleLookup {
+  readonly listActorThreadPins?: TeamService["Service"]["listActorThreadPins"];
   readonly listActorThreadSnoozes?: TeamService["Service"]["listActorThreadSnoozes"];
   readonly isTeamConfigured: () => Effect.Effect<boolean>;
   readonly getThreadTitlePrefixContextMap: (
@@ -216,7 +221,22 @@ const loadSnoozeOverlay = (
   (sessionId === undefined || lookup.listActorThreadSnoozes === undefined || threadIds.length === 0
     ? Effect.succeed(null)
     : lookup.listActorThreadSnoozes({ kind: "session", sessionId }, threadIds)
-  ).pipe(Effect.map(makeThreadSnoozeOverlay));
+  ).pipe(
+    Effect.flatMap((rows) =>
+      Effect.gen(function* () {
+        const snooze = makeThreadSnoozeOverlay(rows);
+        const configured = yield* lookup.isTeamConfigured();
+        const pin = makeThreadPinOverlay(
+          !configured
+            ? null
+            : sessionId === undefined || lookup.listActorThreadPins === undefined
+              ? []
+              : yield* lookup.listActorThreadPins({ kind: "session", sessionId }, threadIds),
+        );
+        return <T extends { readonly id: ThreadId }>(thread: T): T => pin(snooze(thread));
+      }),
+    ),
+  );
 
 export const adaptThreadShellsForUpstreamCompat = Effect.fn(
   "UpstreamMobileCompat.adaptThreadShells",

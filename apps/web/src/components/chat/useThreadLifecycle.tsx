@@ -1,3 +1,4 @@
+import { readTeamThreadPinAccess } from "../team/threadSnooze";
 import { isTeamThreadSnoozedForNotification, overlayTeamThreadSnooze } from "../team/threadSnooze";
 import { useTeamThreadLocation } from "~/state/team";
 import { msg, useGT, useMessages } from "gt-react";
@@ -752,8 +753,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       ) {
         return false;
       }
-      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (
+        !(
+          readTeamThreadPinAccess(activeThreadRef)?.canPin ??
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        )
+      )
+        return false;
       void (
         activeThreadPinned ? confirmAndUnpinThread(activeThreadRef) : pinThread(activeThreadRef)
       ).then(

@@ -1,4 +1,6 @@
 import {
+  overlayTeamThreadSnooze,
+  readTeamThreadPinAccess,
   readTeamSnoozeActionPermission,
   readTeamThreadSnoozeAccess,
 } from "../components/team/threadSnooze";
@@ -134,8 +136,9 @@ export function useThreadActionMenu(input: {
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
   const readMenu = () => {
     if (threadRef === null) return null;
-    const thread = readThreadShell(threadRef);
-    if (!thread) return null;
+    const raw = readThreadShell(threadRef);
+    if (!raw) return null;
+    const thread = overlayTeamThreadSnooze(raw, readTeamThreadPinAccess(threadRef)?.teamState);
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
     const teamSnooze = readTeamThreadSnoozeAccess(threadRef);
@@ -167,6 +170,7 @@ export function useThreadActionMenu(input: {
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
+      canTriagePin: readTeamThreadPinAccess(threadRef)?.canPin === true,
       canTriageSnooze: teamSnooze?.canSnooze === true || teamSnooze?.canUnsnooze === true,
       isSnoozed:
         teamSnooze === null

@@ -884,6 +884,23 @@ export const TeamTurnAttribution = Schema.Struct({
 });
 export type TeamTurnAttribution = typeof TeamTurnAttribution.Type;
 
+export const TeamThreadPinState = Schema.Struct({
+  threadId: ThreadId,
+  pinnedAt: IsoDateTime,
+  pinOrderKey: Schema.NullOr(Schema.String),
+});
+export type TeamThreadPinState = typeof TeamThreadPinState.Type;
+export const TeamThreadPinInput = Schema.Struct({
+  threadId: ThreadId,
+  orderKey: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type TeamThreadPinInput = typeof TeamThreadPinInput.Type;
+export const TeamThreadPinReorderInput = Schema.Struct({
+  threadId: ThreadId,
+  orderKey: TrimmedNonEmptyString,
+});
+export type TeamThreadPinReorderInput = typeof TeamThreadPinReorderInput.Type;
+
 export const TeamThreadSnoozeState = Schema.Struct({
   threadId: ThreadId,
   snoozedUntil: Schema.NullOr(IsoDateTime),
@@ -1443,6 +1460,7 @@ export const TeamStateSnapshot = Schema.Struct({
   views: Schema.Array(TeamView),
   threadAttributions: Schema.Array(TeamThreadAttribution),
   followedThreadIds: Schema.Array(ThreadId),
+  pinnedThreads: Schema.optionalKey(Schema.Array(TeamThreadPinState)),
   threadSnoozes: Schema.optionalKey(Schema.Array(TeamThreadSnoozeState)),
   latestTurnAttributions: Schema.Array(TeamTurnAttribution),
   teamProjects: Schema.optionalKey(Schema.Array(TeamProjectAssignment)),
@@ -1520,6 +1538,15 @@ export const TeamStateStreamEvent = Schema.Union([
     version: Schema.Literal(1),
     type: Schema.Literal("threadFollowChanged"),
     payload: TeamThreadFollowChangedPayload,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("threadPinUpdated"),
+    payload: Schema.Struct({
+      memberId: TeamMemberId,
+      threadId: ThreadId,
+      pin: Schema.NullOr(TeamThreadPinState),
+    }),
   }),
   Schema.Struct({
     version: Schema.Literal(1),

@@ -531,6 +531,40 @@ describe("upstreamMobileCompat integration", () => {
           [bobThread, "bob: Bob task"],
         ]);
 
+        for (const [type, orderKey] of [
+          ["thread.pin", "a0"],
+          ["thread.pin.reorder", "a1"],
+          ["thread.unpin", undefined],
+        ] as const) {
+          const command = yield* teamService.assertAndNormalizeDispatchCommand(
+            bobSession.sessionId,
+            {
+              type,
+              commandId: CommandId.make(type),
+              threadId: aliceLockedThread,
+              orderKey: orderKey ?? "a0",
+            },
+          );
+          expect(yield* interceptTeamThreadSnooze(teamService, bobSession.sessionId, command)).toBe(
+            true,
+          );
+          const bobPins = yield* adaptShellSnapshotForUpstreamCompat(
+            teamService,
+            bobSession.sessionId,
+            snapshot,
+            false,
+          );
+          const thread = bobPins.threads.find((t) => t.id === aliceLockedThread);
+          expect(thread?.pinOrderKey).toBe(orderKey ?? null);
+          expect(thread?.pinnedAt != null).toBe(type !== "thread.unpin");
+          const alicePins = yield* adaptShellSnapshotForUpstreamCompat(
+            teamService,
+            aliceSession.sessionId,
+            snapshot,
+            false,
+          );
+          expect(alicePins.threads.every((t) => t.pinnedAt == null)).toBe(true);
+        }
         const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
         const runId = RunId.make("usage-limit-run");
         const recoveryCommand = {

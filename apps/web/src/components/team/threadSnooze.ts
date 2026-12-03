@@ -57,6 +57,9 @@ export function overlayTeamThreadSnooze<T extends { readonly id: ThreadId }>(
   const snooze = teamState.snoozedByThreadId.get(thread.id);
   return {
     ...thread,
+    ...(teamState.pinnedByThreadId.has(thread.id) ? { settledOverride: null } : {}),
+    pinnedAt: teamState.pinnedByThreadId.get(thread.id)?.pinnedAt ?? null,
+    pinOrderKey: teamState.pinnedByThreadId.get(thread.id)?.pinOrderKey ?? null,
     snoozedUntil: snooze?.snoozedUntil ?? null,
     snoozedAt: snooze?.snoozedAt ?? null,
     lastSnoozeWakeAt: snooze?.lastSnoozeWakeAt ?? null,
@@ -115,7 +118,41 @@ export function isTeamThreadSnoozedForNotification(
   );
 }
 
+export function readTeamThreadPinAccess(ref: ScopedThreadRef) {
+  const location = readTeamThreadLocation(ref.environmentId, ref.threadId, appAtomRegistry);
+  if (location === null) return null;
+  return {
+    ...location,
+    canPin:
+      location.teamState.currentMember?.status === "active" &&
+      appAtomRegistry.get(teamEnvironment.pinThread.permissionAtom(location.teamEnvironmentId)),
+  };
+}
+
+export function updateTeamThreadPin(
+  ref: ScopedThreadRef,
+  action: "pin" | "unpin" | "reorder",
+  orderKey?: string,
+) {
+  const access = readTeamThreadPinAccess(ref);
+  if (access === null) return null;
+  if (action === "reorder")
+    return runAtomCommand(appAtomRegistry, teamEnvironment.reorderPinnedThread, {
+      environmentId: access.teamEnvironmentId,
+      input: { threadId: ref.threadId, orderKey: orderKey ?? "" },
+    });
+  return runAtomCommand(
+    appAtomRegistry,
+    action === "pin" ? teamEnvironment.pinThread : teamEnvironment.unpinThread,
+    {
+      environmentId: access.teamEnvironmentId,
+      input: { threadId: ref.threadId, ...(orderKey === undefined ? {} : { orderKey }) },
+    },
+  );
+}
+
 export function readTeamSnoozeActionPermission(ref: ScopedThreadRef, action: string) {
+  if (action === "pin" || action === "unpin") return readTeamThreadPinAccess(ref)?.canPin;
   if (action !== "unsnooze" && !action.startsWith("snooze:")) return undefined;
   const access = readTeamThreadSnoozeAccess(ref);
   return action === "unsnooze" ? access?.canUnsnooze : access?.canSnooze;

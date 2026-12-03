@@ -2,6 +2,7 @@ import type {
   AuthSessionId,
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
+  TeamThreadPinState,
   TeamThreadSnoozeState,
   ThreadId,
 } from "@t3tools/contracts";
@@ -10,6 +11,20 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { TeamService } from "./TeamService.ts";
+
+export function makeThreadPinOverlay(rows: ReadonlyArray<TeamThreadPinState> | null) {
+  const byId = rows === null ? null : new Map(rows.map((row) => [row.threadId, row]));
+  return <T extends { readonly id: ThreadId }>(thread: T): T => {
+    if (byId === null) return thread;
+    const pin = byId.get(thread.id);
+    return {
+      ...thread,
+      ...(pin ? { settledOverride: null } : {}),
+      pinnedAt: pin ? DateTime.makeUnsafe(pin.pinnedAt) : null,
+      pinOrderKey: pin?.pinOrderKey ?? null,
+    };
+  };
+}
 
 export function makeThreadSnoozeOverlay(rows: ReadonlyArray<TeamThreadSnoozeState> | null) {
   const byId = rows === null ? null : new Map(rows.map((row) => [row.threadId, row]));
@@ -84,10 +99,12 @@ export function overlayCompatRecoverySnooze(
     : thread;
 }
 
-export const loadMemberSnoozeOverlay = (
+export const loadMemberSnoozeOverlay = Effect.fn("TeamThreadSnooze.loadMemberOverlay")(function* (
   teamService: TeamService["Service"],
   sessionId: AuthSessionId,
-) =>
-  teamService
-    .listActorThreadSnoozes({ kind: "session", sessionId })
-    .pipe(Effect.map(makeThreadSnoozeOverlay));
+) {
+  const actor = { kind: "session" as const, sessionId };
+  const snooze = makeThreadSnoozeOverlay(yield* teamService.listActorThreadSnoozes(actor));
+  const pin = makeThreadPinOverlay(yield* teamService.listActorThreadPins(actor));
+  return <T extends { readonly id: ThreadId }>(thread: T): T => pin(snooze(thread));
+});

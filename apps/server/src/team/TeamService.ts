@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 digest for invite token hashing.
 import * as NodeCrypto from "node:crypto";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
@@ -173,6 +174,9 @@ import {
   type TeamThreadAttribution,
   type TeamThreadFollowInput,
   type TeamThreadSnoozeInput,
+  type TeamThreadPinState,
+  type TeamThreadPinInput,
+  type TeamThreadPinReorderInput,
   type TeamThreadSnoozeState,
   type TeamThreadUnsnoozeInput,
   type TeamThreadFollowResult,
@@ -349,6 +353,7 @@ export type TeamAccessChangeEvent =
   | { readonly type: "view"; readonly viewId: TeamViewId }
   | { readonly type: "member"; readonly memberId: TeamMemberId }
   | { readonly type: "memberVisibility"; readonly memberId: TeamMemberId }
+  | { readonly type: "memberPin"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberSnooze"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberFollow"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberPseudo"; readonly memberId: TeamMemberId }
@@ -778,6 +783,32 @@ export class TeamService extends Context.Service<
       boundThreadId?: ThreadId | null,
       options?: { readonly isRunNow?: boolean; readonly action?: TeamScheduledTaskAction },
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly clearActorThreadPinAfterSettlement: (
+      actor: TeamActor,
+      threadId: ThreadId,
+    ) => Effect.Effect<void, TeamOperationError>;
+    readonly listActorThreadPins: (
+      actor: TeamActor,
+      threadIds?: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<TeamThreadPinState> | null>;
+    readonly updateActorThreadPin: (input: {
+      readonly actor: TeamActor;
+      readonly threadId: ThreadId;
+      readonly action: "pin" | "unpin" | "reorder";
+      readonly orderKey?: string;
+    }) => Effect.Effect<TeamThreadPinState | null, TeamOperationError>;
+    readonly pinThread: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamThreadPinInput;
+    }) => Effect.Effect<TeamThreadPinState | null, TeamOperationError>;
+    readonly unpinThread: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamThreadPinInput;
+    }) => Effect.Effect<TeamThreadPinState | null, TeamOperationError>;
+    readonly reorderPinnedThread: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamThreadPinReorderInput;
+    }) => Effect.Effect<TeamThreadPinState | null, TeamOperationError>;
     readonly listActorThreadSnoozes: (
       actor: TeamActor,
       threadIds?: ReadonlyArray<ThreadId>,
@@ -1939,6 +1970,10 @@ const make = Effect.gen(function* () {
       views: visibleViews,
       threadAttributions,
       followedThreadIds,
+      pinnedThreads:
+        currentMember?.status === "active"
+          ? ((yield* listActorThreadPins(sessionActor(sessionId))) ?? [])
+          : [],
       threadSnoozes:
         currentMember?.status === "active"
           ? (yield* repository
@@ -2044,11 +2079,17 @@ const make = Effect.gen(function* () {
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
-              if (event.type === "threadFollowChanged" || event.type === "threadSnoozeChanged") {
+              if (
+                event.type === "threadFollowChanged" ||
+                event.type === "threadSnoozeChanged" ||
+                event.type === "threadPinUpdated"
+              ) {
                 // Keep each member's follow updates scoped to their own connected sessions.
                 return currentMember !== null &&
                   currentMember.status === "active" &&
-                  event.payload.memberId === currentMember.id
+                  event.payload.memberId === currentMember.id &&
+                  (event.type !== "threadPinUpdated" ||
+                    (yield* canReadThread(sessionId, event.payload.threadId)))
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
@@ -6606,6 +6647,9 @@ const make = Effect.gen(function* () {
       case "thread.snooze":
       case "thread.unsnooze":
         return command;
+      case "thread.pin":
+      case "thread.unpin":
+      case "thread.pin.reorder":
       case "thread.visit":
       case "thread.mark-unread":
         yield* assertActorCanReadThread(actor, command.threadId);
@@ -6754,10 +6798,7 @@ const make = Effect.gen(function* () {
       case "thread.unarchive":
       case "thread.unsettle":
       case "thread.auto-settle.set":
-      case "thread.pin":
-      case "thread.unpin":
       case "thread.tag.set":
-      case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
@@ -6799,6 +6840,151 @@ const make = Effect.gen(function* () {
     );
     return attributions.filter((item) => readableIds.has(item.threadId));
   }, Effect.mapError(toInternalError));
+
+  const listActorThreadPins = Effect.fn("TeamService.listActorThreadPins")(function* (
+    actor: TeamActor,
+    threadIds?: ReadonlyArray<ThreadId>,
+  ) {
+    if (!(yield* isTeamConfigured())) return null;
+    const member = yield* resolveMemberForActor(actor).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (Option.isNone(member) || member.value.status !== "active") return [];
+    const pins = yield* repository
+      .listThreadPins(member.value.teamId, member.value.id, threadIds)
+      .pipe(Effect.orElseSucceed(() => []));
+    return yield* Effect.filter(pins, (pin) => canActorReadThread(actor, pin.threadId));
+  });
+
+  const updateActorThreadPin = Effect.fn("TeamService.updateActorThreadPin")(function* (input: {
+    readonly actor: TeamActor;
+    readonly threadId: ThreadId;
+    readonly action: "pin" | "unpin" | "reorder";
+    readonly orderKey?: string;
+  }) {
+    const team = yield* requireWorkspace();
+    const member = yield* resolveMemberForActor(input.actor).pipe(Effect.mapError(toInternalError));
+    if (
+      Option.isNone(member) ||
+      member.value.status !== "active" ||
+      member.value.teamId !== team.id ||
+      !(yield* canActorReadThread(input.actor, input.threadId)) ||
+      (yield* repository
+        .isThreadDeletedInProjection(input.threadId)
+        .pipe(Effect.mapError(toInternalError)))
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to view this thread.",
+      });
+    }
+    if (input.orderKey !== undefined && input.orderKey.trim().length === 0) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "Pin order key must not be empty.",
+      });
+    }
+    if (input.action === "reorder" && input.orderKey === undefined) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "Reordering a pin requires an order key.",
+      });
+    }
+    const attribution = yield* repository
+      .getThreadAttribution(input.threadId)
+      .pipe(Effect.mapError(toInternalError));
+    if (
+      (Option.isNone(attribution) &&
+        !(yield* repository
+          .threadExistsInProjection(input.threadId)
+          .pipe(Effect.mapError(toInternalError)))) ||
+      (yield* repository
+        .isThreadArchivedInProjection(input.threadId)
+        .pipe(Effect.mapError(toInternalError)))
+    ) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "The thread is missing or archived.",
+      });
+    }
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const orderKey =
+      input.orderKey ??
+      (input.action === "pin"
+        ? (topOfPinnedRunOrderKey(
+            (yield* repository
+              .listThreadPins(team.id, member.value.id)
+              .pipe(Effect.mapError(toInternalError))).map((pin) => pin.pinOrderKey),
+          ) ?? undefined)
+        : undefined);
+    const pin = yield* repository
+      .setThreadPin({
+        ...input,
+        ...(orderKey === undefined ? {} : { orderKey }),
+        teamId: team.id,
+        memberId: member.value.id,
+        now,
+      })
+      .pipe(Effect.mapError(toInternalError));
+    if (input.action === "reorder" && pin === null) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "The thread is not pinned.",
+      });
+    }
+    if (input.action === "pin") {
+      const snooze = yield* repository
+        .setThreadSnooze({
+          teamId: team.id,
+          memberId: member.value.id,
+          threadId: input.threadId,
+          snoozedUntil: null,
+          now,
+        })
+        .pipe(Effect.mapError(toInternalError));
+      if (snooze !== null) yield* publishSnooze(member.value.id, input.threadId, snooze);
+    }
+    yield* publish({
+      version: 1,
+      type: "threadPinUpdated",
+      payload: { memberId: member.value.id, threadId: input.threadId, pin },
+    });
+    yield* publishAccessChange({
+      type: "memberPin",
+      memberId: member.value.id,
+      threadId: input.threadId,
+    });
+    return pin;
+  }, threadFollowSnoozeLock);
+
+  const clearActorThreadPinAfterSettlement = Effect.fn(
+    "TeamService.clearActorThreadPinAfterSettlement",
+  )(function* (actor: TeamActor, threadId: ThreadId) {
+    const pins = yield* listActorThreadPins(actor, [threadId]);
+    if (pins?.length) yield* updateActorThreadPin({ actor, threadId, action: "unpin" });
+  });
+
+  const pinThread = ({
+    sessionId,
+    payload,
+  }: {
+    readonly sessionId: AuthSessionId;
+    readonly payload: TeamThreadPinInput;
+  }) => updateActorThreadPin({ ...payload, actor: sessionActor(sessionId), action: "pin" });
+  const unpinThread = ({
+    sessionId,
+    payload,
+  }: {
+    readonly sessionId: AuthSessionId;
+    readonly payload: TeamThreadPinInput;
+  }) => updateActorThreadPin({ ...payload, actor: sessionActor(sessionId), action: "unpin" });
+  const reorderPinnedThread = ({
+    sessionId,
+    payload,
+  }: {
+    readonly sessionId: AuthSessionId;
+    readonly payload: TeamThreadPinReorderInput;
+  }) => updateActorThreadPin({ ...payload, actor: sessionActor(sessionId), action: "reorder" });
 
   const listActorThreadSnoozes = Effect.fn("TeamService.listActorThreadSnoozes")(function* (
     actor: TeamActor,
@@ -11855,7 +12041,8 @@ const make = Effect.gen(function* () {
         const followed = yield* repository
           .isFollowingThread({ threadId: onlyThreadId, memberId: member.id })
           .pipe(Effect.orElseSucceed(() => false));
-        return followed ? readableIds : new Set<ThreadId>();
+        const pins = yield* listActorThreadPins(sessionActor(sessionId), [onlyThreadId]);
+        return followed || (pins?.length ?? 0) > 0 ? readableIds : new Set<ThreadId>();
       }
       const [attributions, followedIds] = yield* Effect.all([
         repository
@@ -11869,6 +12056,8 @@ const make = Effect.gen(function* () {
         attributions.map((entry) => [entry.threadId, entry] as const),
       );
       const followedSet = new Set<ThreadId>(followedIds);
+      const pins = yield* listActorThreadPins(sessionActor(sessionId));
+      const pinnedSet = new Set(pins?.map((pin) => pin.threadId));
       const visible = new Set<ThreadId>();
       for (const threadId of readableIds) {
         const attribution = attributionByThreadId.get(threadId);
@@ -11877,7 +12066,11 @@ const make = Effect.gen(function* () {
           visible.add(threadId);
           continue;
         }
-        if (attribution.creatorMemberId === member.id || followedSet.has(threadId)) {
+        if (
+          attribution.creatorMemberId === member.id ||
+          followedSet.has(threadId) ||
+          pinnedSet.has(threadId)
+        ) {
           visible.add(threadId);
         }
       }
@@ -11917,6 +12110,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => Option.none<TeamThreadAttribution>()));
     if (Option.isNone(attributionOption)) return true;
     if (attributionOption.value.creatorMemberId === member.id) return true;
+    if ((yield* listActorThreadPins(sessionActor(sessionId), [threadId]))?.length) return true;
     return yield* repository
       .isFollowingThread({ threadId, memberId: member.id })
       .pipe(Effect.orElseSucceed(() => false));
@@ -11933,9 +12127,11 @@ const make = Effect.gen(function* () {
     if (
       change.type === "memberVisibility" ||
       change.type === "memberFollow" ||
+      change.type === "memberPin" ||
       change.type === "memberSnooze"
     ) {
-      if (change.type !== "memberSnooze" && !upstreamCompat) return false;
+      if (change.type !== "memberSnooze" && change.type !== "memberPin" && !upstreamCompat)
+        return false;
       const memberIdOption = yield* resolveMemberIdForSession(sessionId);
       return Option.isSome(memberIdOption) && memberIdOption.value === change.memberId;
     }
@@ -13326,6 +13522,12 @@ const make = Effect.gen(function* () {
     deleteScheduledTaskMeta,
     assertActorCanMutateScheduledTask,
     assertCanMutateScheduledTask,
+    clearActorThreadPinAfterSettlement,
+    listActorThreadPins,
+    updateActorThreadPin,
+    pinThread,
+    unpinThread,
+    reorderPinnedThread,
     listActorThreadSnoozes,
     updateActorThreadSnooze,
     snoozeThread,

@@ -2,6 +2,7 @@ import {
   isTeamThreadSnoozedForNotification,
   overlayTeamSidebarThreadSnooze,
   resolveSidebarThreadTeamState,
+  readTeamThreadPinAccess,
   readTeamSnoozeActionPermission,
   readTeamThreadSnoozeAccess,
 } from "./team/threadSnooze";
@@ -648,6 +649,7 @@ function useSidebarThreads(input: {
   return {
     ...partition,
     threads,
+    overlaidThreads: teamFilteredThreads,
     workingShelfEnabled,
     searchableThreads: [
       ...pinnedThreads,
@@ -687,7 +689,9 @@ function useSidebarThreads(input: {
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
     pinnedKeysById: new Map(
-      threads.map((thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const),
+      teamFilteredThreads.map(
+        (thread) => [threadShellKey(thread), thread.pinOrderKey ?? null] as const,
+      ),
     ),
     activeKeysById: new Map([
       ...threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
@@ -1421,6 +1425,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     workingShelfEnabled,
+    overlaidThreads,
     pinnedThreads,
     draggableThreadKeys,
     activeReorderableThreadKeys,
@@ -2013,7 +2018,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     optimisticDrop !== null &&
     isOptimisticDropReleased({
       optimisticDrop,
-      threads,
+      threads: overlaidThreads,
       pinnedKeys,
       activeKeys,
       now: snoozeNow,
@@ -2022,7 +2027,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setOptimisticDrop(null);
   }
   const attemptPin = (threadRef: ScopedThreadRef) => {
-    void (async () => {
+    return (async () => {
       const result = await pinThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -2037,7 +2042,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const attemptUnpin = (threadRef: ScopedThreadRef) => {
-    void (async () => {
+    return (async () => {
       const result = await confirmAndUnpinThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -2277,12 +2282,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? plan.assignments
           : [];
     if (
-      !checkThreadOperations(
-        [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
-          const thread = threadByKey.get(key);
-          return thread ? [thread] : [];
-        }),
-      )
+      !(plan.kind === "pin" ||
+      plan.kind === "reorder-pinned" ||
+      (plan.kind === "move-active" &&
+        plan.unpin &&
+        !plan.unsettle &&
+        !plan.unsnooze &&
+        plan.assignments.length === 0)
+        ? [activeKey, ...assignments.map(({ id }) => id)].every((key) => {
+            const thread = threadByKey.get(key);
+            return (
+              thread !== undefined &&
+              (readTeamThreadPinAccess(scopeThreadRef(thread.environmentId, thread.id))?.canPin ??
+                canOperateThreads([thread]))
+            );
+          })
+        : checkThreadOperations(
+            [activeKey, ...assignments.map(({ id }) => id)].flatMap((key) => {
+              const thread = threadByKey.get(key);
+              return thread ? [thread] : [];
+            }),
+          ))
     )
       return;
     const drop = {
@@ -2489,6 +2509,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         supportedCount: titleRegenerationThreads.length,
         actionableCount: regeneratableTitleThreads.length,
       });
+      const unpinnedSelectedThreads = selectedThreads.filter(
+        (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt == null,
+      );
+      const canPinSelection = (threads: typeof selectedThreads) =>
+        threads.every(
+          (thread) =>
+            readTeamThreadPinAccess(scopeThreadRef(thread.environmentId, thread.id))?.canPin ??
+            canOperateThreads([thread]),
+        );
       const pinnedSelectedThreads = selectedThreads.filter(
         (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
       );
@@ -2505,8 +2534,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
+            ...(unpinnedSelectedThreads.length > 0
+              ? [
+                  {
+                    id: "pin",
+                    label: gt("Pin ({count})", { count: unpinnedSelectedThreads.length }),
+                    disabled: !canPinSelection(unpinnedSelectedThreads),
+                  },
+                ]
+              : []),
             ...(unpinMenuItem
-              ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
+              ? [{ ...unpinMenuItem, disabled: !canPinSelection(pinnedSelectedThreads) }]
               : []),
             {
               id: "settle",
@@ -2572,6 +2610,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (clicked.value === "settle" && actionTargets.length === 0) return;
       if (
         clicked.value !== "mark-unread" &&
+        clicked.value !== "pin" &&
+        clicked.value !== "unpin" &&
         (clicked.value.startsWith("snooze:")
           ? !actionTargets.every(
               (thread) =>
@@ -2629,9 +2669,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         return;
       }
-      if (clicked.value === "unpin") {
-        for (const thread of pinnedSelectedThreads) {
-          attemptUnpin(scopeThreadRef(thread.environmentId, thread.id));
+      if (clicked.value === "pin" || clicked.value === "unpin") {
+        const targets = clicked.value === "pin" ? unpinnedSelectedThreads : pinnedSelectedThreads;
+        if (!canPinSelection(targets)) return;
+        for (const thread of targets) {
+          await (clicked.value === "pin" ? attemptPin : attemptUnpin)(
+            scopeThreadRef(thread.environmentId, thread.id),
+          );
         }
         clearSelection();
         return;
@@ -2860,6 +2904,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
               isSnoozed,
+              canTriagePin: readTeamThreadPinAccess(threadRef)?.canPin === true,
               canTriageSnooze: teamSnooze?.canSnooze === true || teamSnooze?.canUnsnooze === true,
               canSnoozeNow:
                 (teamSnooze?.canSnooze ?? true) &&

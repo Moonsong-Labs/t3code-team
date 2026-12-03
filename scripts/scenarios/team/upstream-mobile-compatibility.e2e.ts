@@ -578,6 +578,85 @@ test("unmodified upstream mobile client inherits member identity via standard pa
           topology.teamServer.origin,
           aliceToken,
         );
+        // Mobile dispatch and two concurrent member subscriptions must keep pins private.
+        for (const [threadId, orderKey] of [
+          [aliceLockedThread!.id, "a0"],
+          [bobMobileThreadId, "a1"],
+        ] as const) {
+          yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.pin",
+            commandId: CommandId.make(`pin-${threadId}`),
+            threadId,
+            orderKey,
+          });
+        }
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.pin.reorder",
+          commandId: CommandId.make("reorder-member-pin"),
+          threadId: aliceLockedThread!.id,
+          orderKey: "a2",
+        });
+        const readPins = () =>
+          fetchShellSnapshotHttp({
+            origin: topology.teamServer.origin,
+            accessToken: bobMobileToken,
+            teamAware: false,
+          });
+        const pinnedIds = (snapshot: OrchestrationV2ShellSnapshot) =>
+          snapshot.threads
+            .filter((t) => t.pinnedAt != null)
+            .sort((a, b) => (a.pinOrderKey ?? "").localeCompare(b.pinOrderKey ?? ""))
+            .map((t) => t.id);
+        expect(pinnedIds(yield* Effect.promise(readPins))).toEqual([
+          bobMobileThreadId,
+          aliceLockedThread!.id,
+        ]);
+        yield* Effect.promise(() => bob.page.reload());
+        expect(pinnedIds(yield* Effect.promise(readPins))).toEqual([
+          bobMobileThreadId,
+          aliceLockedThread!.id,
+        ]);
+        const aliceSnapshot = yield* Effect.promise(() =>
+          fetchShellSnapshotHttp({
+            origin: topology.teamServer.origin,
+            accessToken: aliceToken,
+            teamAware: true,
+          }),
+        );
+        expect(pinnedIds(aliceSnapshot)).toEqual([]);
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.settle",
+          commandId: CommandId.make("settle-member-pin"),
+          threadId: bobMobileThreadId,
+        });
+        expect(pinnedIds(yield* Effect.promise(readPins))).toEqual([aliceLockedThread!.id]);
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.unsettle",
+          reason: "user",
+          commandId: CommandId.make("undo-settle-member-pin"),
+          threadId: bobMobileThreadId,
+        });
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.pin",
+          commandId: CommandId.make("restore-member-pin"),
+          threadId: bobMobileThreadId,
+          orderKey: "a1",
+        });
+        expect(pinnedIds(yield* Effect.promise(readPins))).toEqual([
+          bobMobileThreadId,
+          aliceLockedThread!.id,
+        ]);
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.unpin",
+          commandId: CommandId.make("unpin-member-pin"),
+          threadId: bobMobileThreadId,
+        });
+        expect(pinnedIds(yield* Effect.promise(readPins))).toEqual([aliceLockedThread!.id]);
+        yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.unpin",
+          commandId: CommandId.make("unpin-last-member-pin"),
+          threadId: aliceLockedThread!.id,
+        });
         yield* aliceWsClient["team.assignProject"]({
           projectId: ProjectId.make(teamProjectId),
         });

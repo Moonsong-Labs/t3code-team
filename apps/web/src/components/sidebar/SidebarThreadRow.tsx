@@ -530,10 +530,18 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
+  const teamPinLocation = useTeamThreadLocation(rowProps.thread.environmentId, rowProps.thread.id);
+  const teamPinPermitted = useAtomValue(
+    teamEnvironment.pinThread.permissionAtom(teamPinLocation?.teamEnvironmentId ?? null),
+  );
+  const canPinThread =
+    teamPinLocation === null
+      ? canOperateThread
+      : teamPinLocation.teamState.currentMember?.status === "active" && teamPinPermitted;
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
-      sortableDisabled || !canOperateThread
+      sortableDisabled || !canPinThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
@@ -1038,6 +1046,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
   const teamSnoozeLocation = useTeamThreadLocation(thread.environmentId, thread.id);
+  const teamPinPermitted = useAtomValue(
+    teamEnvironment.pinThread.permissionAtom(teamSnoozeLocation?.teamEnvironmentId ?? null),
+  );
+  const canPinThread =
+    teamSnoozeLocation === null
+      ? canOperateThread
+      : teamSnoozeLocation.teamState.currentMember?.status === "active" && teamPinPermitted;
   const teamSnoozePermitted = useAtomValue(
     teamEnvironment.snoozeThread.permissionAtom(teamSnoozeLocation?.teamEnvironmentId ?? null),
   );
@@ -1269,7 +1284,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const showPin =
     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
   const pinIndicator = showPin ? (
-    props.pinningSupported && canOperateThread && !sortable?.isDragging ? (
+    props.pinningSupported && canPinThread && !sortable?.isDragging ? (
       <SharedTooltipTrigger
         render={
           <button

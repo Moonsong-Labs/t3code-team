@@ -20,6 +20,7 @@ import {
   type TeamStateSnapshot,
   type TeamStateStreamEvent,
   type TeamThreadAttribution,
+  type TeamThreadPinState,
   type TeamThreadSnoozeState,
   type TeamThreadNote,
   type TeamTurnAttribution,
@@ -64,6 +65,7 @@ export interface TeamEnvironmentState {
   readonly views: ReadonlyArray<TeamView>;
   readonly invites: ReadonlyArray<TeamInvite>;
   readonly threadAttributions: ReadonlyArray<TeamThreadAttribution>;
+  readonly pinnedByThreadId: ReadonlyMap<ThreadId, TeamThreadPinState>;
   readonly snoozedByThreadId: ReadonlyMap<ThreadId, TeamThreadSnoozeState>;
   readonly followedThreadIds: ReadonlySet<ThreadId>;
   readonly latestTurnByThreadId: ReadonlyMap<ThreadId, TeamTurnAttribution>;
@@ -97,6 +99,7 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   invites: [],
   threadAttributions: [],
   followedThreadIds: new Set(),
+  pinnedByThreadId: new Map(),
   snoozedByThreadId: new Map(),
   latestTurnByThreadId: new Map(),
   turnAuthorByTurnId: new Map(),
@@ -206,6 +209,7 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     invites: snapshot.invites,
     threadAttributions: snapshot.threadAttributions,
     followedThreadIds,
+    pinnedByThreadId: new Map(snapshot.pinnedThreads?.map((pin) => [pin.threadId, pin])),
     snoozedByThreadId: new Map(snapshot.threadSnoozes?.map((snooze) => [snooze.threadId, snooze])),
     latestTurnByThreadId,
     turnAuthorByTurnId,
@@ -417,6 +421,8 @@ export function applyTeamStreamEvent(
       const hadFollow = followedThreadIds.delete(threadId);
       const snoozedByThreadId = new Map(current.snoozedByThreadId);
       const hadSnooze = snoozedByThreadId.delete(threadId);
+      const pinnedByThreadId = new Map(current.pinnedByThreadId);
+      const hadPin = pinnedByThreadId.delete(threadId);
       const latestTurnByThreadId = new Map(current.latestTurnByThreadId);
       const hadLatestTurn = latestTurnByThreadId.delete(threadId);
       const turnAuthorByTurnId = new Map(current.turnAuthorByTurnId);
@@ -438,6 +444,7 @@ export function applyTeamStreamEvent(
         !hadAttribution &&
         !hadFollow &&
         !hadSnooze &&
+        !hadPin &&
         !turnsChanged &&
         !hadNotes &&
         !hadQueuedNotifications
@@ -454,6 +461,7 @@ export function applyTeamStreamEvent(
           : {}),
         ...(hadFollow ? { followedThreadIds } : {}),
         ...(hadSnooze ? { snoozedByThreadId } : {}),
+        ...(hadPin ? { pinnedByThreadId } : {}),
         ...(turnsChanged ? { latestTurnByThreadId, turnAuthorByTurnId } : {}),
         ...(hadNotes ? { threadNotesByThreadId } : {}),
         ...(hadQueuedNotifications
@@ -462,6 +470,14 @@ export function applyTeamStreamEvent(
       };
     }
 
+    case "threadPinUpdated": {
+      const { memberId, threadId, pin } = event.payload;
+      if (current.currentMember?.id !== memberId) return current;
+      const pinnedByThreadId = new Map(current.pinnedByThreadId);
+      if (pin === null) pinnedByThreadId.delete(threadId);
+      else pinnedByThreadId.set(threadId, pin);
+      return { ...current, pinnedByThreadId };
+    }
     case "threadSnoozeChanged": {
       const { memberId, threadId, snooze } = event.payload;
       if (current.currentMember?.id !== memberId) return current;
@@ -777,6 +793,18 @@ export function createTeamEnvironmentAtoms<R, E>(
     revokeInvite: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:revoke-invite",
       tag: TEAM_WS_METHODS.teamRevokeInvite,
+    }),
+    pinThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:pinThread",
+      tag: TEAM_WS_METHODS.teamPinThread,
+    }),
+    unpinThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:unpinThread",
+      tag: TEAM_WS_METHODS.teamUnpinThread,
+    }),
+    reorderPinnedThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:reorderPinnedThread",
+      tag: TEAM_WS_METHODS.teamReorderPinnedThread,
     }),
     snoozeThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:snooze-thread",

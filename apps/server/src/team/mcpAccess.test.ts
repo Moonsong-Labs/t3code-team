@@ -150,6 +150,33 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
       const alice = yield* sessions.verify(joined.accessToken);
       const threadId = ThreadId.make("mcp-snooze-thread");
       yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId, locked: true });
+      for (const [type, orderKey] of [
+        ["thread.pin", "a0"],
+        ["thread.pin.reorder", "a1"],
+        ["thread.unpin", undefined],
+      ] as const) {
+        expect(
+          yield* withClientCaller(
+            alice.sessionId,
+            TeamMcpAccess.interceptThreadSnooze({
+              type,
+              commandId: CommandId.make(type),
+              threadId,
+              orderKey: orderKey ?? "a0",
+            }),
+          ),
+        ).toBe(true);
+        expect(
+          yield* withClientCaller(owner.sessionId, TeamMcpAccess.loadThreadPins([threadId])),
+        ).toEqual([]);
+        const pins = yield* withClientCaller(
+          alice.sessionId,
+          TeamMcpAccess.loadThreadPins([threadId]),
+        );
+        expect(pins?.map((pin) => pin.pinOrderKey)).toEqual(
+          type === "thread.unpin" ? [] : [orderKey],
+        );
+      }
       yield* team.followThread({ sessionId: alice.sessionId, payload: { threadId } });
 
       const snoozedUntil = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));

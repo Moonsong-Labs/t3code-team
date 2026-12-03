@@ -241,7 +241,8 @@ export function shouldShowThreadInTeamFilter(input: {
   }
   return (
     attribution.creatorMemberId === teamState.currentMember.id ||
-    teamState.followedThreadIds.has(input.threadId)
+    teamState.followedThreadIds.has(input.threadId) ||
+    teamState.pinnedByThreadId.has(input.threadId)
   );
 }
 

@@ -1091,6 +1091,104 @@ describe("TeamService", () => {
           cloudUserId: "bob",
         }),
       ).toBe(true);
+      // Pins use read access even for a locked colleague thread in a read-only View.
+      yield* team.snoozeThread({ sessionId: bob.session.sessionId, payload });
+      const pin = yield* team.pinThread({
+        sessionId: alice.session.sessionId,
+        payload: { threadId, orderKey: "a0" },
+      });
+      expect(pin?.pinOrderKey).toBe("a0");
+      expect((yield* team.getState(aliceMobile.sessionId)).pinnedThreads).toEqual([pin]);
+      expect((yield* team.getState(bob.session.sessionId)).pinnedThreads).toEqual([]);
+      expect(
+        (yield* team.getState(aliceMobile.sessionId)).threadSnoozes?.[0]?.snoozedUntil,
+      ).toBeNull();
+      expect((yield* team.getState(bob.session.sessionId)).threadSnoozes?.[0]?.snoozedUntil).toBe(
+        payload.snoozedUntil,
+      );
+      const secondThread = ThreadId.make("second-pinned-thread");
+      yield* repo.recordThreadAttribution({
+        threadId: secondThread,
+        teamId: workspace.id,
+        creatorMemberId: owner.id,
+        viewId: readOnly.id,
+        createdAt: DateTime.formatIso(now),
+      });
+      expect(
+        yield* team
+          .reorderPinnedThread({
+            sessionId: aliceMobile.sessionId,
+            payload: { threadId: secondThread, orderKey: "a1" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      expect(
+        yield* team
+          .updateActorThreadPin({ actor: mobileActor, threadId: secondThread, action: "reorder" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      expect(
+        yield* team
+          .pinThread({
+            sessionId: charlie.sessionId,
+            payload: { threadId: ThreadId.make("missing-pin-target") },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      const aliceReady = yield* Deferred.make<void>();
+      const bobReady = yield* Deferred.make<void>();
+      const alicePins = yield* team.streamState(aliceMobile.sessionId).pipe(
+        Stream.tap((event) =>
+          event.type === "snapshot" ? Deferred.succeed(aliceReady, undefined) : Effect.void,
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      const bobPins = yield* team.streamState(bob.session.sessionId).pipe(
+        Stream.tap((event) =>
+          event.type === "snapshot" ? Deferred.succeed(bobReady, undefined) : Effect.void,
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(aliceReady);
+      yield* Deferred.await(bobReady);
+      yield* team.pinThread({
+        sessionId: aliceMobile.sessionId,
+        payload: { threadId: secondThread, orderKey: "a1" },
+      });
+      yield* team.followThread({
+        sessionId: bob.session.sessionId,
+        payload: { threadId: secondThread },
+      });
+      expect((yield* Fiber.join(alicePins)).map((event) => event.type)).toEqual([
+        "snapshot",
+        "threadPinUpdated",
+      ]);
+      expect((yield* Fiber.join(bobPins)).map((event) => event.type)).toEqual([
+        "snapshot",
+        "threadFollowChanged",
+      ]);
+      yield* team.reorderPinnedThread({
+        sessionId: aliceMobile.sessionId,
+        payload: { threadId, orderKey: "a2" },
+      });
+      expect(
+        (yield* team.getState(alice.session.sessionId)).pinnedThreads?.map((p) => [
+          p.threadId,
+          p.pinOrderKey,
+        ]),
+      ).toEqual([
+        [threadId, "a2"],
+        [secondThread, "a1"],
+      ]);
+      yield* team.unpinThread({ sessionId: aliceMobile.sessionId, payload: { threadId } });
+      expect(
+        (yield* team.getState(alice.session.sessionId)).pinnedThreads?.map((p) => p.threadId),
+      ).toEqual([secondThread]);
+      expect((yield* team.getState(bob.session.sessionId)).pinnedThreads).toEqual([]);
       yield* team.unsnoozeThread({ sessionId: aliceMobile.sessionId, payload: { threadId } });
       expect(
         (yield* team.getState(alice.session.sessionId)).threadSnoozes?.[0]?.snoozedUntil,
@@ -1098,7 +1196,74 @@ describe("TeamService", () => {
       yield* team.snoozeThread({ sessionId: alice.session.sessionId, payload });
       yield* team.unfollowThread({ sessionId: alice.session.sessionId, payload: { threadId } });
       expect(yield* team.listActorThreadSnoozes(mobileActor, [threadId])).toEqual([]);
-      expect((yield* team.getState(bob.session.sessionId)).followedThreadIds).toEqual([threadId]);
+      expect(new Set((yield* team.getState(bob.session.sessionId)).followedThreadIds)).toEqual(
+        new Set([threadId, secondThread]),
+      );
+      const bobPin = yield* team.pinThread({
+        sessionId: bob.session.sessionId,
+        payload: { threadId: secondThread },
+      });
+      yield* team.clearActorThreadPinAfterSettlement(mobileActor, secondThread);
+      expect((yield* team.getState(aliceMobile.sessionId)).pinnedThreads).toEqual([]);
+      expect((yield* team.getState(bob.session.sessionId)).pinnedThreads).toEqual([bobPin]);
+      yield* team.pinThread({
+        sessionId: aliceMobile.sessionId,
+        payload: { threadId: secondThread, orderKey: "a1" },
+      });
+      expect((yield* team.getState(aliceMobile.sessionId)).pinnedThreads?.[0]?.pinOrderKey).toBe(
+        "a1",
+      );
+      yield* team.updateView({
+        sessionId: charlie.sessionId,
+        payload: { viewId: readOnly.id, readRule: { roles: ["owner"], memberIds: [] } },
+      });
+      expect((yield* team.getState(aliceMobile.sessionId)).pinnedThreads).toEqual([]);
+      expect(yield* team.listActorThreadPins(mobileActor)).toEqual([]);
+      expect(
+        yield* team
+          .pinThread({ sessionId: aliceMobile.sessionId, payload: { threadId: secondThread } })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "forbidden" });
+      yield* team.updateMemberStatus({
+        sessionId: charlie.sessionId,
+        payload: { memberId: alice.member.id, status: "suspended" },
+      });
+      expect(yield* team.listActorThreadPins(mobileActor)).toEqual([]);
+      yield* team.updateMemberStatus({
+        sessionId: charlie.sessionId,
+        payload: { memberId: alice.member.id, status: "removed" },
+      });
+      expect(yield* repo.listThreadPins(workspace.id, alice.member.id)).toEqual([]);
+      const sql = yield* SqlClient.SqlClient;
+      const legacyId = ThreadId.make("legacy-member-pin");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+      ) VALUES (${legacyId}, 'legacy-project', 'Legacy', 'codex', 'full-access', 'default', NULL,
+        '1969-12-31T23:59:59.000Z', '1969-12-31T23:59:59.000Z', NULL, NULL, '{}')`;
+      const legacyPin = yield* team.pinThread({
+        sessionId: charlie.sessionId,
+        payload: { threadId: legacyId },
+      });
+      expect((yield* team.getState(charlie.sessionId)).pinnedThreads).toEqual([legacyPin]);
+      expect(
+        yield* team
+          .pinThread({
+            sessionId: charlie.sessionId,
+            payload: { threadId: legacyId, orderKey: "  " },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = '1970-01-01T00:00:00Z' WHERE thread_id = ${legacyId}`;
+      expect(
+        yield* team
+          .pinThread({ sessionId: charlie.sessionId, payload: { threadId: legacyId } })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '1970-01-01T00:00:00Z' WHERE thread_id = ${legacyId}`;
+      expect(yield* repo.listThreadPins(workspace.id, owner.id)).toEqual([]);
+      yield* repo.deleteThreadAttribution(secondThread);
+      expect(yield* repo.listThreadPins(workspace.id, bob.member.id, [secondThread])).toEqual([]);
     }).pipe(Effect.provide(makeTestLayer())),
   );
 

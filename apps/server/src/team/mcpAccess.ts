@@ -684,9 +684,66 @@ export const loadThreadSnoozes = Effect.fn("TeamMcpAccess.loadThreadSnoozes")(fu
     : yield* caller.value.teamService.listActorThreadSnoozes(caller.value.actor, threadIds);
 });
 
+export const settlementPinCleanup = Effect.fn("TeamMcpAccess.settlementPinCleanup")(function* (
+  threadId: ThreadId,
+) {
+  if ((yield* runnerMcpScope()) !== null) return Effect.void;
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller)) return Effect.void;
+  return caller.value.teamService
+    .clearActorThreadPinAfterSettlement(caller.value.actor, threadId)
+    .pipe(Effect.ignoreCause({ log: true }));
+});
+
+export const loadThreadPins = Effect.fn("TeamMcpAccess.loadThreadPins")(function* (
+  threadIds?: ReadonlyArray<ThreadId>,
+) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) return [];
+  const caller = yield* resolveTeamMcpCaller();
+  return Option.isNone(caller)
+    ? null
+    : yield* caller.value.teamService.listActorThreadPins(caller.value.actor, threadIds);
+});
+
 export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSnooze")(function* (
   command: OrchestrationV2Command,
 ) {
+  if (
+    command.type === "thread.pin" ||
+    command.type === "thread.unpin" ||
+    command.type === "thread.pin.reorder"
+  ) {
+    const runner = yield* runnerMcpScope();
+    if (runner !== null)
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Pinning requires a member session.",
+      });
+    const caller = yield* resolveTeamMcpCaller();
+    if (Option.isNone(caller)) return false;
+    yield* caller.value.teamService
+      .updateActorThreadPin({
+        actor: caller.value.actor,
+        threadId: command.threadId,
+        action:
+          command.type === "thread.pin"
+            ? "pin"
+            : command.type === "thread.unpin"
+              ? "unpin"
+              : "reorder",
+        ...("orderKey" in command && command.orderKey !== undefined
+          ? { orderKey: command.orderKey }
+          : {}),
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "capability_denied", message: error.message }),
+        ),
+      );
+    return true;
+  }
   if (
     command.type !== "thread.snooze" &&
     command.type !== "thread.unsnooze" &&
