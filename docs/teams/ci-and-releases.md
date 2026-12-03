@@ -109,3 +109,8 @@ Because `teams-release.yml` forwards `secrets: inherit` to upstream's `release-d
    - **Nightly:** Actions → **Teams Release** → `channel=nightly` on `main`.
    - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (leave `version` empty to promote the latest nightly, or specify e.g. `1.0.0`), or push a tag `git tag v1.0.0 && git push origin v1.0.0`.
 4. **Never delete the `update-feed` release** once created—nightly desktop clients read `nightly.json` from it.
+
+Desktop update feeds, release notes and CLI upgrade links use
+<https://github.com/Moonsong-Labs/t3code-team/releases>. Local desktop builds also
+default to this repository when neither `T3CODE_DESKTOP_UPDATE_REPOSITORY` nor
+`GITHUB_REPOSITORY` is supplied. Mock update builds retain their local feed.

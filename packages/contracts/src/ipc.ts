@@ -1109,7 +1109,38 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const UpstreamInstallModeSchema = Schema.Literals(["separate", "unified"]);
+export const UpstreamMigrationStatusSchema = Schema.Struct({
+  detected: Schema.Boolean,
+  upstreamPath: Schema.String,
+  dataFiles: Schema.Array(Schema.String),
+  electronProfiles: Schema.Array(Schema.String),
+  running: Schema.Boolean,
+  setupRequired: Schema.Boolean,
+  mode: Schema.NullOr(UpstreamInstallModeSchema),
+  completedAt: Schema.NullOr(Schema.String),
+  imported: Schema.Boolean,
+  hasLocalPersonalData: Schema.Boolean,
+  remoteEnvironmentsNeedingReauth: Schema.optionalKey(Schema.Number),
+});
+export type UpstreamMigrationStatus = typeof UpstreamMigrationStatusSchema.Type;
+export const CompleteUpstreamSetupInputSchema = Schema.Struct({
+  mode: UpstreamInstallModeSchema,
+  allowOverwrite: Schema.optionalKey(Schema.Boolean),
+});
+export const CompleteUpstreamSetupResultSchema = Schema.Struct({
+  mode: UpstreamInstallModeSchema,
+  imported: Schema.Boolean,
+  remoteEnvironmentsNeedingReauth: Schema.Number,
+  restarted: Schema.Boolean,
+});
+export type CompleteUpstreamSetupResult = typeof CompleteUpstreamSetupResultSchema.Type;
+
 export interface DesktopBridge {
+  getUpstreamMigrationStatus: () => Promise<UpstreamMigrationStatus>;
+  completeUpstreamSetup: (
+    input: typeof CompleteUpstreamSetupInputSchema.Type,
+  ) => Promise<CompleteUpstreamSetupResult>;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */

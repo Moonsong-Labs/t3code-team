@@ -1,0 +1,239 @@
+// @effect-diagnostics nodeBuiltinImport:off - Isolated filesystem fixtures.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import { describe, it, expect } from "vite-plus/test";
+import {
+  completeUpstreamSetup,
+  getUpstreamMigrationStatus,
+  type MigrationPaths,
+} from "./DesktopUpstreamMigration.ts";
+
+function fixture() {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upstream-migration-"));
+  const paths: MigrationPaths = {
+    upstreamPath: NodePath.join(root, "upstream", "userdata"),
+    targetPath: NodePath.join(root, "team", "userdata"),
+    appDataDirectory: NodePath.join(root, "appdata"),
+    homeOverridden: false,
+  };
+  NodeFS.mkdirSync(paths.upstreamPath, { recursive: true });
+  NodeFS.mkdirSync(paths.targetPath, { recursive: true });
+  const write = (name: string, value: unknown, target = paths.upstreamPath) =>
+    NodeFS.writeFileSync(NodePath.join(target, name), JSON.stringify(value));
+  return {
+    paths,
+    write,
+    [Symbol.dispose]: () => NodeFS.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+function snapshot(root: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const visit = (dir: string) => {
+    for (const name of NodeFS.readdirSync(dir).sort()) {
+      const file = NodePath.join(dir, name);
+      const info = NodeFS.lstatSync(file);
+      result[NodePath.relative(root, file)] = info.isSymbolicLink()
+        ? `link:${NodeFS.readlinkSync(file)}`
+        : info.isDirectory()
+          ? "directory"
+          : NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+      if (info.isDirectory()) visit(file);
+    }
+  };
+  visit(root);
+  return result;
+}
+
+describe("DesktopUpstreamMigration", () => {
+  it("detects profiles and skips configured installs and custom homes", () => {
+    using f = fixture();
+    expect(getUpstreamMigrationStatus(f.paths).detected).toBe(false);
+    NodeFS.mkdirSync(NodePath.join(f.paths.appDataDirectory, "T3 Code"), { recursive: true });
+    expect(getUpstreamMigrationStatus(f.paths).setupRequired).toBe(true);
+    expect(getUpstreamMigrationStatus({ ...f.paths, homeOverridden: true }).setupRequired).toBe(
+      false,
+    );
+    f.write("client-settings.json", { usageModeConfiguredAt: "already" }, f.paths.targetPath);
+    expect(getUpstreamMigrationStatus(f.paths).setupRequired).toBe(false);
+    NodeFS.rmSync(NodePath.join(f.paths.targetPath, "client-settings.json"));
+    f.write("desktop-settings.json", { upstreamSetupCompletedAt: "already" }, f.paths.targetPath);
+    expect(getUpstreamMigrationStatus(f.paths).setupRequired).toBe(false);
+  });
+  it("refuses a live upstream process and preserves both installs on failure", async () => {
+    using f = fixture();
+    f.write("runtime.json", { pid: process.pid });
+    f.write("settings.json", {});
+    f.write("client-settings.json", { sentinel: true }, f.paths.targetPath);
+    expect(getUpstreamMigrationStatus(f.paths).running).toBe(true);
+    await expect(completeUpstreamSetup(f.paths, "unified")).rejects.toThrow("Quit upstream");
+    expect(
+      JSON.parse(
+        NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "client-settings.json"), "utf8"),
+      ),
+    ).toEqual({ sentinel: true });
+  });
+  it("copies a consistent database and assets, preserves symlinks and permissions, strips foreign tokens and runtime files", async () => {
+    using f = fixture();
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(f.paths.upstreamPath, "statev2.sqlite"));
+    db.exec(
+      "CREATE TABLE threads (worktreePath TEXT); INSERT INTO threads VALUES ('/upstream/worktrees/existing')",
+    );
+    db.close();
+    f.write("settings.json", { theme: "dark" });
+    f.write("client-settings.json", { personalWorkspaceEnabled: false });
+    f.write("saved-environments.json", {
+      version: 1,
+      records: [
+        {
+          environmentId: "remote",
+          encryptedBearerToken: "foreign-keychain",
+          desktopSsh: { hostname: "host" },
+        },
+      ],
+    });
+    NodeFS.mkdirSync(NodePath.join(f.paths.upstreamPath, "secrets"), { mode: 0o700 });
+    NodeFS.writeFileSync(NodePath.join(f.paths.upstreamPath, "secrets", "key"), "secret", {
+      mode: 0o600,
+    });
+    NodeFS.mkdirSync(NodePath.join(f.paths.upstreamPath, "attachments"));
+    NodeFS.symlinkSync(
+      "/existing/asset",
+      NodePath.join(f.paths.upstreamPath, "attachments", "link"),
+    );
+    for (const name of [
+      "runtime.json",
+      "desktop-update-install.json",
+      "update-in-progress.json",
+      "test.lock",
+    ])
+      f.write(name, {});
+    const profile = NodePath.join(f.paths.appDataDirectory, "t3code");
+    NodeFS.mkdirSync(profile, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(profile, "Preferences"), "upstream-profile");
+    const beforeHome = snapshot(NodePath.dirname(f.paths.upstreamPath));
+    const beforeProfile = snapshot(profile);
+    const result = await completeUpstreamSetup(f.paths, "unified");
+    expect(snapshot(NodePath.dirname(f.paths.upstreamPath))).toEqual(beforeHome);
+    expect(snapshot(profile)).toEqual(beforeProfile);
+    expect(result.remoteEnvironmentsNeedingReauth).toBe(1);
+    const imported = new NodeSqlite.DatabaseSync(
+      NodePath.join(f.paths.targetPath, "statev2.sqlite"),
+      { readOnly: true },
+    );
+    expect(imported.prepare("SELECT worktreePath FROM threads").get()?.worktreePath).toBe(
+      "/upstream/worktrees/existing",
+    );
+    imported.close();
+    expect(NodeFS.readlinkSync(NodePath.join(f.paths.targetPath, "attachments", "link"))).toBe(
+      "/existing/asset",
+    );
+    expect(NodeFS.statSync(NodePath.join(f.paths.targetPath, "secrets", "key")).mode & 0o777).toBe(
+      0o600,
+    );
+    expect(NodeFS.statSync(NodePath.join(f.paths.targetPath, "secrets")).mode & 0o777).toBe(0o700);
+    const registry = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "saved-environments.json"), "utf8"),
+    );
+    expect(registry.records[0].encryptedBearerToken).toBeUndefined();
+    expect(registry.records[0].desktopSsh.hostname).toBe("host");
+    expect(
+      NodeFS.readFileSync(NodePath.join(f.paths.upstreamPath, "saved-environments.json"), "utf8"),
+    ).toContain("foreign-keychain");
+    for (const name of [
+      "runtime.json",
+      "desktop-update-install.json",
+      "update-in-progress.json",
+      "test.lock",
+    ])
+      expect(NodeFS.existsSync(NodePath.join(f.paths.targetPath, name))).toBe(false);
+    expect(getUpstreamMigrationStatus(f.paths).imported).toBe(true);
+  });
+  it("separate mode keeps local backend enabled and never imports upstream data", async () => {
+    using f = fixture();
+    f.write("settings.json", { upstream: true });
+    f.write("desktop-settings.json", { updateChannel: "nightly" }, f.paths.targetPath);
+    await completeUpstreamSetup(f.paths, "separate");
+    const desktop = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "desktop-settings.json"), "utf8"),
+    );
+    const client = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "client-settings.json"), "utf8"),
+    );
+    expect(desktop).toMatchObject({
+      upstreamInstallMode: "separate",
+      updateChannel: "nightly",
+      localEnvironmentEnabled: true,
+    });
+    expect(client.personalWorkspaceEnabled).toBe(false);
+    expect(client.usageModeConfiguredAt).toBeTruthy();
+    expect(NodeFS.existsSync(NodePath.join(f.paths.targetPath, "settings.json"))).toBe(false);
+  });
+  it("requires confirmation before replacing configured Team data", async () => {
+    using f = fixture();
+    f.write("settings.json", {});
+    f.write("client-settings.json", { usageModeConfiguredAt: "already" }, f.paths.targetPath);
+    NodeFS.writeFileSync(NodePath.join(f.paths.targetPath, "statev2.sqlite"), "existing");
+    await expect(completeUpstreamSetup(f.paths, "unified")).rejects.toThrow("Confirm replacement");
+    expect(NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "statev2.sqlite"), "utf8")).toBe(
+      "existing",
+    );
+  });
+});
+
+it("refuses a locked upstream home even without runtime metadata", async () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  const owner = new NodeSqlite.DatabaseSync(
+    NodePath.join(f.paths.upstreamPath, "server-owner.sqlite"),
+  );
+  try {
+    owner.exec("CREATE TABLE owner (id INTEGER); BEGIN EXCLUSIVE");
+    expect(getUpstreamMigrationStatus(f.paths).running).toBe(true);
+    await expect(completeUpstreamSetup(f.paths, "unified")).rejects.toThrow("Quit upstream");
+  } finally {
+    owner.close();
+  }
+});
+
+it("rejects target aliases into upstream and preserves Team data after a corrupt source copy", async () => {
+  using f = fixture();
+  f.write("settings.json", {});
+  NodeFS.writeFileSync(NodePath.join(f.paths.upstreamPath, "statev2.sqlite"), "corrupt");
+  f.write("settings.json", { team: true }, f.paths.targetPath);
+  await expect(completeUpstreamSetup(f.paths, "unified")).rejects.toThrow();
+  expect(
+    JSON.parse(NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "settings.json"), "utf8")),
+  ).toEqual({ team: true });
+  const alias = NodePath.join(NodePath.dirname(f.paths.targetPath), "alias");
+  NodeFS.symlinkSync(f.paths.upstreamPath, alias);
+  await expect(
+    completeUpstreamSetup({ ...f.paths, targetPath: alias }, "separate"),
+  ).rejects.toThrow("custom T3CODE_HOME");
+});
+
+it("recovers committed WAL rows entirely on the copied database without modifying the source", async () => {
+  using f = fixture();
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(f.paths.upstreamPath, "statev2.sqlite"));
+  try {
+    db.exec(
+      "PRAGMA journal_mode=WAL; CREATE TABLE threads (id INTEGER); INSERT INTO threads VALUES (42)",
+    );
+    const before = snapshot(NodePath.dirname(f.paths.upstreamPath));
+    await completeUpstreamSetup(f.paths, "unified");
+    expect(snapshot(NodePath.dirname(f.paths.upstreamPath))).toEqual(before);
+    const imported = new NodeSqlite.DatabaseSync(
+      NodePath.join(f.paths.targetPath, "statev2.sqlite"),
+    );
+    try {
+      expect(imported.prepare("SELECT id FROM threads").get()?.id).toBe(42);
+    } finally {
+      imported.close();
+    }
+  } finally {
+    db.close();
+  }
+});

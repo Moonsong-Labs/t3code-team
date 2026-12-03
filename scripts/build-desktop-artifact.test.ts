@@ -22,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
+  resolveGitHubPublishConfig,
   buildDesktopBundles,
   copyDesktopBuildArtifacts,
   DesktopBuildManifestRestoreError,
@@ -542,15 +543,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.deepStrictEqual(release.publish, [
         {
           provider: "github",
-          owner: "pingdotgg",
-          repo: "t3code",
+          owner: "Moonsong-Labs",
+          repo: "t3code-team",
           releaseType: "release",
         },
       ]);
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "Moonsong-Labs/t3code-team" } }),
         ),
       ),
     ),
@@ -620,7 +621,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "Moonsong-Labs/t3code-team" } }),
         ),
       ),
     ),
@@ -2012,4 +2013,22 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
     assert.equal(yield* fs.readLink(path.join(output, app, "Current")), "New.plist");
     assert.equal(yield* fs.readFileString(path.join(output, app, "Current")), "rebuilt-app");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("defaults desktop update publishing to the Team fork without environment overrides", () =>
+  Effect.gen(function* () {
+    assert.deepStrictEqual(yield* resolveGitHubPublishConfig("latest"), {
+      provider: "github",
+      owner: "Moonsong-Labs",
+      repo: "t3code-team",
+      releaseType: "release",
+    });
+    assert.deepStrictEqual(yield* resolveGitHubPublishConfig("nightly"), {
+      provider: "github",
+      owner: "Moonsong-Labs",
+      repo: "t3code-team",
+      releaseType: "prerelease",
+      channel: "nightly",
+    });
+  }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
 );

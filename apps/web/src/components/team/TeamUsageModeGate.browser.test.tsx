@@ -1,3 +1,4 @@
+import { UpstreamMigrationSettings } from "./UpstreamSetup";
 import { RegistryContext } from "@effect/atom-react";
 import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -24,6 +25,14 @@ let environments: Array<{
 const save = vi.fn(async (patch) => {
   settings = { ...settings, ...patch };
 });
+vi.mock("../settings/settingsLayout", () => ({
+  SettingsRow: ({ title, children }: { title: string; children?: React.ReactNode }) => (
+    <section>
+      <h3>{title}</h3>
+      {children}
+    </section>
+  ),
+}));
 vi.mock("~/hooks/useSettings", () => ({
   useClientSettings: () => settings,
   useClientSettingsHydrated: () => true,
@@ -284,3 +293,93 @@ vi.mock("./useDirectTeamWeb", () => ({
   useDirectTeamWeb: () => false,
   usePrimaryTeamWebPending: () => primaryTeamPending,
 }));
+
+function upstreamBridge(running = false) {
+  const status = {
+    detected: true,
+    upstreamPath: "/isolated/upstream/userdata",
+    dataFiles: ["statev2.sqlite"],
+    electronProfiles: [],
+    running,
+    setupRequired: true,
+    mode: null,
+    completedAt: null,
+    imported: false,
+    hasLocalPersonalData: false,
+  };
+  const complete = vi.fn(async () => ({
+    mode: "unified",
+    imported: true,
+    remoteEnvironmentsNeedingReauth: 2,
+    restarted: true,
+  }));
+  const get = vi.fn(async () => ({ ...status }));
+  vi.stubGlobal("desktopBridge", {
+    getUpstreamMigrationStatus: get,
+    completeUpstreamSetup: complete,
+  });
+  return { status, complete, get, [Symbol.dispose]: () => vi.unstubAllGlobals() };
+}
+
+it("blocks onboarding for detected upstream data and offers the separate default", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge();
+  await using _screen = await render(fixture());
+  await expect
+    .element(
+      page.getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true }),
+    )
+    .toBeVisible();
+  await expect.element(page.getByTestId("team-usage-personal")).not.toBeInTheDocument();
+  await page
+    .getByRole("button", { name: "Separate app: Teams only (Recommended)", exact: true })
+    .click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "separate", allowOverwrite: false });
+});
+
+it("refuses unified import while upstream is running and retries after checking again", async () => {
+  using _settings = resetSettings();
+  using bridge = upstreamBridge(true);
+  await using _screen = await render(fixture());
+  await expect
+    .element(page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }))
+    .toBeDisabled();
+  await expect
+    .element(
+      page.getByText("Upstream T3 Code is running. Quit it before importing your data.", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+  bridge.status.running = false;
+  await page.getByRole("button", { name: "Check again", exact: true }).click();
+  await expect
+    .element(page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }))
+    .toBeEnabled();
+  await page.getByRole("button", { name: "Unified app: Personal + Teams", exact: true }).click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "unified", allowOverwrite: false });
+  await expect
+    .element(
+      page.getByText("Import complete. 2 remote environments need re-authentication. Restarting…", {
+        exact: true,
+      }),
+    )
+    .toBeVisible();
+});
+
+it("shows the current mode in Settings and confirms a late import over local data", async () => {
+  using bridge = upstreamBridge();
+  bridge.status.setupRequired = false;
+  bridge.status.hasLocalPersonalData = true;
+  await using _screen = await render(<UpstreamMigrationSettings personalEnabled={false} />);
+  await expect.element(page.getByText("Separate: Teams only", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Import data from upstream T3 Code", exact: true })
+    .click();
+  expect(bridge.complete).not.toHaveBeenCalled();
+  await expect
+    .element(page.getByRole("button", { name: "Confirm import and restart", exact: true }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Confirm import and restart", exact: true }).click();
+  expect(bridge.complete).toHaveBeenCalledWith({ mode: "unified", allowOverwrite: true });
+});

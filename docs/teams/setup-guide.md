@@ -261,3 +261,27 @@ The desktop app is **T3 Code Team**, uses `~/.t3-team`, port `3774`, and install
 its optional CLI as `t3-team`. It can coexist with upstream T3 Code. Only
 `t3code-team://` and `t3code-team-dev://` links open this app; upstream schemes are
 not accepted.
+
+### Desktop: separate or unified
+
+T3 Code Team runs alongside T3 Code by default: its data is in `~/.t3-team`,
+its Electron profile is `t3code-team`, its backend uses port `3774`, and its
+links and CLI use `t3code-team://` and `t3-team`.
+
+When upstream data is detected on a fresh install, choose **Separate app — Teams
+only** (recommended) to connect to a team without enabling a personal workspace.
+The local Team backend remains available for local threads and scheduled tasks.
+Choose **Unified app — Personal + Teams** to import upstream personal data.
+Quit upstream T3 Code first; use **Check again** after quitting.
+
+Import copies the database, settings, secrets, attachments and providers. It leaves
+upstream data and Electron profiles untouched. Existing worktrees and projects stay
+where they are so absolute paths continue to work. Saved remote environments and
+SSH targets are retained, but remote environments need re-authentication because
+upstream Keychain credentials cannot be decrypted by Team.
+
+Settings → Teams shows the current mode, lets you toggle the personal workspace,
+and offers a later import. Replacing existing local data requires confirmation;
+a recovery copy of the previous Team state is kept beside `userdata`. A custom
+`T3CODE_HOME` disables automatic upstream setup and import. Existing configured
+Team installs are not prompted again.
