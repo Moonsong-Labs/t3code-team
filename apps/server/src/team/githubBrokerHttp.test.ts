@@ -120,53 +120,127 @@ function swapAllowedGitHubOriginsEnv(value: string | undefined): string | undefi
   return prev;
 }
 
+function makeHttpTestLayer() {
+  const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
+  const base = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-team-gh-http-test-",
+    teamHubOnly: true,
+  }).pipe(Layer.provideMerge(platform));
+  const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
+  const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
+  const authSessions = AuthSessions.layer.pipe(Layer.provide(persistence));
+  const serverEnv = ServerEnvironment.layer.pipe(Layer.provide(secrets), Layer.provide(base));
+  const sessions = SessionStore.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
+    Layer.provide(base),
+  );
+  const envAuth = EnvironmentAuth.layer.pipe(
+    Layer.provideMerge(sessions),
+    Layer.provideMerge(secrets),
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(base),
+  );
+  const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
+  const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
+  const githubRepo = TeamGitHubRepository.layer.pipe(
+    Layer.provide(persistence),
+    Layer.provide(base),
+  );
+  const teamService = TeamService.layer.pipe(
+    Layer.provideMerge(teamRepo),
+    Layer.provideMerge(assetsRepo),
+    Layer.provideMerge(githubRepo),
+    Layer.provideMerge(sessions),
+    Layer.provideMerge(secrets),
+    Layer.provideMerge(serverEnv),
+    Layer.provideMerge(base),
+  );
+  return Layer.mergeAll(
+    Layer.mock(TeamProviderManager.TeamProviderManager)({
+      issueInternalProxySessionToken: () =>
+        Effect.succeed({ T3_TEAM_PROXY_TOKEN: "runner-api-proxy-token" }),
+      revokeRunnerProxyToken: () => Effect.succeed(true),
+    }),
+    TeamGitHubBroker.layer.pipe(Layer.provideMerge(teamService)),
+    envAuth,
+  );
+}
+
 describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
+  it.live(
+    "Personal colleagues cannot issue or revoke host GitHub leases, including promoted owners",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "creator" });
+        yield* team.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: owner.sessionId,
+          payload: { role: "owner" },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: { deviceType: "desktop", label: "Colleague" },
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const token = (yield* team.issueLocalSyncToken(colleague.sessionId)).token;
+        let revocations = 0;
+        const context = yield* Effect.context<
+          | TeamGitHubBroker.TeamGitHubBroker
+          | TeamService.TeamService
+          | TeamRepository.TeamRepository
+          | TeamAssetsRepository.TeamAssetsRepository
+          | TeamGitHubRepository.TeamGitHubRepository
+          | AuthSessions.AuthSessionRepository
+          | EnvironmentAuth.EnvironmentAuth
+        >();
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          TeamGitHubHttp.layer.pipe(
+            Layer.provide(
+              Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
+                revokeRemoteTurnLease: () =>
+                  Effect.sync(() => {
+                    revocations++;
+                    return true;
+                  }),
+              }),
+            ),
+            Layer.provideMerge(Layer.succeedContext(context)),
+          ),
+          { disableLogger: true },
+        );
+        try {
+          for (const [path, body] of [
+            ["revoke", {}],
+            ["revoke", { threadId: "creator-thread" }],
+            ["issue", { threadId: "creator-thread", turnId: "turn", environmentId: "host" }],
+          ] as const) {
+            const response = yield* Effect.promise(() =>
+              handler(
+                new Request(`http://team.local/api/team/github-lease/${path}`, {
+                  method: "POST",
+                  headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+                  body: JSON.stringify(body),
+                }),
+              ),
+            );
+            expect(response.status).toBe(403);
+          }
+          expect(revocations).toBe(0);
+        } finally {
+          yield* Effect.promise(dispose);
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeHttpTestLayer())),
+  );
   it.live(
     "enforces environment ACL, blocks cross-member spoofing, resolves exact tuple, and revokes cleanly",
     () => {
-      const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
-      const base = ServerConfig.layerTest(process.cwd(), {
-        prefix: "t3-team-gh-http-test-",
-        teamHubOnly: true,
-      }).pipe(Layer.provideMerge(platform));
-      const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
-      const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
-      const authSessions = AuthSessions.layer.pipe(Layer.provide(persistence));
-      const serverEnv = ServerEnvironment.layer.pipe(Layer.provide(secrets), Layer.provide(base));
-      const sessions = SessionStore.layer.pipe(
-        Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
-        Layer.provide(base),
-      );
-      const envAuth = EnvironmentAuth.layer.pipe(
-        Layer.provideMerge(sessions),
-        Layer.provideMerge(secrets),
-        Layer.provide(ManagedPolicy.layerTest()),
-        Layer.provide(base),
-      );
-      const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
-      const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
-      const githubRepo = TeamGitHubRepository.layer.pipe(
-        Layer.provide(persistence),
-        Layer.provide(base),
-      );
-      const teamService = TeamService.layer.pipe(
-        Layer.provideMerge(teamRepo),
-        Layer.provideMerge(assetsRepo),
-        Layer.provideMerge(githubRepo),
-        Layer.provideMerge(sessions),
-        Layer.provideMerge(secrets),
-        Layer.provideMerge(serverEnv),
-        Layer.provideMerge(base),
-      );
-      const fullLayer = Layer.mergeAll(
-        Layer.mock(TeamProviderManager.TeamProviderManager)({
-          issueInternalProxySessionToken: () =>
-            Effect.succeed({ T3_TEAM_PROXY_TOKEN: "runner-api-proxy-token" }),
-          revokeRunnerProxyToken: () => Effect.succeed(true),
-        }),
-        TeamGitHubBroker.layer.pipe(Layer.provideMerge(teamService)),
-        envAuth,
-      );
+      const fullLayer = makeHttpTestLayer();
 
       return Effect.gen(function* () {
         const mockGitHub = yield* Effect.acquireRelease(

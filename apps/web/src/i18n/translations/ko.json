@@ -12870,7 +12870,7 @@
   "3d00009e7093eb1c": "보기",
   "7db5f931f64af046": "Create view",
   "013dfdbe567fdf50": "Edit view",
-  "07b41bd5e177b574": "Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.",
+  "07b41bd5e177b574": "이 호스트에서 자신의 스레드와 터미널을 실행할 수 있는 사람은 변경할 수 없는 개인 팀 서버의 최초 생성자뿐입니다. 다른 구성원은 공유 스레드를 읽거나 로컬로 포크하거나 명시적인 승인을 위한 메모를 남길 수 있습니다.",
   "15c4ad914a91beee": "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
   "78d508f37eaadd6a": "Control which roles or specific members can read and post in threads assigned to this view.",
   "f477b0ba5a061efb": "e.g. Announcements",

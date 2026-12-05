@@ -565,6 +565,20 @@ const handleAssetsDelta = Effect.fn("TeamProviderProxyHttp.assetsDelta")(functio
     return jsonErrorResponse(auth.status, auth.code, auth.message);
   }
 
+  if (auth.team.teamType === "personal")
+    return HttpServerResponse.jsonUnsafe(
+      {
+        teamId: auth.team.id,
+        revision: 0,
+        fullSync: true,
+        skills: [],
+        preprompts: [],
+        deletedSkillIds: [],
+        deletedPrepromptIds: [],
+      },
+      { status: 200, headers: NO_STORE_HEADERS },
+    );
+
   const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
   const rawSince = urlOpt.value.searchParams.get("since");
   const parsedSince = rawSince !== null ? Number.parseInt(rawSince, 10) : 0;

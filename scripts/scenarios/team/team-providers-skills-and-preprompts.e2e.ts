@@ -257,6 +257,30 @@ for (const teamType of ["personal", "professional"] as const) {
         }),
       );
       expect(deniedPreprompt.ok).toBe(false);
+      const deniedGitHubConfig = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.setGitHubAppConfig"]({
+          mode: "github_app",
+          clientId: "unreviewed-app",
+          enabled: true,
+        }),
+      );
+      expect(deniedGitHubConfig.ok).toBe(false);
+      for (const path of ["revoke", "issue"]) {
+        const response = await alice.page.request.post(
+          `${topology.teamServer.origin}/api/team/github-lease/${path}`,
+          {
+            headers: { authorization: `Bearer ${bearer}` },
+            data: {},
+          },
+        );
+        expect(response.status()).toBe(403);
+      }
+      const assets = await alice.page.request.get(
+        `${topology.teamServer.origin}/api/team/assets?since=0`,
+        { headers: { authorization: `Bearer ${bearer}` } },
+      );
+      expect(assets.status()).toBe(200);
+      expect(await assets.json()).toMatchObject({ skills: [], preprompts: [], revision: 0 });
       const ownThreadId = ThreadId.make("personal-host-creator");
       const launch = {
         commandId: CommandId.make("creator-launch"),

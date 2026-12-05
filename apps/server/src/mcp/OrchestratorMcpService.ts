@@ -1023,6 +1023,10 @@ function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
 }
 
 const personalThreadStateRedactions = {
+  linkedPullRequest: null,
+  pullRequests: undefined,
+  pullRequestCount: undefined,
+  openPullRequestCount: undefined,
   blockedOnThreadWait: false,
   status: undefined,
   latestRunId: undefined,

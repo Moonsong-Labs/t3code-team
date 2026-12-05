@@ -9,6 +9,8 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   TeamSkillSlug,
+  TeamSkillId,
+  TeamPrepromptId,
   type TeamAssetsDeltaResponse,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -91,6 +93,78 @@ const makeTestLayer = () => {
 };
 
 describe("TeamProviderProxyHttp", () => {
+  it.live("Personal asset sync never returns legacy executable assets", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const sessions = yield* SessionStore.SessionStore;
+      const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+      const owner = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* team.initializeTeam({
+        sessionId: owner.sessionId,
+        payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+      });
+      yield* assets.upsertSkill({
+        id: TeamSkillId.make("legacy-skill"),
+        teamId: initialized.team.id,
+        slug: "legacy",
+        providerDriver: "*",
+        skillMd: "PRIVATE_SKILL",
+        references: [],
+        enabled: true,
+        contentHash: "legacy",
+        updatedByMemberId: initialized.owner.id,
+        now: initialized.team.createdAt,
+      });
+      yield* assets.upsertPreprompt({
+        id: TeamPrepromptId.make("legacy-prompt"),
+        teamId: initialized.team.id,
+        name: "legacy",
+        providerDriver: "*",
+        content: "PRIVATE_PROMPT",
+        injectionScope: "turn",
+        enabled: true,
+        contentHash: "legacy",
+        updatedByMemberId: initialized.owner.id,
+        now: initialized.team.createdAt,
+      });
+      const token = (yield* team.issueLocalSyncToken(owner.sessionId)).token;
+      const context = yield* Effect.context<
+        | TeamRepository.TeamRepository
+        | TeamAssetsRepository.TeamAssetsRepository
+        | TeamProviderManager.TeamProviderManager
+        | AuthSessions.AuthSessionRepository
+        | EnvironmentAuth.EnvironmentAuth
+        | ServerSecretStore.ServerSecretStore
+        | HttpClient.HttpClient
+        | SecureRandom.SecureRandom
+      >();
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        TeamProviderProxyHttp.layer.pipe(Layer.provideMerge(Layer.succeedContext(context))),
+        { disableLogger: true },
+      );
+      try {
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request("http://team.local/api/team/assets?since=0", {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          teamId: initialized.team.id,
+          revision: 0,
+          fullSync: true,
+          skills: [],
+          preprompts: [],
+          deletedSkillIds: [],
+          deletedPrepromptIds: [],
+        });
+      } finally {
+        yield* Effect.promise(dispose);
+      }
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
   it.live(
     "proxies API-key requests with server-injected secret, records centralized usage, serves delta assets, and returns 403 immediately on revocation",
     () =>

@@ -374,7 +374,11 @@ export class ThreadSearch extends Context.Service<
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
-      input: OrchestrationSearchThreadsInput,
+      input: OrchestrationSearchThreadsInput & {
+        readonly filterReadableThreadIds?: (
+          ids: ReadonlyArray<ThreadId>,
+        ) => Effect.Effect<ReadonlySet<ThreadId>>;
+      },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
@@ -647,8 +651,20 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectId: null });
+  const search: ThreadSearch["Service"]["search"] = Effect.fn(
+    "ThreadSearch.searchReadableMessages",
+  )(function* (input) {
+    if (input.filterReadableThreadIds === undefined)
+      return yield* searchMessages({ ...input, projectId: null });
+    const candidates = yield* read(sql<{ readonly threadId: ThreadId }>`
+      SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND archived_at IS NULL
+    `);
+    const allowedThreadIds = yield* input.filterReadableThreadIds(
+      candidates.map((row) => row.threadId),
+    );
+    return yield* searchMessages({ ...input, projectId: null, allowedThreadIds });
+  });
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
@@ -676,7 +692,7 @@ export const make = Effect.gen(function* () {
           title: row.thread.title,
           branch: input.includeBranch === false ? null : row.thread.branch,
           projectTitle: row.projectTitle,
-          pullRequests: threadSearchPullRequests(row.thread),
+          pullRequests: input.includeBranch === false ? [] : threadSearchPullRequests(row.thread),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -748,11 +764,14 @@ export const make = Effect.gen(function* () {
       branch: includeBranch === false ? null : row.branch,
       projectTitle: row.projectTitle,
       environmentLabel: environmentLabel ?? null,
-      pullRequests: threadSearchPullRequests({
-        pullRequests: row.pullRequests ?? undefined,
-        linkedPullRequest: row.linkedPullRequest,
-        branchPullRequest: row.branchPullRequest,
-      }),
+      pullRequests:
+        includeBranch === false
+          ? []
+          : threadSearchPullRequests({
+              pullRequests: row.pullRequests ?? undefined,
+              linkedPullRequest: row.linkedPullRequest,
+              branchPullRequest: row.branchPullRequest,
+            }),
       // Like the clients: what the user last wrote, else when the thread began.
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),

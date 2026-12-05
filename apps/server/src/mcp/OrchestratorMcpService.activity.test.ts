@@ -1685,7 +1685,27 @@ it("Personal shared history omits execution state and preserves message paginati
   const hiddenSenderId = ThreadId.make("PRIVATE_SENDER_THREAD");
   const memberId = TeamMemberId.make("creator");
   const scope = { ...makeScope(), thread: { ...makeScope().thread!, actingMemberId: memberId } };
-  const shell = liveThreadShell(parentThreadId, { activeRunId });
+  const shell = {
+    ...liveThreadShell(parentThreadId, { activeRunId }),
+    linkedPullRequest: {
+      projectId: ProjectId.make("parent-project"),
+      repository: "PRIVATE_PR_METADATA/repo",
+      number: 42,
+      url: "https://github.com/PRIVATE_PR_METADATA/repo/pull/42",
+    },
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "PRIVATE_PR_METADATA/repo",
+        number: 42,
+        url: "https://github.com/PRIVATE_PR_METADATA/repo/pull/42",
+        source: "agent" as const,
+        linkedAt: DateTime.formatIso(now),
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
   const projection = {
     thread: {
       ...baseThread({
@@ -1865,7 +1885,12 @@ it("Personal shared history omits execution state and preserves message paginati
     expect(page.nextPosition).toBe(9);
     expect(page.earlierPosition).toBe(9);
     expect(page.recentRuns).toEqual([]);
-    expect(page.thread).toMatchObject({ worktreePath: null, branch: null });
+    expect(page.thread).toMatchObject({
+      worktreePath: null,
+      branch: null,
+      linkedPullRequest: null,
+    });
+    expect(page.thread.pullRequests).toBeUndefined();
     for (const key of [
       "providerInstanceId",
       "model",
@@ -1887,6 +1912,8 @@ it("Personal shared history omits execution state and preserves message paginati
     const listed = yield* service.listThreads(scope, { allProjects: true });
     expect(listed.threads[0]?.providerInstanceId).toBeUndefined();
     expect(Reflect.get(listed.threads[0]!, "activeRunId")).toBeUndefined();
+    expect(JSON.stringify(listed)).not.toContain("PRIVATE_PR_METADATA");
+    expect(listed.threads[0]?.linkedPullRequest).toBeNull();
   }).pipe(
     Effect.provide(layer),
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),

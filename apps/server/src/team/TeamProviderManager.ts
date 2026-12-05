@@ -584,6 +584,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(bindingOpt)) return 0;
     const binding = bindingOpt.value;
+    if (binding.teamType === "personal") return 0;
     if (
       options?.forceFull !== true &&
       options?.targetRevision !== undefined &&
@@ -961,6 +962,9 @@ const make = Effect.gen(function* () {
           teamServerUrl: input.teamServerUrl,
           tokenSecretKey: effectiveSecretKey,
           providers: providers,
+          ...(input.teamType === "personal"
+            ? { skills: [], preprompts: [], assetsRevision: 0 }
+            : {}),
           projects: input.projects,
           updatedAt: nowIso,
         })
@@ -991,7 +995,10 @@ const make = Effect.gen(function* () {
 
       // Sync skills & preprompts delta whenever Team Server revision is ahead (or initial sync).
       let syncedRevision = saved.assetsRevision;
-      if (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt)) {
+      if (
+        input.teamType !== "personal" &&
+        (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt))
+      ) {
         syncedRevision = yield* syncLocalAssetsDelta(input.teamId, {
           targetRevision: input.assetsRevision,
           forceFull: Option.isNone(existingOpt),

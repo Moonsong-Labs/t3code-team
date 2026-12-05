@@ -1931,6 +1931,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<ThreadId>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value.listProviders(team.id).pipe(
             Effect.map((rows) => rows.map(TeamAssetsRepository.stripProviderSecretKey)),
@@ -1939,11 +1940,13 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<TeamProvider>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value.listSkills(team.id).pipe(Effect.mapError(toInternalError))
         : Effect.succeed<ReadonlyArray<TeamSkill>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value
             .listPreprompts(team.id)
@@ -1951,6 +1954,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<TeamPreprompt>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value
             .getAssetsRevision(team.id)
@@ -1971,6 +1975,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<TeamGitHubIdentity | null>(null),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       canManageTeamAutomationGitHub(currentMember.role) &&
       Option.isSome(githubRepositoryOption)
         ? githubRepositoryOption.value.getAutomationCredential(team.id).pipe(
@@ -1982,6 +1987,7 @@ const make = Effect.gen(function* () {
             Effect.mapError(toInternalError),
           )
         : Effect.succeed<TeamAutomationGitHubIdentity | null>(null),
+      team.teamType !== "personal" &&
       currentMember !== null &&
       currentMember.status === "active" &&
       Option.isSome(githubRepositoryOption)
@@ -13056,6 +13062,12 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamAutomationGitHub(actor.role)) {
       return yield* new TeamOperationError({
@@ -13306,6 +13318,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamSetGitHubAppConfigInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamGitHubAppConfig(actor.role)) {
       return yield* new TeamOperationError({
@@ -13405,6 +13423,12 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamGitHubAppConfig(actor.role)) {
       return yield* new TeamOperationError({

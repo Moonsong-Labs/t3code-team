@@ -201,6 +201,19 @@ describe("TeamProviderManager compliance", () => {
           expect(prepared.turnPrepromptText).toBe("");
           expect(prepared.genericThreadPrepromptText).toBe("");
         }
+        if (location !== "host") {
+          expect(yield* manager.syncLocalAssetsDelta(teamId, { forceFull: true })).toBe(0);
+          yield* manager.syncLocalTeamBinding({
+            teamId,
+            teamType: "personal",
+            teamName: "Personal",
+            teamServerUrl: "http://127.0.0.1:1",
+            providers: [],
+            projects: [],
+            assetsRevision: NonNegativeInt.make(2),
+          });
+          expect(Option.getOrThrow(yield* assets.getLocalBinding(teamId)).preprompts).toEqual([]);
+        }
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
 

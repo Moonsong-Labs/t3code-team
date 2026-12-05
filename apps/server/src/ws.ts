@@ -2683,7 +2683,18 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.searchThreads]: (input) =>
           ThreadSearch.searchThreadsWithOlderSettledRows({
             request: input,
-            search: threadSearch.search,
+            search: Effect.fn("ws.orchestration.searchReadableMessages")(function* (request) {
+              const personal = yield* isPersonalTeamServer;
+              return yield* threadSearch.search({
+                ...request,
+                ...(personal
+                  ? {
+                      filterReadableThreadIds: (ids: ReadonlyArray<ThreadId>) =>
+                        teamService.filterReadableThreadIds(currentSessionId, ids),
+                    }
+                  : {}),
+              });
+            }),
             searchOlderSettled: Effect.fn("ws.orchestration.searchOlderSettled")(
               function* (request) {
                 const personal = yield* isPersonalTeamServer;

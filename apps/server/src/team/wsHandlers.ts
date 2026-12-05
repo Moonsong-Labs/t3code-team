@@ -757,7 +757,7 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
       snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
       expiredOnly,
     });
-    return !expiredOnly;
+    return !expiredOnly || (yield* teamService.isThreadTextOnly(sessionId, command.threadId));
   },
 );
 

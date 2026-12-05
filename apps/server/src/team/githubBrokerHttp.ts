@@ -239,6 +239,12 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
   if (!auth.ok) {
     return jsonResponse(auth.status, { code: auth.code, message: auth.message });
   }
+  if (auth.team.teamType === "personal")
+    return jsonResponse(403, {
+      code: "forbidden",
+      message:
+        "Personal Team host credentials belong to the immutable server creator; shared remote GitHub leases are unavailable.",
+    });
   if (!auth.scopes.includes(AuthOrchestrationOperateScope)) {
     return jsonResponse(403, {
       code: "forbidden",
@@ -897,6 +903,12 @@ const handleRevokeRemoteLease = Effect.fn("TeamGitHubHttp.revoke")(function* () 
   if (!auth.ok) {
     return jsonResponse(auth.status, { code: auth.code, message: auth.message });
   }
+  if (auth.team.teamType === "personal" && auth.member.id !== auth.team.creatorMemberId)
+    return jsonResponse(403, {
+      code: "forbidden",
+      message:
+        "Personal Team host credentials belong to the immutable server creator; shared remote GitHub leases are unavailable.",
+    });
   if (!auth.scopes.includes(AuthOrchestrationOperateScope)) {
     return jsonResponse(403, {
       code: "forbidden",

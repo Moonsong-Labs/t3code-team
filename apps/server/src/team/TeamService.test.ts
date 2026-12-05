@@ -292,6 +292,41 @@ describe("TeamService", () => {
             }),
           ))._tag,
         ).toBe("Failure");
+        for (const actorSessionId of [session.sessionId, bob.sessionId]) {
+          const githubMutations: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+            service.setGitHubAppConfig({
+              sessionId: actorSessionId,
+              payload: { mode: "github_app", clientId: "unreviewed-app", enabled: true },
+            }),
+            service.clearGitHubAppConfig({ sessionId: actorSessionId }),
+            service.clearAutomationGitHub({ sessionId: actorSessionId }),
+          ];
+          for (const operation of githubMutations) {
+            const result = yield* Effect.result(operation);
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+          }
+        }
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        yield* assets.upsertSkill({
+          id: TeamSkillId.make("legacy-personal-skill"),
+          teamId: initialized.team.id,
+          slug: "legacy",
+          providerDriver: "*",
+          skillMd: "LEGACY_PRIVATE_INSTRUCTIONS",
+          references: [],
+          enabled: true,
+          contentHash: "legacy",
+          updatedByMemberId: initialized.owner.id,
+          now: initialized.team.createdAt,
+        });
+        const personalState = yield* service.getState(bob.sessionId);
+        expect(personalState.providers).toEqual([]);
+        expect(personalState.skills).toEqual([]);
+        expect(personalState.preprompts).toEqual([]);
+        expect(personalState.githubAppConfig).toBeNull();
+        expect(personalState.automationGitHubIdentity).toBeNull();
+
         const guardedChanges: ReadonlyArray<
           Effect.Effect<unknown, EnvironmentAuthorizationError | TeamOperationError>
         > = [

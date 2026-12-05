@@ -12927,7 +12927,7 @@
   "3d00009e7093eb1c": "Ansichten",
   "7db5f931f64af046": "Create view",
   "013dfdbe567fdf50": "Edit view",
-  "07b41bd5e177b574": "Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.",
+  "07b41bd5e177b574": "Nur der unveränderliche ursprüngliche Ersteller des Personal-Team-Servers darf hier eigene Threads und Terminals ausführen. Andere Mitglieder können geteilte Threads lesen, lokal kopieren oder Notizen zur ausdrücklichen Genehmigung hinterlassen.",
   "15c4ad914a91beee": "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
   "78d508f37eaadd6a": "Control which roles or specific members can read and post in threads assigned to this view.",
   "f477b0ba5a061efb": "e.g. Announcements",

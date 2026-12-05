@@ -1614,7 +1614,30 @@ it.effect("filters shared context before ranking limits and never matches privat
       { discard: true },
     );
     yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.branch', 'secretbranch') WHERE thread_id = ${visible}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.linkedPullRequest', json('{"projectId":"project:privacy","repository":"secretprtitle/repo","number":42,"url":"https://github.com/private/repo/pull/42"}')) WHERE thread_id = ${visible}`;
     const filterReadableThreadIds = () => Effect.succeed(new Set([visible]));
+    assert.deepEqual(
+      (yield* search.search({ query: "needle", limit: 1, filterReadableThreadIds })).matches.map(
+        (match) => match.threadId,
+      ),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretprtitle",
+        filterReadableThreadIds,
+      })).matches.map((match) => match.threadId),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretprtitle",
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches,
+      [],
+    );
+
     assert.deepEqual(
       (yield* search.searchThreads({
         query: "needle",
@@ -1630,6 +1653,26 @@ it.effect("filters shared context before ranking limits and never matches privat
         filterReadableThreadIds,
         includeBranch: false,
       })).matches,
+      [],
+    );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.settledOverride', 'settled', '$.settledAt', '2020-01-01T00:00:00Z') WHERE thread_id = ${visible}`;
+    assert.deepEqual(
+      yield* search.searchOlderSettled({
+        query: "secretprtitle",
+        before: "2026-12-01T00:00:00Z",
+        filterReadableThreadIds,
+        messageThreadIds: [],
+      }),
+      [visible],
+    );
+    assert.deepEqual(
+      yield* search.searchOlderSettled({
+        query: "secretprtitle",
+        before: "2026-12-01T00:00:00Z",
+        includeBranch: false,
+        filterReadableThreadIds,
+        messageThreadIds: [],
+      }),
       [],
     );
   }).pipe(Effect.provide(layerTest)),

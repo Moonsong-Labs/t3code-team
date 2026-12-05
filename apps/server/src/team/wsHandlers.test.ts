@@ -41,6 +41,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
 import {
+  interceptTeamThreadSnooze,
   assertCanReadAssetResource,
   filterDeviceStateForSession,
   filterPreviewEventsStreamForSession,
@@ -91,6 +92,44 @@ const makeThreadShell = (threadId: ThreadId, title: string): OrchestrationV2Thre
   }) as unknown as OrchestrationV2ThreadShell;
 
 describe("Team WS access enforcement helpers", () => {
+  it.effect(
+    "Personal colleague visits and unread changes stay out of the owner's event stream",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "host-creator" });
+        yield* team.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: owner.sessionId,
+          payload: { role: "owner" },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const threadId = ThreadId.make("creator-shared");
+        yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId });
+        for (const command of [
+          {
+            type: "thread.visit" as const,
+            commandId: CommandId.make("visit"),
+            threadId,
+            visitedAt: "2026-12-01T00:00:00.000Z",
+            opened: true,
+          },
+          { type: "thread.mark-unread" as const, commandId: CommandId.make("unread"), threadId },
+        ]) {
+          expect(yield* interceptTeamThreadSnooze(team, colleague.sessionId, command)).toBe(true);
+          expect(yield* interceptTeamThreadSnooze(team, owner.sessionId, command)).toBe(false);
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
   it.effect(
     "filters shell snapshots, search results, thread records, assets, and revokes live shell & thread streams on view narrowing",
     () =>
