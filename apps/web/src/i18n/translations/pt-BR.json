@@ -12821,7 +12821,7 @@
   "98a9b2159aaa94e0": "Team pre-prompt deleted",
   "cc38650de9b38a42": "Could not delete team pre-prompt",
   "ec72939775587d76": "Team skills",
-  "67d7ae204bbf687a": "Thread & per-turn instructions",
+  "67d7ae204bbf687a": "Instruções por conversa e por turno",
   "fe69bfbb58bd72b2": "As instruções para agentes de uma equipe pessoal exigem revisão e aprovação individual do proprietário da conversa por meio de notas entre conversas. Habilidades e pré-prompts compartilhados não estão disponíveis.",
   "49552edb0c2b98d0": "Pure Markdown skills (rev {revision})",
   "4de287192c29d204": "Shared skills sync automatically into teammates' isolated team profiles without touching personal ~/.gemini, ~/.codex, or ~/.claude directories. Executable scripts and binaries are rejected.",

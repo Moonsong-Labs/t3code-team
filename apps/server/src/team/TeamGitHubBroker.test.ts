@@ -468,9 +468,9 @@ describe("TeamGitHubBroker", () => {
     },
   );
 
-  it.live(
-    "evicts connection GitHub credentials and denies active-turn access immediately on disconnect",
-    () => {
+  it.live.each(["personal", "professional"] as const)(
+    "evicts connection GitHub credentials on %s teams and denies active-turn access immediately on disconnect",
+    (teamType) => {
       let activeRunId: RunId | null = null;
       const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: (threadId) => Effect.sync(() => liveThreadShell(threadId, { activeRunId })),
@@ -485,10 +485,10 @@ describe("TeamGitHubBroker", () => {
         const teams = yield* TeamService.TeamService;
         const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
         const session = yield* sessions.issue({ subject: "alice" });
-        const { owner } = yield* teams.initializeTeam({
+        const { owner, team } = yield* teams.initializeTeam({
           sessionId: session.sessionId,
           payload: {
-            teamType: "professional" as const,
+            teamType,
             name: "Acme",
             ownerPseudo: "alice",
           },
@@ -498,6 +498,16 @@ describe("TeamGitHubBroker", () => {
           sessionId: session.sessionId,
           payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
         });
+        if (teamType === "personal") {
+          const repo = yield* TeamRepository.TeamRepository;
+          const host = (yield* repo.listEnvironments(team.id)).find((env) => env.isDefault)!;
+          yield* repo.updateEnvironment({
+            teamId: team.id,
+            environmentId: host.environmentId,
+            accessRule: { roles: [], memberIds: [] },
+            updatedAt: team.createdAt,
+          });
+        }
         const threadId = ThreadId.make("pre-lease-thread");
         yield* teams.recordThreadCreated({ sessionId: session.sessionId, threadId });
         const input = { threadId, authorKind: "member" as const, authorMemberId: owner.id };

@@ -25,6 +25,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   TeamMemberId,
+  TeamEnvironmentRecordId,
   TeamSkillId,
   TeamPrepromptId,
   ThreadId,
@@ -519,6 +520,129 @@ describe("TeamService", () => {
           /PRIVATE_HOST_PROJECT|PRIVATE_REPOSITORY|SHARED_REPOSITORY_IDENTITY/,
         );
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect.each(["admin", "owner"] as const)(
+    "Personal %s colleagues cannot mutate host ACLs or observe legacy environments",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const host = (yield* repo.listEnvironments(initialized.team.id)).find(
+          (env) => env.isDefault,
+        )!;
+        yield* repo.createEnvironment({
+          ...host,
+          id: TeamEnvironmentRecordId.make("legacy-remote"),
+          environmentId: EnvironmentId.make("legacy-remote"),
+          isDefault: false,
+          peerLinkId: EnvironmentId.make("legacy-remote"),
+        });
+        const changes: string[] = [];
+        yield* team.registerGitHubCredentialChangeHook((event) =>
+          Effect.sync(() => {
+            changes.push(event.kind);
+          }),
+        );
+        for (const sessionId of [creator.sessionId, colleague.sessionId]) {
+          const result = yield* Effect.result(
+            team.updateEnvironment({
+              sessionId,
+              payload: {
+                environmentId: host.environmentId,
+                accessRule: { roles: [], memberIds: [] },
+              },
+            }),
+          );
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+        }
+        expect(changes).toEqual([]);
+        expect((yield* team.getState(colleague.sessionId)).environments).toEqual([]);
+        expect(
+          (yield* team.getState(creator.sessionId)).environments?.map((env) => env.environmentId),
+        ).toEqual([host.environmentId]);
+        const threadId = ThreadId.make("creator-host");
+        yield* team.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+        yield* repo.updateEnvironment({
+          teamId: initialized.team.id,
+          environmentId: host.environmentId,
+          accessRule: { roles: [], memberIds: [] },
+          updatedAt: initialized.team.createdAt,
+        });
+        expect((yield* team.getState(creator.sessionId)).environments?.[0]?.accessRule).toEqual({
+          roles: [],
+          memberIds: [initialized.owner.id],
+        });
+        yield* team.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId);
+        expect(
+          (yield* Effect.result(
+            team.assertCanExecuteOnThreadEnvironment(colleague.sessionId, threadId),
+          ))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+  it.effect("Personal Teams keep legacy shared GitHub OAuth and device configurations inert", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const github = yield* TeamGitHubRepository.TeamGitHubRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* team.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+      });
+      yield* github.upsertGitHubAppConfig({
+        teamId: initialized.team.id,
+        mode: "oauth",
+        clientId: "legacy-app",
+        clientSecretKey: "legacy-client-secret",
+        enabled: true,
+        webBaseUrl: "https://github.com",
+        apiBaseUrl: "https://api.github.com",
+        scopes: "repo",
+        updatedByMemberId: initialized.owner.id,
+        updatedAt: initialized.team.createdAt,
+      });
+      const operations: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+        team.startGitHubOAuth({ sessionId: creator.sessionId, payload: {} }),
+        team.completeGitHubOAuth({
+          sessionId: creator.sessionId,
+          payload: { state: "legacy", confirmationCode: "legacy" },
+        }),
+        team.startGitHubDeviceFlow({ sessionId: creator.sessionId, payload: {} }),
+        team.pollGitHubDeviceFlow({
+          sessionId: creator.sessionId,
+          payload: { deviceFlowId: "legacy" },
+        }),
+        team.completeGitHubOAuthCallback({
+          code: "legacy",
+          state: "legacy",
+          callbackSessionId: creator.sessionId,
+        }),
+      ];
+      for (const operation of operations) {
+        const result = yield* Effect.result(operation);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+      }
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
   it.effect("stores auto-share only in a personal desktop backend and clears it", () =>

@@ -480,6 +480,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       );
   }).pipe(
     Effect.catchTags({
+      EnvironmentOperationForbiddenError: HttpServerRespondable.toResponse,
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentInternalError: HttpServerRespondable.toResponse,
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,

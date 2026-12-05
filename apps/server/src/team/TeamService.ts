@@ -1906,11 +1906,22 @@ const make = Effect.gen(function* () {
       readableThreadIds.has(turn.threadId),
     );
     const visibleEnvironments =
-      currentMember !== null &&
-      currentMember.status === "active" &&
-      canManageTeamEnvironments(currentMember.role)
-        ? allEnvironments
-        : allEnvironments.filter((env) => canMemberAccessTeamEnvironment(currentMember, env));
+      team.teamType === "personal"
+        ? currentMember?.status === "active" &&
+          team.creatorMemberId !== null &&
+          currentMember.id === team.creatorMemberId
+          ? allEnvironments
+              .filter((environment) => environment.isDefault)
+              .map((environment) => ({
+                ...environment,
+                accessRule: { roles: [], memberIds: [currentMember.id] },
+              }))
+          : []
+        : currentMember !== null &&
+            currentMember.status === "active" &&
+            canManageTeamEnvironments(currentMember.role)
+          ? allEnvironments
+          : allEnvironments.filter((env) => canMemberAccessTeamEnvironment(currentMember, env));
     const visibleThreadNotes = allThreadNotes.filter((note) =>
       readableThreadIds.has(note.threadId),
     );
@@ -9925,6 +9936,12 @@ const make = Effect.gen(function* () {
     readonly peerClientPairing?: PeerClientPairing.PeerClientPairing["Service"];
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team host execution belongs to the immutable server creator. Shared environment settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamEnvironments(actor.role)) {
       return yield* new TeamOperationError({
@@ -10494,6 +10511,17 @@ const make = Effect.gen(function* () {
           ? formatUpstreamCompatLocalEnvironmentBlockedMessage(label)
           : `Cannot execute turns on "${label}". Local-environment threads run exclusively on their owner's machine; fork the thread or leave a note instead.`,
       );
+    }
+    if (team.teamType === "personal") {
+      const localEnv = yield* resolveLocalEnvironmentIdentity();
+      if (
+        attribution.creatorMemberId !== team.creatorMemberId ||
+        (attribution.executionEnvironmentId ?? localEnv.environmentId) !== localEnv.environmentId
+      )
+        return yield* teamPostAuthError(
+          "Personal Team execution is limited to the immutable creator's own host threads.",
+        );
+      return;
     }
     yield* ensureDefaultEnvironmentForTeam(team).pipe(
       failClosed("ensureDefaultEnvironmentForTeam"),
@@ -13128,6 +13156,19 @@ const make = Effect.gen(function* () {
     return { cleared: Option.isSome(removedSecretKeyOpt) };
   });
 
+  const requireGitHubAppWorkspace = Effect.fn("TeamService.requireGitHubAppWorkspace")(
+    function* () {
+      const team = yield* requireWorkspace();
+      if (team.teamType === "personal")
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message:
+            "Personal Teams use individual GitHub accounts. Shared GitHub App and OAuth sign-in are unavailable.",
+        });
+      return team;
+    },
+  );
+
   const assertOAuthFlowStillAuthorized = Effect.fn("TeamService.assertOAuthFlowStillAuthorized")(
     function* (input: {
       readonly teamId: TeamId;
@@ -13153,7 +13194,7 @@ const make = Effect.gen(function* () {
           message: "GitHub sign-in was cancelled or superseded before completion.",
         });
       }
-      const team = yield* requireWorkspace();
+      const team = yield* requireGitHubAppWorkspace();
       if (team.id !== input.teamId) {
         return yield* new TeamOperationError({
           code: "github_oauth_state_invalid",
@@ -13491,7 +13532,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamStartGitHubOAuthInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13594,6 +13635,7 @@ const make = Effect.gen(function* () {
       readonly errorDescription?: string | null;
       readonly callbackSessionId: AuthSessionId | null;
     }) {
+      yield* requireGitHubAppWorkspace();
       const pending = yield* TeamGitHubOAuth.consumePendingBrowserOAuthState(
         githubOAuthFlowStore,
         input.state,
@@ -13659,7 +13701,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamCompleteGitHubOAuthInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13685,7 +13727,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamStartGitHubDeviceFlowInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13719,7 +13761,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamPollGitHubDeviceFlowInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
