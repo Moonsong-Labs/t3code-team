@@ -421,6 +421,106 @@ describe("TeamService", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
+  it.effect.each(["regular", "admin", "owner"] as const)(
+    "Personal project assignments stay View-scoped and redact repository identities for %s colleagues",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const privateView = yield* team.createView({
+          sessionId: creator.sessionId,
+          payload: {
+            name: "Creator private",
+            readRule: { roles: [], memberIds: [initialized.owner.id] },
+            postRule: { roles: [], memberIds: [] },
+          },
+        });
+        const privateProject = ProjectId.make("PRIVATE_HOST_PROJECT");
+        const sharedProject = ProjectId.make("shared-project");
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: {
+            projectId: privateProject,
+            defaultViewId: privateView.id,
+            repoIdentityKey: "PRIVATE_REPOSITORY",
+          },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedProject, repoIdentityKey: "SHARED_REPOSITORY_IDENTITY" },
+        });
+        expect(
+          (yield* Effect.result(
+            team.assignProject({
+              sessionId: colleague.sessionId,
+              payload: { projectId: privateProject },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            team.unassignProject({
+              sessionId: colleague.sessionId,
+              payload: { projectId: privateProject },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const state = yield* team.getState(colleague.sessionId);
+        expect(state.teamProjects?.map((project) => project.projectId)).toEqual([sharedProject]);
+        expect(state.teamProjects?.[0]?.repoIdentityKey).toBeNull();
+        expect((yield* team.getState(creator.sessionId)).teamProjects).toHaveLength(2);
+        const ready = yield* Deferred.make<void>();
+        const events: TeamStateStreamEvent[] = [];
+        const fiber = yield* team.streamState(colleague.sessionId).pipe(
+          Stream.take(4),
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              events.push(event);
+              if (events.length === 1) yield* Deferred.succeed(ready, undefined);
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(ready);
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: {
+            projectId: privateProject,
+            defaultViewId: privateView.id,
+            repoIdentityKey: "LIVE_PRIVATE_REPOSITORY",
+          },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedProject, repoIdentityKey: "LIVE_SHARED_REPOSITORY_IDENTITY" },
+        });
+        yield* team.unassignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: privateProject },
+        });
+        yield* Fiber.join(fiber);
+        expect(events.every((event) => event.type === "snapshot")).toBe(true);
+        expect(JSON.stringify(events)).not.toMatch(
+          /PRIVATE_HOST_PROJECT|PRIVATE_REPOSITORY|SHARED_REPOSITORY_IDENTITY/,
+        );
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect("stores auto-share only in a personal desktop backend and clears it", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;

@@ -265,7 +265,24 @@ const make = Effect.gen(function* () {
     const providers = yield* assetsRepo.listProviders(workspace.value.id).pipe(Effect.orDie);
     for (const provider of providers) {
       if (provider.secretKey === null) continue;
-      const secret = yield* readTeamProviderSecret(secrets, provider.secretKey).pipe(Effect.orDie);
+      const quarantine = Effect.fn("TeamProviderManager.quarantineCredential")(function* () {
+        yield* assetsRepo
+          .upsertProvider({
+            ...provider,
+            enabled: false,
+            now: DateTime.formatIso(yield* DateTime.now),
+          })
+          .pipe(Effect.orDie);
+        yield* Effect.logWarning(
+          "Team API credential cleanup failed; provider disabled and cleanup will retry on restart.",
+        );
+      });
+      const read = yield* Effect.result(readTeamProviderSecret(secrets, provider.secretKey));
+      if (read._tag === "Failure") {
+        yield* quarantine();
+        continue;
+      }
+      const secret = read.success;
       if (!secret?.apiKey?.trim()) {
         const removed = yield* Effect.result(secrets.remove(provider.secretKey));
         yield* assetsRepo
@@ -282,9 +299,12 @@ const make = Effect.gen(function* () {
           );
         continue;
       }
-      yield* writeTeamProviderSecret(secrets, provider.secretKey, {
-        apiKey: secret.apiKey.trim(),
-      }).pipe(Effect.orDie);
+      const written = yield* Effect.result(
+        writeTeamProviderSecret(secrets, provider.secretKey, {
+          apiKey: secret.apiKey.trim(),
+        }),
+      );
+      if (written._tag === "Failure") yield* quarantine();
     }
   }
   const config = yield* ServerConfig.ServerConfig;

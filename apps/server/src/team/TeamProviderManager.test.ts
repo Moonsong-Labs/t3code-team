@@ -14,6 +14,7 @@ import {
   makeTeamProviderInstanceId,
   type TeamProvider,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
@@ -262,6 +263,101 @@ describe("TeamProviderManager compliance", () => {
         JSON.parse(new TextDecoder().decode(Option.getOrThrow(yield* secrets.get("authorized")))),
       ).toEqual({ apiKey: "authorized-api-key" });
     }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+  it.effect.each(["get", "set"] as const)(
+    "startup contains secret-store %s failures, quarantines execution, and retries cleanup",
+    (operation) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at) VALUES ('team-1', 1, 'Upgraded', 'default', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('member-alice', 'team-1', 'alice', 'owner', 'active', '2026-01-01', '2026-01-01')`;
+        for (const id of ["affected", "healthy"]) {
+          yield* assets.upsertProvider({
+            ...makeTeamProvider(id, "codex", "proxy"),
+            secretKey: id,
+            now: "2026-01-01T00:00:00Z",
+          });
+          yield* secrets.set(
+            id,
+            new TextEncoder().encode(
+              JSON.stringify({
+                apiKey: " authorized-api-key ",
+                oauthRefreshToken: "legacy-refresh",
+              }),
+            ),
+          );
+        }
+        const failingStore = {
+          ...secrets,
+          get: (name: string) =>
+            operation === "get" && name === "affected"
+              ? Effect.fail(
+                  new ServerSecretStore.SecretStoreReadError({
+                    resource: name,
+                    cause: "injected read failure",
+                  }),
+                )
+              : secrets.get(name),
+          set: (name: string, value: Uint8Array) =>
+            operation === "set" && name === "affected"
+              ? Effect.fail(
+                  new ServerSecretStore.SecretStorePersistError({
+                    resource: name,
+                    cause: "injected write failure",
+                  }),
+                )
+              : secrets.set(name, value),
+        };
+        const built = yield* Layer.build(
+          Layer.fresh(TeamProviderManager.layer).pipe(
+            Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, failingStore)),
+          ),
+        );
+        const manager = Context.get(built, TeamProviderManager.TeamProviderManager);
+        const affected = Option.getOrThrow(
+          yield* assets.getProviderByInstanceId(
+            TeamId.make("team-1"),
+            ProviderInstanceId.make("affected"),
+          ),
+        );
+        expect(affected.enabled).toBe(false);
+        expect(affected.secretKey).toBe("affected");
+        expect(
+          Option.getOrThrow(
+            yield* assets.getProviderByInstanceId(
+              TeamId.make("team-1"),
+              ProviderInstanceId.make("healthy"),
+            ),
+          ).enabled,
+        ).toBe(true);
+        expect(
+          (yield* Effect.result(
+            manager.prepareForTurn({
+              projectId: ProjectId.make("unassigned"),
+              instanceId: makeTeamProviderInstanceId(
+                TeamId.make("team-1"),
+                ProviderInstanceId.make("affected"),
+              ),
+              driver: ProviderDriverKind.make("codex"),
+              nativeThreadHasTurns: false,
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        yield* Layer.build(Layer.fresh(TeamProviderManager.layer));
+        expect(
+          JSON.parse(new TextDecoder().decode(Option.getOrThrow(yield* secrets.get("affected")))),
+        ).toEqual({ apiKey: "authorized-api-key" });
+        expect(
+          Option.getOrThrow(
+            yield* assets.getProviderByInstanceId(
+              TeamId.make("team-1"),
+              ProviderInstanceId.make("affected"),
+            ),
+          ).enabled,
+        ).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect("startup retires materialized OAuth files without touching personal credentials", () =>
     Effect.gen(function* () {

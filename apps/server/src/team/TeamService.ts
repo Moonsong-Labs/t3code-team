@@ -1874,6 +1874,21 @@ const make = Effect.gen(function* () {
     const visibleViews = allViews.filter((view) =>
       canMemberReadTeamView(currentMember, view, team.teamType),
     );
+    const visibleTeamProjects =
+      team.teamType === "personal" &&
+      (currentMember?.status !== "active" ||
+        team.creatorMemberId === null ||
+        currentMember.id !== team.creatorMemberId)
+        ? teamProjects
+            .filter((project) =>
+              canMemberReadTeamView(
+                currentMember,
+                viewById.get(project.defaultViewId ?? team.defaultViewId),
+                team.teamType,
+              ),
+            )
+            .map((project) => ({ ...project, repoIdentityKey: null }))
+        : teamProjects;
     const readableThreadIds = new Set<ThreadId>();
     const threadAttributions = allThreadAttributions.filter((attribution) => {
       const view = viewById.get(attribution.viewId) ?? defaultView;
@@ -2031,7 +2046,7 @@ const make = Effect.gen(function* () {
             )
           : [],
       latestTurnAttributions,
-      teamProjects,
+      teamProjects: visibleTeamProjects,
       environments: visibleEnvironments,
       threadNotes: visibleThreadNotes,
       providers,
@@ -2072,7 +2087,9 @@ const make = Effect.gen(function* () {
                 event.type === "viewUpserted" ||
                 event.type === "viewDeleted" ||
                 event.type === "environmentUpserted" ||
-                event.type === "environmentRemoved"
+                event.type === "environmentRemoved" ||
+                ((event.type === "projectAssigned" || event.type === "projectUnassigned") &&
+                  (yield* isPersonalTeamColleague(sessionId)))
               ) {
                 if (
                   event.type !== "teamUpdated" &&
@@ -9587,10 +9604,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamProjects(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamProjects(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can assign projects to a team.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage host project assignments."
+            : "Only owner and admin members can assign projects to a team.",
       });
     }
     const defaultViewId = input.payload.defaultViewId ?? null;
@@ -9639,10 +9663,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamProjects(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamProjects(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can unassign projects from a team.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage host project assignments."
+            : "Only owner and admin members can unassign projects from a team.",
       });
     }
     const unassigned = yield* repository
