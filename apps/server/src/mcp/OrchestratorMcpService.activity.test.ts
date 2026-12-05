@@ -2021,7 +2021,8 @@ it("Personal shared history omits execution state and preserves message paginati
     }
     realPageStore = store;
     for (const cached of [false, true]) {
-      if (cached) yield* store.getThreadProjection(parentThreadId);
+      if (cached)
+        yield* store.getTimelinePage(parentThreadId, { attachmentId: "cache-warm", limit: 1 });
       const newest = yield* service.readThread(scope, { threadId: parentThreadId, limit: 1 });
       expect(newest.items.map((item) => item.text)).toEqual(["Later shared text"]);
       expect(newest.earlierPosition).toBe(3);
