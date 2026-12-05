@@ -59,14 +59,13 @@ This guide walks a team **owner** (or **admin**) through setting up a T3 Code Te
 
 ## 3. Configure Team Model Providers (Once on the Team Server)
 
-Team providers are authenticated **only once by an `owner` or `admin` on the Team Server**. Teammates never enter company API keys or sign in to team model subscriptions on their laptops—team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
+For Professional Teams, an **`owner` or `admin` configures authorized API credentials on the Team Server**. Teammates never enter those API keys on their laptops. Team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
 
 Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Provider**:
 
 | Delivery strategy | When to use                                                                                     | How it works                                                                                                                                 |
 | ----------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`proxy`**       | API-key / gateway providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM) | Execution environments call `/api/team/provider-proxy/:id/*` using the member's team session; the real API key never leaves the Team Server. |
-| **`remote-only`** | Drivers that cannot safely proxy or lease credentials                                           | Available strictly on remote team environments, never on local laptops.                                                                      |
 
 ---
 
