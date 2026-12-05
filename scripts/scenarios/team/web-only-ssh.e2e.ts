@@ -1,3 +1,6 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 // @effect-diagnostics globalFetch:off -- Runs fetch inside the browser, outside the Effect runtime.
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -10,6 +13,7 @@ test("web-only member joins over a same-origin tunnel and reconnects to the same
 }) => {
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
+    fakeTeamLlm: true,
     members: [{ pseudo: "alice", role: "owner" }],
   });
   const alice = topology.member("alice");
@@ -26,8 +30,17 @@ test("web-only member joins over a same-origin tunnel and reconnects to the same
   await alice.page.getByTestId("team-type-select").click();
   await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: ProviderInstanceId.make("scenario-api"),
+    script: TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+  });
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible" });
   await openTeamInviteForm(alice.page);
+  await alice.page.getByTestId("team-invite-role-select").click();
+  await alice.page.getByRole("option", { name: "Regular", exact: true }).click();
   await alice.page.getByTestId("team-invite-create").click();
   await alice.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
   const deepLink = await alice.page.getByTestId("team-invite-deeplink").inputValue();

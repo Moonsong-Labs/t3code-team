@@ -1,3 +1,4 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 import { selectTeamWorkspace } from "./ui-helpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns git/gh probe ACP agent and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
@@ -283,6 +284,7 @@ test("Milestone 7 Phase 7b: GitHub App OAuth + PKCE, RFC 8628 device flow, autom
       { pseudo: "bob", role: "regular" },
     ],
     fakeGitHub: true,
+    fakeTeamLlm: true,
   });
 
   const fakeGitHub = topology.fakeGitHub!;
@@ -346,6 +348,13 @@ test("Milestone 7 Phase 7b: GitHub App OAuth + PKCE, RFC 8628 device flow, autom
     invitee: bob,
     roleLabel: "Regular",
     pseudo: "bob",
+  });
+
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: probeInstanceId,
+    script: probeScriptPath,
   });
 
   // 2. Owner (Alice) configures Team GitHub App OAuth pointing at Fake GitHub.

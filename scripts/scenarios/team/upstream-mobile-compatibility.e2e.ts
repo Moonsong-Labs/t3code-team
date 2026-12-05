@@ -1,4 +1,4 @@
-import { installTeamApiProbe } from "./api-provider-fixture.ts";
+import { installTeamApiProbe, configureTeamApiProbe } from "./api-provider-fixture.ts";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessTokenType,
@@ -184,6 +184,13 @@ test("unmodified upstream mobile client inherits member identity via standard pa
   await alice.page.getByTestId("team-type-select").click();
   await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  const apiInstanceId = await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: ProviderInstanceId.make("scheduled-mobile-replay"),
+    script: TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+  });
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 
   // Create Admin Only View (regular members cannot read or post).
@@ -384,8 +391,8 @@ test("unmodified upstream mobile client inherits member identity via standard pa
           projectId: ProjectId.make(teamProjectId),
           title: "Bob mobile task",
           modelSelection: {
-            instanceId: ProviderInstanceId.make("devReplay"),
-            model: "dev-replay-multi-turn",
+            instanceId: apiInstanceId,
+            model: "default",
           },
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -672,8 +679,8 @@ test("unmodified upstream mobile client inherits member identity via standard pa
           executionEnvironmentId: EnvironmentId.make("env-alice-laptop-e2e"),
           executionEnvironmentLabel: "alice's laptop",
           modelSelection: {
-            instanceId: ProviderInstanceId.make("devReplay"),
-            model: "dev-replay-multi-turn",
+            instanceId: apiInstanceId,
+            model: "default",
           },
           runs: [],
           messages: [],
@@ -744,7 +751,7 @@ test("unmodified upstream mobile client inherits member identity via standard pa
               projectId: ProjectId.make(teamProjectId),
               threadMode: "new_thread",
               workspaceStrategy: { type: "root" },
-              modelSelection: { instanceId: replayInstance, model: "dev-replay-multi-turn" },
+              modelSelection: { instanceId: replayInstance, model: "default" },
               runtimeMode: "full-access",
               interactionMode: "default",
               teamMeta: { ownerKind },

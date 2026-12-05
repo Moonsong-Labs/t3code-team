@@ -896,6 +896,14 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       yield* sql`CREATE TRIGGER team_type_immutable BEFORE UPDATE OF team_type ON team_workspaces
         WHEN NEW.team_type <> OLD.team_type BEGIN SELECT RAISE(ABORT, 'Team type is immutable'); END`;
       yield* sql`CREATE TABLE team_retired_provider_secrets (secret_key TEXT PRIMARY KEY NOT NULL)`;
+      yield* sql`CREATE TABLE team_retired_provider_profiles (team_id TEXT NOT NULL, provider_instance_id TEXT NOT NULL, driver TEXT NOT NULL, PRIMARY KEY (team_id, provider_instance_id, driver))`;
+      yield* sql`INSERT OR IGNORE INTO team_retired_provider_profiles SELECT team_id, provider_instance_id, driver FROM team_providers WHERE delivery_strategy <> 'proxy' OR driver NOT IN ('codex', 'claudeAgent', 'opencode', 'pi')`;
+      yield* sql`INSERT OR IGNORE INTO team_retired_provider_profiles
+        SELECT team_id, json_extract(value, '$.providerInstanceId'), json_extract(value, '$.driver')
+        FROM team_local_bindings, json_each(CASE WHEN json_valid(providers_json) THEN providers_json ELSE '[]' END)
+        WHERE json_extract(value, '$.providerInstanceId') IS NOT NULL AND json_extract(value, '$.driver') IS NOT NULL
+          AND (json_extract(value, '$.deliveryStrategy') <> 'proxy' OR json_extract(value, '$.driver') NOT IN ('codex', 'claudeAgent', 'opencode', 'pi'))`;
+
       yield* sql`INSERT OR IGNORE INTO team_retired_provider_secrets SELECT secret_key FROM team_providers WHERE secret_key IS NOT NULL AND (delivery_strategy <> 'proxy' OR driver NOT IN ('codex', 'claudeAgent', 'opencode', 'pi'))`;
       yield* sql`DELETE FROM team_provider_usage WHERE strategy = 'token-lease'`;
       yield* sql`DELETE FROM team_providers WHERE delivery_strategy = 'token-lease'`;

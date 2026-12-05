@@ -715,3 +715,33 @@ export const purgeTeamProfileDirectory = Effect.fn(
     catch: () => undefined,
   }).pipe(Effect.ignore);
 });
+
+export const removeRetiredTeamProfileCredentials = Effect.fn(
+  "TeamProfileMaterializer.removeRetiredCredentials",
+)(function* (input: {
+  readonly stateDir: string;
+  readonly teamId: TeamId;
+  readonly virtualInstanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+}) {
+  const paths = yield* resolveTeamProfilePaths(input);
+  yield* Effect.tryPromise({
+    try: async () => {
+      for (const tokenFile of paths.ephemeralTokenFiles) {
+        assertPathContainedWithin(input.stateDir, tokenFile);
+        let parent = NodePath.dirname(tokenFile);
+        while (parent !== NodePath.resolve(input.stateDir)) {
+          const stat = await NodeFSP.lstat(parent).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return undefined;
+            throw error;
+          });
+          if (stat?.isSymbolicLink() || (stat !== undefined && !stat.isDirectory()))
+            throw new Error("Refusing symlink or non-directory in retired team profile");
+          parent = NodePath.dirname(parent);
+        }
+        await NodeFSP.rm(tokenFile, { force: true });
+      }
+    },
+    catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
+  });
+});

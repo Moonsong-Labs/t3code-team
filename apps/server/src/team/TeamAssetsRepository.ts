@@ -286,6 +286,19 @@ const errorChainIncludes = (cause: unknown, needle: string): boolean => {
 export class TeamAssetsRepository extends Context.Service<
   TeamAssetsRepository,
   {
+    readonly listRetiredProviderProfiles: () => Effect.Effect<
+      ReadonlyArray<{
+        readonly teamId: TeamId;
+        readonly providerInstanceId: ProviderInstanceId;
+        readonly driver: ProviderDriverKind;
+      }>,
+      TeamAssetsRepositoryError
+    >;
+    readonly forgetRetiredProviderProfile: (profile: {
+      readonly teamId: TeamId;
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly driver: ProviderDriverKind;
+    }) => Effect.Effect<void, TeamAssetsRepositoryError>;
     readonly listRetiredProviderSecretKeys: () => Effect.Effect<
       ReadonlyArray<string>,
       TeamAssetsRepositoryError
@@ -485,6 +498,31 @@ const make = Effect.gen(function* () {
   });
 
   return TeamAssetsRepository.of({
+    listRetiredProviderProfiles: Effect.fn("TeamAssetsRepository.listRetiredProviderProfiles")(
+      function* () {
+        const rows = yield* runSql(
+          "listRetiredProviderProfiles",
+          sql<{
+            readonly team_id: string;
+            readonly provider_instance_id: string;
+            readonly driver: string;
+          }>`SELECT * FROM team_retired_provider_profiles`,
+        );
+        return rows.map((row) => ({
+          teamId: TeamId.make(row.team_id),
+          providerInstanceId: ProviderInstanceId.make(row.provider_instance_id),
+          driver: ProviderDriverKind.make(row.driver),
+        }));
+      },
+    ),
+    forgetRetiredProviderProfile: Effect.fn("TeamAssetsRepository.forgetRetiredProviderProfile")(
+      function* (profile) {
+        yield* runSql(
+          "forgetRetiredProviderProfile",
+          sql`DELETE FROM team_retired_provider_profiles WHERE team_id = ${profile.teamId} AND provider_instance_id = ${profile.providerInstanceId} AND driver = ${profile.driver}`,
+        );
+      },
+    ),
     listRetiredProviderSecretKeys: Effect.fn("TeamAssetsRepository.listRetiredProviderSecretKeys")(
       function* () {
         const rows = yield* runSql(

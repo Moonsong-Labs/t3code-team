@@ -1,3 +1,6 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
@@ -9,6 +12,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
 }) => {
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
+    fakeTeamLlm: true,
     members: [
       { pseudo: "charlie", role: "owner" },
       { pseudo: "alice", role: "regular" },
@@ -37,6 +41,13 @@ test("following and snoozing Charlie’s thread changes notifications only for t
   await charlie.page.getByTestId("team-type-select").click();
   await charlie.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await charlie.page.getByTestId("team-init-submit").click();
+  await charlie.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  await configureTeamApiProbe({
+    topology,
+    owner: charlie,
+    source: ProviderInstanceId.make("scenario-api"),
+    script: TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+  });
   await charlie.page
     .getByTestId("team-member-charlie")
     .waitFor({ state: "visible", timeout: 15_000 });

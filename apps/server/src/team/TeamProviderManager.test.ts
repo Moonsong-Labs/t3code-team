@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   IsoDateTime,
+  TeamViewId,
   NonNegativeInt,
   ProjectId,
   ProviderDriverKind,
@@ -13,6 +14,10 @@ import {
   type TeamProvider,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { materializeTeamProfileAssets } from "./TeamProfileMaterializer.ts";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
 import { describe, expect, it } from "@effect/vitest";
@@ -39,7 +44,7 @@ const makeTestLayer = () => {
     Layer.provideMerge(secrets),
     Layer.provideMerge(config),
   );
-  return Layer.mergeAll(manager, assetsRepo, teamRepo, secrets, config);
+  return Layer.mergeAll(manager, assetsRepo, teamRepo, secrets, config, persistence);
 };
 
 const makeTeamProvider = (
@@ -98,10 +103,95 @@ describe("TeamProviderManager compliance", () => {
           (yield* Effect.result(
             manager.assertProviderAllowedForProject({
               projectId: ProjectId.make("unassigned"),
+              instanceId: personal,
+            }),
+          ))._tag,
+        ).toBe("Success");
+        expect(
+          (yield* Effect.result(
+            manager.assertProviderAllowedForProject({
+              projectId: ProjectId.make("unassigned"),
               instanceId: shared,
             }),
           ))._tag,
         ).toBe("Failure");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+  it.effect.each(["personal", "professional"] as const)(
+    "%s hubs reject personal providers even on unassigned projects",
+    (teamType) =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('team-1', 1, 'Hub', ${TeamViewId.make("default")}, ${teamType}, '2026-01-01', '2026-01-01')`;
+        const projectId = ProjectId.make("unassigned");
+        const instanceId = ProviderInstanceId.make("personal-account");
+        expect(
+          (yield* Effect.result(manager.assertProviderAllowedForProject({ projectId, instanceId })))
+            ._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            manager.prepareForTurn({
+              projectId,
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              nativeThreadHasTurns: false,
+            }),
+          ))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+  it.effect("startup retires materialized OAuth files without touching personal credentials", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sql = yield* SqlClient.SqlClient;
+      const teamId = TeamId.make("legacy");
+      const personalFile = path.join(config.stateDir, "personal-credentials.json");
+      yield* fs.writeFileString(personalFile, "personal-secret");
+      const tokenPaths: string[] = [];
+      for (const driver of ["claudeAgent", "antigravity"] as const) {
+        const source = ProviderInstanceId.make(driver);
+        const profile = yield* materializeTeamProfileAssets({
+          stateDir: config.stateDir,
+          teamId,
+          driver: ProviderDriverKind.make(driver),
+          virtualInstanceId: makeTeamProviderInstanceId(teamId, source),
+          skills: [],
+          preprompts: [],
+          revision: 1,
+        });
+        for (const tokenFile of profile.ephemeralTokenFiles) {
+          yield* fs.makeDirectory(path.dirname(tokenFile), { recursive: true });
+          yield* fs.writeFileString(tokenFile, "legacy-access-token");
+          tokenPaths.push(tokenFile);
+        }
+        yield* sql`INSERT INTO team_retired_provider_profiles VALUES (${teamId}, ${source}, ${driver})`;
+      }
+      yield* Layer.build(Layer.fresh(TeamProviderManager.layer));
+      for (const tokenFile of tokenPaths) expect(yield* fs.exists(tokenFile)).toBe(false);
+      expect(yield* fs.readFileString(personalFile)).toBe("personal-secret");
+      expect(yield* sql`SELECT * FROM team_retired_provider_profiles`).toEqual([]);
+      const tokenFile = tokenPaths[0]!;
+      const profileDir = path.dirname(tokenFile);
+      const personalDir = path.join(config.stateDir, "personal-profile");
+      yield* fs.makeDirectory(personalDir);
+      const personalToken = path.join(personalDir, ".credentials.json");
+      yield* fs.writeFileString(personalToken, "personal-token");
+      yield* fs.remove(profileDir, { recursive: true });
+      yield* fs.symlink(personalDir, profileDir);
+      yield* sql`INSERT INTO team_retired_provider_profiles VALUES (${teamId}, 'claudeAgent', 'claudeAgent')`;
+      yield* Layer.build(Layer.fresh(TeamProviderManager.layer));
+      expect(yield* fs.readFileString(personalToken)).toBe("personal-token");
+      expect((yield* sql`SELECT * FROM team_retired_provider_profiles`).length).toBe(1);
+      yield* fs.remove(profileDir);
+      yield* fs.makeDirectory(profileDir);
+      yield* fs.writeFileString(tokenFile, "retired-token");
+      yield* Layer.build(Layer.fresh(TeamProviderManager.layer));
+      expect(yield* fs.exists(tokenFile)).toBe(false);
+      expect(yield* sql`SELECT * FROM team_retired_provider_profiles`).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
 });

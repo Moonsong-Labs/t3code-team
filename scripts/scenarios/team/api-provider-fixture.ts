@@ -1,6 +1,19 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Installs a scenario-only Pi executable in isolated test homes.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  makeTeamProviderInstanceId,
+  parseTeamJoinLink,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { rpcClientForToken, runPromise } from "../t3.ts";
+import type { TeamTopology, TeamMemberHandle } from "./topology.ts";
+import { openTeamInviteForm } from "./ui-helpers.ts";
 
 // Reuse the scenarios' ACP probes behind a Pi transport, while registration, proxy
 // authorization, member credentials and runner isolation exercise production code.
@@ -126,4 +139,71 @@ export function installTeamApiProbe(homes: ReadonlyArray<string>, source: string
       { mode: 0o755 },
     );
   }
+}
+
+export async function configureTeamApiProbe(input: {
+  readonly topology: TeamTopology;
+  readonly owner: TeamMemberHandle;
+  readonly source: ProviderInstanceId;
+  readonly script: string;
+  readonly model?: string;
+  readonly bearerToken?: string;
+}) {
+  const { topology, owner, source } = input;
+  let token = input.bearerToken;
+  if (token === undefined) {
+    await owner.open("/settings/teams");
+    await openTeamInviteForm(owner.page);
+    await owner.page.getByTestId("team-invite-role-select").click();
+    await owner.page.getByRole("option", { name: "Admin", exact: true }).click();
+    await owner.page.getByTestId("team-invite-pseudo-input").fill("fixture-admin");
+    await owner.page.getByTestId("team-invite-create").click();
+    await owner.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
+    const invite = parseTeamJoinLink(
+      await owner.page.getByTestId("team-invite-weblink").inputValue(),
+    );
+    if (!invite) throw new Error("Missing fixture invite");
+    const response = await owner.page.request.post(
+      `${topology.teamServer.origin}/api/team/invites/redeem`,
+      {
+        data: { token: invite.token, pseudo: "fixture-admin" },
+      },
+    );
+    if (!response.ok()) throw new Error("Fixture invite redemption failed");
+    token = ((await response.json()) as { readonly accessToken: string }).accessToken;
+  }
+  const llm = topology.fakeTeamLlm;
+  if (!llm) throw new Error("API fixture requires a test API endpoint");
+  installTeamApiProbe(
+    [topology.teamServer.home, ...Object.values(topology.members).map((member) => member.home)],
+    source,
+    input.script,
+  );
+  const configuredInstanceId = await runPromise(
+    Effect.gen(function* () {
+      const client = yield* rpcClientForToken(topology.teamServer.origin, token!);
+      const state = yield* client["team.getState"]({});
+      if (!state.team) throw new Error("Missing fixture team");
+      const instanceId = makeTeamProviderInstanceId(state.team.id, source);
+      yield* client["team.upsertProvider"]({
+        providerInstanceId: source,
+        driver: ProviderDriverKind.make("pi"),
+        deliveryStrategy: "proxy",
+        upstreamBaseUrl: llm.origin,
+        apiKey: llm.expectedApiKey,
+      });
+      const shell = Option.getOrThrow(
+        yield* client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(Stream.runHead),
+      );
+      if (shell.kind !== "snapshot") throw new Error("Missing fixture shell");
+      for (const project of shell.snapshot.projects)
+        yield* client["team.assignProject"]({ projectId: project.id });
+      yield* client["server.updateSettings"]({
+        patch: { defaultModelSelection: { instanceId, model: input.model ?? "default" } },
+      });
+      return instanceId;
+    }).pipe(Effect.scoped),
+  );
+  await owner.open("/settings/teams");
+  return configuredInstanceId;
 }

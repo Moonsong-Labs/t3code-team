@@ -44,6 +44,7 @@ import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import {
   materializeTeamProfileAssets,
   purgeTeamProfileDirectory,
+  removeRetiredTeamProfileCredentials,
   renderTeamPrepromptsMarkdown,
   selectTeamPrepromptsForDriver,
 } from "./TeamProfileMaterializer.ts";
@@ -274,6 +275,23 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
+  for (const profile of yield* assetsRepo.listRetiredProviderProfiles().pipe(Effect.orDie)) {
+    const removed = yield* Effect.result(
+      removeRetiredTeamProfileCredentials({
+        stateDir: config.stateDir,
+        teamId: profile.teamId,
+        driver: profile.driver,
+        virtualInstanceId: makeTeamProviderInstanceId(profile.teamId, profile.providerInstanceId),
+      }),
+    );
+    if (removed._tag === "Failure") {
+      yield* Effect.logWarning(
+        "Retired team profile credential cleanup failed; retrying on next startup.",
+      );
+      continue;
+    }
+    yield* assetsRepo.forgetRetiredProviderProfile(profile).pipe(Effect.orDie);
+  }
 
   const virtualChangesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<void>(),
@@ -686,8 +704,8 @@ const make = Effect.gen(function* () {
             return Option.some(byRepo.teamId);
           }
         }
-        // Team Server hosts never fall through to local bindings.
-        return Option.none();
+        // All execution on a hub belongs to its workspace, including unassigned projects.
+        return Option.some(workspaceOpt.value.id);
       }
       return yield* assetsRepo
         .findLocalTeamIdForProject({

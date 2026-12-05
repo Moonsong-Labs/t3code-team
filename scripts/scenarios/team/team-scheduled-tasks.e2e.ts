@@ -1,4 +1,4 @@
-import { installTeamApiProbe } from "./api-provider-fixture.ts";
+import { installTeamApiProbe, configureTeamApiProbe } from "./api-provider-fixture.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -427,6 +427,13 @@ async function checkSingleServer(viteUrl: string) {
   await alice.page.getByTestId("team-type-select").click();
   await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: probeInstanceId,
+    script: probeScriptPath,
+  });
   // Invite Charlie (modo) and Bob (regular).
   await createInviteAndJoin({
     inviter: alice,

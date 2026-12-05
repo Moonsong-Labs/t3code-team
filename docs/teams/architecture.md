@@ -309,18 +309,18 @@ Whenever a member can read a team thread (via its View) **but cannot execute tur
   - The client only displays environments the current member can access in the "New Thread → Environment" picker.
   - Launching a thread on a remote team environment goes through the Team Server's authorization check (or validates a short-lived team-signed environment grant) before the target environment starts the thread.
 
-### Team Providers across all environments (Zero-Config for Teammates)
+### Professional Team Providers across all environments (Zero-Config for Teammates)
 
-Requirement: _Settings allow configuring model providers per team, authentication is performed **only once by an `owner` or `admin` on the Team Server**, and all threads on a team-assigned project automatically and transparently use the team's configured providers on **any** environment (including a teammate's local machine)—never the teammate's personal subscription._
+Requirement: _Professional Teams configure authorized API-based providers; API credentials are managed **only by an `owner` or `admin` on the Team Server**, and all threads on a team-assigned project automatically and transparently use the team's configured providers on **any** environment (including a teammate's local machine)—never the teammate's personal subscription._
 
-This solves the real-world case where a developer has a personal subscription (e.g., personal Gemini in local Antigravity) while the company has a team subscription on the shared Team Server:
+A developer can keep a personal provider for personal projects while Professional Team projects use the company's authorized API integrations.
 
 1. **Single point of authentication (Team Server only):**
-   - Only `owner` and `admin` members configure and sign in to team providers in **Settings → Teams → \<Team\> → Providers** on the owning Team Server.
+   - Only `owner` and `admin` members configure authorized API credentials for team providers in **Settings → Teams → \<Team\> → Providers** on the owning Team Server.
    - Regular / `modo` teammates **never** sign in to team providers, enter team API keys, or manage team provider auth locally or on attached remote environments.
 2. **Isolated virtual local instances (`team:<teamId>:<providerInstanceId>`):**
-   - When a teammate joins a team, their local `t3server` automatically syncs the team's provider catalog and provisions isolated virtual provider instances keyed as `team:<teamId>:<providerInstanceId>` (leveraging T3 Code's native multi-instance directory isolation: separate `GEMINI_HOME`, `CODEX_HOME`, and `CLAUDE_CONFIG_DIR` from the user's personal instances, with ambient env vars stripped).
-   - **Strict isolation invariant:** On any project assigned to team `T`, the model picker and orchestrator allow **only** `team:<T>:*` instances. A thread on a team project must **never** expose or silently fall back to the teammate's personal provider credentials.
+   - When a teammate joins a team, their local `t3server` automatically syncs the team's provider catalog and provisions isolated virtual provider instances keyed as `team:<teamId>:<providerInstanceId>` (leveraging T3 Code's native multi-instance directory isolation: separate `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, and `OPENCODE_CONFIG_DIR` from the user's personal instances, with ambient env vars stripped).
+   - **Strict isolation invariant:** On any project assigned to team `T`, the model picker and orchestrator allow **only** `team:<T>:*` instances. A thread on a team project must **never** expose or silently fall back to the teammate's personal provider credentials. On a Professional Team Server, unassigned projects also belong to the workspace for execution authorization; keep personal projects on member-local environments.
 3. **Professional Team API proxy delivery to local and attached remote environments:**
    - **Strategy A — `proxy` (API-key & `BASE_URL` providers: Anthropic API, OpenAI API, Gemini API / Vertex, OpenRouter, LiteLLM, custom gateways):**
      - The Team Server exposes an authenticated **Team Model Proxy** (`/api/team/provider-proxy/:providerInstanceId/...`).

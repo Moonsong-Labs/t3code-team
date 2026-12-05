@@ -516,6 +516,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* pinTeamGitHubTool(name, here(params));
+        yield* TeamMcpAccess.assertPersonalTeamWriteAllowed;
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         // Enforce per-environment team ACLs before forwarding across environments.
         yield* TeamMcpAccess.assertCanAccessEnvironment(target);

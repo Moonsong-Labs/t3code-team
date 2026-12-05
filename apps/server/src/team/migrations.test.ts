@@ -47,6 +47,10 @@ describe("team sidecar migrations", () => {
             config: {},
           },
         ]);
+        expect(yield* sql`SELECT * FROM team_retired_provider_profiles ORDER BY driver`).toEqual([
+          { team_id: "legacy", provider_instance_id: "consumer", driver: "claudeAgent" },
+          { team_id: "legacy", provider_instance_id: "consumer", driver: "codex" },
+        ]);
         expect(yield* sql`SELECT * FROM team_providers`).toEqual([]);
         expect(yield* sql`SELECT * FROM team_provider_usage`).toEqual([]);
         expect(yield* sql`SELECT secret_key FROM team_retired_provider_secrets`).toEqual([
@@ -118,6 +122,7 @@ describe("team sidecar migrations", () => {
         "team_provider_usage",
         "team_providers",
         "team_relay_binding",
+        "team_retired_provider_profiles",
         "team_retired_provider_secrets",
         "team_runner_scheduled_tasks",
         "team_scheduled_task_meta",
