@@ -52,26 +52,31 @@ export const layer = HttpApiBuilder.group(
           yield* annotateEnvironmentRequest(args.endpoint.name);
           const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           const team = yield* Effect.serviceOption(TeamService.TeamService);
-          const textOnly =
-            Option.isSome(team) && (yield* team.value.isPersonalTeamColleague(session.sessionId));
-          return yield* projects.snapshot.pipe(
-            Effect.map((snapshot) =>
-              textOnly
-                ? {
-                    ...snapshot,
-                    projects: snapshot.projects.map((project) => ({
-                      ...sharedProject({
-                        ...project,
-                        repositoryIdentity: project.repositoryIdentity ?? null,
-                      }),
-                      deletedAt: project.deletedAt,
-                    })),
-                  }
-                : snapshot,
-            ),
+          const snapshot = yield* projects.snapshot.pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) => failEnvironmentInternal("project_snapshot_failed", cause)),
           );
+          if (
+            Option.isNone(team) ||
+            !(yield* team.value.isPersonalTeamColleague(session.sessionId))
+          )
+            return snapshot;
+          const visible = yield* team.value.filterReadableProjectIds(
+            session.sessionId,
+            snapshot.projects.map((project) => project.id),
+          );
+          return {
+            ...snapshot,
+            projects: snapshot.projects
+              .filter((project) => visible.has(project.id))
+              .map((project) => ({
+                ...sharedProject({
+                  ...project,
+                  repositoryIdentity: project.repositoryIdentity ?? null,
+                }),
+                deletedAt: project.deletedAt,
+              })),
+          };
         }),
       )
       .handle(

@@ -150,6 +150,7 @@ export function formatUpstreamCompatReadOnlyViewBlockedMessage(): string {
 }
 
 export interface UpstreamCompatTitleLookup {
+  readonly filterReadableProjectIds?: TeamService["Service"]["filterReadableProjectIds"];
   readonly isPersonalTeamColleague?: TeamService["Service"]["isPersonalTeamColleague"];
   readonly getThreadTextOnlyIds?: TeamService["Service"]["getThreadTextOnlyIds"];
   readonly isThreadTextOnly?: TeamService["Service"]["isThreadTextOnly"];
@@ -310,9 +311,22 @@ export const adaptShellSnapshotForUpstreamCompat = Effect.fn(
   });
   const visibleThreads = snapshot.threads.filter((thread) => visibleIds.has(thread.id));
   const visibleArchived = snapshot.archivedThreads.filter((thread) => visibleIds.has(thread.id));
+  const visibleProjectIds = personalColleague
+    ? lookup.filterReadableProjectIds === undefined
+      ? new Set()
+      : yield* lookup.filterReadableProjectIds(
+          sessionId,
+          snapshot.projects.map((project) => project.id),
+        )
+    : null;
   return {
     ...snapshot,
-    projects: personalColleague ? snapshot.projects.map(sharedProject) : snapshot.projects,
+    projects:
+      visibleProjectIds === null
+        ? snapshot.projects
+        : snapshot.projects
+            .filter((project) => visibleProjectIds.has(project.id))
+            .map(sharedProject),
     threads: yield* adaptThreadShellsForUpstreamCompat(
       lookup,
       visibleThreads,
@@ -360,11 +374,20 @@ export const adaptShellStreamItemForUpstreamCompat = Effect.fn(
     };
   }
   if (
-    item.kind === "project.updated" &&
+    (item.kind === "project.updated" || item.kind === "project.removed") &&
     lookup.isPersonalTeamColleague !== undefined &&
     (yield* lookup.isPersonalTeamColleague(sessionId))
-  )
-    return { ...item, project: sharedProject(item.project) };
+  ) {
+    const projectId = item.kind === "project.updated" ? item.project.id : item.projectId;
+    if (
+      lookup.filterReadableProjectIds === undefined ||
+      !(yield* lookup.filterReadableProjectIds(sessionId, [projectId])).has(projectId)
+    )
+      return null;
+    return item.kind === "project.updated"
+      ? { ...item, project: sharedProject(item.project) }
+      : item;
+  }
   if (item.kind === "thread.updated") {
     const visible = yield* lookup.canShowThreadInShell(sessionId, item.thread.id, {
       upstreamCompat,

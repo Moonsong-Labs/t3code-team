@@ -39,6 +39,7 @@ import {
   type ScheduledTask,
   type TeamStateStreamEvent,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -427,6 +428,7 @@ describe("TeamService", () => {
     (role) =>
       Effect.gen(function* () {
         const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
         const sessions = yield* SessionStore.SessionStore;
         const creator = yield* sessions.issue({ subject: "creator" });
         const initialized = yield* team.initializeTeam({
@@ -481,6 +483,13 @@ describe("TeamService", () => {
             }),
           ))._tag,
         ).toBe("Failure");
+        const candidates = [sharedProject, privateProject, ProjectId.make("unassigned-project")];
+        expect([
+          ...(yield* team.filterReadableProjectIds(colleague.sessionId, candidates)),
+        ]).toEqual([sharedProject]);
+        expect([...(yield* team.filterReadableProjectIds(creator.sessionId, candidates))]).toEqual(
+          candidates,
+        );
         const state = yield* team.getState(colleague.sessionId);
         expect(state.teamProjects?.map((project) => project.projectId)).toEqual([sharedProject]);
         expect(state.teamProjects?.[0]?.repoIdentityKey).toBeNull();
@@ -519,6 +528,29 @@ describe("TeamService", () => {
         expect(JSON.stringify(events)).not.toMatch(
           /PRIVATE_HOST_PROJECT|PRIVATE_REPOSITORY|SHARED_REPOSITORY_IDENTITY/,
         );
+        const unavailable = yield* Layer.build(
+          Layer.fresh(TeamService.layer).pipe(
+            Layer.provide(
+              Layer.succeed(TeamRepository.TeamRepository, {
+                ...repo,
+                listProjectAssignments: () =>
+                  Effect.fail(
+                    new TeamRepository.TeamRepositoryError({
+                      operation: "listProjectAssignments",
+                      cause: "injected lookup failure",
+                    }),
+                  ),
+              }),
+            ),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        );
+        expect([
+          ...(yield* Context.get(unavailable, TeamService.TeamService).filterReadableProjectIds(
+            colleague.sessionId,
+            candidates,
+          )),
+        ]).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 

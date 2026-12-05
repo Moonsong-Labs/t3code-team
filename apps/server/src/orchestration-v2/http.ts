@@ -169,12 +169,22 @@ export const layer = HttpApiBuilder.group(
               ),
             )
         : snapshot.threads;
-      const enrichedProjects = yield* enrichProjectShells(snapshot.projects);
-      const projects =
+      const personalColleague =
         Option.isSome(teamServiceOption) &&
-        (yield* teamServiceOption.value.isPersonalTeamColleague(sessionId))
-          ? enrichedProjects.map(sharedProject)
-          : enrichedProjects;
+        (yield* teamServiceOption.value.isPersonalTeamColleague(sessionId));
+      const visibleProjectIds =
+        personalColleague && Option.isSome(teamServiceOption)
+          ? yield* teamServiceOption.value.filterReadableProjectIds(
+              sessionId,
+              snapshot.projects.map((project) => project.id),
+            )
+          : null;
+      const enrichedProjects = yield* enrichProjectShells(
+        visibleProjectIds === null
+          ? snapshot.projects
+          : snapshot.projects.filter((project) => visibleProjectIds.has(project.id)),
+      );
+      const projects = personalColleague ? enrichedProjects.map(sharedProject) : enrichedProjects;
       return {
         ...snapshot,
         threads: filteredThreads,

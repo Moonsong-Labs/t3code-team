@@ -350,6 +350,7 @@ export type TeamNotificationTriggerEvent =
 
 export type TeamAccessChangeEvent =
   | { readonly type: "workspace" }
+  | { readonly type: "project"; readonly projectId: ProjectId }
   | { readonly type: "view"; readonly viewId: TeamViewId }
   | { readonly type: "member"; readonly memberId: TeamMemberId }
   | { readonly type: "memberVisibility"; readonly memberId: TeamMemberId }
@@ -643,6 +644,10 @@ export class TeamService extends Context.Service<
       sessionId: AuthSessionId,
       attachmentId: string,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly filterReadableProjectIds: (
+      sessionId: AuthSessionId,
+      projectIds: ReadonlyArray<ProjectId>,
+    ) => Effect.Effect<ReadonlySet<ProjectId>>;
     readonly filterReadableThreadIds: (
       sessionId: AuthSessionId,
       threadIds: ReadonlyArray<ThreadId>,
@@ -2477,6 +2482,46 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => true),
   );
+
+  const filterReadableProjectIds = Effect.fn("TeamService.filterReadableProjectIds")(function* (
+    sessionId: AuthSessionId,
+    projectIds: ReadonlyArray<ProjectId>,
+  ) {
+    return yield* Effect.gen(function* () {
+      const workspace = yield* repository.getWorkspace();
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal")
+        return new Set(projectIds);
+      const team = workspace.value;
+      const member = yield* repository.getMemberForSession(sessionId);
+      if (
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== team.id
+      )
+        return new Set<ProjectId>();
+      if (team.creatorMemberId !== null && member.value.id === team.creatorMemberId)
+        return new Set(projectIds);
+      const [assignments, views] = yield* Effect.all([
+        repository.listProjectAssignments(team.id),
+        repository.listViews(team.id),
+      ]);
+      const requested = new Set(projectIds);
+      const viewById = new Map(views.map((view) => [view.id, view]));
+      return new Set(
+        assignments
+          .filter(
+            (project) =>
+              requested.has(project.projectId) &&
+              canMemberReadTeamView(
+                member.value,
+                viewById.get(project.defaultViewId ?? team.defaultViewId),
+                team.teamType,
+              ),
+          )
+          .map((project) => project.projectId),
+      );
+    }).pipe(Effect.orElseSucceed(() => new Set<ProjectId>()));
+  });
 
   const assertPersonalTeamRpcAllowed = Effect.fn("TeamService.assertPersonalTeamRpcAllowed")(
     function* (sessionId: AuthSessionId, method: string) {
@@ -9665,6 +9710,8 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(toInternalError));
     yield* publish({ version: 1, type: "projectAssigned", payload: saved });
+    if (team.teamType === "personal")
+      yield* publishAccessChange({ type: "project", projectId: saved.projectId });
     return saved;
   });
 
@@ -9700,6 +9747,8 @@ const make = Effect.gen(function* () {
         payload: { projectId: input.payload.projectId },
       });
     }
+    if (unassigned && team.teamType === "personal")
+      yield* publishAccessChange({ type: "project", projectId: input.payload.projectId });
     return { unassigned } satisfies TeamUnassignProjectResult;
   });
 
@@ -14089,6 +14138,7 @@ const make = Effect.gen(function* () {
     assertActorIsActiveMember,
     canActorReadThread,
     assertActorCanReadThread,
+    filterReadableProjectIds,
     filterReadableThreadIdsForActor,
     canActorPostInThread,
     assertActorCanPostInThread,

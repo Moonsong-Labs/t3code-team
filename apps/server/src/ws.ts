@@ -2218,10 +2218,21 @@ export const layerWsRpc = (
           enrichProjectShells(snapshot.projects).pipe(
             Effect.flatMap(({ projects }) =>
               teamService.isPersonalTeamColleague(currentSessionId).pipe(
-                Effect.map((textOnly) => ({
-                  ...snapshot,
-                  projects: textOnly ? projects.map(sharedProject) : projects,
-                })),
+                Effect.flatMap(
+                  Effect.fn("ws.orchestration.filterArchivedProjects")(function* (textOnly) {
+                    if (!textOnly) return { ...snapshot, projects };
+                    const visible = yield* teamService.filterReadableProjectIds(
+                      currentSessionId,
+                      projects.map((project) => project.id),
+                    );
+                    return {
+                      ...snapshot,
+                      projects: projects
+                        .filter((project) => visible.has(project.id))
+                        .map(sharedProject),
+                    };
+                  }),
+                ),
               ),
             ),
           ),

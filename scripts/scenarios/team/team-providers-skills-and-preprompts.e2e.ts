@@ -134,6 +134,18 @@ for (const teamType of ["personal", "professional"] as const) {
     });
     const hostProjectId =
       teamType === "personal" ? await topology.teamServer.project("Host knowledge") : null;
+    if (teamType === "personal") {
+      await topology.teamServer.project(
+        "private-metadata-title",
+        {},
+        { gitOriginUrl: "https://github.com/private-metadata-repository/repo.git" },
+      );
+      await topology.teamServer.project(
+        "unassigned-metadata-title",
+        {},
+        { gitOriginUrl: "https://github.com/unassigned-metadata-repository/repo.git" },
+      );
+    }
     const alice = topology.member("alice");
     await alice.pairWithRemoteServer({
       host: topology.teamServer.origin,
@@ -247,6 +259,54 @@ for (const teamType of ["personal", "professional"] as const) {
         ),
       );
       if (!projects.ok || projects.result === undefined) throw new Error("Missing host project ID");
+      const sharedProjectId = projects.result;
+      const hiddenProjects = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+            Stream.runHead,
+            Effect.map((item) =>
+              Option.isSome(item) && item.value.kind === "snapshot"
+                ? item.value.snapshot.projects.filter((project) =>
+                    project.title.endsWith("metadata-title"),
+                  )
+                : [],
+            ),
+          ),
+      );
+      if (!hiddenProjects.ok || hiddenProjects.result.length !== 2)
+        throw new Error("Missing hidden project fixtures");
+      const privateProject = hiddenProjects.result.find(
+        (project) => project.title === "private-metadata-title",
+      )!;
+      const unassignedProject = hiddenProjects.result.find(
+        (project) => project.title === "unassigned-metadata-title",
+      )!;
+      const creatorMemberId = state.result.team!.creatorMemberId!;
+      const privateProjectView = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) =>
+          client["team.createView"]({
+            name: "Private project",
+            readRule: { roles: [], memberIds: [creatorMemberId] },
+            postRule: { roles: [], memberIds: [] },
+          }),
+      );
+      if (!privateProjectView.ok) throw new Error("Missing private project View");
+      for (const assignment of [
+        { projectId: projects.result },
+        { projectId: privateProject.id, defaultViewId: privateProjectView.result.id },
+      ]) {
+        expect(
+          (
+            await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+              client["team.assignProject"](assignment),
+            )
+          ).ok,
+        ).toBe(true);
+      }
       const deniedPreprompt = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client["team.upsertPreprompt"]({
           name: "Unreviewed instruction",
@@ -513,13 +573,91 @@ for (const teamType of ["personal", "professional"] as const) {
           const payload = JSON.stringify(await response.json());
           expect(payload).not.toContain(hostProjectId);
           expect(payload).not.toContain('"devReplay"');
+          expect(payload).not.toMatch(/private-metadata|unassigned-metadata/);
+          expect(payload).toContain("Host knowledge");
         }
       }
+      const streamReady = Promise.withResolvers<void>();
+      const liveProjects = callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({ requestCompletionMarker: true }).pipe(
+          Stream.tap((item) =>
+            Effect.sync(() => {
+              if (item.kind === "synchronized") streamReady.resolve();
+            }),
+          ),
+          Stream.takeUntil(
+            (item) =>
+              item.kind === "project.updated" && item.project.title === "shared-live-marker",
+          ),
+          Stream.runCollect,
+        ),
+      );
+      await Promise.race([
+        streamReady.promise,
+        liveProjects.then((result) => {
+          throw new Error(`Project stream ended before updates: ${JSON.stringify(result)}`);
+        }),
+      ]);
+      for (const [projectId, title] of [
+        [privateProject.id, "private-metadata-live"],
+        [unassignedProject.id, "unassigned-metadata-live"],
+        [projects.result, "shared-live-marker"],
+      ] as const) {
+        const changed = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+          client["projects.mutate"]({
+            type: "project.update",
+            commandId: CommandId.make(`rename-${title}`),
+            projectId,
+            title,
+          }),
+        );
+        expect(changed.ok).toBe(true);
+      }
+      const live = await liveProjects;
+      expect(live.ok).toBe(true);
+      expect(JSON.stringify(live)).not.toMatch(/private-metadata|unassigned-metadata/);
+      expect(JSON.stringify(live)).toContain("shared-live-marker");
+      const revokeReady = Promise.withResolvers<void>();
+      const revokedProjects = callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({ requestCompletionMarker: true }).pipe(
+          Stream.tap((item) =>
+            Effect.sync(() => {
+              if (item.kind === "synchronized") revokeReady.resolve();
+            }),
+          ),
+          Stream.takeUntil(
+            (item) =>
+              item.kind === "snapshot" &&
+              item.resolvedRepositoryIdentityRoots === undefined &&
+              !item.snapshot.projects.some((project) => project.id === projects.result),
+          ),
+          Stream.runCollect,
+        ),
+      );
+      await Promise.race([
+        revokeReady.promise,
+        revokedProjects.then((result) => {
+          throw new Error(`Project stream ended before revocation: ${JSON.stringify(result)}`);
+        }),
+      ]);
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+            client["team.unassignProject"]({ projectId: sharedProjectId }),
+          )
+        ).ok,
+      ).toBe(true);
+      const revoked = await revokedProjects;
+      expect(revoked.ok).toBe(true);
+      if (!revoked.ok) throw new Error(revoked.error);
+      const finalFrame = revoked.result.at(-1);
+      expect(finalFrame?.kind === "snapshot" && finalFrame.snapshot.projects).toEqual([]);
       const archive = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]({}),
       );
       expect(archive.ok).toBe(true);
       expect(JSON.stringify(archive)).not.toContain(hostProjectId);
+      expect(JSON.stringify(archive)).not.toMatch(/private-metadata|unassigned-metadata/);
       const family = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId: ownThreadId }),
       );

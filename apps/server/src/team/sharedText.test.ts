@@ -7,6 +7,7 @@ import {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -148,7 +149,7 @@ describe("Personal Team shared text", () => {
     (upstreamCompat) =>
       Effect.gen(function* () {
         const privateRoot = "/PRIVATE_PROJECT_ROOT";
-        const snapshot = decodeShellSnapshot({
+        const originalSnapshot = decodeShellSnapshot({
           schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
           snapshotSequence: 1,
           projects: [
@@ -181,6 +182,31 @@ describe("Personal Team shared text", () => {
           threads: [threadShellFromProjection(projection)],
           archivedThreads: [],
         });
+        const shared = originalSnapshot.projects[0]!;
+        const snapshot = {
+          ...originalSnapshot,
+          projects: [
+            shared,
+            {
+              ...shared,
+              id: ProjectId.make("PRIVATE_VIEW_PROJECT"),
+              title: "PRIVATE_VIEW_TITLE",
+              repositoryIdentity: {
+                ...shared.repositoryIdentity!,
+                canonicalKey: "PRIVATE_VIEW_REPOSITORY",
+              },
+            },
+            {
+              ...shared,
+              id: ProjectId.make("PRIVATE_UNASSIGNED_PROJECT"),
+              title: "PRIVATE_UNASSIGNED_TITLE",
+              repositoryIdentity: {
+                ...shared.repositoryIdentity!,
+                canonicalKey: "PRIVATE_UNASSIGNED_REPOSITORY",
+              },
+            },
+          ],
+        };
         const frames = [
           ...shellStreamItemsFromInitialSnapshot({
             snapshot,
@@ -199,6 +225,7 @@ describe("Personal Team shared text", () => {
             isThreadTextOnly: () => Effect.succeed(true),
             canShowThreadInShell: () => Effect.succeed(true),
             filterVisibleShellThreadIds: () => Effect.succeed(new Set([threadId])),
+            filterReadableProjectIds: () => Effect.succeed(new Set([ProjectId.make("project")])),
             getThreadTitlePrefixContextMap: () => Effect.succeed(new Map()),
           };
           for (const frame of frames) {
@@ -215,6 +242,29 @@ describe("Personal Team shared text", () => {
               expect(safe.resolvedRepositoryIdentityRoots ?? []).toEqual([]);
             }
           }
+          for (const project of snapshot.projects) {
+            for (const frame of [
+              { kind: "project.updated" as const, sequence: 2, project },
+              { kind: "project.removed" as const, sequence: 3, projectId: project.id },
+            ]) {
+              const safe = yield* adaptShellStreamItemForUpstreamCompat(
+                lookup,
+                sessionId,
+                frame,
+                upstreamCompat,
+              );
+              if (project.id === shared.id) expect(safe).not.toBeNull();
+              else expect(safe).toBeNull();
+            }
+          }
+          const { filterReadableProjectIds: _omit, ...withoutProjectLookup } = lookup;
+          const noLookup = yield* adaptShellStreamItemForUpstreamCompat(
+            withoutProjectLookup,
+            sessionId,
+            frames[0]!,
+            upstreamCompat,
+          );
+          if (noLookup?.kind === "snapshot") expect(noLookup.snapshot.projects).toEqual([]);
           const ownerFrame = yield* adaptShellStreamItemForUpstreamCompat(
             {
               ...lookup,
