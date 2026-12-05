@@ -2402,23 +2402,24 @@ const make = Effect.gen(function* () {
                   ),
               }),
             );
-          const seededAssets = Option.isSome(assetsRepositoryOption)
-            ? yield* Effect.gen(function* () {
-                const validated = yield* validateTeamPrepromptPayload(
-                  DEFAULT_GITHUB_PREPROMPT,
-                ).pipe(Effect.mapError(toInternalError));
-                return yield* assetsRepositoryOption.value
-                  .upsertPreprompt({
-                    ...DEFAULT_GITHUB_PREPROMPT,
-                    id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-                    teamId,
-                    contentHash: validated.contentHash,
-                    updatedByMemberId: ownerId,
-                    now: nowIso,
-                  })
-                  .pipe(Effect.mapError(toInternalError));
-              })
-            : null;
+          const seededAssets =
+            team.teamType !== "personal" && Option.isSome(assetsRepositoryOption)
+              ? yield* Effect.gen(function* () {
+                  const validated = yield* validateTeamPrepromptPayload(
+                    DEFAULT_GITHUB_PREPROMPT,
+                  ).pipe(Effect.mapError(toInternalError));
+                  return yield* assetsRepositoryOption.value
+                    .upsertPreprompt({
+                      ...DEFAULT_GITHUB_PREPROMPT,
+                      id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+                      teamId,
+                      contentHash: validated.contentHash,
+                      updatedByMemberId: ownerId,
+                      now: nowIso,
+                    })
+                    .pipe(Effect.mapError(toInternalError));
+                })
+              : null;
           return { defaultEnvironment: yield* ensureDefaultEnvironmentForTeam(team), seededAssets };
         }),
       ),
@@ -5025,8 +5026,16 @@ const make = Effect.gen(function* () {
         return false;
       }
       const segment = parseThreadSegmentFromAttachmentId(attachmentId);
-      if (segment === null || segment === PENDING_ATTACHMENT_THREAD_SEGMENT) {
+      if (segment === null) {
         return team.teamType !== "personal";
+      }
+      if (segment === PENDING_ATTACHMENT_THREAD_SEGMENT) {
+        return (
+          team.teamType !== "personal" ||
+          (team.creatorMemberId !== null &&
+            member.id === team.creatorMemberId &&
+            !(Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true))
+        );
       }
       const matchedThreadId = yield* repository.findThreadIdByAttachmentSegment({
         teamId: team.id,

@@ -54,6 +54,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
@@ -211,6 +212,42 @@ describe("TeamService", () => {
         });
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
+  it.effect.each([false, true])(
+    "Personal pending attachments belong only to the active creator with teamHubOnly=%s",
+    (teamHubOnly) =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* service.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Attachments", ownerPseudo: "alice" },
+        });
+        const pending = createPendingAttachmentId("png");
+        expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(!teamHubOnly);
+        expect(yield* service.canReadAttachment(creator.sessionId, "unscoped.png")).toBe(false);
+        for (const role of ["admin", "owner"] as const) {
+          const invite = yield* service.createInvite({
+            sessionId: creator.sessionId,
+            payload: { role, prefilledPseudo: role },
+          });
+          const joined = yield* service.redeemInvite({
+            token: invite.token,
+            pseudo: role,
+            client: testClient,
+            proofKeyThumbprint: `jkt-${role}`,
+          });
+          const colleague = yield* sessions.verify(joined.accessToken);
+          expect(yield* service.canReadAttachment(colleague.sessionId, pending)).toBe(false);
+        }
+        yield* sql`UPDATE team_members SET status = 'suspended' WHERE id = ${initialized.owner.id}`;
+        expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(false);
+        expect(yield* assets.listPreprompts(initialized.team.id)).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(teamHubOnly))),
+  );
+
   it.effect(
     "Personal Teams isolate the immutable host creator from promoted owners and shared execution",
     () =>
