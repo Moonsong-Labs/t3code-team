@@ -1994,6 +1994,7 @@ const make = Effect.gen(function* () {
       // Strictly scoped to `currentMember` so GitHub identity metadata is never exposed to other members.
       currentMember !== null &&
       currentMember.status === "active" &&
+      (team.teamType !== "personal" || currentMember.id === team.creatorMemberId) &&
       Option.isSome(githubRepositoryOption)
         ? githubRepositoryOption.value.getMemberCredential(currentMember.id).pipe(
             Effect.map((opt) =>
@@ -2083,6 +2084,7 @@ const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(eventsPubSub);
         const snapshot = yield* getState(sessionId);
         let currentMember = snapshot.currentMember;
+        let currentTeam = snapshot.team;
         let knownReadableThreadIds = new Set<ThreadId>(
           snapshot.threadAttributions.map((attribution) => attribution.threadId),
         );
@@ -2094,6 +2096,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               if (event.type === "teamDeleted") {
                 currentMember = null;
+                currentTeam = null;
                 knownReadableThreadIds.clear();
                 knownReadableScheduledTaskIds.clear();
                 return Option.some<TeamStateStreamEvent>(event);
@@ -2116,6 +2119,7 @@ const make = Effect.gen(function* () {
                 }
                 const fresh = yield* getState(sessionId);
                 currentMember = fresh.currentMember;
+                currentTeam = fresh.team;
                 knownReadableThreadIds = new Set<ThreadId>(
                   fresh.threadAttributions.map((attribution) => attribution.threadId),
                 );
@@ -2137,6 +2141,7 @@ const make = Effect.gen(function* () {
                   if (accessChanged) {
                     const fresh = yield* getState(sessionId);
                     currentMember = fresh.currentMember;
+                    currentTeam = fresh.team;
                     knownReadableThreadIds = new Set<ThreadId>(
                       fresh.threadAttributions.map((attribution) => attribution.threadId),
                     );
@@ -2215,6 +2220,21 @@ const make = Effect.gen(function* () {
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
+              if (
+                currentTeam?.teamType === "personal" &&
+                (event.type === "automationGitHubIdentityUpdated" ||
+                  event.type === "githubAppConfigUpdated" ||
+                  event.type === "providerUpserted" ||
+                  event.type === "providerDeleted" ||
+                  event.type === "skillUpserted" ||
+                  event.type === "skillDeleted" ||
+                  event.type === "prepromptUpserted" ||
+                  event.type === "prepromptDeleted" ||
+                  event.type === "assetsUpdated" ||
+                  (event.type === "myGitHubIdentityUpdated" &&
+                    currentMember?.id !== currentTeam.creatorMemberId))
+              )
+                return Option.none<TeamStateStreamEvent>();
               if (event.type === "myGitHubIdentityUpdated") {
                 return currentMember !== null &&
                   currentMember.status === "active" &&
@@ -3550,10 +3570,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can create team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can create team views.",
       });
     }
     const name = input.payload.name.trim();
@@ -3582,10 +3609,17 @@ const make = Effect.gen(function* () {
           });
         }
         const activeActor = yield* requireActiveMember(input.sessionId);
-        if (activeActor.teamId !== activeTeam.id || !canManageTeamViews(activeActor.role)) {
+        if (
+          activeActor.teamId !== activeTeam.id ||
+          !canManageTeamViews(activeActor.role) ||
+          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+        ) {
           return yield* new TeamOperationError({
             code: "forbidden",
-            message: "Only owner and admin members can create team views.",
+            message:
+              team.teamType === "personal"
+                ? "Only the immutable Personal Team server creator can manage sharing Views."
+                : "Only owner and admin members can create team views.",
           });
         }
         yield* validateAccessRuleMemberIds(activeTeam.id, [readRule, postRule]);
@@ -3630,10 +3664,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can edit team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can edit team views.",
       });
     }
     const existingOption = yield* repository
@@ -3689,10 +3730,17 @@ const make = Effect.gen(function* () {
           });
         }
         const activeActor = yield* requireActiveMember(input.sessionId);
-        if (activeActor.teamId !== activeTeam.id || !canManageTeamViews(activeActor.role)) {
+        if (
+          activeActor.teamId !== activeTeam.id ||
+          !canManageTeamViews(activeActor.role) ||
+          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+        ) {
           return yield* new TeamOperationError({
             code: "forbidden",
-            message: "Only owner and admin members can edit team views.",
+            message:
+              team.teamType === "personal"
+                ? "Only the immutable Personal Team server creator can manage sharing Views."
+                : "Only owner and admin members can edit team views.",
           });
         }
         yield* validateAccessRuleMemberIds(activeTeam.id, [nextReadRule, nextPostRule]);
@@ -3738,10 +3786,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can delete team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can delete team views.",
       });
     }
     const existingOption = yield* repository
@@ -10398,7 +10453,11 @@ const make = Effect.gen(function* () {
           : null;
       if (!member || member.status !== "active") return false;
       if (team.teamType === "personal")
-        return environmentId === (yield* resolveLocalEnvironmentIdentity()).environmentId;
+        return (
+          team.creatorMemberId !== null &&
+          member.id === team.creatorMemberId &&
+          environmentId === (yield* resolveLocalEnvironmentIdentity()).environmentId
+        );
       yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
       const envOption = yield* repository.getEnvironmentByEnvironmentId({
         teamId: team.id,
@@ -10460,6 +10519,8 @@ const make = Effect.gen(function* () {
         return new Set<EnvironmentId>() as ReadonlySet<EnvironmentId>;
       }
       if (team.teamType === "personal") {
+        if (team.creatorMemberId === null || member.id !== team.creatorMemberId)
+          return new Set<EnvironmentId>();
         const local = yield* resolveLocalEnvironmentIdentity();
         return new Set(environmentIds.filter((id) => id === local.environmentId));
       }
@@ -10648,8 +10709,22 @@ const make = Effect.gen(function* () {
     if (Option.isNone(projectAssignment) || projectAssignment.value.teamId !== team.id) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Local threads can only be synced to projects assigned to this team.",
+        message: "Local threads can only be synced to readable projects assigned to this team.",
       });
+    }
+    if (team.teamType === "personal" && actor.id !== team.creatorMemberId) {
+      const projectView = yield* repository
+        .getViewById(projectAssignment.value.defaultViewId ?? team.defaultViewId)
+        .pipe(Effect.mapError(toInternalError));
+      if (
+        Option.isNone(projectView) ||
+        projectView.value.teamId !== team.id ||
+        !canMemberReadTeamView(actor, projectView.value, team.teamType)
+      )
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Local threads can only be synced to readable projects assigned to this team.",
+        });
     }
     const existingAttribution = yield* repository
       .getThreadAttribution(input.payload.threadId)
@@ -12916,6 +12991,12 @@ const make = Effect.gen(function* () {
         message: "This session does not belong to the active team.",
       });
     }
+    if (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Only the immutable Personal Team server creator can connect a GitHub account on this host. Connect your account in your own local environment.",
+      });
     const authMethod = input.payload.authMethod ?? "pat";
     const { githubRepo, secrets, httpClient } = yield* requireGitHubDeps();
     const credentialGeneration = TeamGitHubOAuth.getMemberOAuthGeneration(

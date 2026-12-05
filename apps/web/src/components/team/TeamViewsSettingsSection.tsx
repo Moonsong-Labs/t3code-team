@@ -114,8 +114,10 @@ export function TeamViewsSettingsSection({
   memberById,
   views,
   teamType = "professional",
+  creatorMemberId = null,
 }: {
   readonly teamType?: "personal" | "professional";
+  readonly creatorMemberId?: TeamMemberId | null;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -137,7 +139,8 @@ export function TeamViewsSettingsSection({
   const actorCanManage =
     currentMember !== null &&
     currentMember.status === "active" &&
-    canManageTeamViews(currentMember.role);
+    canManageTeamViews(currentMember.role) &&
+    (teamType !== "personal" || currentMember.id === creatorMemberId);
   const activeMembers = members.filter((member) => member.status === "active");
   const nonAdminActiveMembers = activeMembers.filter(
     (member) => teamType === "personal" || !isTeamAdminRole(member.role),

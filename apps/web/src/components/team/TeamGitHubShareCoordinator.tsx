@@ -1,3 +1,4 @@
+import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
 import { useEffect } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { isElectron } from "~/env";
@@ -87,6 +88,7 @@ export function TeamGitHubShareCoordinator() {
       !state?.singleAccountMode ||
       !isTeamGitHubShareEnabled(state.team?.id ?? "") ||
       !state.team ||
+      !canCurrentMemberExecuteOnTeamHost(state) ||
       state.currentMember?.status !== "active"
     )
       return null;

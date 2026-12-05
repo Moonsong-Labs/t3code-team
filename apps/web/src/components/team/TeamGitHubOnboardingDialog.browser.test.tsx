@@ -68,6 +68,42 @@ function reset() {
   return { [Symbol.dispose]: closeTeamGitHubOnboarding };
 }
 describe("Team GitHub onboarding", () => {
+  it("offers Personal host GitHub setup only to the immutable creator, including composer prompts", async () => {
+    using _reset = reset();
+    const now = "2026-01-01T00:00:00.000Z";
+    state = {
+      ...state,
+      currentMember: { ...member, role: "owner" },
+      team: {
+        id: member.teamId,
+        name: "Knowledge",
+        teamType: "personal",
+        creatorMemberId: TeamMemberId.make("host-creator"),
+        defaultViewId: TeamViewId.make("default"),
+        createdAt: now,
+        updatedAt: now,
+      },
+    };
+    openTeamGitHubOnboarding(environmentId);
+    await using screen = await render(fixture());
+    expect(page.getByTestId("team-github-onboarding").query()).toBeNull();
+    expect(
+      teamMissingGitHubComposerBannerItem(
+        { teamEnvironmentId: environmentId, teamState: state },
+        m,
+      ),
+    ).toBeNull();
+    state = { ...state, team: { ...state.team!, creatorMemberId: member.id } };
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-github-onboarding")).toBeVisible();
+    expect(
+      teamMissingGitHubComposerBannerItem(
+        { teamEnvironmentId: environmentId, teamState: state },
+        m,
+      ),
+    ).not.toBeNull();
+  });
+
   it("waits for member hydration after joining, then offers a non-blocking skip", async () => {
     using _reset = reset();
     openTeamGitHubOnboarding(environmentId);

@@ -299,6 +299,7 @@ export function TeamsSettings({
   const isPersonalTeamCreator =
     teamState.team?.teamType === "personal" &&
     currentMember !== null &&
+    currentMember.status === "active" &&
     teamState.team.creatorMemberId === currentMember.id;
   const activeOwnerCount = teamState.members.filter(
     (member) => member.status === "active" && member.role === "owner",
@@ -1360,6 +1361,7 @@ export function TeamsSettings({
             >
               <TeamViewsSettingsSection
                 teamType={teamState.team.teamType}
+                creatorMemberId={teamState.team.creatorMemberId}
                 key={`views:${selectedEnvironmentId}`}
                 environmentId={selectedEnvironmentId}
                 currentMember={currentMember}
@@ -1404,19 +1406,21 @@ export function TeamsSettings({
                   providers={teamState.providers}
                 />
               )}
-              <TeamGitHubSettingsSection
-                memberOnly={teamState.team.teamType === "personal"}
-                singleAccountMode={teamState.singleAccountMode ?? false}
-                {...(teamState.team ? { teamId: teamState.team.id } : {})}
-                key={`github:${selectedEnvironmentId}`}
-                environmentId={selectedEnvironmentId}
-                serverBaseUrl={serverBaseUrl}
-                currentMember={currentMember}
-                memberById={teamState.memberById}
-                myGitHubIdentity={teamState.myGitHubIdentity}
-                automationGitHubIdentity={teamState.automationGitHubIdentity}
-                githubAppConfig={teamState.githubAppConfig}
-              />
+              {(teamState.team.teamType === "professional" || isPersonalTeamCreator) && (
+                <TeamGitHubSettingsSection
+                  memberOnly={teamState.team.teamType === "personal"}
+                  singleAccountMode={teamState.singleAccountMode ?? false}
+                  {...(teamState.team ? { teamId: teamState.team.id } : {})}
+                  key={`github:${selectedEnvironmentId}`}
+                  environmentId={selectedEnvironmentId}
+                  serverBaseUrl={serverBaseUrl}
+                  currentMember={currentMember}
+                  memberById={teamState.memberById}
+                  myGitHubIdentity={teamState.myGitHubIdentity}
+                  automationGitHubIdentity={teamState.automationGitHubIdentity}
+                  githubAppConfig={teamState.githubAppConfig}
+                />
+              )}
             </div>
           ) : null}
 

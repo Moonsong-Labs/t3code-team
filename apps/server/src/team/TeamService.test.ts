@@ -554,6 +554,148 @@ describe("TeamService", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
+  it.effect.each(["regular", "admin", "owner"] as const)(
+    "Personal %s colleagues cannot reopen private Views, sync into private projects, or access host resources",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const view = yield* team.createView({
+          sessionId: creator.sessionId,
+          payload: {
+            name: "Initially shared",
+            readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            postRule: { roles: [], memberIds: [] },
+          },
+        });
+        const hostThread = ThreadId.make("private-host");
+        yield* team.recordThreadCreated({
+          sessionId: creator.sessionId,
+          threadId: hostThread,
+          viewId: view.id,
+        });
+        expect(yield* team.canReadThread(colleague.sessionId, hostThread)).toBe(true);
+        yield* team.updateView({
+          sessionId: creator.sessionId,
+          payload: { viewId: view.id, readRule: { roles: [], memberIds: [initialized.owner.id] } },
+        });
+        const changes: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+          team.updateView({
+            sessionId: colleague.sessionId,
+            payload: { viewId: view.id, readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] } },
+          }),
+          team.deleteView({ sessionId: colleague.sessionId, payload: { viewId: view.id } }),
+          team.createView({
+            sessionId: colleague.sessionId,
+            payload: {
+              name: "Colleague view",
+              readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+              postRule: { roles: [], memberIds: [] },
+            },
+          }),
+          team.connectMyGitHub({
+            sessionId: colleague.sessionId,
+            payload: { token: "UNUSED_PAT", apiBaseUrl: "https://api.github.com" },
+          }),
+        ];
+        for (const change of changes) {
+          const result = yield* Effect.result(change);
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+        }
+        expect(yield* team.canReadThread(colleague.sessionId, hostThread)).toBe(false);
+        expect(yield* team.canReadThread(creator.sessionId, hostThread)).toBe(true);
+        const host = (yield* team.getState(creator.sessionId)).environments![0]!;
+        expect(
+          yield* team.canActorAccessEnvironment(
+            { kind: "session", sessionId: colleague.sessionId },
+            host.environmentId,
+          ),
+        ).toBe(false);
+        expect([
+          ...(yield* team.filterAccessibleEnvironmentIds(colleague.sessionId, [
+            host.environmentId,
+          ])),
+        ]).toEqual([]);
+        expect(
+          yield* team.canActorAccessEnvironment(
+            { kind: "session", sessionId: creator.sessionId },
+            host.environmentId,
+          ),
+        ).toBe(true);
+        expect([
+          ...(yield* team.filterAccessibleEnvironmentIds(creator.sessionId, [host.environmentId])),
+        ]).toEqual([host.environmentId]);
+        const projectId = ProjectId.make("private-project");
+        const sharedId = ProjectId.make("shared-project");
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId, defaultViewId: view.id },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedId },
+        });
+        const syncPayload = {
+          threadId: ThreadId.make("local-thread"),
+          projectId,
+          executionEnvironmentId: EnvironmentId.make("own-laptop"),
+          title: "Local knowledge",
+          branch: null,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "own-model",
+            options: [],
+          },
+          createdAt: initialized.team.createdAt,
+          updatedAt: initialized.team.createdAt,
+          runs: [],
+          messages: [],
+        };
+        const errors: string[] = [];
+        for (const target of [projectId, ProjectId.make("unassigned")])
+          for (const viewId of [undefined, initialized.team.defaultViewId]) {
+            const result = yield* Effect.result(
+              team.syncLocalThread({
+                sessionId: colleague.sessionId,
+                payload: {
+                  ...syncPayload,
+                  projectId: target,
+                  ...(viewId === undefined ? {} : { viewId }),
+                },
+              }),
+            );
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") {
+              expect(result.failure.code).toBe("forbidden");
+              errors.push(result.failure.message);
+            }
+          }
+        expect(new Set(errors).size).toBe(1);
+        const synced = yield* team.syncLocalThread({
+          sessionId: colleague.sessionId,
+          payload: { ...syncPayload, projectId: sharedId },
+        });
+        expect(synced.attribution.creatorMemberId).toBe(joined.member.id);
+        expect(synced.attribution.isLocalSynced).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect.each(["admin", "owner"] as const)(
     "Personal %s colleagues cannot mutate host ACLs or observe legacy environments",
     (role) =>

@@ -378,6 +378,26 @@ describe("TeamsSettings", () => {
     }
   });
 
+  it("hides host GitHub and View administration from a promoted Personal owner", async () => {
+    const previous = teamStateA.team;
+    (teamStateA as { team: typeof previous }).team = {
+      ...previous!,
+      teamType: "personal",
+      creatorMemberId: TeamMemberId.make("different-creator"),
+    };
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await screen.getByTestId("teams-tab-providers").click();
+      expect(screen.getByTestId("team-my-github-status").query()).toBeNull();
+      expect(screen.getByText("Your GitHub identity", { exact: true }).query()).toBeNull();
+      await screen.getByTestId("teams-tab-access").click();
+      expect(screen.getByTestId("team-view-create-open").query()).toBeNull();
+      expect(screen.getByTestId("team-view-edit-Default").query()).toBeNull();
+    } finally {
+      (teamStateA as { team: typeof previous }).team = previous;
+    }
+  });
+
   it("keeps the immutable Personal creator's leave action disabled with another owner", async () => {
     const previousTeam = teamStateA.team;
     const previousMembers = teamStateA.members;
@@ -399,6 +419,8 @@ describe("TeamsSettings", () => {
       await using screen = await render(<TeamsSettings />);
       await expect.element(screen.getByTestId("team-leave-button")).toBeDisabled();
       await expect.element(screen.getByTestId("team-delete-open-button")).toBeVisible();
+      await screen.getByTestId("teams-tab-providers").click();
+      await expect.element(screen.getByTestId("team-my-github-status")).toBeVisible();
     } finally {
       (teamStateA as { team: typeof previousTeam }).team = previousTeam;
       (teamStateA as { members: typeof previousMembers }).members = previousMembers;
@@ -798,6 +820,7 @@ describe("Personal Team Views", () => {
       <TeamViewsSettingsSection
         environmentId={envA}
         teamType="personal"
+        creatorMemberId={teamStateA.currentMember!.id}
         currentMember={teamStateA.currentMember}
         members={teamStateA.members}
         memberById={teamStateA.memberById}
