@@ -407,6 +407,8 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   await alice.page.getByRole("option", { name: /Team Server/ }).click();
   await alice.page.getByTestId("team-init-name").fill("Milestone 5 Team");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 

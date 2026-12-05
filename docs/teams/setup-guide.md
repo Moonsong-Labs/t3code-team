@@ -1,5 +1,11 @@
 # Team Owner Production Setup Guide
 
+Personal Teams are non-executable collaboration hubs for non-commercial and open-source context sharing. Members run agents locally using their own accounts, share read-only textual history through Views, and individually review and approve incoming notes. Shared providers, runners, terminals, and hub-hosted schedules are unavailable.
+
+Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
+
+[AI Provider Compliance & Safety](../../COMPLIANCE.md) — share knowledge, not subscriptions.
+
 ## Single-Account (Trusted Team) and Split Hub/Runner
 
 Without `--team-hub-only`, a configured Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
@@ -51,11 +57,10 @@ Team providers are authenticated **only once by an `owner` or `admin` on the Tea
 
 Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Provider**:
 
-| Delivery strategy | When to use                                                                                     | How it works                                                                                                                                                                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`proxy`**       | API-key / gateway providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM) | Execution environments call `/api/team/provider-proxy/:id/*` using the member's team session; the real API key never leaves the Team Server.                                                                                                                                        |
-| **`token-lease`** | OAuth subscription harnesses (Antigravity/Gemini, Codex ChatGPT, Claude OAuth)                  | Use **"Link from Team Server's signed-in provider"** (recommended) or expand **Advanced: manual OAuth credentials**. The Team Server holds the sole `refresh_token` and issues short-lived (~1 h) access-token leases without ever sending a `refresh_token` to laptops or runners. |
-| **`remote-only`** | Drivers that cannot safely proxy or lease credentials                                           | Available strictly on remote team environments, never on local laptops.                                                                                                                                                                                                             |
+| Delivery strategy | When to use                                                                                     | How it works                                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`proxy`**       | API-key / gateway providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM) | Execution environments call `/api/team/provider-proxy/:id/*` using the member's team session; the real API key never leaves the Team Server. |
+| **`remote-only`** | Drivers that cannot safely proxy or lease credentials                                           | Available strictly on remote team environments, never on local laptops.                                                                      |
 
 ---
 

@@ -421,6 +421,8 @@ async function checkSingleServer(viteUrl: string) {
   await alice.page.getByRole("option", { name: /Team Server/ }).click();
   await alice.page.getByTestId("team-init-name").fill("Automation Corp");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   // Invite Charlie (modo) and Bob (regular).
   await createInviteAndJoin({
@@ -944,6 +946,8 @@ async function checkAttachedRunner(viteUrl: string) {
   await alice.page.getByRole("option", { name: /Team Server/ }).click();
   await alice.page.getByTestId("team-init-name").fill("Runner Hub");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible" });
   await createInviteAndJoin({

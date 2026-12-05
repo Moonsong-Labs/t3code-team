@@ -1,3 +1,4 @@
+import { readTeamProviderSecret } from "./TeamProviderSecrets.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 hashing for local sync token lookup.
 import * as NodeCrypto from "node:crypto";
 
@@ -25,23 +26,13 @@ import {
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ServerConfig from "../config.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import { requestUrl } from "../requestUrl.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
-import {
-  issueEphemeralTeamProviderLease,
-  readLinkedServerInstanceIdFromConfig,
-  readTeamProviderSecret,
-  resolveLinkedServerProviderProfileDir,
-  teamProviderSecretKey,
-} from "./TeamProviderLeaseService.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 
 const TEAM_PROVIDER_PROXY_PREFIX = "/api/team/provider-proxy/";
-const TEAM_PROVIDER_LEASE_PREFIX = "/api/team/provider-lease/";
 const TEAM_ASSETS_ROUTE_PATH = "/api/team/assets";
 
 const NO_STORE_HEADERS = {
@@ -127,13 +118,6 @@ function resolveSafeUpstreamUrl(
   }
   return resolved.toString();
 }
-
-const LeaseBodySchema = Schema.fromJsonString(
-  Schema.Struct({
-    forceRefresh: Schema.optionalKey(Schema.Boolean),
-  }),
-);
-const decodeLeaseBody = Schema.decodeUnknownOption(LeaseBodySchema);
 
 function hashToken(raw: string): string {
   return NodeCrypto.createHash("sha256").update(raw.trim(), "utf8").digest("hex");
@@ -441,6 +425,13 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
     return jsonErrorResponse(400, "invalid_input", "Missing providerInstanceId in proxy path.");
   }
 
+  if (auth.team.teamType === "personal")
+    return jsonErrorResponse(
+      403,
+      "forbidden",
+      "Personal Teams cannot share inference providers. Use your own local account.",
+    );
+
   const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
@@ -562,123 +553,6 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
   });
 });
 
-const handleProviderLease = Effect.fn("TeamProviderProxyHttp.lease")(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const urlOpt = requestUrl(request);
-  if (Option.isNone(urlOpt)) {
-    return jsonErrorResponse(400, "invalid_input", "Malformed request URL.");
-  }
-
-  const auth = yield* authenticateTeamMemberHttpRequest(request);
-  if (!auth.ok) {
-    return jsonErrorResponse(auth.status, auth.code, auth.message);
-  }
-
-  const rawInstanceId = safeDecodeURIComponent(
-    urlOpt.value.pathname.slice(TEAM_PROVIDER_LEASE_PREFIX.length).replace(/\/+$/, ""),
-  );
-  if (!rawInstanceId || rawInstanceId.includes("/")) {
-    return jsonErrorResponse(400, "invalid_input", "Invalid providerInstanceId in lease path.");
-  }
-
-  const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const httpClient = yield* HttpClient.HttpClient;
-  const random = yield* SecureRandom.SecureRandom;
-
-  const providerInstanceId = ProviderInstanceId.make(rawInstanceId);
-  const providerOpt = yield* assetsRepo
-    .getProviderByInstanceId(auth.team.id, providerInstanceId)
-    .pipe(Effect.orElseSucceed(() => Option.none()));
-  if (Option.isNone(providerOpt) || !providerOpt.value.enabled) {
-    return jsonErrorResponse(
-      404,
-      "not_found",
-      `Team provider "${rawInstanceId}" is not available.`,
-    );
-  }
-  const provider = providerOpt.value;
-  const linkedServerInstanceId = readLinkedServerInstanceIdFromConfig(provider.config);
-  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-  const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const resolvedServerSettings = Option.isSome(serverSettingsOpt)
-    ? yield* serverSettingsOpt.value.getSettings.pipe(Effect.orElseSucceed(() => null))
-    : null;
-  const fallbackProfileDir =
-    linkedServerInstanceId !== null && Option.isSome(serverConfigOpt)
-      ? resolveLinkedServerProviderProfileDir({
-          stateDir: serverConfigOpt.value.stateDir,
-          driver: provider.driver,
-          linkedServerInstanceId,
-          ...(Option.isSome(serverSettingsOpt) ? { serverSettings: resolvedServerSettings } : {}),
-        })
-      : null;
-  if (
-    provider.deliveryStrategy !== "token-lease" ||
-    (!provider.secretKey && fallbackProfileDir === null)
-  ) {
-    return jsonErrorResponse(
-      400,
-      "invalid_input",
-      `Team provider "${rawInstanceId}" is not configured for OAuth token leasing.`,
-    );
-  }
-
-  const rawBody = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
-  const parsedBody = rawBody.trim().length > 0 ? decodeLeaseBody(rawBody) : Option.none();
-  const forceRefresh = Option.isSome(parsedBody) && parsedBody.value.forceRefresh === true;
-
-  const leaseResult = yield* Effect.result(
-    issueEphemeralTeamProviderLease({
-      secrets,
-      httpClient,
-      secretKey: provider.secretKey ?? teamProviderSecretKey(auth.team.id, providerInstanceId),
-      providerInstanceId,
-      driver: provider.driver,
-      forceRefresh,
-      ...(fallbackProfileDir !== null ? { fallbackProfileDir } : {}),
-    }),
-  );
-
-  const nowIso = DateTime.formatIso(yield* DateTime.now);
-  const usageId = yield* random.uuidV4();
-  if (leaseResult._tag === "Failure") {
-    const status = leaseResult.failure.code === "not_found" ? 404 : 502;
-    yield* assetsRepo
-      .recordProviderUsage({
-        id: usageId,
-        teamId: auth.team.id,
-        providerInstanceId,
-        memberId: auth.member.id,
-        strategy: "token-lease",
-        requestPath: "/lease",
-        statusCode: status,
-        createdAt: nowIso,
-      })
-      .pipe(Effect.ignore);
-    return jsonErrorResponse(status, leaseResult.failure.code, leaseResult.failure.message);
-  }
-
-  yield* assetsRepo
-    .recordProviderUsage({
-      id: usageId,
-      teamId: auth.team.id,
-      providerInstanceId,
-      memberId: auth.member.id,
-      strategy: "token-lease",
-      requestPath: "/lease",
-      statusCode: 200,
-      createdAt: nowIso,
-    })
-    .pipe(Effect.ignore);
-
-  return HttpServerResponse.text(encodeJsonUnknown(leaseResult.success), {
-    status: 200,
-    contentType: "application/json",
-    headers: NO_STORE_HEADERS,
-  });
-});
-
 const handleAssetsDelta = Effect.fn("TeamProviderProxyHttp.assetsDelta")(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const urlOpt = requestUrl(request);
@@ -730,6 +604,5 @@ const handleAssetsDelta = Effect.fn("TeamProviderProxyHttp.assetsDelta")(functio
 
 export const layer = Layer.mergeAll(
   HttpRouter.add("*", `${TEAM_PROVIDER_PROXY_PREFIX}*`, handleProviderProxy()),
-  HttpRouter.add("POST", `${TEAM_PROVIDER_LEASE_PREFIX}*`, handleProviderLease()),
   HttpRouter.add("GET", TEAM_ASSETS_ROUTE_PATH, handleAssetsDelta()),
 );

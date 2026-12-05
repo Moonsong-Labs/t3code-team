@@ -229,6 +229,7 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 });
 
 interface WorkspaceRow {
+  readonly team_type: TeamWorkspace["teamType"];
   readonly icon_json: string | null;
   readonly id: string;
   readonly name: string;
@@ -384,6 +385,7 @@ const decodeWorkspaceIcon = Schema.decodeUnknownOption(WorkspaceIconJson);
 const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
+  teamType: row.team_type,
   id: TeamId.make(row.id),
   name: row.name,
   icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
@@ -1280,7 +1282,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, default_view_id, created_at, updated_at, icon_json
+          SELECT id, name, team_type, default_view_id, created_at, updated_at, icon_json
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1
@@ -1300,11 +1302,12 @@ const make = Effect.gen(function* () {
               return yield* new TeamAlreadyConfiguredError({});
             }
             yield* sql`
-              INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at)
+              INSERT INTO team_workspaces (id, singleton, name, team_type, default_view_id, created_at, updated_at)
               VALUES (
                 ${input.team.id},
                 1,
                 ${input.team.name},
+                ${input.team.teamType},
                 ${input.team.defaultViewId},
                 ${input.team.createdAt},
                 ${input.team.updatedAt}
@@ -1325,7 +1328,7 @@ const make = Effect.gen(function* () {
                 1,
                 ${encodeStringArrayJson(ALL_TEAM_ROLES)},
                 '[]',
-                ${encodeStringArrayJson(ALL_TEAM_ROLES)},
+                ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
                 ${input.team.createdAt},
                 ${input.team.updatedAt}

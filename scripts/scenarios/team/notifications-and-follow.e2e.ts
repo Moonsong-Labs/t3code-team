@@ -34,6 +34,8 @@ test("following and snoozing Charlie’s thread changes notifications only for t
 
   await charlie.page.getByTestId("team-init-name").fill("Acme Engineering");
   await charlie.page.getByTestId("team-init-pseudo").fill("charlie");
+  await charlie.page.getByTestId("team-type-select").click();
+  await charlie.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await charlie.page.getByTestId("team-init-submit").click();
   await charlie.page
     .getByTestId("team-member-charlie")

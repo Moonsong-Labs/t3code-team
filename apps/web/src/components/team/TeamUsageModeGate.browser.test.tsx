@@ -202,6 +202,7 @@ describe("TeamUsageModeGate", () => {
         {
           ...EMPTY_TEAM_ENVIRONMENT_STATE,
           team: {
+            teamType: "professional" as const,
             id: TeamId.make("acme"),
             name: "Acme",
             defaultViewId: TeamViewId.make("default"),
@@ -242,6 +243,7 @@ describe("TeamUsageModeGate", () => {
         {
           ...EMPTY_TEAM_ENVIRONMENT_STATE,
           team: {
+            teamType: "professional" as const,
             id: TeamId.make("acme"),
             name: "Acme",
             defaultViewId: TeamViewId.make("default"),
@@ -273,6 +275,7 @@ describe("TeamUsageModeGate", () => {
         {
           ...EMPTY_TEAM_ENVIRONMENT_STATE,
           team: {
+            teamType: "professional" as const,
             id: TeamId.make("acme"),
             name: "Acme",
             defaultViewId: TeamViewId.make("default"),

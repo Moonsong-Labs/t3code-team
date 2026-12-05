@@ -9,12 +9,10 @@ import type {
   ProviderInstanceId,
   TeamId,
   TeamPreprompt,
-  TeamProviderLeaseResponse,
   TeamSkill,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -50,14 +48,11 @@ const decodeAntigravityPluginPreferences = Schema.decodeUnknownOption(
 
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import {
-  TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
   TEAM_PROFILE_MARKER_FILENAME,
   getTeamHarnessProfile,
   type HarnessPersonalSkillLayout,
 } from "./harnessProfiles.ts";
 import { validateTeamSkillPayload } from "./TeamSkillValidation.ts";
-
-export { TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME };
 
 const profileMaterializeLocks = new Map<string, Semaphore.Semaphore>();
 function getProfileMaterializeLock(profileDir: string): Semaphore.Semaphore {
@@ -82,7 +77,7 @@ export interface TeamProfilePaths {
  * directly as `GEMINI_HOME`. Codex, Claude, and other drivers live under `<stateDir>/team-profiles/`.
  * Personal `~/.gemini`, `~/.codex`, and `~/.claude` are NEVER modified.
  */
-export const resolveTeamProfilePaths = Effect.fn("TeamProfileMaterializer.resolvePaths")(
+const resolveTeamProfilePaths = Effect.fn("TeamProfileMaterializer.resolvePaths")(
   function* (input: {
     readonly stateDir: string;
     readonly teamId: TeamId;
@@ -165,211 +160,6 @@ export function selectTeamPrepromptsForDriver(
 export function renderTeamPrepromptsMarkdown(preprompts: ReadonlyArray<TeamPreprompt>): string {
   if (preprompts.length === 0) return "";
   return preprompts.map((item) => `## ${item.name}\n\n${item.content.trim()}`).join("\n\n");
-}
-
-interface PinnedParentDirectory {
-  readonly dirBase: string;
-  readonly close: () => Promise<void>;
-}
-
-function isSafeRelativeSegment(segment: string): boolean {
-  return (
-    segment.length > 0 &&
-    segment !== "." &&
-    segment !== ".." &&
-    !segment.includes("/") &&
-    !segment.includes("\\") &&
-    !segment.includes("\0")
-  );
-}
-
-function getErrnoCode(error: unknown): string | undefined {
-  return typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string"
-    ? error.code
-    : undefined;
-}
-
-/**
- * Pins the parent directory of a relative path via `O_DIRECTORY | O_NOFOLLOW` FDs on Linux
- * (`/proc/self/fd/<fd>`) so subsequent leaf ops cannot be redirected by concurrent parent swaps.
- */
-async function openPinnedRelativeParentDirectory(input: {
-  readonly rootDir: string;
-  readonly parentSegments: ReadonlyArray<string>;
-  readonly create: boolean;
-  readonly platform: NodeJS.Platform;
-}): Promise<PinnedParentDirectory | undefined> {
-  for (const segment of input.parentSegments) {
-    if (!isSafeRelativeSegment(segment)) {
-      throw new Error(`Refusing unsafe relative segment inside team profile: ${segment}`);
-    }
-  }
-  if (input.create) {
-    await NodeFSP.mkdir(input.rootDir, { recursive: true, mode: 0o700 });
-  }
-  const realRootDir = await NodeFSP.realpath(input.rootDir).catch(() => undefined);
-  if (realRootDir === undefined) {
-    if (input.create) {
-      throw new Error(`Missing team profile directory: ${input.rootDir}`);
-    }
-    return undefined;
-  }
-
-  if (input.platform === "linux") {
-    const dirOpenFlags =
-      NodeFS.constants.O_RDONLY | NodeFS.constants.O_DIRECTORY | NodeFS.constants.O_NOFOLLOW;
-    let curFh = await NodeFSP.open(realRootDir, dirOpenFlags);
-    try {
-      for (const segment of input.parentSegments) {
-        const segPath = `/proc/self/fd/${curFh.fd}/${segment}`;
-        let nextFh: NodeFSP.FileHandle;
-        try {
-          nextFh = await NodeFSP.open(segPath, dirOpenFlags);
-        } catch (error) {
-          const code = getErrnoCode(error);
-          if (!input.create) {
-            await curFh.close().catch(() => undefined);
-            return undefined;
-          }
-          if (code === "ENOENT") {
-            await NodeFSP.mkdir(segPath, { mode: 0o700 }).catch((mkdirErr) => {
-              if (getErrnoCode(mkdirErr) !== "EEXIST") throw mkdirErr;
-            });
-            nextFh = await NodeFSP.open(segPath, dirOpenFlags);
-          } else if (code === "ELOOP" || code === "ENOTDIR") {
-            await NodeFSP.unlink(segPath);
-            await NodeFSP.mkdir(segPath, { mode: 0o700 }).catch((mkdirErr) => {
-              if (getErrnoCode(mkdirErr) !== "EEXIST") throw mkdirErr;
-            });
-            nextFh = await NodeFSP.open(segPath, dirOpenFlags);
-          } else {
-            throw error;
-          }
-        }
-        await curFh.close();
-        curFh = nextFh;
-      }
-      const pinnedFh = curFh;
-      return {
-        dirBase: `/proc/self/fd/${pinnedFh.fd}`,
-        close: () => pinnedFh.close().catch(() => undefined),
-      };
-    } catch (error) {
-      await curFh.close().catch(() => undefined);
-      throw error;
-    }
-  }
-
-  let cursor = realRootDir;
-  for (const segment of input.parentSegments) {
-    const nextPath = NodePath.join(cursor, segment);
-    if (input.create) {
-      cursor = await ensureContainedRealDirectory(cursor, nextPath);
-    } else {
-      assertPathContainedWithin(realRootDir, nextPath);
-      const stat = await NodeFSP.lstat(nextPath).catch(() => undefined);
-      if (stat === undefined || stat.isSymbolicLink() || !stat.isDirectory()) {
-        return undefined;
-      }
-      cursor = nextPath;
-    }
-  }
-  return { dirBase: cursor, close: async () => {} };
-}
-
-export async function writePinnedRelativeTokenFile(input: {
-  readonly rootDir: string;
-  readonly relativeSegments: ReadonlyArray<string>;
-  readonly contents: string;
-  readonly platform: NodeJS.Platform;
-  readonly beforeLeafOp?: () => Promise<void>;
-}): Promise<void> {
-  const leafName = input.relativeSegments.at(-1);
-  if (leafName === undefined || !isSafeRelativeSegment(leafName)) {
-    throw new Error(`Refusing unsafe token filename inside team profile: ${String(leafName)}`);
-  }
-  const pinned = await openPinnedRelativeParentDirectory({
-    rootDir: input.rootDir,
-    parentSegments: input.relativeSegments.slice(0, -1),
-    create: true,
-    platform: input.platform,
-  });
-  if (pinned === undefined) {
-    throw new Error(`Unable to pin token parent directory inside: ${input.rootDir}`);
-  }
-  try {
-    if (input.beforeLeafOp !== undefined) {
-      await input.beforeLeafOp();
-    }
-    const joinLeaf = (name: string) =>
-      input.platform === "linux"
-        ? `${pinned.dirBase}/${name}`
-        : NodePath.join(pinned.dirBase, name);
-    const leafPath = joinLeaf(leafName);
-    const tempPath = joinLeaf(`${leafName}.tmp-${NodeCrypto.randomUUID()}`);
-    const existing = await NodeFSP.lstat(leafPath).catch(() => undefined);
-    if (existing !== undefined && !existing.isSymbolicLink() && existing.isDirectory()) {
-      throw new Error(`Refusing directory collision at team profile token path: ${leafName}`);
-    }
-    const openFlags =
-      NodeFS.constants.O_WRONLY |
-      NodeFS.constants.O_CREAT |
-      NodeFS.constants.O_EXCL |
-      (input.platform !== "win32" ? NodeFS.constants.O_NOFOLLOW : 0);
-    let tmpFh: NodeFSP.FileHandle | undefined;
-    try {
-      tmpFh = await NodeFSP.open(tempPath, openFlags, 0o600);
-      await tmpFh.writeFile(input.contents, "utf8");
-      if (input.platform !== "win32") {
-        await tmpFh.chmod(0o600);
-      }
-      await tmpFh.close();
-      tmpFh = undefined;
-      await NodeFSP.rename(tempPath, leafPath);
-    } catch (error) {
-      if (tmpFh !== undefined) {
-        await tmpFh.close().catch(() => undefined);
-      }
-      await NodeFSP.unlink(tempPath).catch(() => undefined);
-      throw error;
-    }
-  } finally {
-    await pinned.close();
-  }
-}
-
-export async function purgePinnedRelativeTokenFile(input: {
-  readonly rootDir: string;
-  readonly relativeSegments: ReadonlyArray<string>;
-  readonly platform: NodeJS.Platform;
-  readonly beforeLeafOp?: () => Promise<void>;
-}): Promise<void> {
-  const leafName = input.relativeSegments.at(-1);
-  if (leafName === undefined || !isSafeRelativeSegment(leafName)) {
-    return;
-  }
-  const pinned = await openPinnedRelativeParentDirectory({
-    rootDir: input.rootDir,
-    parentSegments: input.relativeSegments.slice(0, -1),
-    create: false,
-    platform: input.platform,
-  });
-  if (pinned === undefined) return;
-  try {
-    if (input.beforeLeafOp !== undefined) {
-      await input.beforeLeafOp();
-    }
-    const leafPath =
-      input.platform === "linux"
-        ? `${pinned.dirBase}/${leafName}`
-        : NodePath.join(pinned.dirBase, leafName);
-    await NodeFSP.unlink(leafPath).catch(() => undefined);
-  } finally {
-    await pinned.close();
-  }
 }
 
 async function syncDirectoryPersonalSkillLinks(input: {
@@ -909,121 +699,6 @@ export const materializeTeamProfileAssets = Effect.fn("TeamProfileMaterializer.m
     );
   },
 );
-
-/**
- * Materializes an ephemeral OAuth access token into an isolated team profile with `chmod 0600`.
- * Strictly strips `refresh_token` / `refreshToken`. Codex never writes any token to disk.
- */
-export const materializeEphemeralLeaseToken = Effect.fn(
-  "TeamProfileMaterializer.materializeEphemeralLeaseToken",
-)(function* (input: {
-  readonly stateDir: string;
-  readonly teamId: TeamId;
-  readonly virtualInstanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly lease: TeamProviderLeaseResponse;
-}): Effect.fn.Return<void, never, Digest.Digest | Path.Path> {
-  const spec = getTeamHarnessProfile(input.driver);
-  if (spec.ephemeralTokenFormat === "in-memory" || spec.ephemeralTokenFormat === "none") {
-    return;
-  }
-  const primarySegments = spec.ephemeralTokenRelativePaths[0];
-  if (primarySegments === undefined) return;
-  const platform = yield* HostProcess.Platform;
-  const paths = yield* resolveTeamProfilePaths({
-    stateDir: input.stateDir,
-    teamId: input.teamId,
-    virtualInstanceId: input.virtualInstanceId,
-    driver: input.driver,
-  });
-
-  if (spec.ephemeralTokenFormat === "antigravity-oauth-json") {
-    // Explicitly omit `refresh_token` so refresh credentials never touch a teammate's disk.
-    const payload = {
-      token: {
-        access_token: input.lease.accessToken,
-        token_type: input.lease.tokenType,
-        expiry: input.lease.expiresAt,
-        expires_in: input.lease.expiresInSeconds,
-      },
-      auth_method: input.lease.authMethod ?? "oauth-personal",
-      ...(input.lease.email ? { id_token_email: input.lease.email } : {}),
-    };
-    yield* Effect.tryPromise({
-      try: () =>
-        writePinnedRelativeTokenFile({
-          rootDir: paths.profileDir,
-          relativeSegments: primarySegments,
-          contents: `${encodeJsonUnknown(payload)}\n`,
-          platform,
-        }),
-      catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
-    }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("TeamProfileMaterializer.writeAntigravityLeaseToken failed", {
-          virtualInstanceId: input.virtualInstanceId,
-          cause,
-        }),
-      ),
-    );
-    return;
-  }
-
-  if (spec.ephemeralTokenFormat === "claude-credentials-json") {
-    const expiresAtMs = Date.parse(input.lease.expiresAt);
-    const nowMs = yield* Clock.currentTimeMillis;
-    // Explicitly omit `refreshToken`.
-    const payload = {
-      claudeAiOauth: {
-        accessToken: input.lease.accessToken,
-        expiresAt: Number.isFinite(expiresAtMs) ? expiresAtMs : nowMs + 3_600_000,
-      },
-    };
-    yield* Effect.tryPromise({
-      try: () =>
-        writePinnedRelativeTokenFile({
-          rootDir: paths.profileDir,
-          relativeSegments: primarySegments,
-          contents: `${encodeJsonUnknown(payload)}\n`,
-          platform,
-        }),
-      catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
-    }).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("TeamProfileMaterializer.writeClaudeLeaseToken failed", {
-          virtualInstanceId: input.virtualInstanceId,
-          cause,
-        }),
-      ),
-    );
-  }
-});
-
-/** Purges all transient ephemeral token files from a virtual team profile (idle/disconnect/leave/403). */
-export const purgeEphemeralLeaseTokens = Effect.fn(
-  "TeamProfileMaterializer.purgeEphemeralLeaseTokens",
-)(function* (input: {
-  readonly stateDir: string;
-  readonly teamId: TeamId;
-  readonly virtualInstanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-}): Effect.fn.Return<void, never, Digest.Digest | Path.Path> {
-  const spec = getTeamHarnessProfile(input.driver);
-  const platform = yield* HostProcess.Platform;
-  const paths = yield* resolveTeamProfilePaths(input);
-  yield* Effect.tryPromise({
-    try: async () => {
-      for (const segments of spec.ephemeralTokenRelativePaths) {
-        await purgePinnedRelativeTokenFile({
-          rootDir: paths.profileDir,
-          relativeSegments: segments,
-          platform,
-        }).catch(() => undefined);
-      }
-    },
-    catch: () => undefined,
-  }).pipe(Effect.ignore);
-});
 
 /** Purges the entire isolated profile directory when a member leaves or is revoked from a team. */
 export const purgeTeamProfileDirectory = Effect.fn(

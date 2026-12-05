@@ -180,6 +180,8 @@ test("unmodified upstream mobile client inherits member identity via standard pa
 
   await alice.page.getByTestId("team-init-name").fill("Acme Engineering");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 

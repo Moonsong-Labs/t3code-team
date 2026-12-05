@@ -122,7 +122,11 @@ describe("TeamService.syncLocalThread security & concurrency hardening", () => {
         });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -334,7 +338,11 @@ describe("TeamService.syncLocalThread security & concurrency hardening", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const projectId = ProjectId.make("proj-local-sync-p1-4");
         yield* team.assignProject({

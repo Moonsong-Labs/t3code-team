@@ -303,6 +303,7 @@ describe("team notification gating helpers", () => {
     };
     return {
       team: {
+        teamType: "professional" as const,
         id: teamId,
         name: "Core",
         defaultViewId: viewId,

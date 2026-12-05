@@ -10,12 +10,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import * as TeamRepository from "./TeamRepository.ts";
 
 export const TEAM_HUB_ONLY_AGENT_ERROR_MESSAGE =
-  "This server is running in --team-hub-only control-plane mode and cannot spawn coding agents locally. Run threads on an attached runner environment (such as t3runner).";
+  "This server is a collaboration hub (Personal Team or --team-hub-only) and cannot spawn coding agents locally. Personal Teams require each member’s own local environment and account. Professional Teams can use an attached runner (such as t3runner).";
 
 const TEAM_HUB_ONLY_TERMINAL_ERROR_MESSAGE =
-  "This server is running in --team-hub-only control-plane mode and cannot spawn local shell terminals. Open terminals on an attached runner environment (such as t3runner).";
+  "This server is a collaboration hub (Personal Team or --team-hub-only) and cannot spawn local shell terminals. Personal Teams require each member’s own local environment. Professional Teams can use terminals on an attached runner (such as t3runner).";
 
 export class TeamHubOnlyExecutionRefusedError extends Schema.TaggedError<TeamHubOnlyExecutionRefusedError>()(
   "TeamHubOnlyExecutionRefusedError",
@@ -25,9 +26,16 @@ export class TeamHubOnlyExecutionRefusedError extends Schema.TaggedError<TeamHub
   },
 ) {}
 
-export const isTeamHubOnlyServer = Effect.serviceOption(ServerConfig.ServerConfig).pipe(
-  Effect.map((config) => Option.isSome(config) && config.value.teamHubOnly === true),
-);
+export const isTeamHubOnlyServer = Effect.gen(function* () {
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  if (Option.isSome(config) && config.value.teamHubOnly === true) return true;
+  const repository = yield* Effect.serviceOption(TeamRepository.TeamRepository);
+  if (Option.isNone(repository)) return false;
+  return yield* repository.value.getWorkspace().pipe(
+    Effect.map((team) => Option.isSome(team) && team.value.teamType === "personal"),
+    Effect.orElseSucceed(() => true),
+  );
+});
 
 export const assertLocalAgentRpcExecutionAllowed = isTeamHubOnlyServer.pipe(
   Effect.flatMap((hubOnly) =>

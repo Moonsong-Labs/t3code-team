@@ -1,6 +1,6 @@
 import type { ProviderDriverKind } from "@t3tools/contracts";
 
-export type HarnessDeliveryStrategy = "proxy" | "token-lease" | "remote-only";
+export type HarnessDeliveryStrategy = "proxy" | "remote-only";
 
 export type HarnessTurnInjectionStrategy = "codex-additional-context" | "turn-envelope";
 
@@ -35,8 +35,6 @@ export interface HarnessProfileSpec {
   readonly setsHomePathConfig: boolean;
   /** Whether `T3_TEAM_SKILLS_DIR` is injected into the harness environment. */
   readonly setsTeamSkillsDirEnv: boolean;
-  /** Optional `config.setupMode` set when using `token-lease` delivery. */
-  readonly tokenLeaseSetupMode?: string;
   /** Optional provider config override applied when using `proxy` delivery. */
   readonly proxyConfigMode?: "gemini-api-key";
   /** Profile root strategy: native Antigravity SHA-256 profile vs `<stateDir>/team-profiles/<driver>/<hash>`. */
@@ -63,7 +61,7 @@ export interface HarnessProfileSpec {
 
 export const TEAM_PROFILE_MARKER_FILENAME = ".t3-team-profile.json";
 const TEAM_ANTIGRAVITY_SKILLS_DIRNAME = "team-skills";
-export const TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME = "antigravity-oauth-token";
+const TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME = "antigravity-oauth-token";
 const TEAM_ANTIGRAVITY_ACP_DIRNAME = "antigravity-acp";
 
 export const DEFAULT_TEAM_HARNESS_PROFILE: HarnessProfileSpec = {
@@ -97,7 +95,7 @@ export const TEAM_HARNESS_PROFILES: Readonly<Record<string, HarnessProfileSpec>>
     skillsSubdir: TEAM_ANTIGRAVITY_SKILLS_DIRNAME,
     threadInstructionFilename: "GEMINI.md",
     turnInjectionStrategy: "turn-envelope",
-    deliveryCapabilities: ["proxy", "token-lease", "remote-only"],
+    deliveryCapabilities: ["proxy", "remote-only"],
     cachesTokenInRam: true,
     ephemeralTokenFormat: "antigravity-oauth-json",
     ephemeralTokenRelativePaths: [
@@ -120,12 +118,11 @@ export const TEAM_HARNESS_PROFILES: Readonly<Record<string, HarnessProfileSpec>>
     profileEnvVar: "CODEX_HOME",
     setsHomePathConfig: true,
     setsTeamSkillsDirEnv: false,
-    tokenLeaseSetupMode: "managed",
     profileStorage: "team-profiles",
     skillsSubdir: "skills",
     threadInstructionFilename: "AGENTS.md",
     turnInjectionStrategy: "codex-additional-context",
-    deliveryCapabilities: ["proxy", "token-lease", "remote-only"],
+    deliveryCapabilities: ["proxy", "remote-only"],
     cachesTokenInRam: false,
     ephemeralTokenFormat: "in-memory",
     ephemeralTokenRelativePaths: [],
@@ -145,7 +142,7 @@ export const TEAM_HARNESS_PROFILES: Readonly<Record<string, HarnessProfileSpec>>
     skillsSubdir: "skills",
     threadInstructionFilename: "CLAUDE.md",
     turnInjectionStrategy: "turn-envelope",
-    deliveryCapabilities: ["proxy", "token-lease", "remote-only"],
+    deliveryCapabilities: ["proxy", "remote-only"],
     cachesTokenInRam: true,
     ephemeralTokenFormat: "claude-credentials-json",
     ephemeralTokenRelativePaths: [[".credentials.json"]],

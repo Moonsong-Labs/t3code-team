@@ -1,3 +1,4 @@
+import { NonNegativeInt } from "@t3tools/contracts";
 import {
   CommandId,
   type RunId,
@@ -3927,10 +3928,23 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => {
+          const item = listItemFromShell(scope, shell, nowMs);
+          return personalTeamHub
+            ? {
+                ...item,
+                parentThreadId: null,
+                relationshipToParent: null,
+                delegatedFrom: undefined,
+                pendingBackgroundTasks: [],
+                blockedOnThreadWait: false,
+              }
+            : item;
+        }),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3946,7 +3960,8 @@ const make = Effect.gen(function* () {
       const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
         makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
       );
-      const view = input.view ?? "messages";
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
+      const view = personalTeamHub ? "messages" : (input.view ?? "messages");
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
@@ -3989,6 +4004,36 @@ const make = Effect.gen(function* () {
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
       );
+      if (personalTeamHub) {
+        return {
+          thread: {
+            ...thread,
+            delegatedFrom: undefined,
+            lastTitleRegeneration: undefined,
+            blockedOnThreadWait: false,
+            worktreePath: null,
+            branch: null,
+            parentThreadId: null,
+            relationshipToParent: null,
+            pendingRequestCount: NonNegativeInt.make(0),
+            titleRegeneration: null,
+            pendingBackgroundTasks: [],
+          },
+          recentRuns: [],
+          items: timelineItemsWithinBudget(
+            { thread, recentRuns: [], nextPosition: null, hasMore: false, earlierPosition: null },
+            timeline.items
+              .filter(
+                (row) => row.item.type === "user_message" || row.item.type === "assistant_message",
+              )
+              .map((row) => ({ row, maxChars, messagesByThreadId })),
+            newestFirst,
+          ).items,
+          nextPosition: timeline.items.at(-1)?.position ?? null,
+          hasMore: timeline.hasMore,
+          earlierPosition: null,
+        } satisfies OrchestratorMcpThreadReadResult;
+      }
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
         .slice(0, runLimit)

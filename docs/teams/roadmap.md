@@ -181,17 +181,7 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 
 ### Scope
 
-- **Zero-Config Team Providers (`team_providers`):**
-  - Provider authentication and configuration restricted strictly to **`owner`/`admin` on the Team Server** (**Settings → Teams → Providers**); teammates never sign in or enter team provider keys locally.
-  - Auto-provision isolated virtual local instances (`team:<teamId>:<providerInstanceId>`) using separate `GEMINI_HOME` / `CODEX_HOME` / `CLAUDE_CONFIG_DIR` (ambient env vars stripped). Strictly restrict team-assigned projects to `team:<teamId>:*` (never expose or silently fall back to personal providers).
-  - **Strategy A — `proxy`:** Authenticated **Team Model Proxy** (`/api/team/provider-proxy/:providerInstanceId/*`) for API-key / `BASE_URL` providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM, custom gateways) — zero company keys leave the Team Server, with centralized per-member usage accounting and instant cutoff on revocation.
-  - **Strategy B — `token-lease`:** Authenticated **Ephemeral OAuth Token Lease** (`POST /api/team/provider-lease/:providerInstanceId`) for OAuth subscription harnesses:
-    - Team Server holds the sole OAuth `refresh_token`, refreshes server-side when near expiry (`< 10 min`), **strips `refresh_token`**, and returns only short-lived `{ access_token, expiry }`.
-    - **Codex:** injected in memory via `CodexManagedTokenBroker.ts` (`__managed-chatgpt-token`) — zero token on disk.
-    - **Antigravity (Gemini):** transient `0600` `antigravity-oauth-token` (no `refresh_token`) inside the isolated `GEMINI_HOME` profile with `SSH_CONNECTION` + `AGY_ACP_FORCE_FILE_STORAGE=1`, purged on idle/disconnect/team leave.
-    - **Claude OAuth:** injected into isolated `CLAUDE_CONFIG_DIR` without `refreshToken`.
-    - **>1h turn continuity & revocation:** proactive pre-turn (`< 15 min`) and background (`expiry - 10 min`) renewal; transparent session reload + `ProviderContinuationRequests` auto-resume for RAM-caching harnesses (e.g., `agy acp`) if an active turn hits auth expiry after >1 hour; immediate token purge and clear error (no auto-resume) on `403` revocation.
-  - Clear `remote-only` indicator for any CLI driver that cannot safely be proxied or leased without exposing a `refresh_token`.
+- **Team provider compliance:** Personal Teams use each member's local accounts and cannot register shared providers. Professional Teams use authorized API-key proxy integrations, provisioned as isolated `team:<teamId>:<providerInstanceId>` instances. Owner/admin members configure the API credentials on the Team Server; consumer subscriptions cannot be registered or shared. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
 - **Team Skills & Pre-Prompts (`team_skills`, `team_preprompts`):**
   - `owner`/`admin`/`modo` CRUD UI (**Settings → Teams → Skills & Pre-prompts**) and RPCs with audit metadata (`updated_by_member_id`, `updated_at`, `revision`, `content_hash`).
   - **Pure Markdown skills only:** `SKILL.md` (with YAML frontmatter) + optional text/Markdown reference files — server-rejected if executable scripts/binaries are included.
@@ -206,8 +196,6 @@ This roadmap breaks the [Teams Architecture & Technical Specification](./archite
 
 ### Definition of Done
 
-- A teammate joins a team and starts a local thread on a team project with zero local provider setup: inference uses the Team Server's configured provider (`proxy` or `token-lease` with no `refresh_token` on disk), and personal subscriptions are never exposed or used.
-- Revoking a member from the team immediately cuts off `proxy` requests and future `token-lease` renewals (purging the local ephemeral token on `403`).
 - A pure-Markdown skill and both `"thread"` and `"turn"` pre-prompts created by `owner`/`modo` for `"antigravity"` (or `"*"`) auto-sync into a teammate's isolated local `team:<teamId>:*` profile without touching `~/.gemini`, keeping personal skills accessible while letting the team skill win on matching slug.
 
 ---

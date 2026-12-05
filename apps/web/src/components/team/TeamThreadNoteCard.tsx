@@ -1,3 +1,4 @@
+import { requiresTeamNoteApprovalConfirmation } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -6,7 +7,6 @@ import {
 import {
   effectiveTeamThreadNoteBody,
   effectiveTeamThreadNoteHash,
-  requiresTeamNoteApprovalConfirmation,
   type EnvironmentId,
   type TeamMember,
   type TeamThreadNote,
@@ -27,7 +27,7 @@ import { useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { teamEnvironment } from "~/state/team";
+import { teamEnvironment, useTeamEnvironmentState } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -76,7 +76,11 @@ export function TeamThreadNoteCard({
   const effectiveBody = effectiveTeamThreadNoteBody(note);
   const isAuthor = currentMember !== null && currentMember.id === note.authorMemberId;
   const canAuthorDelete = isAuthor && note.status === "pending";
-  const needsConfirmation = requiresTeamNoteApprovalConfirmation(note.authorRole);
+  const noteTeam = useTeamEnvironmentState(teamEnvironmentId);
+  const needsConfirmation = requiresTeamNoteApprovalConfirmation(
+    note.authorRole,
+    noteTeam.team?.teamType ?? "personal",
+  );
   const isRejected = note.status === "rejected";
   const isConsumed = note.status === "consumed";
   const isEdited = note.editedBody !== null;

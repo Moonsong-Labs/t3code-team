@@ -46,6 +46,7 @@ const member = {
 
 const activeTeamState: TeamEnvironmentState = {
   team: {
+    teamType: "professional" as const,
     id: teamId,
     name: "Toggle Team",
     defaultViewId,

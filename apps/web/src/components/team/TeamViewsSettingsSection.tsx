@@ -108,7 +108,9 @@ export function TeamViewsSettingsSection({
   members,
   memberById,
   views,
+  teamType = "professional",
 }: {
+  readonly teamType?: "personal" | "professional";
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -248,7 +250,12 @@ export function TeamViewsSettingsSection({
             size="xs"
             variant="outline"
             data-testid="team-view-create-open"
-            onClick={() => setDraft(makeEmptyCreateDraft())}
+            onClick={() => {
+              const draft = makeEmptyCreateDraft();
+              setDraft(
+                teamType === "personal" ? { ...draft, postRoles: [], postMemberIds: [] } : draft,
+              );
+            }}
           >
             <PlusIcon />
             <T>New view</T>
@@ -413,7 +420,7 @@ export function TeamViewsSettingsSection({
                         >
                           <Checkbox
                             checked={checked}
-                            disabled={saving}
+                            disabled={saving || teamType === "personal"}
                             data-testid={`team-view-post-role-${role}`}
                             onCheckedChange={(nextChecked) => {
                               const isChecked = nextChecked === true;
@@ -450,7 +457,7 @@ export function TeamViewsSettingsSection({
                             >
                               <Checkbox
                                 checked={checked}
-                                disabled={saving}
+                                disabled={saving || teamType === "personal"}
                                 data-testid={`team-view-post-member-${member.pseudo}`}
                                 onCheckedChange={(nextChecked) => {
                                   const isChecked = nextChecked === true;
@@ -483,13 +490,18 @@ export function TeamViewsSettingsSection({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={saving}
+                  disabled={saving || teamType === "personal"}
                   data-testid="team-view-cancel"
                   onClick={() => setDraft(null)}
                 >
                   <T>Cancel</T>
                 </Button>
-                <Button type="submit" size="sm" disabled={saving} data-testid="team-view-save">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={saving || teamType === "personal"}
+                  data-testid="team-view-save"
+                >
                   {saving ? <Spinner /> : null}
                   {draft.mode === "create" ? <T>Create view</T> : <T>Save view</T>}
                 </Button>

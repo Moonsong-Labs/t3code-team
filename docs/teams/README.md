@@ -1,5 +1,11 @@
 # T3 Code Teams Fork
 
+Personal Teams are non-executable collaboration hubs for non-commercial and open-source context sharing. Members run agents locally using their own accounts, share read-only textual history through Views, and individually review and approve incoming notes. Shared providers, runners, terminals, and hub-hosted schedules are unavailable.
+
+Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
+
+[AI Provider Compliance & Safety](../../COMPLIANCE.md) — share knowledge, not subscriptions.
+
 This directory documents the vision, technical specification, and phased roadmap for adding first-class **Team** support to T3 Code.
 
 ## Why this fork exists

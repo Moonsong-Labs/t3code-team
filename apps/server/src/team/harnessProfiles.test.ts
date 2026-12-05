@@ -17,7 +17,7 @@ describe("harnessProfiles", () => {
     expect(antigravity.cachesTokenInRam).toBe(true);
     expect(antigravity.ephemeralTokenFormat).toBe("antigravity-oauth-json");
     expect(antigravity.personalSkillLayout.kind).toBe("antigravity-config-and-plugins");
-    expect(antigravity.deliveryCapabilities).toEqual(["proxy", "token-lease", "remote-only"]);
+    expect(antigravity.deliveryCapabilities).toEqual(["proxy", "remote-only"]);
 
     const codex = getTeamHarnessProfile(ProviderDriverKind.make("codex"));
     expect(codex.profileEnvVar).toBe("CODEX_HOME");
@@ -26,7 +26,6 @@ describe("harnessProfiles", () => {
     expect(codex.cachesTokenInRam).toBe(false);
     expect(codex.ephemeralTokenFormat).toBe("in-memory");
     expect(codex.ephemeralTokenRelativePaths).toEqual([]);
-    expect(codex.tokenLeaseSetupMode).toBe("managed");
 
     const claude = getTeamHarnessProfile(ProviderDriverKind.make("claudeAgent"));
     expect(claude.profileEnvVar).toBe("CLAUDE_CONFIG_DIR");
