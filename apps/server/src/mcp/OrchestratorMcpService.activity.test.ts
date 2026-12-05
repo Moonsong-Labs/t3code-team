@@ -1681,6 +1681,8 @@ it("requestSecret delivers a fields card as one file per field", async () => {
 });
 
 it("Personal shared history omits execution state and preserves message pagination and text offsets", async () => {
+  const hiddenSourceId = ThreadId.make("PRIVATE_SOURCE_THREAD");
+  const hiddenSenderId = ThreadId.make("PRIVATE_SENDER_THREAD");
   const memberId = TeamMemberId.make("creator");
   const scope = { ...makeScope(), thread: { ...makeScope().thread!, actingMemberId: memberId } };
   const shell = liveThreadShell(parentThreadId, { activeRunId });
@@ -1696,7 +1698,16 @@ it("Personal shared history omits execution state and preserves message paginati
       worktreePath: "/private/worktree",
     },
     runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
-    messages: [],
+    messages: [
+      {
+        id: MessageId.make("shared"),
+        role: "assistant",
+        text: "hello world",
+        createdBy: "agent",
+        creationSource: "provider",
+        senderThreadId: hiddenSenderId,
+      },
+    ],
     visibleTurnItems: [],
     providerTurns: [],
     runtimeRequests: [],
@@ -1708,8 +1719,8 @@ it("Personal shared history omits execution state and preserves message paginati
   const rows = [
     {
       position: 9,
-      visibility: "visible",
-      sourceThreadId: parentThreadId,
+      visibility: "inherited",
+      sourceThreadId: hiddenSourceId,
       sourceItemId: itemId,
       item: {
         type: "assistant_message",
@@ -1848,6 +1859,9 @@ it("Personal shared history omits execution state and preserves message paginati
     });
     expect(page.items.map((item) => item.text)).toEqual(["hello world"]);
     expect(page.items[0]?.runId).toBeNull();
+    expect(page.items[0]?.visibility).toBe("local");
+    expect(page.items[0]?.sourceThreadId).toBe(parentThreadId);
+    expect(JSON.stringify(page)).not.toContain("PRIVATE_");
     expect(page.nextPosition).toBe(9);
     expect(page.earlierPosition).toBe(9);
     expect(page.recentRuns).toEqual([]);

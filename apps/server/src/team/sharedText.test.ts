@@ -3,6 +3,8 @@ import {
   AuthSessionId,
   EventId,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
   ThreadId,
@@ -12,13 +14,24 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { sharedEvent, sharedProjection, sharedShell, sharedTurnItem } from "./sharedText.ts";
-import { threadShellFromProjection } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  threadShellFromProjection,
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+} from "../orchestration-v2/ProjectionStore.ts";
+import {
+  adaptShellStreamItemForUpstreamCompat,
   adaptThreadProjectionForUpstreamCompat,
   adaptThreadStreamItemForUpstreamCompat,
 } from "./upstreamMobileCompat.ts";
 
+import {
+  shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemsFromInitialSnapshot,
+} from "../orchestration-v2/ShellStream.ts";
+
 const encodeProjection = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadProjection));
+const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
+const encodeShellFrame = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
 const threadId = ThreadId.make("shared-thread");
 const base = {
@@ -129,6 +142,94 @@ describe("Personal Team shared text", () => {
     };
     expect(sharedEvent(event)).toBeNull();
   });
+
+  it.effect.each([false, true])(
+    "redacts complete initial and enrichment shell frames (upstream: %s)",
+    (upstreamCompat) =>
+      Effect.gen(function* () {
+        const privateRoot = "/PRIVATE_PROJECT_ROOT";
+        const snapshot = decodeShellSnapshot({
+          schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+          snapshotSequence: 1,
+          projects: [
+            {
+              id: "project",
+              title: "Shared project",
+              workspaceRoot: privateRoot,
+              defaultModelSelection: { instanceId: "PRIVATE_PROVIDER", model: "PRIVATE_MODEL" },
+              scripts: [
+                {
+                  id: "script",
+                  name: "Private script",
+                  command: "echo PRIVATE_SCRIPT_SECRET",
+                  icon: "play",
+                  runOnWorktreeCreate: false,
+                },
+              ],
+              repositoryIdentity: {
+                canonicalKey: "github.com/org/repo",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "https://PRIVATE_REMOTE_CREDENTIAL@github.com/org/repo.git",
+                },
+              },
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          threads: [threadShellFromProjection(projection)],
+          archivedThreads: [],
+        });
+        const frames = [
+          ...shellStreamItemsFromInitialSnapshot({
+            snapshot,
+            resolvedRepositoryIdentityRoots: [privateRoot],
+          }),
+          shellStreamItemFromEnrichmentRefresh({
+            snapshot,
+            changes: [{ workspaceRoot: privateRoot }],
+          }),
+        ];
+        const sessionId = AuthSessionId.make("reader");
+        for (const configured of [true, false]) {
+          const lookup = {
+            isTeamConfigured: () => Effect.succeed(configured),
+            isPersonalTeamColleague: () => Effect.succeed(true),
+            isThreadTextOnly: () => Effect.succeed(true),
+            canShowThreadInShell: () => Effect.succeed(true),
+            filterVisibleShellThreadIds: () => Effect.succeed(new Set([threadId])),
+            getThreadTitlePrefixContextMap: () => Effect.succeed(new Map()),
+          };
+          for (const frame of frames) {
+            const safe = yield* adaptShellStreamItemForUpstreamCompat(
+              lookup,
+              sessionId,
+              frame,
+              upstreamCompat,
+            );
+            expect(safe).not.toBeNull();
+            expect(JSON.stringify(encodeShellFrame(safe!))).not.toContain("PRIVATE_");
+            if (safe?.kind === "snapshot") {
+              expect(safe.snapshot.projects[0]?.workspaceRoot).toBe("/");
+              expect(safe.resolvedRepositoryIdentityRoots ?? []).toEqual([]);
+            }
+          }
+          const ownerFrame = yield* adaptShellStreamItemForUpstreamCompat(
+            {
+              ...lookup,
+              isTeamConfigured: () => Effect.succeed(true),
+              isPersonalTeamColleague: () => Effect.succeed(false),
+              isThreadTextOnly: () => Effect.succeed(false),
+            },
+            sessionId,
+            frames[2]!,
+            upstreamCompat,
+          );
+          expect(JSON.stringify(encodeShellFrame(ownerFrame!))).toContain(privateRoot);
+        }
+      }),
+  );
 
   it.effect(
     "applies the same policy to initial snapshots, replayed and live events while preserving creator access",

@@ -315,6 +315,19 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const alice = topology.member("alice");
   const bob = topology.member("bob");
 
+  // A rejected Git POST can close CGI stdin before consuming the request body.
+  const rejectedGitPost = await alice.page.request.post(
+    `http://127.0.0.1:${new URL(fakeGitHub.origin).port}/org/repo.git/info/refs?service=git-upload-pack`,
+    {
+      headers: {
+        authorization: `Basic ${Buffer.from(`x-access-token:${fakeGitHub.tokens.alice}`).toString("base64")}`,
+      },
+      data: "x".repeat(4 * 1024 * 1024),
+    },
+  );
+  expect([400, 405]).toContain(rejectedGitPost.status());
+  fakeGitHub.reset();
+
   // Create a shared Team Server project pointing at our Fake Git HTTP repository.
   const projectDir = await topology.teamServer.project(
     "team-github-repo",

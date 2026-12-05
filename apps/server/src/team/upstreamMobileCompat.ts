@@ -250,7 +250,16 @@ export const adaptThreadShellsForUpstreamCompat = Effect.fn(
   upstreamCompat: boolean,
   sessionId?: AuthSessionId,
 ): Effect.fn.Return<ReadonlyArray<OrchestrationV2ThreadShell>> {
-  if (threads.length === 0 || !(yield* lookup.isTeamConfigured())) return threads;
+  if (threads.length === 0) return threads;
+  if (
+    !(yield* lookup.isTeamConfigured()) &&
+    !(
+      sessionId !== undefined &&
+      lookup.isPersonalTeamColleague !== undefined &&
+      (yield* lookup.isPersonalTeamColleague(sessionId))
+    )
+  )
+    return threads;
   const ids = threads.map((thread) => thread.id);
   const overlay = yield* loadSnoozeOverlay(lookup, sessionId, ids);
   const prefixByThreadId = upstreamCompat
@@ -286,7 +295,10 @@ export const adaptShellSnapshotForUpstreamCompat = Effect.fn(
   snapshot: OrchestrationV2ShellSnapshot,
   upstreamCompat: boolean,
 ): Effect.fn.Return<OrchestrationV2ShellSnapshot> {
-  if (!(yield* lookup.isTeamConfigured())) {
+  const personalColleague =
+    lookup.isPersonalTeamColleague !== undefined &&
+    (yield* lookup.isPersonalTeamColleague(sessionId));
+  if (!personalColleague && !(yield* lookup.isTeamConfigured())) {
     return snapshot;
   }
   const allIds = [
@@ -300,11 +312,7 @@ export const adaptShellSnapshotForUpstreamCompat = Effect.fn(
   const visibleArchived = snapshot.archivedThreads.filter((thread) => visibleIds.has(thread.id));
   return {
     ...snapshot,
-    projects:
-      lookup.isPersonalTeamColleague !== undefined &&
-      (yield* lookup.isPersonalTeamColleague(sessionId))
-        ? snapshot.projects.map(sharedProject)
-        : snapshot.projects,
+    projects: personalColleague ? snapshot.projects.map(sharedProject) : snapshot.projects,
     threads: yield* adaptThreadShellsForUpstreamCompat(
       lookup,
       visibleThreads,
@@ -329,7 +337,14 @@ export const adaptShellStreamItemForUpstreamCompat = Effect.fn(
   upstreamCompat: boolean,
 ): Effect.fn.Return<OrchestrationV2ShellStreamItem | null> {
   if (item.kind === "snapshot") {
-    if (item.snapshot.threads.length === 0 && item.snapshot.archivedThreads.length === 0) {
+    const personalColleague =
+      lookup.isPersonalTeamColleague !== undefined &&
+      (yield* lookup.isPersonalTeamColleague(sessionId));
+    if (
+      !personalColleague &&
+      item.snapshot.threads.length === 0 &&
+      item.snapshot.archivedThreads.length === 0
+    ) {
       return item;
     }
     const adapted = yield* adaptShellSnapshotForUpstreamCompat(
@@ -338,7 +353,11 @@ export const adaptShellStreamItemForUpstreamCompat = Effect.fn(
       item.snapshot,
       upstreamCompat,
     );
-    return { ...item, snapshot: adapted };
+    return {
+      ...item,
+      snapshot: adapted,
+      ...(personalColleague ? { resolvedRepositoryIdentityRoots: [] } : {}),
+    };
   }
   if (
     item.kind === "project.updated" &&

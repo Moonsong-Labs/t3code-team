@@ -657,7 +657,15 @@ function startFakeGitHubServer(input: {
           });
           const outChunks: Array<Buffer> = [];
           child.stdout.on("data", (c: Buffer) => outChunks.push(c));
+          child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+            // Git can reject a POST before reading its body; forward the CGI error response.
+            if (error.code === "EPIPE") return;
+            child.kill();
+            if (!res.headersSent) res.writeHead(502);
+            res.end("Git request body failed");
+          });
           child.on("close", () => {
+            if (res.writableEnded || res.destroyed) return;
             const raw = Buffer.concat(outChunks);
             let headerEnd = raw.indexOf("\r\n\r\n");
             let sepLen = 4;
