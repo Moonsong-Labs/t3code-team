@@ -20,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import { materializeTeamProfileAssets } from "./TeamProfileMaterializer.ts";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
@@ -147,6 +148,116 @@ describe("TeamProviderManager compliance", () => {
           ))._tag,
         ).toBe(teamType === "personal" ? "Success" : "Failure");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+  it.effect.each([
+    "hub-workspace",
+    "local-assignment",
+    "local-binding",
+    "workspace-recheck",
+    "turn-recheck",
+  ] as const)("turn preparation fails closed on a %s lookup failure after startup", (failure) =>
+    Effect.gen(function* () {
+      const teamRepo = yield* TeamRepository.TeamRepository;
+      const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
+      const sql = yield* SqlClient.SqlClient;
+      const teamId = TeamId.make("team-1");
+      const projectId = ProjectId.make("project-1");
+      const local = failure === "local-assignment" || failure === "local-binding";
+      if (local) {
+        yield* assetsRepo.upsertLocalBinding({
+          teamId,
+          teamType: "professional",
+          teamName: "API team",
+          teamServerUrl: "http://127.0.0.1:1",
+          tokenSecretKey: null,
+          providers: [],
+          projects: [
+            { localProjectId: projectId, teamProjectId: projectId, repoIdentityKey: null },
+          ],
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+      } else {
+        const teamType = failure === "turn-recheck" ? "personal" : "professional";
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES (${teamId}, 1, 'Hub', 'default', ${teamType}, '2026-01-01', '2026-01-01')`;
+      }
+      const failing = yield* Ref.make(false);
+      const workspaceReads = yield* Ref.make(0);
+      const built = yield* Layer.build(
+        Layer.fresh(TeamProviderManager.layer).pipe(
+          Layer.provide(
+            Layer.succeed(TeamRepository.TeamRepository, {
+              ...teamRepo,
+              getWorkspace: () =>
+                Effect.gen(function* () {
+                  if (yield* Ref.get(failing)) {
+                    const read = yield* Ref.updateAndGet(workspaceReads, (count) => count + 1);
+                    if (
+                      failure === "hub-workspace" ||
+                      (failure === "workspace-recheck" && read === 2) ||
+                      (failure === "turn-recheck" && read === 3)
+                    ) {
+                      return yield* new TeamRepository.TeamRepositoryError({
+                        operation: "getWorkspace",
+                        cause: "injected lookup failure",
+                      });
+                    }
+                  }
+                  return yield* teamRepo.getWorkspace();
+                }),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(TeamAssetsRepository.TeamAssetsRepository, {
+              ...assetsRepo,
+              findLocalTeamIdForProject: (input) =>
+                Ref.get(failing).pipe(
+                  Effect.flatMap((enabled) =>
+                    enabled && failure === "local-assignment"
+                      ? Effect.fail(
+                          new TeamAssetsRepository.TeamAssetsRepositoryError({
+                            operation: "findLocalTeamIdForProject",
+                            cause: "injected lookup failure",
+                          }),
+                        )
+                      : assetsRepo.findLocalTeamIdForProject(input),
+                  ),
+                ),
+              getLocalBinding: (id) =>
+                Ref.get(failing).pipe(
+                  Effect.flatMap((enabled) =>
+                    enabled && failure === "local-binding"
+                      ? Effect.fail(
+                          new TeamAssetsRepository.TeamAssetsRepositoryError({
+                            operation: "getLocalBinding",
+                            cause: "injected lookup failure",
+                          }),
+                        )
+                      : assetsRepo.getLocalBinding(id),
+                  ),
+                ),
+            }),
+          ),
+        ),
+      );
+      const manager = Context.get(built, TeamProviderManager.TeamProviderManager);
+      expect(Option.getOrThrow(yield* manager.resolveTeamIdForProject({ projectId }))).toBe(teamId);
+      yield* Ref.set(failing, true);
+      expect(
+        yield* Effect.result(
+          manager.prepareForTurn({
+            projectId,
+            instanceId: ProviderInstanceId.make("personal-account"),
+            driver: ProviderDriverKind.make("codex"),
+            nativeThreadHasTurns: false,
+          }),
+        ),
+      ).toMatchObject({
+        _tag: "Failure",
+        failure: {
+          _tag: local ? "TeamAssetsRepositoryError" : "TeamRepositoryError",
+        },
+      });
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect.each(["host", "local-binding"] as const)(
     "keeps existing Personal Team pre-prompts inert on %s for Codex and generic local turns",

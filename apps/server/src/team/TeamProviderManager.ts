@@ -114,7 +114,12 @@ export class TeamProviderRemoteOnlyError extends Schema.TaggedError<TeamProvider
   }
 }
 
+type TeamProviderLookupError =
+  | TeamRepository.TeamRepositoryError
+  | TeamAssetsRepository.TeamAssetsRepositoryError;
+
 export type TeamProviderTurnGuardError =
+  | TeamProviderLookupError
   | TeamProviderAccessRevokedError
   | TeamProviderIsolationError
   | TeamProviderRemoteOnlyError;
@@ -198,13 +203,16 @@ export class TeamProviderManager extends Context.Service<
     readonly resolveTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
-    }) => Effect.Effect<Option.Option<TeamId>>;
+    }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
     /** Enforces the strict `team:<T>:*` isolation invariant for any team-assigned project. */
     readonly assertProviderAllowedForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
       readonly instanceId: ProviderInstanceId;
-    }) => Effect.Effect<void, TeamProviderIsolationError | TeamProviderRemoteOnlyError>;
+    }) => Effect.Effect<
+      void,
+      TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
+    >;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
@@ -721,21 +729,15 @@ const make = Effect.gen(function* () {
     function* (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
-    }): Effect.fn.Return<Option.Option<TeamId>> {
-      const workspaceOpt = yield* teamRepo
-        .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+    }): Effect.fn.Return<Option.Option<TeamId>, TeamProviderLookupError> {
+      const workspaceOpt = yield* teamRepo.getWorkspace();
       if (Option.isSome(workspaceOpt)) {
-        const direct = yield* teamRepo
-          .getProjectAssignment(input.projectId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const direct = yield* teamRepo.getProjectAssignment(input.projectId);
         if (Option.isSome(direct)) {
           return Option.some(direct.value.teamId);
         }
         if (input.repoIdentityKey) {
-          const allAssignments = yield* teamRepo
-            .listProjectAssignments(workspaceOpt.value.id)
-            .pipe(Effect.orElseSucceed(() => []));
+          const allAssignments = yield* teamRepo.listProjectAssignments(workspaceOpt.value.id);
           const byRepo = allAssignments.find(
             (assignment) => assignment.repoIdentityKey === input.repoIdentityKey,
           );
@@ -746,14 +748,10 @@ const make = Effect.gen(function* () {
         // All execution on a hub belongs to its workspace, including unassigned projects.
         return Option.some(workspaceOpt.value.id);
       }
-      return yield* assetsRepo
-        .findLocalTeamIdForProject({
-          projectId: input.projectId,
-          ...(input.repoIdentityKey !== undefined
-            ? { repoIdentityKey: input.repoIdentityKey }
-            : {}),
-        })
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+      return yield* assetsRepo.findLocalTeamIdForProject({
+        projectId: input.projectId,
+        ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+      });
     },
   );
 
@@ -763,7 +761,10 @@ const make = Effect.gen(function* () {
     readonly projectId: ProjectId;
     readonly repoIdentityKey?: string | null;
     readonly instanceId: ProviderInstanceId;
-  }): Effect.fn.Return<void, TeamProviderIsolationError | TeamProviderRemoteOnlyError> {
+  }): Effect.fn.Return<
+    void,
+    TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
+  > {
     const teamIdOpt = yield* resolveTeamIdForProject({
       projectId: input.projectId,
       ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
@@ -780,12 +781,8 @@ const make = Effect.gen(function* () {
       return;
     }
     const teamId = teamIdOpt.value;
-    const localBinding = yield* assetsRepo
-      .getLocalBinding(teamId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    const workspace = yield* teamRepo
-      .getWorkspace()
-      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const localBinding = yield* assetsRepo.getLocalBinding(teamId);
+    const workspace = yield* teamRepo.getWorkspace();
     const personal = Option.isSome(workspace)
       ? workspace.value.teamType === "personal"
       : Option.isSome(localBinding) && localBinding.value.teamType === "personal";
@@ -807,14 +804,13 @@ const make = Effect.gen(function* () {
       });
     }
     const parsed = parseTeamProviderInstanceId(input.instanceId)!;
-    const workspaceOpt = yield* teamRepo
-      .getWorkspace()
-      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const workspaceOpt = yield* teamRepo.getWorkspace();
     if (Option.isSome(workspaceOpt)) {
       // Check Team Server workspace provider table exclusively on Team Server hosts.
-      const serverProviderOpt = yield* assetsRepo
-        .getProviderByInstanceId(teamId, parsed.sourceInstanceId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const serverProviderOpt = yield* assetsRepo.getProviderByInstanceId(
+        teamId,
+        parsed.sourceInstanceId,
+      );
       if (Option.isNone(serverProviderOpt) || !serverProviderOpt.value.enabled) {
         return yield* new TeamProviderIsolationError({
           teamId,
@@ -825,9 +821,7 @@ const make = Effect.gen(function* () {
       return;
     }
     // Local environment: check local binding where this provider may be remote-only or disabled.
-    const bindingOpt = yield* assetsRepo
-      .getLocalBinding(teamId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const bindingOpt = yield* assetsRepo.getLocalBinding(teamId);
     if (Option.isSome(bindingOpt)) {
       const matched = bindingOpt.value.providers.find(
         (p) => p.providerInstanceId === parsed.sourceInstanceId,

@@ -1417,10 +1417,9 @@ const make = Effect.gen(function* () {
         projectOpt.value.repositoryIdentity?.canonicalKey ??
         null)
       : null;
-    return yield* teamProviderManagerOption.value.resolveTeamIdForProject({
-      projectId,
-      repoIdentityKey,
-    });
+    return yield* teamProviderManagerOption.value
+      .resolveTeamIdForProject({ projectId, repoIdentityKey })
+      .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
   });
 
   const assertProjectProviderAllowed = Effect.fn(

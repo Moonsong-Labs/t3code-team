@@ -453,7 +453,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const projectTeamIdOpt = Option.isSome(teamProviderManagerOpt)
           ? yield* teamProviderManagerOpt.value
               .resolveTeamIdForProject({ projectId, repoIdentityKey })
-              .pipe(Effect.orElseSucceed(() => Option.none()))
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "capability_denied",
+                      message: error.message,
+                    }),
+                ),
+              )
           : Option.none();
         const candidateProviders =
           projectDefaults !== undefined
