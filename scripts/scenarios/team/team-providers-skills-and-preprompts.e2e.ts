@@ -449,12 +449,77 @@ for (const teamType of ["personal", "professional"] as const) {
           }),
       );
       expect(privateThread.ok).toBe(true);
+      for (const fixture of [
+        {
+          threadId: ThreadId.make("shared-settled"),
+          projectId: projects.result,
+          teamViewId: state.result.team!.defaultViewId,
+        },
+        {
+          threadId: ThreadId.make("private-view-settled"),
+          projectId: projects.result,
+          teamViewId: privateView.result.id,
+        },
+        {
+          threadId: ThreadId.make("private-project-settled"),
+          projectId: privateProject.id,
+          teamViewId: privateProjectView.result.id,
+        },
+      ]) {
+        const createdForCounts = await callBearerRpc(
+          topology.teamServer.origin,
+          creatorToken,
+          (client) =>
+            client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+              ...fixture,
+              commandId: CommandId.make(`create-${fixture.threadId}`),
+              title: "Settlement count fixture",
+              modelSelection: launch.modelSelection,
+              runtimeMode: launch.runtimeMode,
+              interactionMode: launch.interactionMode,
+              workspaceStrategy: launch.workspaceStrategy,
+            }),
+        );
+        expect(createdForCounts.ok).toBe(true);
+        const settled = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.settle",
+            commandId: CommandId.make(`settle-${fixture.threadId}`),
+            threadId: fixture.threadId,
+          }),
+        );
+        if (!settled.ok) throw new Error(`Could not settle ${fixture.threadId}: ${settled.error}`);
+      }
+      const settlementQuery = { limit: 0, before: { settledAt: "2099-01-01T00:00:00.000Z" } };
+      const creatorCounts = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) => client[ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads](settlementQuery),
+      );
+      expect(creatorCounts.ok && creatorCounts.result.counts).toEqual(
+        expect.arrayContaining([
+          { projectId: projects.result, count: 2 },
+          { projectId: privateProject.id, count: 1 },
+        ]),
+      );
       const demotedReader = await callBearerRpc(
         topology.teamServer.origin,
         creatorToken,
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "regular" }),
       );
       expect(demotedReader.ok).toBe(true);
+      const countVisibility = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.updateMyMobileVisibility"]({
+          upstreamClientThreadVisibility: "all_accessible",
+        }),
+      );
+      expect(countVisibility.ok).toBe(true);
+      const regularCounts = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads](settlementQuery),
+      );
+      expect(regularCounts.ok && regularCounts.result.counts).toEqual([
+        { projectId: projects.result, count: 1 },
+      ]);
       const contextClient = await createMemberContextClient({
         request: alice.page.request,
         origin: topology.teamServer.origin,
@@ -496,6 +561,12 @@ for (const teamType of ["personal", "professional"] as const) {
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
       );
       expect(promotedReader.ok).toBe(true);
+      const promotedCounts = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads](settlementQuery),
+      );
+      expect(promotedCounts.ok && promotedCounts.result.counts).toEqual([
+        { projectId: projects.result, count: 1 },
+      ]);
       expect(
         (
           await alice.page.request.get(`${topology.teamServer.origin}/api/voice/status`, {

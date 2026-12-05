@@ -3389,7 +3389,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
       before: { readonly settledAt: string; readonly threadId?: ThreadId },
       limit: number,
       projectIds?: ReadonlyArray<ProjectId>,
-    ) => store.listOlderSettledThreads({ before, projectIds, limit });
+      allowedThreadIds?: ReadonlyArray<ThreadId>,
+    ) => store.listOlderSettledThreads({ before, projectIds, limit, allowedThreadIds });
     const before = { settledAt: DateTime.formatIso(at(10)) };
     const first = yield* list(before, 2);
     assert.deepEqual(first, { threadIds: [id("a"), id("b")], counts: [] });
@@ -3418,6 +3419,15 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    assert.deepEqual(yield* list(before, 0, undefined, [id("a"), id("snoozed")]), {
+      threadIds: [],
+      counts: [{ projectId: ProjectId.make("project:a"), count: 2 }],
+    });
+    assert.deepEqual(yield* list(before, 1, undefined, [id("d")]), {
+      threadIds: [id("d")],
+      counts: [],
+    });
+    assert.deepEqual(yield* list(before, 0, undefined, []), { threadIds: [], counts: [] });
   }).pipe(Effect.provide(layerTest)),
 );
 

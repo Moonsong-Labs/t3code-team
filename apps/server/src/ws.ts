@@ -2785,7 +2785,21 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (input) =>
           loadOlderSettledThreadsPage({
             sql,
-            listThreads: threadManagement.listOlderSettledThreads(input),
+            listThreads: Effect.gen(function* () {
+              if (!(yield* teamService.isTeamConfigured())) {
+                return yield* threadManagement.listOlderSettledThreads(input);
+              }
+              const rows = yield* threadManagement.listActiveShellIndex();
+              const readableIds = yield* teamService.filterVisibleShellThreadIds(
+                currentSessionId,
+                rows.map((row) => row.id),
+                { upstreamCompat },
+              );
+              return yield* threadManagement.listOlderSettledThreads({
+                ...input,
+                allowedThreadIds: [...readableIds],
+              });
+            }),
             readThreads: (threadIds) =>
               threadManagement.readShellSnapshot({ location: "active", threadIds }),
             latestSequence: applicationEvents.latestApplicationSequence,
