@@ -1,4 +1,8 @@
-import { isPersonalTeamCollaborationRpc, personalTeamMemberScopes } from "./personalTeamPolicy.ts";
+import {
+  isPersonalTeamCollaborationHttp,
+  isPersonalTeamCollaborationRpc,
+  personalTeamMemberScopes,
+} from "./personalTeamPolicy.ts";
 import * as Schema from "effect/Schema";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 digest for invite token hashing.
@@ -621,6 +625,11 @@ export class TeamService extends Context.Service<
     readonly assertPersonalTeamRpcAllowed: (
       sessionId: AuthSessionId,
       method: string,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly assertPersonalTeamHttpAllowed: (
+      sessionId: AuthSessionId,
+      method: string,
+      pathname: string,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertPersonalTeamScopeAllowed: (
       sessionId: AuthSessionId,
@@ -2438,6 +2447,18 @@ const make = Effect.gen(function* () {
   const assertPersonalTeamRpcAllowed = Effect.fn("TeamService.assertPersonalTeamRpcAllowed")(
     function* (sessionId: AuthSessionId, method: string) {
       if (!isPersonalTeamCollaborationRpc(method) && (yield* isPersonalTeamColleague(sessionId)))
+        return yield* teamReadAuthError(
+          "Personal Team members can only read shared conversation text, fork locally, or leave notes. Host capabilities belong to the immutable server creator.",
+        );
+    },
+  );
+
+  const assertPersonalTeamHttpAllowed = Effect.fn("TeamService.assertPersonalTeamHttpAllowed")(
+    function* (sessionId: AuthSessionId, method: string, pathname: string) {
+      if (
+        !isPersonalTeamCollaborationHttp(method, pathname) &&
+        (yield* isPersonalTeamColleague(sessionId))
+      )
         return yield* teamReadAuthError(
           "Personal Team members can only read shared conversation text, fork locally, or leave notes. Host capabilities belong to the immutable server creator.",
         );
@@ -11744,6 +11765,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamUpsertSkillInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamSkills(actor.role)) {
       return yield* new TeamOperationError({
@@ -11802,6 +11829,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamDeleteSkillInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamSkills(actor.role)) {
       return yield* new TeamOperationError({
@@ -11847,6 +11880,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamUpsertPrepromptInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamPreprompts(actor.role)) {
       return yield* new TeamOperationError({
@@ -11898,6 +11937,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamDeletePrepromptInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamPreprompts(actor.role)) {
       return yield* new TeamOperationError({
@@ -13861,6 +13906,7 @@ const make = Effect.gen(function* () {
     assertPersonalTeamRpcAllowed,
     isPersonalTeamColleague,
     bindMcpClientSession,
+    assertPersonalTeamHttpAllowed,
     assertPersonalTeamScopeAllowed,
     isThreadTextOnly,
     getThreadTextOnlyIds,

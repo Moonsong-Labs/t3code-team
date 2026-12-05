@@ -13,8 +13,21 @@ import {
 } from "./teamComposerBanner";
 import {
   createStreamingSyncThrottleController,
+  isLocalSyncConversationMessage,
   STREAMING_SYNC_THROTTLE_MS,
 } from "./TeamLocalThreadSyncCoordinator";
+
+it("local sharing excludes private workflow scripts and system instructions before sync", () => {
+  const conversation = [
+    { role: "user", text: "Shared question" },
+    { role: "assistant", text: "Shared answer" },
+    { role: "user", text: "PRIVATE_WORKFLOW_SCRIPT", workflowScript: true },
+    { role: "system", text: "PRIVATE_SYSTEM_INSTRUCTIONS" },
+  ];
+  expect(
+    conversation.filter(isLocalSyncConversationMessage).map((message) => message.text),
+  ).toEqual(["Shared question", "Shared answer"]);
+});
 
 describe("TeamLocalThreadSyncCoordinator streaming throttle (P2-11)", () => {
   it("flushes immediately on turn start, coalesces rapid streaming deltas, and flushes immediately on terminal state / visibility / unmount", () => {

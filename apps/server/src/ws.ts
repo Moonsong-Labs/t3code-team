@@ -1,3 +1,4 @@
+import { sharedProject } from "./team/sharedText.ts";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ServerConfig as ServerConfigPayload,
@@ -2059,7 +2060,7 @@ export const layerWsRpc = (
             },
             settings: DEFAULT_SERVER_SETTINGS,
             shellResumeCompletionMarker: true,
-            shellThreadFamilies: true,
+            shellThreadFamilies: false,
             threadLinkMetadata: true,
             shellOlderSettled: true,
             threadResumeCompletionMarker: true,
@@ -2215,7 +2216,14 @@ export const layerWsRpc = (
       }).pipe(
         Effect.flatMap((snapshot) =>
           enrichProjectShells(snapshot.projects).pipe(
-            Effect.map(({ projects }) => ({ ...snapshot, projects })),
+            Effect.flatMap(({ projects }) =>
+              teamService.isPersonalTeamColleague(currentSessionId).pipe(
+                Effect.map((textOnly) => ({
+                  ...snapshot,
+                  projects: textOnly ? projects.map(sharedProject) : projects,
+                })),
+              ),
+            ),
           ),
         ),
         Effect.mapError(
@@ -2713,7 +2721,7 @@ export const layerWsRpc = (
           getOrchestrationV2ArchivedShellSnapshot,
         [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
           teamService
-            .assertCanReadThread(currentSessionId, input.threadId)
+            .assertCanReadThreadExecution(currentSessionId, input.threadId)
             .pipe(
               Effect.andThen(
                 readOmittableShellRows(

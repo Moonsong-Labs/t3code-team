@@ -196,7 +196,7 @@ for (const teamType of ["personal", "professional"] as const) {
         skillMd: "---\nname: review\ndescription: Review changes\n---\nCheck changed code.",
       }),
     );
-    expect(skill.ok).toBe(true);
+    expect(skill.ok).toBe(teamType === "professional");
     const proxy = await alice.page.request.post(
       `${topology.teamServer.origin}/api/team/provider-proxy/company-api/v1/chat/completions`,
       { headers: { authorization: `Bearer ${bearer}` }, data: { prompt: "compliance probe" } },
@@ -247,6 +247,16 @@ for (const teamType of ["personal", "professional"] as const) {
         ),
       );
       if (!projects.ok || projects.result === undefined) throw new Error("Missing host project ID");
+      const deniedPreprompt = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.upsertPreprompt"]({
+          name: "Unreviewed instruction",
+          providerDriver: "*",
+          content: "INJECT_WITHOUT_OWNER_APPROVAL",
+          injectionScope: "turn",
+          enabled: true,
+        }),
+      );
+      expect(deniedPreprompt.ok).toBe(false);
       const ownThreadId = ThreadId.make("personal-host-creator");
       const launch = {
         commandId: CommandId.make("creator-launch"),
@@ -355,6 +365,12 @@ for (const teamType of ["personal", "professional"] as const) {
           }),
       );
       expect(privateThread.ok).toBe(true);
+      const demotedReader = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "regular" }),
+      );
+      expect(demotedReader.ok).toBe(true);
       const contextClient = await createMemberContextClient({
         request: alice.page.request,
         origin: topology.teamServer.origin,
@@ -390,6 +406,100 @@ for (const teamType of ["personal", "professional"] as const) {
         message: "Must not execute",
       });
       expect(deniedContextWrite.isError).toBe(true);
+      const promotedReader = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
+      );
+      expect(promotedReader.ok).toBe(true);
+      expect(
+        (
+          await alice.page.request.get(`${topology.teamServer.origin}/api/voice/status`, {
+            headers: { authorization: `Bearer ${creatorToken}` },
+          })
+        ).status(),
+      ).toBe(200);
+      for (const token of [bearer]) {
+        const headers = {
+          authorization: `Bearer ${token}`,
+          "x-t3-orchestration-protocol": String(ORCHESTRATION_PROTOCOL_VERSION),
+        };
+        for (const path of ["/api/voice/status", "/api/voice/models", "/api/voice/cloud/keys"]) {
+          const response = await alice.page.request.get(`${topology.teamServer.origin}${path}`, {
+            headers,
+          });
+          expect(response.status(), path).toBe(403);
+        }
+        for (const [path, data] of [
+          [
+            "/api/voice/post-process",
+            {
+              options: {
+                speechCustomWords: [],
+                speechPostProcessingPrompt: { mode: "default", customInstructions: "" },
+              },
+              transcript: "MUST_NOT_TRIGGER_HOST_INFERENCE",
+              draft: { text: "", selection: { start: 0, end: 0 } },
+            },
+          ],
+          [
+            "/api/projects/mutate",
+            {
+              type: "project.create",
+              commandId: "denied-http-project",
+              projectId: "denied-http-project",
+              title: "Denied",
+              workspaceRoot: "/tmp/forbidden",
+            },
+          ],
+          [
+            "/api/pull-requests/diff",
+            { projectId: projects.result, repository: "owner/repo", number: 1 },
+          ],
+          ["/api/observability/v1/traces", {}],
+        ] as const) {
+          const response = await alice.page.request.post(`${topology.teamServer.origin}${path}`, {
+            headers,
+            data,
+          });
+          expect(response.status(), path).toBe(403);
+        }
+        for (const path of [
+          "/api/device-hub/api/devices",
+          "/api/preview-stream/download?threadId=personal-host-creator&tabId=private&id=private",
+          "/ws/voice",
+        ]) {
+          const issued = await alice.page.request.post(
+            `${topology.teamServer.origin}/api/auth/websocket-ticket/media`,
+            { headers },
+          );
+          expect(issued.status()).toBe(200);
+          const { ticket } = (await issued.json()) as { ticket: string };
+          const separator = path.includes("?") ? "&" : "?";
+          const response = await alice.page.request.get(
+            `${topology.teamServer.origin}${path}${separator}wsTicket=${encodeURIComponent(ticket)}`,
+          );
+          expect(response.status(), path).toBe(403);
+        }
+        for (const path of ["/api/projects", "/api/orchestration/shell"]) {
+          const response = await alice.page.request.get(`${topology.teamServer.origin}${path}`, {
+            headers,
+          });
+          expect(response.status(), path).toBe(200);
+          const payload = JSON.stringify(await response.json());
+          expect(payload).not.toContain(hostProjectId);
+          expect(payload).not.toContain('"devReplay"');
+        }
+      }
+      const archive = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]({}),
+      );
+      expect(archive.ok).toBe(true);
+      expect(JSON.stringify(archive)).not.toContain(hostProjectId);
+      const family = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId: ownThreadId }),
+      );
+      expect(family.ok).toBe(false);
       const hostConfig = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client["server.getConfig"]({}),
       );

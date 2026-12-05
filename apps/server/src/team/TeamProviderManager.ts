@@ -842,10 +842,16 @@ const make = Effect.gen(function* () {
     readonly nativeThreadHasTurns: boolean;
     readonly runnerPreprompts?: ReadonlyArray<TeamPreprompt>;
   }) {
+    const empty = { turnPrepromptText: "", genericThreadPrepromptText: "" };
+    const workspaceResult = yield* Effect.result(teamRepo.getWorkspace());
+    if (workspaceResult._tag === "Failure") return empty;
+    const workspaceOpt = workspaceResult.success;
+    if (Option.isSome(workspaceOpt) && workspaceOpt.value.teamType === "personal") return empty;
+    const bindingResult = yield* Effect.result(assetsRepo.getLocalBinding(input.teamId));
+    if (bindingResult._tag === "Failure") return empty;
+    const bindingOpt = bindingResult.success;
+    if (Option.isSome(bindingOpt) && bindingOpt.value.teamType === "personal") return empty;
     let preprompts: ReadonlyArray<TeamPreprompt> = [];
-    const workspaceOpt = yield* teamRepo
-      .getWorkspace()
-      .pipe(Effect.orElseSucceed(() => Option.none()));
     if (input.runnerPreprompts !== undefined) {
       preprompts = input.runnerPreprompts;
     } else if (Option.isSome(workspaceOpt)) {
@@ -853,9 +859,6 @@ const make = Effect.gen(function* () {
         .listPreprompts(input.teamId)
         .pipe(Effect.orElseSucceed(() => []));
     } else {
-      const bindingOpt = yield* assetsRepo
-        .getLocalBinding(input.teamId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
       preprompts = Option.isSome(bindingOpt) ? bindingOpt.value.preprompts : [];
     }
 

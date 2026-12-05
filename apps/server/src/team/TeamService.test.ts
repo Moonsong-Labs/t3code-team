@@ -25,6 +25,8 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   TeamMemberId,
+  TeamSkillId,
+  TeamPrepromptId,
   ThreadId,
   effectiveTeamThreadNoteHash,
   type AuthClientMetadata,
@@ -212,6 +214,7 @@ describe("TeamService", () => {
           "assets.createUrl",
           "device.list",
           "future.hostCapability",
+          "orchestration.getThreadFamily",
         ]) {
           expect(
             (yield* Effect.result(service.assertPersonalTeamRpcAllowed(bob.sessionId, method)))
@@ -221,6 +224,31 @@ describe("TeamService", () => {
         }
         yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "orchestration.subscribeThread");
         yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "team.createThreadNote");
+        for (const [method, path] of [
+          ["POST", "/api/voice/post-process"],
+          ["POST", "/api/voice/cloud/xai/transcribe"],
+          ["GET", "/api/voice/status"],
+          ["GET", "/ws/voice"],
+          ["POST", "/api/projects/mutate"],
+          ["POST", "/api/pull-requests/diff"],
+          ["GET", "/device-hub/api/devices/ws"],
+          ["GET", "/api/preview/stream"],
+          ["POST", "/api/otlp/v1/traces"],
+          ["POST", "/api/future-host-feature"],
+        ]) {
+          expect(
+            (yield* Effect.result(
+              service.assertPersonalTeamHttpAllowed(bob.sessionId, method!, path!),
+            ))._tag,
+          ).toBe("Failure");
+          yield* service.assertPersonalTeamHttpAllowed(session.sessionId, method!, path!);
+        }
+        for (const path of [
+          "/api/projects",
+          "/api/orchestration/shell",
+          `/api/orchestration/threads/${creatorThread}/transcript`,
+        ])
+          yield* service.assertPersonalTeamHttpAllowed(bob.sessionId, "GET", path);
 
         expect(
           (yield* Effect.result(
@@ -290,6 +318,34 @@ describe("TeamService", () => {
             callerScopes: AuthStandardClientScopes,
             payload: { memberId: joined.member.id },
           }),
+          service.upsertPreprompt({
+            sessionId: bob.sessionId,
+            payload: {
+              name: "Unreviewed instruction",
+              providerDriver: "*",
+              content: "INJECT_WITHOUT_OWNER_APPROVAL",
+              injectionScope: "turn",
+              enabled: true,
+            },
+          }),
+          ...[session.sessionId, bob.sessionId].flatMap((actorSessionId) => [
+            service.upsertSkill({
+              sessionId: actorSessionId,
+              payload: {
+                slug: "unreviewed",
+                providerDriver: "*",
+                skillMd: "Unreviewed instruction",
+              },
+            }),
+            service.deleteSkill({
+              sessionId: actorSessionId,
+              payload: { skillId: TeamSkillId.make("legacy") },
+            }),
+            service.deletePreprompt({
+              sessionId: actorSessionId,
+              payload: { prepromptId: TeamPrepromptId.make("legacy") },
+            }),
+          ]),
           service.assertCanCreateGuestShare(bob.sessionId, creatorThread),
         ];
         for (const change of guardedChanges)
@@ -4061,7 +4117,16 @@ describe("TeamService", () => {
         );
         yield* Deferred.await(pairingStarted);
 
-        // Alice revokes regular access on envB while Bob's remote pairing request is in flight.
+        // Commit the ACL before releasing the remote answer; yielding does not wait for SQLite.
+        const raceRepository = yield* TeamRepository.TeamRepository;
+        const raceWorkspace = yield* raceRepository.getWorkspace();
+        if (Option.isNone(raceWorkspace)) throw new Error("Missing race workspace");
+        yield* raceRepository.updateEnvironment({
+          teamId: raceWorkspace.value.id,
+          environmentId: envB,
+          accessRule: { roles: ["owner", "admin"], memberIds: [] },
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        });
         const revokeAclFiber = yield* Effect.forkChild(
           team.updateEnvironment({
             sessionId: aliceSession.sessionId,

@@ -2,6 +2,8 @@ import {
   authScopeRequiredResponse,
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthOrchestrationOperateScope,
+  type AuthSessionId,
   AuthStandardClientScopes,
   AuthGrantScope,
   EnvironmentAuthInvalidError,
@@ -163,6 +165,31 @@ export function failEnvironmentNotFound(reason: EnvironmentResourceNotFoundReaso
   );
 }
 
+export const assertLocalEnvironmentAccess = Effect.fn("environment.auth.localEnvironmentAccess")(
+  function* (sessionId: AuthSessionId) {
+    const team = yield* Effect.serviceOption(TeamService.TeamService);
+    if (Option.isSome(team))
+      yield* team.value
+        .assertCanAccessLocalEnvironment(sessionId)
+        .pipe(Effect.catch(() => failEnvironmentScopeRequired(AuthOrchestrationOperateScope)));
+  },
+);
+
+export const assertPersonalTeamHttpAccess = Effect.fn("environment.auth.personalTeamHttpAccess")(
+  function* (sessionId: AuthSessionId) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const team = yield* Effect.serviceOption(TeamService.TeamService);
+    if (Option.isSome(team))
+      yield* team.value
+        .assertPersonalTeamHttpAllowed(
+          sessionId,
+          request.method,
+          Option.match(requestUrl(request), { onNone: () => "", onSome: (url) => url.pathname }),
+        )
+        .pipe(Effect.catch(() => failEnvironmentOperationForbidden("team_thread_access_denied")));
+  },
+);
+
 /**
  * `<img>` and WebSocket cannot set headers, so media routes (device hub, preview stream)
  * authenticate the way the `/ws` upgrade does: a cookie for browser sessions, or a short-lived
@@ -189,6 +216,7 @@ export const authenticateMediaRequest =
     if (!session.scopes.includes(requiredScope)) {
       return yield* failEnvironmentScopeRequired(requiredScope);
     }
+    yield* assertPersonalTeamHttpAccess(session.sessionId);
     return session;
   });
 
@@ -277,6 +305,16 @@ export const layerAuthenticatedAuth = Layer.effect(
             failEnvironmentInternal("internal_error", error),
           ),
         );
+        const access = yield* Effect.result(assertPersonalTeamHttpAccess(session.sessionId));
+        if (access._tag === "Failure")
+          return HttpServerResponse.jsonUnsafe(
+            {
+              code: "operation_forbidden",
+              message:
+                "Personal Team host capabilities are private to the immutable server creator.",
+            },
+            { status: 403 },
+          );
         const endTime = yield* Clock.currentTimeNanos;
         const handler = httpEffect.pipe(
           Effect.provideService(EnvironmentAuthenticatedPrincipal, {

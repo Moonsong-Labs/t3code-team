@@ -296,6 +296,10 @@ export function TeamsSettings({
   const [deletingTeam, setDeletingTeam] = useState(false);
 
   const currentMember = teamState.currentMember;
+  const isPersonalTeamCreator =
+    teamState.team?.teamType === "personal" &&
+    currentMember !== null &&
+    teamState.team.creatorMemberId === currentMember.id;
   const activeOwnerCount = teamState.members.filter(
     (member) => member.status === "active" && member.role === "owner",
   ).length;
@@ -1282,21 +1286,30 @@ export function TeamsSettings({
                   <SettingsRow
                     title={gt("Leave team")}
                     description={
-                      isLastActiveOwner
+                      isPersonalTeamCreator
                         ? gt(
-                            "You are the last active owner. Promote another member to Owner before leaving, or delete the team below.",
+                            "The Personal Team server creator cannot leave or transfer host ownership. Delete the team to remove it.",
                           )
-                        : gt(
-                            "Leave {teamName}, revoking your sessions, mobile pairing links, and synced credentials for this team.",
-                            { teamName: teamState.team.name },
-                          )
+                        : isLastActiveOwner
+                          ? gt(
+                              "You are the last active owner. Promote another member to Owner before leaving, or delete the team below.",
+                            )
+                          : gt(
+                              "Leave {teamName}, revoking your sessions, mobile pairing links, and synced credentials for this team.",
+                              { teamName: teamState.team.name },
+                            )
                     }
                     control={
                       <Button
                         type="button"
                         size="sm"
                         variant="destructive-outline"
-                        disabled={leavingTeam || isLastActiveOwner || !canLeaveScope}
+                        disabled={
+                          leavingTeam ||
+                          isPersonalTeamCreator ||
+                          isLastActiveOwner ||
+                          !canLeaveScope
+                        }
                         data-testid="team-leave-button"
                         onClick={() => void handleLeaveTeam()}
                       >
@@ -1422,6 +1435,7 @@ export function TeamsSettings({
                 skills={teamState.skills}
                 preprompts={teamState.preprompts}
                 assetsRevision={teamState.assetsRevision}
+                teamType={teamState.team.teamType}
               />
             </div>
           ) : null}

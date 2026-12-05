@@ -4046,7 +4046,9 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: [],
         };
         const messages = timeline.items.filter(
-          (row) => row.item.type === "user_message" || row.item.type === "assistant_message",
+          (row) =>
+            row.item.type === "assistant_message" ||
+            (row.item.type === "user_message" && !row.item.workflowScript),
         );
         const { items, start } = timelineItemsWithinBudget(
           {

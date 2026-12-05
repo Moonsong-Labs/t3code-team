@@ -10,6 +10,7 @@ import {
   TeamId,
   TeamMemberId,
   TeamProviderId,
+  TeamPrepromptId,
   makeTeamProviderInstanceId,
   type TeamProvider,
 } from "@t3tools/contracts";
@@ -146,6 +147,63 @@ describe("TeamProviderManager compliance", () => {
         ).toBe(teamType === "personal" ? "Success" : "Failure");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
+  it.effect.each(["host", "local-binding"] as const)(
+    "keeps existing Personal Team pre-prompts inert on %s for Codex and generic local turns",
+    (location) =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const teamId = TeamId.make("personal-preprompts");
+        const projectId = ProjectId.make("personal-project");
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+        const preprompts = (["turn", "thread"] as const).map((scope) => ({
+          id: TeamPrepromptId.make(`legacy-${scope}`),
+          teamId,
+          name: `Legacy ${scope}`,
+          providerDriver: "*" as const,
+          injectionScope: scope,
+          content: "INJECT_WITHOUT_OWNER_APPROVAL",
+          enabled: true,
+          revision: NonNegativeInt.make(1),
+          contentHash: "legacy",
+          updatedByMemberId: TeamMemberId.make("promoted-owner"),
+          createdAt: now,
+          updatedAt: now,
+        }));
+        if (location === "host") {
+          yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES (${teamId}, 1, 'Personal', 'default', 'personal', ${now}, ${now})`;
+          yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('promoted-owner', ${teamId}, 'colleague', 'owner', 'active', ${now}, ${now})`;
+          for (const preprompt of preprompts) yield* assets.upsertPreprompt({ ...preprompt, now });
+        } else {
+          yield* assets.upsertLocalBinding({
+            teamId,
+            teamType: "personal",
+            teamName: "Personal",
+            teamServerUrl: "http://127.0.0.1:1",
+            tokenSecretKey: null,
+            providers: [],
+            projects: [
+              { localProjectId: projectId, teamProjectId: projectId, repoIdentityKey: null },
+            ],
+            preprompts,
+            updatedAt: now,
+          });
+        }
+        for (const driver of ["codex", "acpRegistry"] as const) {
+          const prepared = yield* manager.prepareForTurn({
+            projectId,
+            instanceId: ProviderInstanceId.make("own-account"),
+            driver: ProviderDriverKind.make(driver),
+            nativeThreadHasTurns: false,
+          });
+          expect(prepared.teamId).toBe(teamId);
+          expect(prepared.turnPrepromptText).toBe("");
+          expect(prepared.genericThreadPrepromptText).toBe("");
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+
   it.effect("startup disables legacy OAuth-only secrets while preserving authorized API keys", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -143,7 +143,9 @@ Each member can also manage their GitHub connection anytime under **Settings →
 Members can optionally override their **Git author name** and **Git author email** under **Git commit author overrides**.
 
 > [!NOTE]
-> Every team automatically includes a default editable English pre-prompt (**"GitHub access via T3 Code tools"** under **Settings → Teams → Skills & Pre-prompts**) instructing agents across all harnesses to use T3 Code's per-turn authenticated GitHub MCP tools (`github_status`, `github_search`, `pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`) rather than ambient `gh` CLI credentials.
+> Personal Teams do not apply shared skills or pre-prompts to local agents. Use pending Cross-Thread Notes for instructions, with individual review and explicit approval by the thread owner.
+
+> Professional Teams include a default editable English pre-prompt (**"GitHub access via T3 Code tools"** under **Settings → Teams → Skills & Pre-prompts**) instructing agents across all harnesses to use T3 Code's per-turn authenticated GitHub MCP tools (`github_status`, `github_search`, `pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`) rather than ambient `gh` CLI credentials.
 
 ### 4.5 _(Optional)_ Configure a Dedicated Team Automation GitHub Account
 
@@ -179,9 +181,11 @@ Open **Settings → Teams → Overview & Members → Invites**:
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
 2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
 
+These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable regardless of role. Promoting a colleague to `owner` does not transfer host ownership.
+
 | Role          | Typical use                    | Key permissions                                                                                                                                                                                                                                                         |
 | ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`owner`**   | Team creator / principal admin | Full control, transfer ownership, delete team (at least one active `owner` is always required).                                                                                                                                                                         |
+| **`owner`**   | Team creator / principal admin | Manage owners and delete the team (at least one active `owner` is always required).                                                                                                                                                                                     |
 | **`admin`**   | Infrastructure / lead admin    | Manage Views, lock threads, Team Providers, GitHub App/Automation account, Environments/ACLs, Team-owned scheduled tasks, Team logo, invite up to `admin`.                                                                                                              |
 | **`modo`**    | Tech lead / moderator          | Invite up to `modo`, move thread Views, manage Team Skills & Pre-prompts, `Interrupt` unlocked turns, pause/delete member scheduled tasks, manage non-privileged team-owned scheduled tasks in Single-Account mode; emergency-pause readable team tasks in either mode. |
 | **`regular`** | Standard team member           | Create local & remote team threads, follow/unfollow & per-member snooze, leave Thread Notes, create/manage own member scheduled tasks (`<pseudo> (scheduled): `).                                                                                                       |
@@ -191,7 +195,7 @@ Open **Settings → Teams → Overview & Members → Invites**:
 ## 6. Configure Team Skills, Pre-Prompts & Scheduled Tasks
 
 - **Team Skills & Pre-prompts** (**Settings → Teams → Skills & Pre-prompts**, manageable by `owner`/`admin`/`modo`):
-  - Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`antigravity`, `codex`, `claudeAgent`, etc.). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
+  - **Professional Teams only:** Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`codex`, `claudeAgent`, `opencode`, or `pi`). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
   - Add **`thread`**-scoped pre-prompts (injected once per session, prefix-cached) and short **`turn`**-scoped pre-prompts (re-injected every turn; keep Codex turn pre-prompts under 4,000 bytes).
 - **Scheduled Tasks** (**Settings → Scheduled Tasks**):
   - **Team-owned (`scheduled: <title>`):** Created/edited/run by `owner`/`admin`, and by `modo` for non-privileged tasks in Single-Account mode. Locked/elevated tasks and Split Hub/Runner team tasks stay owner/admin-only; moderators can pause readable tasks in emergencies. Uses the Team Automation GitHub account (or none).

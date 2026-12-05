@@ -23,6 +23,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
   annotateEnvironmentRequest,
+  assertLocalEnvironmentAccess,
   failEnvironmentInternal,
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
@@ -88,7 +89,8 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
       scope: AuthEnvironmentScope = AuthOrchestrationOperateScope,
     ) {
       yield* annotateEnvironmentRequest(endpoint);
-      yield* requireEnvironmentScope(scope);
+      const session = yield* requireEnvironmentScope(scope);
+      yield* assertLocalEnvironmentAccess(session.sessionId);
     });
     return handlers
       .handle(

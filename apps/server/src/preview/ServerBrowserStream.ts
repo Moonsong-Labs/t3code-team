@@ -92,8 +92,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         : null;
       let canOperate = requestedInteractive;
       if (Option.isSome(maybeTeam)) {
-        const readable = yield* maybeTeam.value.canReadThread(session.sessionId, brandedThreadId);
-        if (!readable) {
+        const readable = yield* Effect.result(
+          maybeTeam.value.assertCanReadThreadExecution(session.sessionId, brandedThreadId),
+        );
+        if (readable._tag === "Failure") {
           return HttpServerResponse.text("Forbidden", { status: 403 });
         }
         if (canOperate) {
@@ -247,10 +249,12 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
               ),
               Stream.mapEffect(() =>
                 Effect.gen(function* () {
-                  const stillReadable = yield* maybeTeam.value.canReadThread(
-                    session.sessionId,
-                    brandedThreadId,
-                  );
+                  const stillReadable = yield* maybeTeam.value
+                    .assertCanReadThreadExecution(session.sessionId, brandedThreadId)
+                    .pipe(
+                      Effect.as(true),
+                      Effect.orElseSucceed(() => false),
+                    );
                   if (!stillReadable) return true;
                   if (canOperate) {
                     const stillPostable = yield* maybeTeam.value.canPostInThread(
@@ -307,7 +311,9 @@ const serveDownload = Effect.fnUntraced(function* (
   if (Option.isSome(maybeTeam)) {
     if (
       threadId.length === 0 ||
-      !(yield* maybeTeam.value.canReadThread(session.sessionId, ThreadId.make(threadId)))
+      (yield* Effect.result(
+        maybeTeam.value.assertCanReadThreadExecution(session.sessionId, ThreadId.make(threadId)),
+      ))._tag === "Failure"
     ) {
       return HttpServerResponse.text("Forbidden", { status: 403 });
     }

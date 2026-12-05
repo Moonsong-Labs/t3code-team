@@ -13,6 +13,7 @@ import {
   type TeamMember,
   type TeamMemberId,
   type TeamPreprompt,
+  type TeamType,
   type TeamPrepromptId,
   type TeamPrepromptInjectionScope,
   type TeamSkill,
@@ -66,6 +67,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
   skills,
   preprompts,
   assetsRevision,
+  teamType = "professional",
 }: {
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
@@ -73,6 +75,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
   readonly skills: ReadonlyArray<TeamSkill>;
   readonly preprompts: ReadonlyArray<TeamPreprompt>;
   readonly assetsRevision: number;
+  readonly teamType?: TeamType;
 }) {
   const gt = useGT();
   const assetDriverOptions = getTeamAssetDriverOptions(gt);
@@ -83,11 +86,13 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     teamEnvironment.upsertPreprompt.permissionAtom(environmentId),
   );
   const canEditSkills =
+    teamType === "professional" &&
     canManageSkillsScope &&
     currentMember !== null &&
     currentMember.status === "active" &&
     canManageTeamSkills(currentMember.role);
   const canEditPreprompts =
+    teamType === "professional" &&
     canManagePrepromptsScope &&
     currentMember !== null &&
     currentMember.status === "active" &&
@@ -280,6 +285,22 @@ export function TeamSkillsAndPrepromptsSettingsSection({
       reportError(gt("Could not delete team pre-prompt"), squashAtomCommandFailure(result));
     }
   };
+
+  if (teamType === "personal")
+    return (
+      <SettingsSection
+        id="teams-skills"
+        title={gt("Team skills")}
+        icon={<FileTextIcon className="size-4" />}
+      >
+        <SettingsRow
+          title={gt("Thread & per-turn instructions")}
+          description={gt(
+            "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+          )}
+        />
+      </SettingsSection>
+    );
 
   return (
     <>

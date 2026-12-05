@@ -1,4 +1,4 @@
-import { sharedTurnItem } from "../team/sharedText.ts";
+import { sharedProject, sharedTurnItem } from "../team/sharedText.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import {
   AuthOrchestrationReadScope,
@@ -169,7 +169,12 @@ export const layer = HttpApiBuilder.group(
               ),
             )
         : snapshot.threads;
-      const projects = yield* enrichProjectShells(snapshot.projects);
+      const enrichedProjects = yield* enrichProjectShells(snapshot.projects);
+      const projects =
+        Option.isSome(teamServiceOption) &&
+        (yield* teamServiceOption.value.isPersonalTeamColleague(sessionId))
+          ? enrichedProjects.map(sharedProject)
+          : enrichedProjects;
       return {
         ...snapshot,
         threads: filteredThreads,
@@ -329,7 +334,7 @@ export const layer = HttpApiBuilder.group(
           );
           const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           yield* assertTeamThreadReadable(session.sessionId, args.params.threadId);
-          const transcript = yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
+          let transcript = yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
             traceLocalHandlerWork,
             Effect.catch(
@@ -354,7 +359,7 @@ export const layer = HttpApiBuilder.group(
               args.params.threadId,
             ))
           ) {
-            return {
+            transcript = {
               ...transcript,
               items: transcript.items.flatMap((row) => {
                 const item = sharedTurnItem(row.item);

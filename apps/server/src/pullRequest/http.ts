@@ -2,7 +2,11 @@ import { AuthOrchestrationReadScope, EnvironmentHttpApi } from "@t3tools/contrac
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { annotateEnvironmentRequest, requireEnvironmentScope } from "../auth/http.ts";
+import {
+  annotateEnvironmentRequest,
+  assertLocalEnvironmentAccess,
+  requireEnvironmentScope,
+} from "../auth/http.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 
@@ -16,7 +20,8 @@ export const layer = HttpApiBuilder.group(
       "diff",
       Effect.fn("environment.pullRequests.diff")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+        const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+        yield* assertLocalEnvironmentAccess(session.sessionId);
         return yield* pullRequests.diff(args.payload).pipe(traceLocalHandlerWork);
       }),
     );

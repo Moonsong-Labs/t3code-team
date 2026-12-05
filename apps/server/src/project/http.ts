@@ -1,13 +1,18 @@
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  EnvironmentAuthenticatedPrincipal,
   requiredScopesForProjectMutation,
 } from "@t3tools/contracts";
+import { sharedProject } from "../team/sharedText.ts";
+import * as TeamService from "../team/TeamService.ts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import {
   annotateEnvironmentRequest,
+  assertLocalEnvironmentAccess,
   failEnvironmentInternal,
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
@@ -45,8 +50,25 @@ export const layer = HttpApiBuilder.group(
         "snapshot",
         Effect.fn("environment.projects.snapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
-          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const team = yield* Effect.serviceOption(TeamService.TeamService);
+          const textOnly =
+            Option.isSome(team) && (yield* team.value.isPersonalTeamColleague(session.sessionId));
           return yield* projects.snapshot.pipe(
+            Effect.map((snapshot) =>
+              textOnly
+                ? {
+                    ...snapshot,
+                    projects: snapshot.projects.map((project) => ({
+                      ...sharedProject({
+                        ...project,
+                        repositoryIdentity: project.repositoryIdentity ?? null,
+                      }),
+                      deletedAt: project.deletedAt,
+                    })),
+                  }
+                : snapshot,
+            ),
             traceLocalHandlerWork,
             Effect.catch((cause) => failEnvironmentInternal("project_snapshot_failed", cause)),
           );
@@ -59,6 +81,8 @@ export const layer = HttpApiBuilder.group(
           for (const scope of requiredScopesForProjectMutation(args.payload)) {
             yield* requireEnvironmentScope(scope);
           }
+          const session = yield* EnvironmentAuthenticatedPrincipal;
+          yield* assertLocalEnvironmentAccess(session.sessionId);
           const operation = mutateProjectWithClone(projects, projectClones, args.payload);
           return yield* startup
             .enqueueCommand(operation)

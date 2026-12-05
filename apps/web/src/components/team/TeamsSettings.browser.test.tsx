@@ -364,8 +364,44 @@ describe("TeamsSettings", () => {
         .element(screen.getByText("Share knowledge, not subscriptions", { exact: true }))
         .toBeVisible();
       expect(screen.getByTestId("team-provider-add-open").query()).toBeNull();
+      await screen.getByTestId("teams-tab-skills").click();
+      await expect
+        .element(
+          screen.getByText(
+            "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+          ),
+        )
+        .toBeVisible();
+      expect(screen.getByTestId("team-preprompt-add-open").query()).toBeNull();
     } finally {
       (teamStateA as { team: typeof previous }).team = previous;
+    }
+  });
+
+  it("keeps the immutable Personal creator's leave action disabled with another owner", async () => {
+    const previousTeam = teamStateA.team;
+    const previousMembers = teamStateA.members;
+    const currentMember = teamStateA.currentMember!;
+    (teamStateA as { team: typeof previousTeam }).team = {
+      ...previousTeam!,
+      teamType: "personal",
+      creatorMemberId: currentMember.id,
+    };
+    (teamStateA as { members: typeof previousMembers }).members = [
+      currentMember,
+      {
+        ...currentMember,
+        id: TeamMemberId.make("promoted-owner"),
+        pseudo: "colleague" as TeamPseudo,
+      },
+    ];
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await expect.element(screen.getByTestId("team-leave-button")).toBeDisabled();
+      await expect.element(screen.getByTestId("team-delete-open-button")).toBeVisible();
+    } finally {
+      (teamStateA as { team: typeof previousTeam }).team = previousTeam;
+      (teamStateA as { members: typeof previousMembers }).members = previousMembers;
     }
   });
 

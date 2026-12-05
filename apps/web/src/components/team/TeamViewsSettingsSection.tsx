@@ -278,13 +278,17 @@ export function TeamViewsSettingsSection({
           <SettingsRow
             title={draft.mode === "create" ? gt("Create view") : gt("Edit view")}
             description={
-              draft.isDefault
+              teamType === "personal"
                 ? gt(
-                    "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
+                    "Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.",
                   )
-                : gt(
-                    "Control which roles or specific members can read and post in threads assigned to this view.",
-                  )
+                : draft.isDefault
+                  ? gt(
+                      "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
+                    )
+                  : gt(
+                      "Control which roles or specific members can read and post in threads assigned to this view.",
+                    )
             }
           >
             <form

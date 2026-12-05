@@ -444,12 +444,9 @@ const make = Effect.gen(function* () {
   )(
     function* (request, authorization) {
       const session = yield* environmentAuth.authenticateHttpRequest(request);
-      if (
-        !session.scopes.includes(AuthAccessWriteScope) ||
-        !session.scopes.includes(AuthOrchestrationReadScope)
-      )
-        return undefined;
+      if (!session.scopes.includes(AuthOrchestrationReadScope)) return undefined;
       let scopes = session.scopes;
+      let personalReadOnly = false;
       if (Option.isSome(teamService) && (yield* teamService.value.isTeamConfigured())) {
         const state = yield* teamService.value.getState(session.sessionId);
         if (state.currentMember?.status !== "active") return undefined;
@@ -457,8 +454,10 @@ const make = Effect.gen(function* () {
           state.team?.teamType === "personal" &&
           (authorization.client.peerLink || state.team.creatorMemberId !== state.currentMember.id)
         )
-          scopes = [AuthOrchestrationReadScope];
+          personalReadOnly = true;
       }
+      if (personalReadOnly) scopes = [AuthOrchestrationReadScope];
+      else if (!session.scopes.includes(AuthAccessWriteScope)) return undefined;
       const token = yield* csrfToken(
         session.proofKeyThumbprint === undefined
           ? session.sessionId

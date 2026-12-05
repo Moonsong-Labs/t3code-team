@@ -78,6 +78,7 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
       name === "create_threads" ||
       (params !== undefined &&
         "threadId" in params &&
+        params.threadId !== undefined &&
         params.threadId !== invocation.value.thread.threadId))
   )
     return yield* forbiddenFailure(

@@ -210,6 +210,10 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
         );
         expect(caller).not.toBeNull();
+        yield* withThreadCaller(
+          caller!,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_update", { threadId: undefined }),
+        );
         for (const name of [
           "t3_thread_launch",
           "create_threads",

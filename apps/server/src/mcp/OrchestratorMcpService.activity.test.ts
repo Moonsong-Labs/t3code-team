@@ -1736,6 +1736,23 @@ it("Personal shared history omits execution state and preserves message paginati
         updatedAt: now,
       },
     },
+    {
+      position: 11,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("private-script"),
+      item: {
+        type: "user_message",
+        runId: activeRunId,
+        messageId: MessageId.make("workflow"),
+        status: "completed",
+        title: null,
+        text: "PRIVATE_WORKFLOW_SCRIPT",
+        attachments: [],
+        updatedAt: now,
+        workflowScript: true,
+      },
+    },
   ];
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
