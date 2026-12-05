@@ -230,6 +230,7 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 
 interface WorkspaceRow {
   readonly team_type: TeamWorkspace["teamType"];
+  readonly creator_member_id: string | null;
   readonly icon_json: string | null;
   readonly id: string;
   readonly name: string;
@@ -386,6 +387,7 @@ const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
   teamType: row.team_type,
+  creatorMemberId: row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
   id: TeamId.make(row.id),
   name: row.name,
   icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
@@ -1282,7 +1284,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, team_type, default_view_id, created_at, updated_at, icon_json
+          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1
@@ -1302,12 +1304,13 @@ const make = Effect.gen(function* () {
               return yield* new TeamAlreadyConfiguredError({});
             }
             yield* sql`
-              INSERT INTO team_workspaces (id, singleton, name, team_type, default_view_id, created_at, updated_at)
+              INSERT INTO team_workspaces (id, singleton, name, team_type, creator_member_id, default_view_id, created_at, updated_at)
               VALUES (
                 ${input.team.id},
                 1,
                 ${input.team.name},
                 ${input.team.teamType},
+                ${input.owner.id},
                 ${input.team.defaultViewId},
                 ${input.team.createdAt},
                 ${input.team.updatedAt}

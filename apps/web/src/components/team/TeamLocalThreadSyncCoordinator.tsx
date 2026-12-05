@@ -876,7 +876,7 @@ export function TeamLocalThreadSyncCoordinator() {
         };
       });
       const bindingFingerprint = JSON.stringify({
-        teamType: "professional",
+        teamType: state.team.teamType,
         teamId,
         teamName,
         teamServerUrl,

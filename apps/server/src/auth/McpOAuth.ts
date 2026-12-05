@@ -268,13 +268,14 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const teamHubOnly = yield* isTeamHubOnlyServer;
-  const linksEnabled = teamHubOnly
-    ? Effect.succeed(true)
-    : serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+  const policyContext = yield* Effect.context<never>();
+  const linksEnabled = Effect.gen(function* () {
+    if (yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext))) return true;
+    return yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+      Effect.orElseSucceed(() => false),
+    );
+  });
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32).pipe(Effect.orDie),
   );

@@ -9,6 +9,8 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  TeamId,
+  TeamViewId,
   ThreadId,
   type AuthClientMetadata,
 } from "@t3tools/contracts";
@@ -194,6 +196,22 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             ))._tag,
           ).toBe("Failure");
         }
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_launch"),
+        );
+        yield* team.updateMemberRole({
+          sessionId: owner.sessionId,
+          payload: { memberId: joined.member.id, role: "owner" },
+        });
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_launch"),
+            ),
+          ))._tag,
+        ).toBe("Failure");
         const denied = yield* Effect.result(
           withClientCaller(admin.sessionId, TeamMcpAccess.assertPersonalTeamWriteAllowed),
         );
@@ -1115,3 +1133,28 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
       }).pipe(Effect.provide(makeTeamLayer())),
   );
 });
+
+it.effect("configured Personal Team reads fail closed without their authorization service", () =>
+  Effect.gen(function* () {
+    const outcome = yield* Effect.result(
+      TeamMcpAccess.assertCanReadThread(ThreadId.make("shared")),
+    );
+    expect(outcome._tag).toBe("Failure");
+    if (outcome._tag === "Failure") expect(outcome.failure.code).toBe("capability_denied");
+  }).pipe(
+    Effect.provide(
+      Layer.mock(TeamRepository.TeamRepository)({
+        getWorkspace: () =>
+          Effect.succeedSome({
+            creatorMemberId: null,
+            id: TeamId.make("personal"),
+            teamType: "personal",
+            name: "Context",
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01",
+            updatedAt: "2026-01-01",
+          }),
+      }),
+    ),
+  ),
+);

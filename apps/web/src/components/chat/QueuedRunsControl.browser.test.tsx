@@ -461,6 +461,7 @@ it("shows queued author pseudo and restricts Send now strictly to thread creator
   const aliceId = TeamMemberId.make("member:alice");
   const bobId = TeamMemberId.make("member:bob");
   const team = {
+    creatorMemberId: null,
     teamType: "professional" as const,
     id: teamId,
     name: "M4 Team",

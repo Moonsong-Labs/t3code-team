@@ -36,6 +36,12 @@ describe("team sidecar migrations", () => {
         ]);
         yield* sql`INSERT INTO team_local_bindings (team_id, team_name, team_server_url, providers_json, projects_json, updated_at) VALUES ('legacy', 'Legacy', 'https://team.example', ${legacyBindings}, '[]', '2026-01-01')`;
         yield* runTeamMigrations();
+        expect(yield* sql`SELECT creator_member_id FROM team_workspaces`).toEqual([
+          { creator_member_id: "owner" },
+        ]);
+        expect(
+          (yield* Effect.result(sql`UPDATE team_workspaces SET creator_member_id = NULL`))._tag,
+        ).toBe("Failure");
         const bindings = yield* sql<{
           readonly providers_json: string;
         }>`SELECT providers_json FROM team_local_bindings`;

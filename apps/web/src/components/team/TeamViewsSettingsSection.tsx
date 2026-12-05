@@ -490,18 +490,13 @@ export function TeamViewsSettingsSection({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={saving || teamType === "personal"}
+                  disabled={saving}
                   data-testid="team-view-cancel"
                   onClick={() => setDraft(null)}
                 >
                   <T>Cancel</T>
                 </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={saving || teamType === "personal"}
-                  data-testid="team-view-save"
-                >
+                <Button type="submit" size="sm" disabled={saving} data-testid="team-view-save">
                   {saving ? <Spinner /> : null}
                   {draft.mode === "create" ? <T>Create view</T> : <T>Save view</T>}
                 </Button>

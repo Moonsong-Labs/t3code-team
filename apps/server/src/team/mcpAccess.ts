@@ -45,30 +45,47 @@ const PERSONAL_TEAM_CONTEXT_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_read",
 ]);
 
-export const assertPersonalTeamToolAllowed = Effect.fn(
-  "TeamMcpAccess.assertPersonalTeamToolAllowed",
-)(function* (name: string) {
-  if ((yield* isPersonalTeamHub) && !PERSONAL_TEAM_CONTEXT_TOOLS.has(name))
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message:
-        "Personal Team MCP access exposes only explicitly shared textual thread context. Run other operations on your own local environment.",
-    });
+const PERSONAL_TEAM_AUTOMATION_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_task",
+  "t3_thread_transfer",
+  "schedule_task",
+  "run_scheduled_task_now",
+]);
+
+const assertPersonalTeamCreatorExecutionAllowed = Effect.gen(function* () {
+  if (!(yield* isPersonalTeamHub)) return;
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller))
+    return yield* forbiddenFailure("Cannot verify Personal Team server creator.");
+  yield* caller.value.teamService
+    .assertActorCanExecuteLocally(caller.value.actor)
+    .pipe(Effect.mapError(toMcpForbidden));
 });
 
-export const assertPersonalTeamWriteAllowed = isPersonalTeamHub.pipe(
-  Effect.flatMap((personal) =>
-    personal
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "capability_denied",
-            message:
-              "Personal Teams provide read-only shared context. Run agents on your own local environment; use human-approved notes to collaborate.",
-          }),
-        )
-      : Effect.void,
-  ),
-);
+export const assertPersonalTeamToolAllowed = Effect.fn(
+  "TeamMcpAccess.assertPersonalTeamToolAllowed",
+)(function* (name: string, params?: object) {
+  if (!(yield* isPersonalTeamHub) || PERSONAL_TEAM_CONTEXT_TOOLS.has(name)) return;
+  if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
+    return yield* forbiddenFailure(
+      "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
+    );
+  const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  if (
+    (name === "t3_thread_send" || name === "t3_thread_send_attachments") &&
+    Option.isSome(invocation) &&
+    invocation.value.thread !== undefined &&
+    params !== undefined &&
+    "threadId" in params &&
+    params.threadId !== invocation.value.thread.threadId
+  )
+    return yield* forbiddenFailure(
+      "Personal Team agents cannot send instructions to another agent. Leave a pending note for individual human approval.",
+    );
+  yield* assertPersonalTeamCreatorExecutionAllowed;
+});
+
+export const assertPersonalTeamWriteAllowed = assertPersonalTeamCreatorExecutionAllowed;
 
 export interface ResolvedTeamMcpCaller {
   readonly teamService: TeamService.TeamService["Service"];
@@ -122,6 +139,16 @@ const assertTaskManagedHere = Effect.fn("TeamMcpAccess.assertTaskManagedHere")(f
 const resolveTeamMcpCaller = Effect.fn("TeamMcpAccess.resolveTeamMcpCaller")(function* () {
   const teamOption = yield* Effect.serviceOption(TeamService.TeamService);
   if (Option.isNone(teamOption)) {
+    const repository = yield* Effect.serviceOption(TeamRepository);
+    if (
+      Option.isSome(repository) &&
+      Option.isSome(
+        yield* repository.value
+          .getWorkspace()
+          .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify team authorization."))),
+      )
+    )
+      return yield* forbiddenFailure("Team authorization service is unavailable.");
     return Option.none<ResolvedTeamMcpCaller>();
   }
   const teamService = teamOption.value;

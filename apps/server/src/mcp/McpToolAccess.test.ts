@@ -15,6 +15,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as TeamService from "../team/TeamService.ts";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -594,6 +595,10 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
 );
 
 it.effect("Personal hub context reads cannot forward to ordinary linked environments", () => {
+  const memberCaller = {
+    ...supervised,
+    thread: { ...supervised.thread!, actingMemberId: TeamMemberId.make("reader") },
+  };
   const toolkit = Toolkit.make(Tool.make("t3_thread_read", linkedProbe));
   const server = McpHttpServer.toolkitRegistration(
     toolkit,
@@ -606,9 +611,16 @@ it.effect("Personal hub context reads cannot forward to ordinary linked environm
       }),
     ),
     Layer.provide(
+      Layer.mock(TeamService.TeamService)({
+        isTeamConfigured: () => Effect.succeed(true),
+        assertActorIsActiveMember: () => Effect.void,
+      }),
+    ),
+    Layer.provide(
       Layer.mock(TeamRepository)({
         getWorkspace: () =>
           Effect.succeedSome({
+            creatorMemberId: null,
             id: TeamId.make("personal"),
             teamType: "personal",
             name: "Personal",
@@ -626,11 +638,11 @@ it.effect("Personal hub context reads cannot forward to ordinary linked environm
   );
   return Effect.gen(function* () {
     expect(
-      yield* call("t3_thread_read", supervised, {
+      yield* call("t3_thread_read", memberCaller, {
         environmentId: box,
         threadId: fullAccessThreadId,
       }),
     ).toBe("capability_denied");
-    expect(yield* call("t3_thread_read", supervised, { environmentId: here })).toBe("here");
+    expect(yield* call("t3_thread_read", memberCaller, { environmentId: here })).toBe("here");
   }).pipe(Effect.provide(server));
 });

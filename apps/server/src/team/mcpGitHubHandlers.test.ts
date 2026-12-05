@@ -3,6 +3,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  EnvironmentAuthorizationError,
+  AuthOrchestrationOperateScope,
   ProviderInstanceId,
   TeamId,
   TeamMemberId,
@@ -97,6 +99,7 @@ describe("team GitHub MCP tools", () => {
             : Layer.mock(TeamRepository)({
                 getWorkspace: () =>
                   Effect.succeedSome({
+                    creatorMemberId: null,
                     id: TeamId.make("github-team"),
                     name: "GitHub team",
                     teamType,
@@ -108,6 +111,14 @@ describe("team GitHub MCP tools", () => {
           Layer.mock(TeamService.TeamService)({
             isTeamConfigured: () => Effect.succeed(true),
             assertActorIsActiveMember: () => Effect.void,
+            assertActorCanExecuteLocally: () =>
+              Effect.fail(
+                new EnvironmentAuthorizationError({
+                  requiredScope: AuthOrchestrationOperateScope,
+                  requiredPermission: "team:creator",
+                  message: "Only the Personal Team creator can execute on this host.",
+                }),
+              ),
           }),
           Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
             resolveMcpContext: () => Effect.succeed(null),

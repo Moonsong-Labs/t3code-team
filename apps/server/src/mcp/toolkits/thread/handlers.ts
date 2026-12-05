@@ -168,7 +168,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const { matches: rawMatches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({
+          ...input,
+          projectId: input.projectId ?? caller?.projectId,
+          includeBranch: !(yield* TeamMcpAccess.isPersonalTeamHub),
+          filterReadableThreadIds: (ids) =>
+            TeamMcpAccess.filterReadableThreadIds(ids).pipe(
+              Effect.orElseSucceed(() => new Set<ThreadId>()),
+            ),
+        })
         .pipe(Effect.mapError(unavailable));
       const readableThreadIds = yield* TeamMcpAccess.filterReadableThreadIds(
         rawMatches.map((match) => match.threadId),

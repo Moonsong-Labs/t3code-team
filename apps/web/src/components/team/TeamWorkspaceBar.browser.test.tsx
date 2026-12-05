@@ -58,6 +58,7 @@ const threads = projects.map((project) => ({
 const teamState: TeamEnvironmentState = {
   ...EMPTY_TEAM_ENVIRONMENT_STATE,
   team: {
+    creatorMemberId: null,
     teamType: "professional",
     id: teamId,
     name: "Acme Corp",

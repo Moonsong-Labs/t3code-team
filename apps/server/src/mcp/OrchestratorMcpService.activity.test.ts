@@ -12,6 +12,9 @@ import {
   RunId,
   ScheduledTaskId,
   SECRET_REQUEST_UNSAVED_NOTE,
+  TeamMemberId,
+  TeamId,
+  TeamViewId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -25,6 +28,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
+import * as TeamService from "../team/TeamService.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -36,7 +41,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import type * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
@@ -1673,4 +1678,187 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       fields,
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("Personal shared history omits execution state and preserves message pagination and text offsets", async () => {
+  const memberId = TeamMemberId.make("creator");
+  const scope = { ...makeScope(), thread: { ...makeScope().thread!, actingMemberId: memberId } };
+  const shell = liveThreadShell(parentThreadId, { activeRunId });
+  const projection = {
+    thread: {
+      ...baseThread({
+        threadId: parentThreadId,
+        title: "Shared",
+        instanceId: parentInstanceId,
+        model: "private-model",
+      }),
+      branch: "private-branch",
+      worktreePath: "/private/worktree",
+    },
+    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    messages: [],
+    visibleTurnItems: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+  const itemId = TurnItemId.make("shared-message");
+  const rows = [
+    {
+      position: 9,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: itemId,
+      item: {
+        type: "assistant_message",
+        runId: activeRunId,
+        messageId: MessageId.make("shared"),
+        status: "completed",
+        title: null,
+        text: "hello world",
+        attachments: [],
+        updatedAt: now,
+      },
+    },
+    {
+      position: 10,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("private-trace"),
+      item: {
+        type: "reasoning",
+        runId: activeRunId,
+        status: "completed",
+        title: null,
+        text: "private encrypted trace",
+        updatedAt: now,
+      },
+    },
+  ];
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getThreadShell: () => Effect.succeed(shell),
+          getRunCount: () => Effect.succeed(1),
+          listProjectThreads: () => Effect.succeed([shell]),
+          getShellSnapshot: () => Effect.succeed({ threads: [shell] } as never),
+          getTimelinePage: (_threadId, options) => {
+            expect(options.view).toBe("messages");
+            return Effect.succeed({
+              items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              totalItems: 11,
+              hasMore: false,
+              hasEarlier: true,
+            });
+          },
+        }),
+        Layer.mock(TeamRepository.TeamRepository)({
+          getMemberById: () =>
+            Effect.succeedSome({
+              id: memberId,
+              teamId: TeamId.make("personal"),
+              pseudo: "alice",
+              role: "owner",
+              status: "active",
+              createdAt: "2026-01-01",
+              updatedAt: "2026-01-01",
+            }),
+          getThreadAttribution: (threadId) =>
+            Effect.succeedSome({
+              threadId,
+              teamId: TeamId.make("personal"),
+              creatorMemberId: memberId,
+              creatorPseudo: null,
+              viewId: TeamViewId.make("default"),
+              locked: false,
+              lockedByMemberId: null,
+              createdAt: "2026-01-01",
+            }),
+          getViewById: () =>
+            Effect.succeedSome({
+              id: TeamViewId.make("default"),
+              teamId: TeamId.make("personal"),
+              name: "Shared",
+              description: null,
+              isDefault: true,
+              readRule: { roles: ["owner"], memberIds: [] },
+              postRule: { roles: [], memberIds: [] },
+              createdAt: "2026-01-01",
+              updatedAt: "2026-01-01",
+            }),
+          getWorkspace: () =>
+            Effect.succeedSome({
+              creatorMemberId: null,
+              id: TeamId.make("personal"),
+              teamType: "personal",
+              name: "Context",
+              defaultViewId: TeamViewId.make("default"),
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+            }),
+        }),
+        Layer.mock(TeamService.TeamService)({
+          isTeamConfigured: () => Effect.succeed(true),
+          assertActorIsActiveMember: () => Effect.void,
+          assertActorCanReadThread: () => Effect.void,
+          filterReadableThreadIdsForActor: (_actor, ids) => Effect.succeed(new Set(ids)),
+          listActorThreadPins: () => Effect.succeed([]),
+          listActorThreadSnoozes: () => Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+        NodeCrypto.layer,
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      ),
+    ),
+  );
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const page = yield* service.readThread(scope, {
+      threadId: parentThreadId,
+      view: "activity",
+    });
+    expect(page.items.map((item) => item.text)).toEqual(["hello world"]);
+    expect(page.items[0]?.runId).toBeNull();
+    expect(page.nextPosition).toBe(9);
+    expect(page.earlierPosition).toBe(9);
+    expect(page.recentRuns).toEqual([]);
+    expect(page.thread).toMatchObject({ worktreePath: null, branch: null });
+    for (const key of [
+      "providerInstanceId",
+      "model",
+      "runtimeMode",
+      "activeRunId",
+      "latestRunId",
+      "runCount",
+      "itemCount",
+      "status",
+    ])
+      expect(page.thread[key as keyof typeof page.thread]).toBeUndefined();
+    const partial = yield* service.readThread(scope, {
+      threadId: parentThreadId,
+      itemId,
+      textOffset: 6,
+      maxCharsPerItem: 5,
+    });
+    expect(partial.items[0]?.text).toBe("world");
+    const listed = yield* service.listThreads(scope, { allProjects: true });
+    expect(listed.threads[0]?.providerInstanceId).toBeUndefined();
+    expect(Reflect.get(listed.threads[0]!, "activeRunId")).toBeUndefined();
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.runPromise,
+  );
 });

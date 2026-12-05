@@ -319,6 +319,7 @@ describe("TeamGitHubRepository", () => {
         const defaultViewId = TeamViewId.make("view-default");
         yield* teamRepo.initializeWorkspace({
           team: {
+            creatorMemberId: memberId,
             teamType: "professional" as const,
             id: teamId,
             name: "Acme",

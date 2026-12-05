@@ -918,6 +918,20 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       )`;
     }),
   },
+  {
+    id: 20,
+    name: "immutable_workspace_creator",
+    up: Effect.fnUntraced(function* (sql) {
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN creator_member_id TEXT`;
+      yield* sql`UPDATE team_workspaces SET creator_member_id = (
+        SELECT id FROM team_members WHERE team_id = team_workspaces.id AND role = 'owner'
+        ORDER BY created_at ASC, id ASC LIMIT 1
+      )`;
+      yield* sql`CREATE TRIGGER team_creator_immutable BEFORE UPDATE OF creator_member_id ON team_workspaces
+        WHEN NEW.creator_member_id IS NOT OLD.creator_member_id
+        BEGIN SELECT RAISE(ABORT, 'Team creator is immutable'); END`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

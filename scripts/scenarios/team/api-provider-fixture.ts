@@ -204,6 +204,7 @@ export async function configureTeamApiProbe(input: {
       return instanceId;
     }).pipe(Effect.scoped),
   );
+  await owner.page.reload({ waitUntil: "domcontentloaded" });
   await owner.open("/settings/teams");
   return configuredInstanceId;
 }

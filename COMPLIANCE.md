@@ -141,6 +141,10 @@ Provider terms remain authoritative and may change over time.
 
 Users must comply with the applicable terms of their chosen providers. T3Code Team does not grant additional rights to access or use third-party AI services.
 
+### Personal Team Host Ownership
+
+The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members, including promoted owners, cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
+
 ### What Is Prohibited (and Why)
 
 1. **Pooling, proxying, leasing, or redistributing personal consumer subscriptions or OAuth tokens.** This undermines individual-account restrictions, non-redistribution rules, and usage limits. The `token-lease` mechanism and consumer OAuth sharing are removed from the contracts, provider routes, runners, and credential materialization code; legacy registrations are retired during upgrade.
@@ -152,7 +156,7 @@ Users must comply with the applicable terms of their chosen providers. T3Code Te
 ### How to Stay Compliant
 
 - **Pick the right team type at creation.** Choose Personal Team for non-commercial or open-source context sharing on individual accounts. Choose Professional Team for commercial work, shared API infrastructure, or multi-agent orchestration. The server enforces `teamType`, which is immutable after creation.
-- **Using a Personal Team:** Run agents locally on your own machine with your own account and supported subscription integration. Share only threads and Views you are authorized to disclose and process through colleagues' chosen providers. Review every incoming note individually; edit, reject, or ignore it as appropriate before explicitly approving it. Never share credentials out-of-band.
+- **Using a Personal Team:** Run agents on your own machine with your own account and supported subscription integration. The immutable team creator may use their own host server; other members must execute locally on their own environment. Promoting a member to owner never transfers host execution rights. Share only threads and Views you are authorized to disclose and process through colleagues' chosen providers. Review every incoming note individually; edit, reject, or ignore it as appropriate before explicitly approving it. Never share credentials out-of-band.
 - **Using a Professional Team:** Configure only authorized API credentials or enterprise API gateways whose terms and contracts cover the intended multi-user, commercial, and automated workloads. Never attach personal consumer OAuth subscriptions. Verify each provider's current Terms of Service and Usage Policies before enabling autonomous workflows or shared scheduled tasks. Configure Views and human-approval rules to match your organization's requirements.
 - **Self-hosting and contributing:** Preserve server-side team-type boundaries, Personal Team read-only sharing and note approval, and API-only provider validation. Report unintended bypasses through Responsible Disclosure below.
 

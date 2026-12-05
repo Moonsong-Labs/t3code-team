@@ -65,6 +65,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import type { McpTeamAutomationPrincipal } from "../mcp/McpInvocationContext.ts";
 import {
   isTeamHubOnlyServer,
+  isPersonalTeamServer,
   TEAM_HUB_ONLY_AGENT_ERROR_MESSAGE,
   TeamHubOnlyExecutionRefusedError,
 } from "../team/hubOnly.ts";
@@ -3515,6 +3516,22 @@ export const layerWithOptions = (
                   }),
                 });
               }
+              if ((yield* isPersonalTeamServer) && Option.isSome(teamServiceOption))
+                yield* teamServiceOption.value
+                  .assertActorCanExecuteLocally({
+                    kind: "member",
+                    memberId: input.actingMemberId ?? null,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause,
+                        }),
+                    ),
+                  );
               const cwd = input.runtimePolicy.cwd;
               if ((teamBwrapSandbox || processSandbox.enabled) && cwd === null) {
                 return yield* new ProviderSessionOpenError({

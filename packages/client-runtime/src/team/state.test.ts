@@ -57,6 +57,7 @@ import {
   isTeamThreadLocked,
   listAccessibleTeamEnvironments,
   listAccessibleTeamViews,
+  listCreatableTeamViews,
   listConnectedTeams,
   listRemoteOnlyTeamProviders,
   resolveCorrelatedLocalSyncedTeamThread,
@@ -90,6 +91,7 @@ const aliceThreadId = ThreadId.make("thread-alice");
 const bobThreadId = ThreadId.make("thread-bob");
 
 const team: TeamWorkspace = {
+  creatorMemberId: null,
   teamType: "professional" as const,
   id: teamId,
   name: "Core Team",
@@ -1378,6 +1380,7 @@ describe("team client-runtime state and presentation", () => {
       type: "snapshot",
       payload: {
         team: {
+          creatorMemberId: null,
           teamType: "professional" as const,
           id: teamId,
           name: "Acme",
@@ -1919,6 +1922,7 @@ describe("team client-runtime state and presentation", () => {
     const teamAState: TeamEnvironmentState = {
       ...EMPTY_TEAM_ENVIRONMENT_STATE,
       team: {
+        creatorMemberId: null,
         teamType: "professional" as const,
         id: teamAId,
         name: "Alpha",
@@ -1951,6 +1955,7 @@ describe("team client-runtime state and presentation", () => {
     const teamBState = {
       ...EMPTY_TEAM_ENVIRONMENT_STATE,
       team: {
+        creatorMemberId: null,
         teamType: "professional" as const,
         id: teamBId,
         name: "Beta",
@@ -2087,6 +2092,7 @@ describe("team client-runtime state and presentation", () => {
       updatedAt: now,
     };
     const teamWorkspace = {
+      creatorMemberId: null,
       teamType: "professional" as const,
       id: teamId,
       name: "Hub Team",
@@ -2290,6 +2296,18 @@ describe("team client-runtime state and presentation", () => {
       ...hubState,
       team: { ...hubState.team!, teamType: "personal" as const },
     };
+    expect(listCreatableTeamViews(personalHubState)).toEqual([]);
+    expect(listCreatableTeamViews(personalHubState, true).length).toBeGreaterThan(0);
+    const creatorState = {
+      ...personalHubState,
+      team: { ...personalHubState.team, creatorMemberId: alice.id },
+    };
+    expect(listCreatableTeamViews(creatorState).length).toBeGreaterThan(0);
+    const promotedColleague = {
+      ...creatorState,
+      currentMember: { ...alice, id: bob.id, role: "owner" as const },
+    };
+    expect(listCreatableTeamViews(promotedColleague)).toEqual([]);
     expect(
       resolveTeamForkModelSelection({
         sourceModelSelection: sourceRemoteSelection,

@@ -15,7 +15,7 @@
 >
 > This fork extends T3 Code with first-class **Team** capabilities:
 >
-> - **Personal Teams** — non-commercial and open-source knowledge sharing: each member runs agents locally with their own account; colleagues can read shared threads, fork locally, and leave notes for explicit owner approval. No shared providers or remote execution.
+> - **Personal Teams** — non-commercial and open-source knowledge sharing: each member runs agents locally with their own account; colleagues can read shared threads, fork locally, and leave notes for explicit owner approval. The immutable server creator may run their own threads on their own host; other members cannot execute there. No shared providers or remote runners.
 > - **Professional Teams** — commercial and multi-agent workflows using authorized API-based providers, with shared environments and server-enforced access control. Personal consumer subscriptions are forbidden.
 > - **Team projects & provider isolation** — Personal Team projects use individual local accounts; Professional Team projects use only the team’s authorized API integrations. Subscriptions, credentials, and quotas are never pooled.
 > - **Member identity & uncluttered UI** — join via deep link or settings with a chosen pseudo, auto-attribute threads (`pseudo: <title>`), filter to your own threads by default with a one-click toggle to view colleagues' threads, and receive notifications only for your threads (or colleagues' threads you explicitly follow).
@@ -32,7 +32,7 @@
 
 **Share knowledge, not subscriptions.** T3Code Team is designed around server-enforced separation between two immutable team types:
 
-- **Personal Teams** support non-commercial and open-source knowledge sharing. Each member runs agents locally using their own account. Shared threads are read-only, and every incoming Cross-Thread Note requires individual human review and explicit owner approval. Credentials and quotas are never pooled, and the team hub cannot host agents, terminals, scheduled execution, or remote runners.
+- **Personal Teams** support non-commercial and open-source knowledge sharing. Each member runs agents locally using their own account. Shared threads are read-only, and every incoming Cross-Thread Note requires individual human review and explicit owner approval. Credentials and quotas are never pooled, and only the immutable server creator may run their own threads and terminals on the host using their own local providers (unless `--team-hub-only` is set). Other members run locally; shared schedules and remote runners are forbidden.
 - **Professional Teams** support commercial collaboration and multi-agent workflows exclusively through authorized API-based providers whose terms cover the intended use. Personal consumer subscriptions are strictly forbidden.
 
 Read **[COMPLIANCE.md](./COMPLIANCE.md)** for the full policy, prohibited practices and their reasons, and practical steps to keep your setup compliant. Provider terms remain authoritative; an API integration alone does not authorize every workflow.

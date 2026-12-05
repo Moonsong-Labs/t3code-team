@@ -13046,6 +13046,7 @@
   "644a62bfc428b594": "Team name",
   "5a8b2292b7c2c95f": "Initializing…",
   "e8c183b36571e7db": "Initialize team",
+  "37c953ca678bb193": "只有身份不可更改的个人团队服务器初始创建者才能在此主机上运行自己的会话和终端。其他成员可以阅读共享会话、在本地创建分支，或留下需要明确批准的备注。",
   "3759cf4c766bde53": "创建邀请",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",

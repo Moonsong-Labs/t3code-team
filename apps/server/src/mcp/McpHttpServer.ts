@@ -34,7 +34,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
-import { isTeamHubOnlyServer } from "../team/hubOnly.ts";
+import { isTeamHubOnlyServer, isPersonalTeamServer } from "../team/hubOnly.ts";
 import * as TeamService from "../team/TeamService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -296,21 +296,24 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const teamHubOnly = yield* isTeamHubOnlyServer;
   const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+  const policyContext = yield* Effect.context<never>();
   const settingsFlags = Effect.gen(function* () {
+    const teamHubOnly = yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext));
+    const personal = yield* isPersonalTeamServer.pipe(Effect.provide(policyContext));
     const teamConfigured = Option.isSome(teamServiceOption)
       ? yield* teamServiceOption.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => false))
       : false;
     return yield* serverSettings.getSettings.pipe(
       Effect.map((settings) => ({
-        linkedEnvironments: teamHubOnly || teamConfigured || settings.linkedEnvironmentsEnabled,
+        linkedEnvironments:
+          personal || teamHubOnly || teamConfigured || settings.linkedEnvironmentsEnabled,
         agentFeedback: settings.agentFeedback.mode,
         workflows: settings.workflowsEnabled,
       })),
       Effect.orElseSucceed(() => ({
-        linkedEnvironments: teamHubOnly || teamConfigured,
+        linkedEnvironments: personal || teamHubOnly || teamConfigured,
         agentFeedback: "off" as const,
         workflows: false,
       })),
@@ -1628,7 +1631,16 @@ export const layerToolSearch = Layer.mergeAll(
  * session's whole life, and a client signs in again rather than refreshing a token, so a new
  * sign-in is a new principal whose subscriptions the old session's end does not touch.
  */
-const webhookPrincipal = Effect.serviceOption(McpInvocationContext.McpInvocationContext).pipe(
+const webhookPrincipal = isPersonalTeamServer.pipe(
+  Effect.flatMap((personal) =>
+    personal
+      ? Effect.fail(
+          new McpSchema.Forbidden({
+            message: "Personal Teams do not expose execution event webhooks.",
+          }),
+        )
+      : Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+  ),
   Effect.flatMap((scope) => {
     const client = Option.getOrUndefined(scope)?.client;
     return client === undefined

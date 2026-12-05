@@ -1,6 +1,12 @@
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
+  ORCHESTRATION_V2_WS_METHODS,
+  AuthTokenExchangeGrantType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthAccessTokenType,
+  CommandId,
+  ThreadId,
   ProviderDriverKind,
   ProviderInstanceId,
   TeamSkillSlug,
@@ -11,6 +17,8 @@ import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -64,7 +72,10 @@ async function callBearerRpc<A, E>(
       Effect.catch((error) =>
         Effect.succeed({
           ok: false as const,
-          error: error instanceof Error ? `${error.name}: ${error.message}` : JSON.stringify(error),
+          error:
+            error instanceof Error
+              ? `${error.name}: ${error.message}: ${JSON.stringify(error)}`
+              : JSON.stringify(error),
         }),
       ),
     ),
@@ -120,6 +131,8 @@ for (const teamType of ["personal", "professional"] as const) {
       isolateMemberHome: true,
       members: [{ pseudo: "alice", role: "owner" }],
     });
+    const hostProjectId =
+      teamType === "personal" ? await topology.teamServer.project("Host knowledge") : null;
     const alice = topology.member("alice");
     await alice.pairWithRemoteServer({
       host: topology.teamServer.origin,
@@ -196,5 +209,120 @@ for (const teamType of ["personal", "professional"] as const) {
       client["team.getState"]({}),
     );
     expect(JSON.stringify(safeState)).not.toContain(topology.fakeTeamLlm!.expectedApiKey);
+    if (teamType === "personal") {
+      await alice.open("/settings/teams");
+      await alice.page.getByTestId("team-mobile-pairing-create").click();
+      await alice.page.getByTestId("team-mobile-pairing-generated").waitFor({ state: "visible" });
+      const pairingCode = await alice.page.getByTestId("team-mobile-pairing-code").inputValue();
+      const auth = await alice.page.request.post(`${topology.teamServer.origin}/oauth/token`, {
+        form: {
+          grant_type: AuthTokenExchangeGrantType,
+          subject_token_type: AuthEnvironmentBootstrapTokenType,
+          requested_token_type: AuthAccessTokenType,
+          subject_token: pairingCode,
+          client_label: "Creator compliance probe",
+          client_device_type: "mobile",
+        },
+      });
+      expect(auth.status()).toBe(200);
+      const creatorToken = ((await auth.json()) as { access_token: string }).access_token;
+      if (!state.ok || !state.result.currentMember || !hostProjectId)
+        throw new Error("Missing Personal Team fixture identity");
+      const colleagueId = state.result.currentMember.id;
+      const promoted = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+        client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
+      );
+      expect(promoted.ok).toBe(true);
+      const projects = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+          Stream.runHead,
+          Effect.map((item) =>
+            Option.isSome(item) && item.value.kind === "snapshot"
+              ? item.value.snapshot.projects.find(
+                  (project) => project.workspaceRoot === hostProjectId,
+                )?.id
+              : undefined,
+          ),
+        ),
+      );
+      if (!projects.ok || projects.result === undefined) throw new Error("Missing host project ID");
+      const ownThreadId = ThreadId.make("personal-host-creator");
+      const launch = {
+        commandId: CommandId.make("creator-launch"),
+        threadId: ownThreadId,
+        projectId: projects.result,
+        title: "Creator host execution",
+        modelSelection: { instanceId: ProviderInstanceId.make("devReplay"), model: "todo-list" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        workspaceStrategy: { type: "root" as const },
+        initialMessage: { text: "Review the shared knowledge", attachments: [] },
+      };
+      const created = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.launchThread](launch),
+      );
+      if (!created.ok) throw new Error(`Creator launch refused: ${created.error}`);
+      await expect
+        .poll(
+          async () => {
+            const projection = await callBearerRpc(
+              topology.teamServer.origin,
+              creatorToken,
+              (client) =>
+                client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId: ownThreadId }),
+            );
+            return (
+              projection.ok &&
+              projection.result.messages.some((message) => message.role === "assistant")
+            );
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(true);
+      const deniedLaunch = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+          ...launch,
+          commandId: CommandId.make("colleague-launch"),
+          threadId: ThreadId.make("colleague-host"),
+        }),
+      );
+      expect(deniedLaunch.ok).toBe(false);
+      const readable = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId: ownThreadId }),
+      );
+      expect(readable.ok).toBe(true);
+      const hostConfig = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+        client["server.getConfig"]({}),
+      );
+      if (!hostConfig.ok) throw new Error("Missing host configuration");
+      const terminal = {
+        threadId: ownThreadId,
+        terminalId: "compliance",
+        cwd: hostConfig.result.cwd,
+        cols: 80,
+        rows: 24,
+      };
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+            client["terminal.open"](terminal),
+          )
+        ).ok,
+      ).toBe(true);
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+            client["terminal.open"](terminal),
+          )
+        ).ok,
+      ).toBe(false);
+      const note = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.createThreadNote"]({
+          threadId: ownThreadId,
+          body: "Please consider this context.",
+        }),
+      );
+      expect(note.ok && note.result.status).toBe("pending");
+    }
   });
 }

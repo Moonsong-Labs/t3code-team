@@ -11,6 +11,7 @@ export {
   type TeamInvitePreviewInput,
 } from "./state.ts";
 export {
+  canCurrentMemberExecuteOnTeamHost,
   canCurrentMemberChangeThreadView,
   canCurrentMemberConfigurePrivilegedTeamScheduledTask,
   canCurrentMemberCreateTeamScheduledTask,

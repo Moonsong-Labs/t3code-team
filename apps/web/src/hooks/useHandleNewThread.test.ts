@@ -167,7 +167,9 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
+vi.mock("../state/team", () => ({ readTeamEnvironmentStateFromRegistry: () => null }));
 vi.mock("@t3tools/client-runtime/team", () => ({
+  canCurrentMemberExecuteOnTeamHost: () => true,
   isTeamHubOnlyServerConfig: (config?: {
     environment?: { capabilities?: { teamHubOnly?: boolean } };
   }) => config?.environment?.capabilities?.teamHubOnly === true,

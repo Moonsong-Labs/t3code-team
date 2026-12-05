@@ -1,3 +1,4 @@
+import { assertPersonalTeamRemoteAccessAllowed } from "./team/hubOnly.ts";
 import { loadMemberSnoozeOverlay } from "./team/threadSnooze.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -317,6 +318,7 @@ import * as TeamProviderManager from "./team/TeamProviderManager.ts";
 import * as TeamService from "./team/TeamService.ts";
 import {
   assertLocalAgentRpcExecutionAllowed,
+  isPersonalTeamServer,
   assertLocalTerminalRpcExecutionAllowed,
 } from "./team/hubOnly.ts";
 import {
@@ -2015,6 +2017,17 @@ export const layerWsRpc = (
           ),
         );
 
+      const canSeeHostProviders = Effect.gen(function* () {
+        if (!(yield* isPersonalTeamServer)) return true;
+        return (
+          (yield* Effect.result(
+            teamService.assertActorCanExecuteLocally({
+              kind: "session",
+              sessionId: currentSessionId,
+            }),
+          ))._tag === "Success"
+        );
+      });
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (options: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2023,7 +2036,9 @@ export const layerWsRpc = (
         readonly catalogDigests?: boolean;
       }) {
         const keybindingsConfig = yield* keybindings.loadConfigState;
-        const currentProviders = yield* providerRegistry.getProviders;
+        const currentProviders = (yield* canSeeHostProviders)
+          ? yield* providerRegistry.getProviders
+          : [];
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
@@ -2285,6 +2300,7 @@ export const layerWsRpc = (
           }).pipe(
             Effect.andThen(
               command.type === "message.dispatch" ||
+                (command.type === "thread.create" && command.initialMessage !== undefined) ||
                 command.type === "prepared-run.retry" ||
                 command.type === "queued-message.promote-to-steer" ||
                 command.type === "queue.resume" ||
@@ -3707,7 +3723,10 @@ export const layerWsRpc = (
               "Only owner and admin members can link remote environments.",
               "team:environment:write",
             )
-            .pipe(Effect.andThen(peerLinks.link(input))),
+            .pipe(
+              Effect.andThen(assertPersonalTeamRemoteAccessAllowed),
+              Effect.andThen(peerLinks.link(input)),
+            ),
         [WS_METHODS.peerLinksUnlink]: ({ environmentId }) =>
           teamService
             .assertActorIsAdmin(
@@ -3745,13 +3764,17 @@ export const layerWsRpc = (
             Effect.andThen(peerThreadRelay.item(input)),
           ),
         [WS_METHODS.peerLinksPairClient]: (input) =>
-          teamService.pairRemoteEnvironmentForSession({
-            sessionId: currentSession.sessionId,
-            scopes: currentSession.scopes,
-            pairingInput: input,
-            peerClientPairing,
-            peerLinks,
-          }),
+          assertPersonalTeamRemoteAccessAllowed.pipe(
+            Effect.andThen(
+              teamService.pairRemoteEnvironmentForSession({
+                sessionId: currentSession.sessionId,
+                scopes: currentSession.scopes,
+                pairingInput: input,
+                peerClientPairing,
+                peerLinks,
+              }),
+            ),
+          ),
         [WS_METHODS.peerLinksPairLink]: (input) =>
           teamService
             .assertActorIsAdmin(
@@ -3759,7 +3782,10 @@ export const layerWsRpc = (
               "Only owner and admin members can pair remote environment links.",
               "team:environment:write",
             )
-            .pipe(Effect.andThen(peerClientPairing.requestForLink(input, currentSession))),
+            .pipe(
+              Effect.andThen(assertPersonalTeamRemoteAccessAllowed),
+              Effect.andThen(peerClientPairing.requestForLink(input, currentSession)),
+            ),
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(teamService.assertCanPostInThread(currentSessionId, input.threadId)),
@@ -4661,6 +4687,7 @@ export const layerWsRpc = (
           teamService
             .assertCanPostInThread(currentSessionId, ThreadId.make(input.threadId))
             .pipe(
+              Effect.andThen(assertLocalTerminalRpcExecutionAllowed),
               Effect.andThen(
                 teamService.assertCanExecuteOnThreadEnvironment(
                   currentSessionId,
@@ -4673,6 +4700,7 @@ export const layerWsRpc = (
           teamService
             .assertCanPostInThread(currentSessionId, ThreadId.make(input.threadId))
             .pipe(
+              Effect.andThen(assertLocalTerminalRpcExecutionAllowed),
               Effect.andThen(
                 teamService.assertCanExecuteOnThreadEnvironment(
                   currentSessionId,
@@ -4685,6 +4713,7 @@ export const layerWsRpc = (
           teamService
             .assertCanPostInThread(currentSessionId, ThreadId.make(input.threadId))
             .pipe(
+              Effect.andThen(assertLocalTerminalRpcExecutionAllowed),
               Effect.andThen(
                 teamService.assertCanExecuteOnThreadEnvironment(
                   currentSessionId,
@@ -4697,6 +4726,7 @@ export const layerWsRpc = (
           teamService
             .assertCanPostInThread(currentSessionId, ThreadId.make(input.threadId))
             .pipe(
+              Effect.andThen(assertLocalTerminalRpcExecutionAllowed),
               Effect.andThen(
                 teamService.assertCanExecuteOnThreadEnvironment(
                   currentSessionId,
@@ -4958,6 +4988,9 @@ export const layerWsRpc = (
                         ),
                       )
                     : Effect.succeed(commandProviders),
+                ),
+                Stream.mapEffect((providers) =>
+                  Effect.map(canSeeHostProviders, (allowed) => (allowed ? providers : [])),
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),

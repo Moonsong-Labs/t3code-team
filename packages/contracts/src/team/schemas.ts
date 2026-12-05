@@ -262,6 +262,7 @@ export const TeamType = Schema.Literals(["personal", "professional"]);
 export type TeamType = typeof TeamType.Type;
 
 export const TeamWorkspace = Schema.Struct({
+  creatorMemberId: Schema.NullOr(TeamMemberId),
   teamType: TeamType,
   id: TeamId,
   icon: Schema.optionalKey(Schema.NullOr(WorkspaceIcon)),
@@ -524,6 +525,7 @@ export type TeamScheduledTaskAction = "manage" | "pause" | "delete";
 type ScheduledTaskOwner = Partial<Pick<TeamScheduledTaskMeta, "ownerKind" | "ownerMemberId">>;
 
 export function canMemberMutateTeamScheduledTask(input: {
+  readonly teamType?: TeamType | undefined;
   readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
@@ -536,6 +538,7 @@ export function canMemberMutateTeamScheduledTask(input: {
   readonly action?: TeamScheduledTaskAction;
 }): boolean {
   const { member, existingMeta, action = "manage" } = input;
+  if (input.teamType === "personal") return false;
   if (!member || !canMemberReadTeamScheduledTask(input)) return false;
   const admin = canManagePrivilegedTeamScheduledTasks(member.role);
   if (existingMeta?.ownerKind === "member") {
@@ -555,6 +558,7 @@ export function canMemberMutateTeamScheduledTask(input: {
 }
 
 export function canMemberSeeTeamScheduledTaskWebhook(input: {
+  readonly teamType?: TeamType | undefined;
   readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
@@ -565,6 +569,7 @@ export function canMemberSeeTeamScheduledTaskWebhook(input: {
     | undefined;
 }): boolean {
   return canMemberMutateTeamScheduledTask({
+    teamType: input.teamType,
     member: input.member,
     environment: input.environment,
     view: input.view,
@@ -691,10 +696,11 @@ export function canMemberCreateThreadInTeamView(
   member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined,
   view: Pick<TeamView, "readRule"> | null | undefined,
   locked = false,
+  teamType: TeamType = "professional",
 ): boolean {
   if (!member || member.status !== "active") return false;
   if (locked && !canToggleTeamThreadLock(member.role)) return false;
-  return canMemberReadTeamView(member, view);
+  return canMemberReadTeamView(member, view, teamType);
 }
 
 export function canMemberReadTeamThread(input: {
@@ -757,6 +763,7 @@ export function canMemberPostInTeamThread(input: {
  * `Send now` / steer on team-owned threads or active automation runs.
  */
 export function canMemberSteerActiveTeamTurn(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution:
     | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
@@ -771,7 +778,8 @@ export function canMemberSteerActiveTeamTurn(input: {
   if (activeTurnAuthorKind === "team_automation") return false;
   if (attribution.creatorMemberId !== member.id) return false;
   if (attribution.locked && !isTeamAdminRole(member.role)) return false;
-  if (view !== undefined && !canMemberReadTeamThread({ member, view })) return false;
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
+    return false;
   return true;
 }
 

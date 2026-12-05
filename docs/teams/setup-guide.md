@@ -1,6 +1,6 @@
 # Team Owner Production Setup Guide
 
-Personal Teams are non-executable collaboration hubs for non-commercial and open-source context sharing. Members run agents locally using their own accounts, share read-only textual history through Views, and individually review and approve incoming notes. Shared providers, runners, terminals, and hub-hosted schedules are unavailable.
+The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members, including promoted owners, cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
 
 Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
 
@@ -8,7 +8,7 @@ Professional Teams support commercial and multi-agent workflows through authoriz
 
 ## Single-Account (Trusted Team) and Split Hub/Runner
 
-Without `--team-hub-only`, a configured Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
+For Professional Teams, without `--team-hub-only`, the Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
 
 Personal GitHub PAT, OAuth, and GitHub App user credentials stay in server memory, bound to the WebSocket session that shared them. Closing the app or losing its last socket immediately removes that session's access and refresh tokens and revokes its member's active GitHub leases. Overlapping reconnect sockets are counted independently. Another connected device can keep its own share. Old persisted member credentials are never read in this mode. Refresh happens only while a share remains connected.
 

@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 import { TeamsSettings } from "./TeamsSettings";
 
 const envA = EnvironmentId.make("env-team-a");
@@ -59,6 +60,7 @@ const makeTeamState = (
   };
   return {
     team: {
+      creatorMemberId: null,
       teamType: "professional" as const,
       id: teamId,
       name,
@@ -273,6 +275,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
         command && typeof command === "object" && "tag" in command
           ? (command as { readonly tag?: string }).tag
           : undefined;
+      if (tag === "createView")
+        return AsyncResult.success({ ...teamStateA.views[0]!, name: "Shared knowledge" });
       if (tag === "createInvite") {
         return mockState.createInviteHandler(args);
       }
@@ -750,3 +754,29 @@ describe("TeamsSettings", () => {
 vi.mock("./useDirectTeamWeb", () => ({ useDirectTeamWeb: () => false }));
 
 vi.mock("./MemberSignInLink", () => ({ MemberSignInLink: () => null }));
+
+describe("Personal Team Views", () => {
+  it("keeps read access editable and permits saving and cancelling read-only sharing", async () => {
+    await using screen = await render(
+      <TeamViewsSettingsSection
+        environmentId={envA}
+        teamType="personal"
+        currentMember={teamStateA.currentMember}
+        members={teamStateA.members}
+        memberById={teamStateA.memberById}
+        views={teamStateA.views}
+      />,
+    );
+    await screen.getByTestId("team-view-create-open").click();
+    await expect.element(screen.getByTestId("team-view-post-role-regular")).toBeDisabled();
+    await expect.element(screen.getByTestId("team-view-read-role-regular")).toBeEnabled();
+    await expect.element(screen.getByTestId("team-view-cancel")).toBeEnabled();
+    await screen.getByTestId("team-view-cancel").click();
+    expect(screen.getByTestId("team-view-save").query()).toBeNull();
+    await screen.getByTestId("team-view-create-open").click();
+    await screen.getByTestId("team-view-name-input").fill("Shared knowledge");
+    await expect.element(screen.getByTestId("team-view-save")).toBeEnabled();
+    await screen.getByTestId("team-view-save").click();
+    await expect.poll(() => screen.getByTestId("team-view-save").query()).toBeNull();
+  });
+});

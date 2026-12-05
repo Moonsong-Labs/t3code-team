@@ -1,3 +1,5 @@
+import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
+import { useTeamEnvironmentState } from "~/state/team";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ContextMenuSource } from "@t3tools/contracts";
@@ -53,6 +55,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
+  const teamState = useTeamEnvironmentState(group.environmentId);
+  const canCreateThread = canCurrentMemberExecuteOnTeamHost(teamState);
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
@@ -115,6 +119,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <SharedTooltipTrigger
           render={
             <Button
+              disabled={!canCreateThread}
               data-sidebar-action-for={rowId}
               size="icon-xs"
               variant="ghost-muted"

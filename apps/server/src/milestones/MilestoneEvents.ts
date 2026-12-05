@@ -149,7 +149,10 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
       args: P["Type"],
       request: McpServer.EventPollRequest,
     ) {
-      if (isWorkflowEvent && !(yield* TeamMcpAccess.canUseWorkflows())) {
+      if (
+        (yield* TeamMcpAccess.isPersonalTeamHub.pipe(Effect.orElseSucceed(() => true))) ||
+        (isWorkflowEvent && !(yield* TeamMcpAccess.canUseWorkflows()))
+      ) {
         return {
           cursor: request.cursor ?? "0",
           truncated: false,
@@ -185,7 +188,10 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
       args: P["Type"],
       request: McpServer.EventStreamRequest,
     ) {
-      if (isWorkflowEvent && !(yield* TeamMcpAccess.canUseWorkflows())) {
+      if (
+        (yield* TeamMcpAccess.isPersonalTeamHub.pipe(Effect.orElseSucceed(() => true))) ||
+        (isWorkflowEvent && !(yield* TeamMcpAccess.canUseWorkflows()))
+      ) {
         return {
           cursor: request.cursor ?? "0",
           truncated: false,
@@ -198,15 +204,19 @@ const eventOf = <P extends typeof Parameters | typeof WorkflowParameters>(
         filter: filterOf(args),
       });
       const visibleItems = items.pipe(
-        Stream.filterEffect((item) => {
-          if (item._tag !== "Milestone") return Effect.succeed(true);
-          const threadId = eventThreadId(item.event);
-          if (threadId === undefined) return Effect.succeed(true);
-          return TeamMcpAccess.filterReadableThreadIds([threadId]).pipe(
-            Effect.map((readable) => readable.has(threadId)),
-            Effect.orElseSucceed(() => false),
-          );
-        }),
+        Stream.filterEffect((item) =>
+          Effect.gen(function* () {
+            if (yield* TeamMcpAccess.isPersonalTeamHub.pipe(Effect.orElseSucceed(() => true)))
+              return false;
+            if (item._tag !== "Milestone") return true;
+            const threadId = eventThreadId(item.event);
+            if (threadId === undefined) return true;
+            return yield* TeamMcpAccess.filterReadableThreadIds([threadId]).pipe(
+              Effect.map((readable) => readable.has(threadId)),
+              Effect.orElseSucceed(() => false),
+            );
+          }),
+        ),
       );
       return {
         cursor,

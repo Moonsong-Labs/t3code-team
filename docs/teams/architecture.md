@@ -1,6 +1,8 @@
 # Teams Architecture & Technical Specification
 
-Personal Teams are non-executable collaboration hubs for non-commercial and open-source context sharing. Members run agents locally using their own accounts, share read-only textual history through Views, and individually review and approve incoming notes. Shared providers, runners, terminals, and hub-hosted schedules are unavailable.
+The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members, including promoted owners, cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
+
+Personal Teams share explicitly published textual history through Views and require individual approval of incoming notes. Host execution belongs exclusively to the immutable server creator; each colleague executes on their own local environment.
 
 Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
 

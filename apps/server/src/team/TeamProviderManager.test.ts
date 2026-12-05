@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Option from "effect/Option";
 import { materializeTeamProfileAssets } from "./TeamProfileMaterializer.ts";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient } from "effect/http";
@@ -84,13 +85,16 @@ describe("TeamProviderManager compliance", () => {
           teamType,
           teamName: "Team",
           teamServerUrl: "http://127.0.0.1:1",
-          providers:
-            teamType === "personal" ? [] : [makeTeamProvider("company-api", "codex", "proxy")],
+          providers: [makeTeamProvider("company-api", "codex", "proxy")],
           projects: [
             { localProjectId: projectId, teamProjectId: projectId, repoIdentityKey: null },
           ],
           assetsRevision: NonNegativeInt.make(0),
         });
+        if (teamType === "personal") {
+          const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+          expect(Option.getOrThrow(yield* assets.getLocalBinding(teamId)).providers).toEqual([]);
+        }
         const localResult = yield* Effect.result(
           manager.assertProviderAllowedForProject({ projectId, instanceId: personal }),
         );
@@ -118,7 +122,7 @@ describe("TeamProviderManager compliance", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect.each(["personal", "professional"] as const)(
-    "%s hubs reject personal providers even on unassigned projects",
+    "%s hubs enforce local versus API provider isolation on unassigned projects",
     (teamType) =>
       Effect.gen(function* () {
         const manager = yield* TeamProviderManager.TeamProviderManager;
@@ -129,7 +133,7 @@ describe("TeamProviderManager compliance", () => {
         expect(
           (yield* Effect.result(manager.assertProviderAllowedForProject({ projectId, instanceId })))
             ._tag,
-        ).toBe("Failure");
+        ).toBe(teamType === "personal" ? "Success" : "Failure");
         expect(
           (yield* Effect.result(
             manager.prepareForTurn({
@@ -139,8 +143,54 @@ describe("TeamProviderManager compliance", () => {
               nativeThreadHasTurns: false,
             }),
           ))._tag,
-        ).toBe("Failure");
+        ).toBe(teamType === "personal" ? "Success" : "Failure");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+  it.effect("startup disables legacy OAuth-only secrets while preserving authorized API keys", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at) VALUES ('team-1', 1, 'Upgraded', 'default', '2026-01-01', '2026-01-01')`;
+      yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('member-alice', 'team-1', 'alice', 'owner', 'active', '2026-01-01', '2026-01-01')`;
+      for (const id of ["legacy", "authorized"]) {
+        yield* assets.upsertProvider({
+          ...makeTeamProvider(id, "codex", "proxy"),
+          secretKey: id,
+          now: "2026-01-01T00:00:00Z",
+        });
+        yield* secrets.set(
+          id,
+          new TextEncoder().encode(
+            JSON.stringify(
+              id === "legacy"
+                ? { oauthAccessToken: "consumer-access", oauthRefreshToken: "consumer-refresh" }
+                : { apiKey: " authorized-api-key " },
+            ),
+          ),
+        );
+      }
+      yield* Layer.build(Layer.fresh(TeamProviderManager.layer));
+      const retired = Option.getOrThrow(
+        yield* assets.getProviderByInstanceId(
+          TeamId.make("team-1"),
+          ProviderInstanceId.make("legacy"),
+        ),
+      );
+      expect(retired.enabled).toBe(false);
+      expect(retired.secretKey).toBeNull();
+      expect(Option.isNone(yield* secrets.get("legacy"))).toBe(true);
+      const authorized = Option.getOrThrow(
+        yield* assets.getProviderByInstanceId(
+          TeamId.make("team-1"),
+          ProviderInstanceId.make("authorized"),
+        ),
+      );
+      expect(authorized.enabled).toBe(true);
+      expect(
+        JSON.parse(new TextDecoder().decode(Option.getOrThrow(yield* secrets.get("authorized")))),
+      ).toEqual({ apiKey: "authorized-api-key" });
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect("startup retires materialized OAuth files without touching personal credentials", () =>
     Effect.gen(function* () {

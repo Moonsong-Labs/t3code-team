@@ -266,8 +266,25 @@ const make = Effect.gen(function* () {
     for (const provider of providers) {
       if (provider.secretKey === null) continue;
       const secret = yield* readTeamProviderSecret(secrets, provider.secretKey).pipe(Effect.orDie);
-      if (secret !== null)
-        yield* writeTeamProviderSecret(secrets, provider.secretKey, secret).pipe(Effect.orDie);
+      if (!secret?.apiKey?.trim()) {
+        const removed = yield* Effect.result(secrets.remove(provider.secretKey));
+        yield* assetsRepo
+          .upsertProvider({
+            ...provider,
+            enabled: false,
+            secretKey: removed._tag === "Success" ? null : provider.secretKey,
+            now: DateTime.formatIso(yield* DateTime.now),
+          })
+          .pipe(Effect.orDie);
+        if (removed._tag === "Failure")
+          yield* Effect.logWarning(
+            "Invalid team API credential cleanup failed; retrying on restart.",
+          );
+        continue;
+      }
+      yield* writeTeamProviderSecret(secrets, provider.secretKey, {
+        apiKey: secret.apiKey.trim(),
+      }).pipe(Effect.orDie);
     }
   }
   const config = yield* ServerConfig.ServerConfig;
@@ -480,6 +497,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isSome(workspaceOpt)) {
         const team = workspaceOpt.value;
+        if (team.teamType === "personal") return result as ProviderInstanceConfigMap;
         const [providers, skills, preprompts, assetsRevision] = yield* Effect.all([
           assetsRepo.listProviders(team.id).pipe(Effect.orElseSucceed(() => [])),
           assetsRepo.listSkills(team.id).pipe(Effect.orElseSucceed(() => [])),
@@ -751,7 +769,7 @@ const make = Effect.gen(function* () {
       ? workspace.value.teamType === "personal"
       : Option.isSome(localBinding) && localBinding.value.teamType === "personal";
     if (personal) {
-      if (isTeamProviderInstanceId(input.instanceId) || Option.isSome(workspace))
+      if (isTeamProviderInstanceId(input.instanceId))
         return yield* new TeamProviderIsolationError({
           teamId,
           instanceId: input.instanceId,
@@ -864,6 +882,7 @@ const make = Effect.gen(function* () {
     const refreshedIds: Array<ProviderInstanceId> = [];
     if (Option.isSome(workspaceOpt)) {
       const team = workspaceOpt.value;
+      if (team.teamType === "personal") return;
       const [providers, skills, preprompts, assetsRevision] = yield* Effect.all([
         assetsRepo.listProviders(team.id).pipe(Effect.orElseSucceed(() => [])),
         assetsRepo.listSkills(team.id).pipe(Effect.orElseSucceed(() => [])),
@@ -917,6 +936,7 @@ const make = Effect.gen(function* () {
         } satisfies TeamSyncLocalBindingResult;
       }
 
+      const providers = input.teamType === "personal" ? [] : input.providers;
       const existingOpt = yield* assetsRepo
         .getLocalBinding(input.teamId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -937,7 +957,7 @@ const make = Effect.gen(function* () {
           teamType: input.teamType,
           teamServerUrl: input.teamServerUrl,
           tokenSecretKey: effectiveSecretKey,
-          providers: input.providers,
+          providers: providers,
           projects: input.projects,
           updatedAt: nowIso,
         })
@@ -946,7 +966,7 @@ const make = Effect.gen(function* () {
       // Purge any isolated profiles belonging to providers that were removed or disabled.
       if (Option.isSome(existingOpt)) {
         const nextIds = new Set(
-          input.providers
+          providers
             .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
             .map((p) => p.providerInstanceId),
         );
@@ -975,7 +995,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
       } else {
         // Ensure profiles are materialized for newly added providers even if assetsRevision did not bump.
-        for (const provider of input.providers) {
+        for (const provider of providers) {
           const virtualId = makeTeamProviderInstanceId(input.teamId, provider.providerInstanceId);
           if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
           yield* materializeTeamProfileAssets({
@@ -994,7 +1014,7 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const virtualInstanceIds = input.providers
+      const virtualInstanceIds = providers
         .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
         .map((p) => makeTeamProviderInstanceId(input.teamId, p.providerInstanceId));
 

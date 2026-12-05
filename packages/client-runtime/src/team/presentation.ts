@@ -346,17 +346,40 @@ export function listAccessibleTeamViews(
     return [];
   }
   const member = teamState.currentMember;
-  return teamState.views.filter((view) => canMemberReadTeamView(member, view));
+  return teamState.views.filter((view) =>
+    canMemberReadTeamView(member, view, teamState.team!.teamType),
+  );
+}
+
+export function canCurrentMemberExecuteOnTeamHost(
+  teamState: TeamEnvironmentState | null | undefined,
+): boolean {
+  if (!teamState?.team || teamState.team.teamType !== "personal") return true;
+  return (
+    teamState.team.creatorMemberId !== null &&
+    teamState.currentMember?.status === "active" &&
+    teamState.currentMember.teamId === teamState.team.id &&
+    teamState.currentMember.id === teamState.team.creatorMemberId
+  );
 }
 
 export function listCreatableTeamViews(
   teamState: TeamEnvironmentState | null | undefined,
+  viewingOnLocalExecutionEnvironment = false,
 ): ReadonlyArray<TeamView> {
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
     return [];
   }
+  if (
+    teamState.team.teamType === "personal" &&
+    !viewingOnLocalExecutionEnvironment &&
+    teamState.currentMember.id !== teamState.team.creatorMemberId
+  )
+    return [];
   const member = teamState.currentMember;
-  return teamState.views.filter((view) => canMemberCreateThreadInTeamView(member, view));
+  return teamState.views.filter((view) =>
+    canMemberCreateThreadInTeamView(member, view, false, teamState.team!.teamType),
+  );
 }
 
 export function canCurrentMemberChangeThreadView(
@@ -472,6 +495,7 @@ export function canCurrentMemberSteerActiveTurn(input: {
     activeUserMessageId,
   });
   return canMemberSteerActiveTeamTurn({
+    teamType: teamState.team.teamType,
     member: teamState.currentMember,
     attribution,
     view,
@@ -497,6 +521,7 @@ export function canCurrentMemberPromoteQueuedRun(input: {
     activeUserMessageId,
   });
   return canMemberPromoteTeamQueuedRun({
+    teamType: teamState.team.teamType,
     member: teamState.currentMember,
     attribution,
     view,
@@ -563,7 +588,11 @@ function canCurrentMemberRespondToRuntimeRequest(input: {
 }): boolean {
   const { teamState, threadId, activeRunId, activeUserMessageId } = input;
   if (!teamState || teamState.team === null) return true;
-  if (teamState.team.teamType === "personal") return false;
+  if (
+    teamState.team.teamType === "personal" &&
+    teamState.currentMember?.id !== teamState.team.creatorMemberId
+  )
+    return false;
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") return false;
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
@@ -905,6 +934,17 @@ export function resolveTeamThreadEnvironmentAccessForClient(input: {
   if (!teamState || teamState.team === null) {
     return TEAM_THREAD_ENV_ACCESS_ALLOWED;
   }
+  if (
+    teamState.team.teamType === "personal" &&
+    !viewingOnLocalExecutionEnvironment &&
+    (teamState.team.creatorMemberId === null ||
+      teamState.currentMember?.id !== teamState.team.creatorMemberId)
+  )
+    return {
+      canExecute: false,
+      reason: "environment_acl_denied",
+      environmentLabel: teamState.team.name,
+    };
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
   if (attribution === null) {
     return TEAM_THREAD_ENV_ACCESS_ALLOWED;

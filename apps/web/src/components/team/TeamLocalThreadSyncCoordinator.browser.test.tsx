@@ -141,6 +141,7 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
     const baseState: TeamEnvironmentState = {
       ...EMPTY_TEAM_ENVIRONMENT_STATE,
       team: {
+        creatorMemberId: null,
         teamType: "professional" as const,
         id: teamId,
         name: "Notes Team",

@@ -13015,6 +13015,7 @@
   "644a62bfc428b594": "Team name",
   "5a8b2292b7c2c95f": "Initializing…",
   "e8c183b36571e7db": "Initialize team",
+  "37c953ca678bb193": "Solo el creador original e inmutable del servidor del equipo personal puede ejecutar aquí sus propios hilos y terminales. Los demás miembros pueden leer hilos compartidos, bifurcarlos localmente o dejar notas para su aprobación explícita.",
   "3759cf4c766bde53": "Crear invitación",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",

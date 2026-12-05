@@ -1,5 +1,4 @@
 import * as PersonalTeamHub from "./hubOnly.ts";
-import * as PersonalTeamMcp from "./mcpAccess.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local mock GitHub API server for TeamService GitHub identity tests.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -101,7 +100,7 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 
 describe("TeamService", () => {
   it.effect(
-    "Personal Teams reject shared providers, scheduled tasks, and hub execution without a CLI flag",
+    "Personal Teams isolate the immutable host creator from promoted owners and shared execution",
     () =>
       Effect.gen(function* () {
         const service = yield* TeamService.TeamService;
@@ -159,15 +158,64 @@ describe("TeamService", () => {
         expect((yield* Effect.result(service.assertCanUseWorkflows(session.sessionId)))._tag).toBe(
           "Failure",
         );
-        expect(yield* PersonalTeamHub.isTeamHubOnlyServer).toBe(true);
+        expect(initialized.team.creatorMemberId).toBe(initialized.owner.id);
+        expect(yield* PersonalTeamHub.isTeamHubOnlyServer).toBe(false);
+        yield* service.assertActorCanExecuteLocally({
+          kind: "session",
+          sessionId: session.sessionId,
+        });
+        const invite = yield* service.createInvite({
+          sessionId: session.sessionId,
+          payload: { role: "admin", prefilledPseudo: "bob" },
+        });
+        const joined = yield* service.redeemInvite({
+          token: invite.token,
+          pseudo: "bob",
+          client: testClient,
+          proofKeyThumbprint: "jkt-bob",
+        });
+        const bob = yield* sessions.verify(joined.accessToken);
+        const creatorThread = ThreadId.make("creator-host-thread");
+        yield* service.recordThreadCreated({
+          sessionId: session.sessionId,
+          threadId: creatorThread,
+          viewId: initialized.team.defaultViewId,
+        });
+        yield* service.assertActorCanCreateThreadInView({
+          actor: { kind: "session", sessionId: session.sessionId },
+        });
+        yield* service.assertCanPostInThread(session.sessionId, creatorThread);
+        yield* service.assertCanExecuteOnThreadEnvironment(session.sessionId, creatorThread);
+        expect(yield* service.canReadThread(bob.sessionId, creatorThread)).toBe(true);
         expect(
-          (yield* Effect.result(PersonalTeamHub.assertLocalAgentRpcExecutionAllowed))._tag,
+          (yield* Effect.result(
+            service.assertActorCanCreateThreadInView({
+              actor: { kind: "session", sessionId: bob.sessionId },
+            }),
+          ))._tag,
         ).toBe("Failure");
         expect(
-          (yield* Effect.result(PersonalTeamHub.assertLocalTerminalRpcExecutionAllowed))._tag,
+          (yield* Effect.result(service.assertCanPostInThread(bob.sessionId, creatorThread)))._tag,
         ).toBe("Failure");
-        expect((yield* Effect.result(PersonalTeamMcp.assertPersonalTeamWriteAllowed))._tag).toBe(
-          "Failure",
+        yield* service.updateMemberRole({
+          sessionId: session.sessionId,
+          payload: { memberId: joined.member.id, role: "owner" },
+        });
+        expect(
+          (yield* Effect.result(
+            service.assertActorCanExecuteLocally({ kind: "session", sessionId: bob.sessionId }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.deleteTeam({
+              sessionId: bob.sessionId,
+              payload: { confirmTeamName: initialized.team.name },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect((yield* service.getState(session.sessionId)).team?.creatorMemberId).toBe(
+          initialized.team.creatorMemberId,
         );
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );

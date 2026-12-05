@@ -1,4 +1,3 @@
-import { NonNegativeInt } from "@t3tools/contracts";
 import {
   CommandId,
   type RunId,
@@ -1007,7 +1006,7 @@ function threadPullRequests(
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
 function threadStatus(
   activeStatus: OrchestratorMcpThreadListItem["status"] | null | undefined,
-  settledStatus: OrchestratorMcpThreadListItem["status"],
+  settledStatus: NonNullable<OrchestratorMcpThreadListItem["status"]>,
   pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"],
 ) {
   if (activeStatus != null) return activeStatus;
@@ -1015,17 +1014,29 @@ function threadStatus(
   return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
 }
 
-const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> = new Set([
-  "queued",
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
+const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<
+  NonNullable<OrchestratorMcpThreadListItem["status"]>
+> = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
 function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
 }
+
+const personalThreadStateRedactions = {
+  blockedOnThreadWait: false,
+  status: undefined,
+  latestRunId: undefined,
+  activeRunId: undefined,
+  providerInstanceId: undefined,
+  model: undefined,
+  runtimeMode: undefined,
+  interactionMode: undefined,
+  itemCount: undefined,
+  runCount: undefined,
+  pendingRequestCount: undefined,
+  settled: undefined,
+  settledAt: undefined,
+} as const;
 
 function listItemFromShell(
   scope: McpInvocationScope,
@@ -1369,6 +1380,13 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const serviceContext = yield* Effect.context<never>();
+  const bind =
+    <Args extends ReadonlyArray<unknown>, A, E, R>(
+      method: (...args: Args) => Effect.Effect<A, E, R>,
+    ) =>
+    (...args: Args) =>
+      method(...args).pipe(Effect.provide(serviceContext));
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2517,7 +2535,7 @@ const make = Effect.gen(function* () {
     return task;
   });
 
-  return OrchestratorMcpService.of({
+  const service = OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
@@ -3830,6 +3848,14 @@ const make = Effect.gen(function* () {
       },
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
+      if (
+        (yield* TeamMcpAccess.isPersonalTeamHub) &&
+        (input.statuses?.length || input.settled !== undefined)
+      )
+        return yield* failure(
+          "capability_denied",
+          "Personal Team shared context does not expose private execution status filters.",
+        );
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
         ? null
@@ -3937,6 +3963,7 @@ const make = Effect.gen(function* () {
           return personalTeamHub
             ? {
                 ...item,
+                ...personalThreadStateRedactions,
                 parentThreadId: null,
                 relationshipToParent: null,
                 delegatedFrom: undefined,
@@ -4005,33 +4032,45 @@ const make = Effect.gen(function* () {
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
       );
       if (personalTeamHub) {
-        return {
-          thread: {
-            ...thread,
-            delegatedFrom: undefined,
-            lastTitleRegeneration: undefined,
-            blockedOnThreadWait: false,
-            worktreePath: null,
-            branch: null,
-            parentThreadId: null,
-            relationshipToParent: null,
-            pendingRequestCount: NonNegativeInt.make(0),
-            titleRegeneration: null,
-            pendingBackgroundTasks: [],
+        const sharedThread = {
+          ...thread,
+          ...personalThreadStateRedactions,
+          delegatedFrom: undefined,
+          lastTitleRegeneration: undefined,
+          blockedOnThreadWait: false,
+          worktreePath: null,
+          branch: null,
+          parentThreadId: null,
+          relationshipToParent: null,
+          titleRegeneration: null,
+          pendingBackgroundTasks: [],
+        };
+        const messages = timeline.items.filter(
+          (row) => row.item.type === "user_message" || row.item.type === "assistant_message",
+        );
+        const { items, start } = timelineItemsWithinBudget(
+          {
+            thread: sharedThread,
+            recentRuns: [],
+            nextPosition: null,
+            hasMore: false,
+            earlierPosition: null,
           },
+          messages.map((row) => ({
+            row,
+            maxChars,
+            messagesByThreadId,
+            ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+          })),
+          newestFirst,
+        );
+        return {
+          thread: sharedThread,
           recentRuns: [],
-          items: timelineItemsWithinBudget(
-            { thread, recentRuns: [], nextPosition: null, hasMore: false, earlierPosition: null },
-            timeline.items
-              .filter(
-                (row) => row.item.type === "user_message" || row.item.type === "assistant_message",
-              )
-              .map((row) => ({ row, maxChars, messagesByThreadId })),
-            newestFirst,
-          ).items,
-          nextPosition: timeline.items.at(-1)?.position ?? null,
-          hasMore: timeline.hasMore,
-          earlierPosition: null,
+          items: items.map((item) => ({ ...item, runId: null, subagentId: undefined })),
+          nextPosition: items.at(-1)?.position ?? null,
+          hasMore: timeline.hasMore || (!newestFirst && items.length < messages.length),
+          earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
         } satisfies OrchestratorMcpThreadReadResult;
       }
       const recentRuns = target.runs
@@ -4387,6 +4426,24 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadInterruptResult;
     }),
   });
+  return {
+    ...service,
+    scheduleTask: bind(service.scheduleTask),
+    listScheduledTasks: bind(service.listScheduledTasks),
+    updateScheduledTask: bind(service.updateScheduledTask),
+    deleteScheduledTask: bind(service.deleteScheduledTask),
+    requestSecret: bind(service.requestSecret),
+    capabilities: bind(service.capabilities),
+    delegateTask: bind(service.delegateTask),
+    taskStatus: bind(service.taskStatus),
+    cancelTask: bind(service.cancelTask),
+    createThreads: bind(service.createThreads),
+    listThreads: bind(service.listThreads),
+    readThread: bind(service.readThread),
+    sendToThread: bind(service.sendToThread),
+    waitForThread: bind(service.waitForThread),
+    interruptThread: bind(service.interruptThread),
+  };
 });
 
 export const layer: Layer.Layer<

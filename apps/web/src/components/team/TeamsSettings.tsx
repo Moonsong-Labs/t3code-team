@@ -878,6 +878,18 @@ export function TeamsSettings({
                 title={teamState.team.name}
                 icon={<UsersIcon className="size-4" />}
               >
+                {teamState.team.teamType === "personal" ? (
+                  <p
+                    className="px-4 py-3 text-sm text-muted-foreground"
+                    data-testid="personal-host-execution-policy"
+                  >
+                    <T>
+                      Only the immutable Personal Team server creator can run their own threads and
+                      terminals on this host. Other members can read shared threads, fork locally,
+                      or leave notes for explicit approval.
+                    </T>
+                  </p>
+                ) : null}
                 <SettingsRow
                   title={
                     teamState.team.teamType === "personal"
@@ -1378,6 +1390,7 @@ export function TeamsSettings({
                 />
               )}
               <TeamGitHubSettingsSection
+                memberOnly={teamState.team.teamType === "personal"}
                 singleAccountMode={teamState.singleAccountMode ?? false}
                 {...(teamState.team ? { teamId: teamState.team.id } : {})}
                 key={`github:${selectedEnvironmentId}`}

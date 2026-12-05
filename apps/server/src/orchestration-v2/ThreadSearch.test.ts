@@ -1593,3 +1593,44 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("filters shared context before ranking limits and never matches private branches", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const project = ProjectId.make("project:privacy");
+    const visible = ThreadId.make("thread:visible");
+    const hidden = ThreadId.make("thread:hidden");
+    yield* createProject(project);
+    yield* Effect.forEach(
+      [
+        thread(visible, project),
+        thread(hidden, project, { title: "needle" }),
+        message(hidden, "hidden-hit", "assistant", "needle private", { minute: 5 }),
+        message(visible, "shared-hit", "assistant", "needle public"),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.branch', 'secretbranch') WHERE thread_id = ${visible}`;
+    const filterReadableThreadIds = () => Effect.succeed(new Set([visible]));
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "needle",
+        limit: 1,
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches.map((match) => match.threadId),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretbranch",
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches,
+      [],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
