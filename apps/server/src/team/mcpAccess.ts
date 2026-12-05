@@ -72,12 +72,13 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
     );
   const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
   if (
-    (name === "t3_thread_send" || name === "t3_thread_send_attachments") &&
     Option.isSome(invocation) &&
     invocation.value.thread !== undefined &&
-    params !== undefined &&
-    "threadId" in params &&
-    params.threadId !== invocation.value.thread.threadId
+    (name === "t3_thread_launch" ||
+      name === "create_threads" ||
+      (params !== undefined &&
+        "threadId" in params &&
+        params.threadId !== invocation.value.thread.threadId))
   )
     return yield* forbiddenFailure(
       "Personal Team agents cannot send instructions to another agent. Leave a pending note for individual human approval.",

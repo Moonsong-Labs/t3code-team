@@ -9,6 +9,7 @@ import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthRelayWriteScope,
   AuthSessionId,
@@ -27,6 +28,8 @@ import {
   ThreadId,
   effectiveTeamThreadNoteHash,
   type AuthClientMetadata,
+  type EnvironmentAuthorizationError,
+  type TeamOperationError,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
@@ -187,6 +190,38 @@ describe("TeamService", () => {
         yield* service.assertCanPostInThread(session.sessionId, creatorThread);
         yield* service.assertCanExecuteOnThreadEnvironment(session.sessionId, creatorThread);
         expect(yield* service.canReadThread(bob.sessionId, creatorThread)).toBe(true);
+        expect(yield* service.isThreadTextOnly(session.sessionId, creatorThread)).toBe(false);
+        expect(yield* service.isThreadTextOnly(bob.sessionId, creatorThread)).toBe(true);
+        yield* service.assertCanReadThreadExecution(session.sessionId, creatorThread);
+        expect(
+          (yield* Effect.result(service.assertCanReadThreadExecution(bob.sessionId, creatorThread)))
+            ._tag,
+        ).toBe("Failure");
+        for (const method of [
+          "server.refreshProviders",
+          "server.signalProcess",
+          "projects.readFile",
+          "filesystem.browse",
+          "agentSessions.scan",
+          "server.getUsageSummary",
+          "provider.auth.subscribe",
+          "subscribeDiscoveredLocalServers",
+          "issues.create",
+          "pullRequests.comment",
+          "terminal.observe",
+          "assets.createUrl",
+          "device.list",
+          "future.hostCapability",
+        ]) {
+          expect(
+            (yield* Effect.result(service.assertPersonalTeamRpcAllowed(bob.sessionId, method)))
+              ._tag,
+          ).toBe("Failure");
+          yield* service.assertPersonalTeamRpcAllowed(session.sessionId, method);
+        }
+        yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "orchestration.subscribeThread");
+        yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "team.createThreadNote");
+
         expect(
           (yield* Effect.result(
             service.assertActorCanCreateThreadInView({
@@ -197,10 +232,25 @@ describe("TeamService", () => {
         expect(
           (yield* Effect.result(service.assertCanPostInThread(bob.sessionId, creatorThread)))._tag,
         ).toBe("Failure");
+        const mcpReader = yield* sessions.issue({
+          subject: "mcp-client",
+          scopes: [AuthOrchestrationReadScope],
+        });
+        yield* service.bindMcpClientSession({
+          approvingSessionId: bob.sessionId,
+          clientSessionId: mcpReader.sessionId,
+          scopes: [AuthOrchestrationReadScope],
+        });
         yield* service.updateMemberRole({
           sessionId: session.sessionId,
           payload: { memberId: joined.member.id, role: "owner" },
         });
+        expect((yield* sessions.verify(mcpReader.token)).scopes).toEqual([
+          AuthOrchestrationReadScope,
+        ]);
+        expect(yield* service.canReadThread(mcpReader.sessionId, creatorThread)).toBe(true);
+        expect(yield* service.isThreadTextOnly(mcpReader.sessionId, creatorThread)).toBe(true);
+
         expect(
           (yield* Effect.result(
             service.assertActorCanExecuteLocally({ kind: "session", sessionId: bob.sessionId }),
@@ -211,6 +261,66 @@ describe("TeamService", () => {
             service.deleteTeam({
               sessionId: bob.sessionId,
               payload: { confirmTeamName: initialized.team.name },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const guardedChanges: ReadonlyArray<
+          Effect.Effect<unknown, EnvironmentAuthorizationError | TeamOperationError>
+        > = [
+          service.updateMemberRole({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, role: "regular" },
+          }),
+          service.updateMemberStatus({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, status: "suspended" },
+          }),
+          service.updateMemberStatus({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, status: "removed" },
+          }),
+          service.leaveTeam({ sessionId: session.sessionId }),
+          service.createMemberReconnectLink({
+            sessionId: bob.sessionId,
+            callerScopes: AuthStandardClientScopes,
+            payload: { memberId: initialized.owner.id },
+          }),
+          service.createMemberReconnectLink({
+            sessionId: session.sessionId,
+            callerScopes: AuthStandardClientScopes,
+            payload: { memberId: joined.member.id },
+          }),
+          service.assertCanCreateGuestShare(bob.sessionId, creatorThread),
+        ];
+        for (const change of guardedChanges)
+          expect((yield* Effect.result(change))._tag).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.assertPersonalTeamRpcAllowed(bob.sessionId, "server.signalProcess"),
+          ))._tag,
+        ).toBe("Failure");
+        const repository = yield* TeamRepository.TeamRepository;
+        const mirror = ThreadId.make("bob-personal-mirror");
+        yield* repository.recordThreadAttribution({
+          threadId: mirror,
+          teamId: initialized.team.id,
+          creatorMemberId: joined.member.id,
+          viewId: initialized.team.defaultViewId,
+          isLocalSynced: true,
+          executionEnvironmentId: EnvironmentId.make("bob-laptop"),
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        yield* service.assertCanDispatchCommand(bob.sessionId, {
+          type: "thread.delete",
+          commandId: CommandId.make("delete-mirror"),
+          threadId: mirror,
+        });
+        expect(
+          (yield* Effect.result(
+            service.assertCanDispatchCommand(session.sessionId, {
+              type: "thread.delete",
+              commandId: CommandId.make("delete-colleague-mirror"),
+              threadId: mirror,
             }),
           ))._tag,
         ).toBe("Failure");

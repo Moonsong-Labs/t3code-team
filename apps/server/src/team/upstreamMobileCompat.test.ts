@@ -646,7 +646,7 @@ describe("upstreamMobileCompat integration", () => {
           true,
         );
         expect(
-          adaptedStreamEvent.kind === "event"
+          adaptedStreamEvent?.kind === "event"
             ? (adaptedStreamEvent.event.payload as { title: string }).title
             : null,
         ).toBe("alice: Deploy fix v2");

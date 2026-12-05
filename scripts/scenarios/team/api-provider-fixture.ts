@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { rpcClientForToken, runPromise } from "../t3.ts";
 import type { TeamTopology, TeamMemberHandle } from "./topology.ts";
-import { openTeamInviteForm } from "./ui-helpers.ts";
+import { openTeamInviteForm, selectTeamWorkspace } from "./ui-helpers.ts";
 
 // Reuse the scenarios' ACP probes behind a Pi transport, while registration, proxy
 // authorization, member credentials and runner isolation exercise production code.
@@ -205,6 +205,8 @@ export async function configureTeamApiProbe(input: {
     }).pipe(Effect.scoped),
   );
   await owner.page.reload({ waitUntil: "domcontentloaded" });
+  await owner.open("/");
+  await selectTeamWorkspace(owner.page);
   await owner.open("/settings/teams");
   return configuredInstanceId;
 }

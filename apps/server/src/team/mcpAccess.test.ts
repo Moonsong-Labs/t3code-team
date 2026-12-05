@@ -200,6 +200,32 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           owner.sessionId,
           TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_launch"),
         );
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const credential = yield* registry.issue({
+          threadId: sharedThread,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          actingMemberId: init.owner.id,
+        });
+        const caller = yield* registry.resolve(
+          credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        expect(caller).not.toBeNull();
+        for (const name of [
+          "t3_thread_launch",
+          "create_threads",
+          "t3_thread_send",
+          "t3_thread_interrupt",
+          "t3_thread_update",
+        ]) {
+          expect(
+            (yield* Effect.result(
+              withThreadCaller(
+                caller!,
+                TeamMcpAccess.assertPersonalTeamToolAllowed(name, { threadId: privateThread }),
+              ),
+            ))._tag,
+          ).toBe("Failure");
+        }
         yield* team.updateMemberRole({
           sessionId: owner.sessionId,
           payload: { memberId: joined.member.id, role: "owner" },

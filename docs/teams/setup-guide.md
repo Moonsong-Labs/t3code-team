@@ -6,6 +6,12 @@ Professional Teams support commercial and multi-agent workflows through authoriz
 
 [AI Provider Compliance & Safety](../../COMPLIANCE.md) — share knowledge, not subscriptions.
 
+## Read Shared Context from a Local Agent
+
+Authorize MCP access while signed in as your own team member. Team MCP sign-ins are bound to that member and retain the approved permission ceiling when roles change; anonymous pairing codes cannot grant team context access.
+
+For a Personal Team, authorize a **read-only** linked-environment connection from your own local environment. It can use `t3_thread_list`, `t3_thread_search`, and `t3_thread_read` to consult textual conversation histories permitted by your Views. It cannot observe terminals or runtime traces, operate the host, or send instructions to another agent. The Personal Team hub cannot attach remote runners or forward into private peer environments.
+
 ## Single-Account (Trusted Team) and Split Hub/Runner
 
 For Professional Teams, without `--team-hub-only`, the Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.

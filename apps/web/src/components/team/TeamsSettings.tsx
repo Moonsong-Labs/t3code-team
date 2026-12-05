@@ -1306,7 +1306,9 @@ export function TeamsSettings({
                     }
                   />
 
-                  {currentMember.role === "owner" ? (
+                  {currentMember.role === "owner" &&
+                  (teamState.team.teamType !== "personal" ||
+                    currentMember.id === teamState.team.creatorMemberId) ? (
                     <SettingsRow
                       title={gt("Delete team")}
                       description={gt(

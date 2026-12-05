@@ -250,6 +250,11 @@ export const requireEnvironmentScope = Effect.fn("environment.auth.requireScope"
   if (!session.scopes.has(scope)) {
     return yield* failEnvironmentScopeRequired(scope);
   }
+  const team = yield* Effect.serviceOption(TeamService.TeamService);
+  if (Option.isSome(team))
+    yield* team.value
+      .assertPersonalTeamScopeAllowed(session.sessionId, scope)
+      .pipe(Effect.catch(() => failEnvironmentScopeRequired(scope)));
   return session;
 });
 

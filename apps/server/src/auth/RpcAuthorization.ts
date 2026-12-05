@@ -373,9 +373,14 @@ export const layer = (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   onAuthorized?: (method: string, payload: unknown) => Effect.Effect<void>,
   memberPinsEnabled: Effect.Effect<boolean> = Effect.succeed(false),
+  authorizeCall?: (
+    method: string,
+    payload: unknown,
+  ) => Effect.Effect<void, EnvironmentAuthorizationError>,
 ) =>
   Layer.succeed(RpcScopeAuthorization)((effect, { rpc, payload }) =>
     Effect.gen(function* () {
+      if (authorizeCall !== undefined) yield* authorizeCall(rpc._tag, payload);
       const command =
         rpc._tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand
           ? (payload as OrchestrationV2Command)

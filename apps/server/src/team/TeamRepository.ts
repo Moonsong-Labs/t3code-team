@@ -1553,6 +1553,16 @@ const make = Effect.gen(function* () {
                 reason: `You cannot assign role "${input.role}" above your own role "${actor.role}".`,
               });
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              input.role !== "owner"
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (current.role === "owner" && current.status === "active" && input.role !== "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count
@@ -1643,6 +1653,16 @@ const make = Effect.gen(function* () {
                 reason: "Removed members cannot be reactivated; send a new invite instead.",
               });
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              input.status !== "active"
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (
               current.role === "owner" &&
               current.status === "active" &&
@@ -1806,6 +1826,16 @@ const make = Effect.gen(function* () {
             if (!current || current.status !== "active") {
               return Option.none();
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              true
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (current.role === "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count

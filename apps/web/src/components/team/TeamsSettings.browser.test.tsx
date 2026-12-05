@@ -358,6 +358,7 @@ describe("TeamsSettings", () => {
       await expect
         .element(screen.getByText("Personal Team", { exact: true }).first())
         .toBeVisible();
+      expect(screen.getByTestId("team-delete-open-button").query()).toBeNull();
       await screen.getByTestId("teams-tab-providers").click();
       await expect
         .element(screen.getByText("Share knowledge, not subscriptions", { exact: true }))
@@ -770,6 +771,10 @@ describe("Personal Team Views", () => {
     await screen.getByTestId("team-view-create-open").click();
     await expect.element(screen.getByTestId("team-view-post-role-regular")).toBeDisabled();
     await expect.element(screen.getByTestId("team-view-read-role-regular")).toBeEnabled();
+    await expect.element(screen.getByTestId("team-view-read-role-owner")).toBeEnabled();
+    await expect.element(screen.getByTestId("team-view-read-role-admin")).toBeEnabled();
+    await screen.getByTestId("team-view-read-role-owner").click();
+    await expect.element(screen.getByTestId("team-view-read-role-owner")).not.toBeChecked();
     await expect.element(screen.getByTestId("team-view-cancel")).toBeEnabled();
     await screen.getByTestId("team-view-cancel").click();
     expect(screen.getByTestId("team-view-save").query()).toBeNull();

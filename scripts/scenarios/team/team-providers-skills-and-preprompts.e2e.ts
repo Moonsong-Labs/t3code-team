@@ -1,3 +1,4 @@
+import { createMemberContextClient } from "./mcp-context-fixture.ts";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -291,6 +292,104 @@ for (const teamType of ["personal", "professional"] as const) {
         client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId: ownThreadId }),
       );
       expect(readable.ok).toBe(true);
+      if (!readable.ok) throw new Error(readable.error);
+      expect(readable.result.runs).toEqual([]);
+      expect(readable.result.providerSessions).toEqual([]);
+      expect(readable.result.runtimeRequests).toEqual([]);
+      expect(readable.result.thread.worktreePath).toBeNull();
+      expect(readable.result.thread.providerInstanceId).toBe(
+        ProviderInstanceId.make("shared-context"),
+      );
+      expect(
+        readable.result.turnItems.every(
+          (item) => item.type === "user_message" || item.type === "assistant_message",
+        ),
+      ).toBe(true);
+      const snapshot = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({ threadId: ownThreadId }).pipe(
+          Stream.runHead,
+        ),
+      );
+      expect(
+        snapshot.ok &&
+          Option.isSome(snapshot.result) &&
+          snapshot.result.value.kind === "snapshot" &&
+          snapshot.result.value.projection.runs.length,
+      ).toBe(0);
+      for (const suffix of ["", "/bounded", "/transcript"]) {
+        const response = await alice.page.request.get(
+          `${topology.teamServer.origin}/api/orchestration/threads/${ownThreadId}${suffix}`,
+          {
+            headers: {
+              authorization: `Bearer ${bearer}`,
+              "x-t3-orchestration-protocol": String(ORCHESTRATION_PROTOCOL_VERSION),
+            },
+          },
+        );
+        expect(response.status()).toBe(200);
+        const text = await response.text();
+        expect(text).not.toContain('"providerInstanceId":"devReplay"');
+        expect(text).not.toContain('"type":"dynamic_tool"');
+      }
+
+      const privateView = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
+        client["team.createView"]({
+          name: "Creator private",
+          readRule: { roles: [], memberIds: [state.result.team!.creatorMemberId!] },
+          postRule: { roles: [], memberIds: [] },
+        }),
+      );
+      if (!privateView.ok) throw new Error(privateView.error);
+      const privateThreadId = ThreadId.make("private-host-context");
+      const privateThread = await callBearerRpc(
+        topology.teamServer.origin,
+        creatorToken,
+        (client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
+            ...launch,
+            commandId: CommandId.make("private-context"),
+            threadId: privateThreadId,
+            teamViewId: privateView.result.id,
+            title: "PRIVATE_UNSHARED_CONTEXT",
+            initialMessage: { text: "PRIVATE_UNSHARED_CONTEXT", attachments: [] },
+          }),
+      );
+      expect(privateThread.ok).toBe(true);
+      const contextClient = await createMemberContextClient({
+        request: alice.page.request,
+        origin: topology.teamServer.origin,
+        memberToken: bearer,
+      });
+      const sharedContext = await contextClient("t3_thread_read", {
+        threadId: ownThreadId,
+        view: "activity",
+      });
+      expect(sharedContext.isError).toBe(false);
+      expect(sharedContext.text).toContain("Review the shared knowledge");
+      const sharedPayload = JSON.parse(sharedContext.text) as {
+        thread: { providerInstanceId?: string | null };
+        recentRuns: unknown[];
+      };
+      expect(sharedPayload.thread.providerInstanceId ?? null).toBeNull();
+      expect(sharedPayload.recentRuns).toEqual([]);
+      expect(sharedContext.text).not.toContain('"runtimeRequests"');
+      expect((await contextClient("t3_thread_read", { threadId: privateThreadId })).isError).toBe(
+        true,
+      );
+      const listedContext = await contextClient("t3_thread_list", { allProjects: true });
+      if (listedContext.isError)
+        throw new Error(`Personal Team context list failed: ${listedContext.text}`);
+      expect(listedContext.text).not.toContain("PRIVATE_UNSHARED_CONTEXT");
+      const searchedContext = await contextClient("t3_thread_search", {
+        query: "PRIVATE_UNSHARED_CONTEXT",
+      });
+      expect(searchedContext.isError).toBe(false);
+      expect(searchedContext.text).not.toContain("PRIVATE_UNSHARED_CONTEXT");
+      const deniedContextWrite = await contextClient("t3_thread_send", {
+        threadId: ownThreadId,
+        message: "Must not execute",
+      });
+      expect(deniedContextWrite.isError).toBe(true);
       const hostConfig = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client["server.getConfig"]({}),
       );
@@ -313,6 +412,27 @@ for (const teamType of ["personal", "professional"] as const) {
         (
           await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
             client["terminal.open"](terminal),
+          )
+        ).ok,
+      ).toBe(false);
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+            client["terminal.observe"](terminal).pipe(Stream.runHead),
+          )
+        ).ok,
+      ).toBe(false);
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+            client["server.refreshProviders"]({}),
+          )
+        ).ok,
+      ).toBe(false);
+      expect(
+        (
+          await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+            client["agentSessions.scan"]({}),
           )
         ).ok,
       ).toBe(false);

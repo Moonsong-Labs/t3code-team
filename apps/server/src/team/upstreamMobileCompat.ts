@@ -1,3 +1,4 @@
+import { sharedEvent, sharedProjection, sharedProject, sharedShell } from "./sharedText.ts";
 import {
   TEAM_CLIENT_CAPABILITY_HEADER,
   TEAM_CLIENT_CAPABILITY_QUERY_PARAM,
@@ -149,6 +150,9 @@ export function formatUpstreamCompatReadOnlyViewBlockedMessage(): string {
 }
 
 export interface UpstreamCompatTitleLookup {
+  readonly isPersonalTeamColleague?: TeamService["Service"]["isPersonalTeamColleague"];
+  readonly getThreadTextOnlyIds?: TeamService["Service"]["getThreadTextOnlyIds"];
+  readonly isThreadTextOnly?: TeamService["Service"]["isThreadTextOnly"];
   readonly listActorThreadPins?: TeamService["Service"]["listActorThreadPins"];
   readonly listActorThreadSnoozes?: TeamService["Service"]["listActorThreadSnoozes"];
   readonly isTeamConfigured: () => Effect.Effect<boolean>;
@@ -252,12 +256,26 @@ export const adaptThreadShellsForUpstreamCompat = Effect.fn(
   const prefixByThreadId = upstreamCompat
     ? yield* lookup.getThreadTitlePrefixContextMap(ids)
     : new Map();
-  return threads.map((thread) => {
-    const projected = overlay(prefixThreadShell(thread, prefixByThreadId));
-    return upstreamCompat && sessionId !== undefined
-      ? overlayCompatRecoverySnooze(projected)
-      : projected;
-  });
+  const textOnlyIds =
+    sessionId !== undefined && lookup.getThreadTextOnlyIds !== undefined
+      ? yield* lookup.getThreadTextOnlyIds(sessionId, ids)
+      : null;
+  return yield* Effect.forEach(threads, (thread) =>
+    Effect.gen(function* () {
+      if (
+        textOnlyIds?.has(thread.id) ||
+        (textOnlyIds === null &&
+          sessionId !== undefined &&
+          lookup.isThreadTextOnly !== undefined &&
+          (yield* lookup.isThreadTextOnly(sessionId, thread.id)))
+      )
+        thread = sharedShell(thread);
+      const projected = overlay(prefixThreadShell(thread, prefixByThreadId));
+      return upstreamCompat && sessionId !== undefined
+        ? overlayCompatRecoverySnooze(projected)
+        : projected;
+    }),
+  );
 });
 
 export const adaptShellSnapshotForUpstreamCompat = Effect.fn(
@@ -280,19 +298,25 @@ export const adaptShellSnapshotForUpstreamCompat = Effect.fn(
   });
   const visibleThreads = snapshot.threads.filter((thread) => visibleIds.has(thread.id));
   const visibleArchived = snapshot.archivedThreads.filter((thread) => visibleIds.has(thread.id));
-  const visibleThreadIds = [...visibleThreads, ...visibleArchived].map((thread) => thread.id);
-  const overlay = yield* loadSnoozeOverlay(lookup, sessionId, visibleThreadIds);
-  const prefixByThreadId = upstreamCompat
-    ? yield* lookup.getThreadTitlePrefixContextMap(visibleThreadIds)
-    : new Map();
-  const projectShell = (thread: OrchestrationV2ThreadShell) => {
-    const projected = overlay(prefixThreadShell(thread, prefixByThreadId));
-    return upstreamCompat ? overlayCompatRecoverySnooze(projected) : projected;
-  };
   return {
     ...snapshot,
-    threads: visibleThreads.map(projectShell),
-    archivedThreads: visibleArchived.map(projectShell),
+    projects:
+      lookup.isPersonalTeamColleague !== undefined &&
+      (yield* lookup.isPersonalTeamColleague(sessionId))
+        ? snapshot.projects.map(sharedProject)
+        : snapshot.projects,
+    threads: yield* adaptThreadShellsForUpstreamCompat(
+      lookup,
+      visibleThreads,
+      upstreamCompat,
+      sessionId,
+    ),
+    archivedThreads: yield* adaptThreadShellsForUpstreamCompat(
+      lookup,
+      visibleArchived,
+      upstreamCompat,
+      sessionId,
+    ),
   };
 });
 
@@ -316,6 +340,12 @@ export const adaptShellStreamItemForUpstreamCompat = Effect.fn(
     );
     return { ...item, snapshot: adapted };
   }
+  if (
+    item.kind === "project.updated" &&
+    lookup.isPersonalTeamColleague !== undefined &&
+    (yield* lookup.isPersonalTeamColleague(sessionId))
+  )
+    return { ...item, project: sharedProject(item.project) };
   if (item.kind === "thread.updated") {
     const visible = yield* lookup.canShowThreadInShell(sessionId, item.thread.id, {
       upstreamCompat,
@@ -350,6 +380,12 @@ export const adaptThreadProjectionForUpstreamCompat = Effect.fn(
 ): Effect.fn.Return<OrchestrationV2ThreadProjection> {
   if (!(yield* lookup.isTeamConfigured())) return projection;
   const id = projection.thread.id;
+  if (
+    sessionId !== undefined &&
+    lookup.isThreadTextOnly !== undefined &&
+    (yield* lookup.isThreadTextOnly(sessionId, id))
+  )
+    projection = sharedProjection(projection);
   const overlay = yield* loadSnoozeOverlay(lookup, sessionId, [id]);
   const prefix = upstreamCompat
     ? (yield* lookup.getThreadTitlePrefixContextMap([id])).get(id)
@@ -365,7 +401,17 @@ export const adaptThreadStreamItemForUpstreamCompat = Effect.fn(
   item: OrchestrationV2ThreadStreamItem,
   upstreamCompat: boolean,
   sessionId?: AuthSessionId,
-): Effect.fn.Return<OrchestrationV2ThreadStreamItem> {
+): Effect.fn.Return<OrchestrationV2ThreadStreamItem | null> {
+  if (
+    item.kind === "event" &&
+    sessionId !== undefined &&
+    lookup.isThreadTextOnly !== undefined &&
+    (yield* lookup.isThreadTextOnly(sessionId, item.event.threadId))
+  ) {
+    const event = sharedEvent(item.event);
+    if (event === null) return null;
+    item = { ...item, event };
+  }
   if (item.kind === "snapshot") {
     const nextProjection = yield* adaptThreadProjectionForUpstreamCompat(
       lookup,

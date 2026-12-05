@@ -401,6 +401,10 @@ export class ThreadSearch extends Context.Service<
       /** The caller's name for this environment, which its palette also matches. */
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
+      readonly includeBranch?: boolean;
+      readonly filterReadableThreadIds?: (
+        ids: ReadonlyArray<ThreadId>,
+      ) => Effect.Effect<ReadonlySet<ThreadId>>;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
@@ -720,16 +724,28 @@ export const make = Effect.gen(function* () {
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
-  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
+  )(function* ({
+    query,
+    before,
+    projectIds,
+    environmentLabel,
+    messageThreadIds,
+    includeBranch,
+    filterReadableThreadIds,
+  }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const candidates = yield* read(
+    let candidates = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
+    if (filterReadableThreadIds !== undefined) {
+      const readable = yield* filterReadableThreadIds(candidates.map((row) => row.id));
+      candidates = candidates.filter((row) => readable.has(row.id));
+    }
     const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
       id: row.id,
       title: row.title,
-      branch: row.branch,
+      branch: includeBranch === false ? null : row.branch,
       projectTitle: row.projectTitle,
       environmentLabel: environmentLabel ?? null,
       pullRequests: threadSearchPullRequests({

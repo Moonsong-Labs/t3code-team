@@ -1,3 +1,7 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ServerConfig as ServerConfigPayload,
+} from "@t3tools/contracts";
 import { assertPersonalTeamRemoteAccessAllowed } from "./team/hubOnly.ts";
 import { loadMemberSnoozeOverlay } from "./team/threadSnooze.ts";
 import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
@@ -334,6 +338,7 @@ import {
   filterThreadLinkMetadataForSession,
   filterThreadTitlesForSession,
   guardThreadScopedStreamForSession,
+  guardThreadExecutionStreamForSession,
   makeTeamWsRpcHandlers,
   prepareTeamDispatchAttribution,
   recordTeamDispatchEvents,
@@ -2035,6 +2040,36 @@ export const layerWsRpc = (
         readonly catalogsPerCwd?: ReadonlySet<string>;
         readonly catalogDigests?: boolean;
       }) {
+        if (!(yield* canSeeHostProviders)) {
+          const sharedConfig: ServerConfigPayload = {
+            environment: yield* serverEnvironment.getDescriptor,
+            auth: yield* serverAuth.getDescriptor(),
+            cwd: "/",
+            keybindingsConfigPath: "/",
+            keybindings: [],
+            issues: [],
+            providers: [],
+            availableEditors: [],
+            observability: {
+              logsDirectoryPath: "/",
+              localTracingEnabled: false,
+              otlpTracesEnabled: false,
+              otlpMetricsEnabled: false,
+              otlpLogsEnabled: false,
+            },
+            settings: DEFAULT_SERVER_SETTINGS,
+            shellResumeCompletionMarker: true,
+            shellThreadFamilies: true,
+            threadLinkMetadata: true,
+            shellOlderSettled: true,
+            threadResumeCompletionMarker: true,
+            threadSnapshotPagination: true,
+            threadFind: false,
+            threadFindProgressive: false,
+            serverTime: DateTime.formatIso(yield* DateTime.now),
+          };
+          return sharedConfig;
+        }
         const keybindingsConfig = yield* keybindings.loadConfigState;
         const currentProviders = (yield* canSeeHostProviders)
           ? yield* providerRegistry.getProviders
@@ -2068,7 +2103,7 @@ export const layerWsRpc = (
             : directEndpoints.resolve(),
         });
 
-        return {
+        const response: ServerConfigPayload = {
           environment,
           auth,
           cwd: config.cwd,
@@ -2137,6 +2172,7 @@ export const layerWsRpc = (
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
+        return response;
       });
 
       const refreshGitStatus = (cwd: string) =>
@@ -2570,10 +2606,10 @@ export const layerWsRpc = (
             .pipe(Effect.andThen(readWorkflowScript({ scriptPath: input.scriptPath }))),
         [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
           teamService
-            .assertCanReadThread(currentSessionId, input.threadId)
+            .assertCanReadThreadExecution(currentSessionId, input.threadId)
             .pipe(Effect.andThen(nativeChildWork.getNativeChildWork(input))),
         [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
-          teamService.assertCanReadThread(currentSessionId, input.threadId).pipe(
+          teamService.assertCanReadThreadExecution(currentSessionId, input.threadId).pipe(
             Effect.andThen(
               threadManagement.getTurnItem(input).pipe(
                 Effect.mapError(
@@ -2588,7 +2624,7 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: (input) =>
-          teamService.assertCanReadThread(currentSessionId, input.threadId).pipe(
+          teamService.assertCanReadThreadExecution(currentSessionId, input.threadId).pipe(
             Effect.andThen(
               checkpointDiffQuery.getTurnDiff(input).pipe(
                 Effect.mapError(
@@ -2602,7 +2638,7 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: (input) =>
-          teamService.assertCanReadThread(currentSessionId, input.threadId).pipe(
+          teamService.assertCanReadThreadExecution(currentSessionId, input.threadId).pipe(
             Effect.andThen(
               checkpointDiffQuery.getFullThreadDiff(input).pipe(
                 Effect.mapError(
@@ -2617,7 +2653,7 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.searchThread]: (input) =>
           teamService
-            .assertCanReadThread(currentSessionId, input.threadId)
+            .assertCanReadThreadExecution(currentSessionId, input.threadId)
             .pipe(
               Effect.andThen(
                 threadManagement
@@ -2628,7 +2664,7 @@ export const layerWsRpc = (
               ),
             ),
         [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: (input) =>
-          guardThreadScopedStreamForSession(
+          guardThreadExecutionStreamForSession(
             teamService,
             currentSessionId,
             input.threadId,
@@ -2640,7 +2676,21 @@ export const layerWsRpc = (
           ThreadSearch.searchThreadsWithOlderSettledRows({
             request: input,
             search: threadSearch.search,
-            searchOlderSettled: threadSearch.searchOlderSettled,
+            searchOlderSettled: Effect.fn("ws.orchestration.searchOlderSettled")(
+              function* (request) {
+                const personal = yield* isPersonalTeamServer;
+                return yield* threadSearch.searchOlderSettled({
+                  ...request,
+                  includeBranch: !personal,
+                  ...(personal
+                    ? {
+                        filterReadableThreadIds: (ids: ReadonlyArray<ThreadId>) =>
+                          teamService.filterReadableThreadIds(currentSessionId, ids),
+                      }
+                    : {}),
+                });
+              },
+            ),
             sql,
             readThreads: (threadIds) =>
               threadManagement.readShellSnapshot({ location: "active", threadIds }),
@@ -3045,7 +3095,7 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
-          guardThreadScopedStreamForSession(
+          guardThreadExecutionStreamForSession(
             teamService,
             currentSessionId,
             input.threadId,
@@ -3056,7 +3106,7 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
-          guardThreadScopedStreamForSession(
+          guardThreadExecutionStreamForSession(
             teamService,
             currentSessionId,
             input.threadId,
@@ -4304,7 +4354,10 @@ export const layerWsRpc = (
           teamService
             .assertCanAccessLocalEnvironment(currentSessionId)
             .pipe(Effect.andThen(deletePendingAttachment(input.attachmentId))),
-        [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+        [WS_METHODS.agentSessionsScan]: () =>
+          teamService
+            .assertCanAccessLocalEnvironment(currentSessionId)
+            .pipe(Effect.andThen(agentSessionScanner.scan)),
         [WS_METHODS.agentSessionsImport]: (input) =>
           teamService
             .assertCanAccessLocalEnvironment(currentSessionId)
@@ -4422,7 +4475,7 @@ export const layerWsRpc = (
           vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
         [WS_METHODS.subscribeVcsStatus]: (input) => vcsStatusBroadcaster.streamStatus(input),
         [WS_METHODS.subscribeWorktreeSetup]: (input) =>
-          guardThreadScopedStreamForSession(
+          guardThreadExecutionStreamForSession(
             teamService,
             currentSessionId,
             input.threadId,
@@ -4736,7 +4789,7 @@ export const layerWsRpc = (
               Effect.andThen(terminalManager.close(input)),
             ),
         [WS_METHODS.terminalObserve]: (input) =>
-          guardThreadScopedStreamForSession(
+          guardThreadExecutionStreamForSession(
             teamService,
             currentSessionId,
             ThreadId.make(input.threadId),
@@ -4914,6 +4967,17 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeServerConfig]: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
+              if (!(yield* canSeeHostProviders)) {
+                const config = yield* loadServerConfig({
+                  usageLimitsCommand: false,
+                  workspaceSnapshotsOnDemand: false,
+                  deferNetworkDiscovery: true,
+                });
+                return Stream.concat(
+                  Stream.make({ version: 1 as const, type: "snapshot" as const, config }),
+                  Stream.never,
+                );
+              }
               const usageLimitsCommand = input.usageLimitsCommand === true;
               const workspaceSnapshotsOnDemand = input.workspaceSnapshotsOnDemand === true;
               // Only providers that can scan a cwd answer the client's on-demand catalog fetch.
@@ -5069,7 +5133,7 @@ export const layerWsRpc = (
                 input.providerStatusDeltas === true
                   ? updates.pipe(withProviderStatusDeltas(initialConfig.providers))
                   : updates,
-              );
+              ).pipe(Stream.filterEffect(() => canSeeHostProviders));
             }),
           ),
         [WS_METHODS.subscribeServerLifecycle]: (_input) =>
@@ -5270,6 +5334,7 @@ export const layer = Layer.unwrap(
                           .pipe(Effect.ignore);
                   },
                   teamService.isTeamConfigured(),
+                  (method) => teamService.assertPersonalTeamRpcAllowed(session.sessionId, method),
                 ),
                 rpcInstrumentationLayer,
               ),
