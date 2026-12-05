@@ -106,6 +106,7 @@ describe("Team GitHub onboarding", () => {
       ...state,
       currentMember: member,
       team: {
+        teamType: "professional" as const,
         id: member.teamId,
         name: "Acme",
         defaultViewId: TeamViewId.make("default"),

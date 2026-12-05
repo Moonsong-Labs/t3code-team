@@ -101,7 +101,11 @@ describe("Team WS access enforcement helpers", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice" });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Access Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Access Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -297,7 +301,11 @@ describe("Team WS access enforcement helpers", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,

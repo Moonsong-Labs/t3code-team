@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   IsoDateTime,
   NonNegativeInt,
@@ -26,13 +25,8 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { discoverAntigravitySkills } from "../provider/Drivers/AntigravitySkills.ts";
 import {
-  TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
-  materializeEphemeralLeaseToken,
   materializeTeamProfileAssets,
-  purgeEphemeralLeaseTokens,
-  purgePinnedRelativeTokenFile,
   purgeTeamProfileDirectory,
-  writePinnedRelativeTokenFile,
 } from "./TeamProfileMaterializer.ts";
 
 const platformLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -154,47 +148,6 @@ describe("TeamProfileMaterializer", () => {
           expect(byName.get("shared-slug")?.scope).toBe("team");
 
           // Ephemeral OAuth lease writes chmod 0600 file with ZERO refresh_token, then purges cleanly.
-          yield* materializeEphemeralLeaseToken({
-            stateDir,
-            teamId,
-            virtualInstanceId: virtualId,
-            driver: ProviderDriverKind.make("antigravity"),
-            lease: {
-              providerInstanceId: ProviderInstanceId.make("team-agy"),
-              driver: ProviderDriverKind.make("antigravity"),
-              accessToken: "ya29.ephemeral-team-token",
-              tokenType: "Bearer",
-              expiresAt: IsoDateTime.make("2099-01-01T00:00:00.000Z"),
-              expiresInSeconds: NonNegativeInt.make(3600),
-              email: "team@example.com",
-            },
-          });
-          const tokenPath = NodePath.join(
-            paths.profileDir,
-            "antigravity-acp",
-            TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
-          );
-          const tokenRaw = yield* Effect.promise(() => NodeFSP.readFile(tokenPath, "utf8"));
-          expect(tokenRaw).toContain("ya29.ephemeral-team-token");
-          expect(tokenRaw).not.toContain("refresh_token");
-          if ((yield* HostProcess.Platform) !== "win32") {
-            const stat = yield* Effect.promise(() => NodeFSP.stat(tokenPath));
-            expect(stat.mode & 0o777).toBe(0o600);
-          }
-
-          yield* purgeEphemeralLeaseTokens({
-            stateDir,
-            teamId,
-            virtualInstanceId: virtualId,
-            driver: ProviderDriverKind.make("antigravity"),
-          });
-          const existsAfterPurge = yield* Effect.promise(() =>
-            NodeFSP.access(tokenPath)
-              .then(() => true)
-              .catch(() => false),
-          );
-          expect(existsAfterPurge).toBe(false);
-
           yield* purgeTeamProfileDirectory({
             stateDir,
             teamId,
@@ -271,20 +224,6 @@ describe("TeamProfileMaterializer", () => {
           expect(personalLink).toContain("Personal");
 
           // Codex ephemeral token materialization MUST write zero token files to disk!
-          yield* materializeEphemeralLeaseToken({
-            stateDir,
-            teamId,
-            virtualInstanceId: virtualId,
-            driver: ProviderDriverKind.make("codex"),
-            lease: {
-              providerInstanceId: ProviderInstanceId.make("team-codex"),
-              driver: ProviderDriverKind.make("codex"),
-              accessToken: "codex-memory-only-token",
-              tokenType: "Bearer",
-              expiresAt: IsoDateTime.make("2099-01-01T00:00:00.000Z"),
-              expiresInSeconds: NonNegativeInt.make(3600),
-            },
-          });
           const entries = yield* Effect.promise(() => NodeFSP.readdir(paths.profileDir));
           expect(entries.some((name) => name.includes("token") || name.includes("auth"))).toBe(
             false,
@@ -674,129 +613,6 @@ describe("TeamProfileMaterializer", () => {
           );
           const markerPostStat = yield* Effect.promise(() => NodeFSP.lstat(markerPath));
           expect(markerPostStat.isSymbolicLink()).toBe(false);
-
-          // Symlinked `antigravity-acp` parent dir must NOT redirect ephemeral lease token writes outside profile.
-          const acpDir = NodePath.join(paths.profileDir, "antigravity-acp");
-          yield* Effect.promise(async () => {
-            await NodeFSP.rm(acpDir, { recursive: true, force: true });
-            await NodeFSP.symlink(externalHostDir, acpDir, "dir");
-          });
-          yield* materializeEphemeralLeaseToken({
-            stateDir,
-            teamId,
-            virtualInstanceId: virtualId,
-            driver: ProviderDriverKind.make("antigravity"),
-            lease: {
-              providerInstanceId: ProviderInstanceId.make("team-agy"),
-              driver: ProviderDriverKind.make("antigravity"),
-              accessToken: "ya29.contained-token",
-              tokenType: "Bearer",
-              expiresAt: IsoDateTime.make("2099-01-01T00:00:00.000Z"),
-              expiresInSeconds: NonNegativeInt.make(3600),
-            },
-          });
-          const acpStat = yield* Effect.promise(() => NodeFSP.lstat(acpDir));
-          expect(acpStat.isSymbolicLink()).toBe(false);
-          expect(
-            yield* Effect.promise(() =>
-              NodeFSP.access(NodePath.join(externalHostDir, TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME))
-                .then(() => true)
-                .catch(() => false),
-            ),
-          ).toBe(false);
-
-          // Concurrent parent-swap race regression: swapping `antigravity-acp` to a symlink AFTER
-          // parent pinning MUST NOT redirect either lease-token write or purge to `externalHostDir`.
-          const hostPlatform = yield* HostProcess.Platform;
-          if (hostPlatform === "linux") {
-            const personalSentinel = NodePath.join(
-              externalHostDir,
-              TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME,
-            );
-            const movedAcpDir = NodePath.join(paths.profileDir, "antigravity-acp.moved-write");
-            yield* Effect.promise(async () => {
-              await NodeFSP.writeFile(personalSentinel, "PERSONAL-SECRET", "utf8");
-              await NodeFSP.rm(movedAcpDir, { recursive: true, force: true });
-            });
-            yield* Effect.promise(() =>
-              writePinnedRelativeTokenFile({
-                rootDir: paths.profileDir,
-                relativeSegments: ["antigravity-acp", TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME],
-                contents: '{"token":"team-race-safe"}\n',
-                platform: hostPlatform,
-                beforeLeafOp: async () => {
-                  await NodeFSP.rename(acpDir, movedAcpDir);
-                  await NodeFSP.symlink(externalHostDir, acpDir, "dir");
-                },
-              }),
-            );
-            expect(yield* Effect.promise(() => NodeFSP.readFile(personalSentinel, "utf8"))).toBe(
-              "PERSONAL-SECRET",
-            );
-            expect(
-              yield* Effect.promise(() =>
-                NodeFSP.readFile(
-                  NodePath.join(movedAcpDir, TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME),
-                  "utf8",
-                ),
-              ),
-            ).toBe('{"token":"team-race-safe"}\n');
-
-            // Restore real `antigravity-acp` containing the team token, then race-swap during purge.
-            const movedPurgeDir = NodePath.join(paths.profileDir, "antigravity-acp.moved-purge");
-            yield* Effect.promise(async () => {
-              await NodeFSP.unlink(acpDir);
-              await NodeFSP.rename(movedAcpDir, acpDir);
-              await NodeFSP.rm(movedPurgeDir, { recursive: true, force: true });
-            });
-            yield* Effect.promise(() =>
-              purgePinnedRelativeTokenFile({
-                rootDir: paths.profileDir,
-                relativeSegments: ["antigravity-acp", TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME],
-                platform: hostPlatform,
-                beforeLeafOp: async () => {
-                  await NodeFSP.rename(acpDir, movedPurgeDir);
-                  await NodeFSP.symlink(externalHostDir, acpDir, "dir");
-                },
-              }),
-            );
-            expect(yield* Effect.promise(() => NodeFSP.readFile(personalSentinel, "utf8"))).toBe(
-              "PERSONAL-SECRET",
-            );
-            expect(
-              yield* Effect.promise(() =>
-                NodeFSP.access(NodePath.join(movedPurgeDir, TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME))
-                  .then(() => true)
-                  .catch(() => false),
-              ),
-            ).toBe(false);
-
-            // Directory collision at the token leaf must fail closed without recursive deletion.
-            const collidingTokenDir = NodePath.join(acpDir, TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME);
-            const collidingNestedFile = NodePath.join(collidingTokenDir, "keep.txt");
-            yield* Effect.promise(async () => {
-              await NodeFSP.unlink(acpDir);
-              await NodeFSP.rename(movedPurgeDir, acpDir);
-              await NodeFSP.mkdir(collidingTokenDir, { recursive: true });
-              await NodeFSP.writeFile(collidingNestedFile, "DO_NOT_DELETE", "utf8");
-            });
-            const dirCollisionErr = yield* Effect.promise(() =>
-              writePinnedRelativeTokenFile({
-                rootDir: paths.profileDir,
-                relativeSegments: ["antigravity-acp", TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME],
-                contents: '{"token":"should-refuse"}\n',
-                platform: hostPlatform,
-              }).then(
-                () => undefined,
-                (err) => err as Error,
-              ),
-            );
-            expect(dirCollisionErr).toBeDefined();
-            expect(dirCollisionErr?.message).toContain("Refusing directory collision");
-            expect(yield* Effect.promise(() => NodeFSP.readFile(collidingNestedFile, "utf8"))).toBe(
-              "DO_NOT_DELETE",
-            );
-          }
         } finally {
           yield* Effect.promise(() => NodeFSP.rm(tmp, { recursive: true, force: true }));
         }

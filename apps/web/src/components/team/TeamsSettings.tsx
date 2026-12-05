@@ -271,6 +271,7 @@ export function TeamsSettings({
   });
 
   const [teamNameInput, setTeamNameInput] = useState("");
+  const [teamTypeInput, setTeamTypeInput] = useState<"personal" | "professional">("personal");
   const [ownerPseudoInput, setOwnerPseudoInput] = useState("");
   const [initializing, setInitializing] = useState(false);
 
@@ -341,6 +342,7 @@ export function TeamsSettings({
       input: {
         name: trimmedName,
         ownerPseudo: normalizedPseudo,
+        teamType: teamTypeInput,
       },
     });
     setInitializing(false);
@@ -713,6 +715,33 @@ export function TeamsSettings({
               className="mt-3 space-y-3 pb-3"
               onSubmit={(event) => void handleInitializeTeam(event)}
             >
+              <SettingsRow
+                title={gt("Team type (permanent)")}
+                description={gt(
+                  "Personal Teams support non-commercial, open-source knowledge sharing with individual local accounts, read-only threads, and human-approved notes. Professional Teams support commercial orchestration using authorized API providers only.",
+                )}
+              >
+                <Select
+                  value={teamTypeInput}
+                  onValueChange={(value) => {
+                    if (value === "personal" || value === "professional") setTeamTypeInput(value);
+                  }}
+                >
+                  <SelectTrigger data-testid="team-type-select">
+                    <SelectValue>
+                      {teamTypeInput === "personal" ? gt("Personal Team") : gt("Professional Team")}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="personal">
+                      <T>Personal Team</T>
+                    </SelectItem>
+                    <SelectItem value="professional">
+                      <T>Professional Team</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              </SettingsRow>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <label
@@ -769,7 +798,7 @@ export function TeamsSettings({
         </SettingsSection>
       ) : (
         <>
-          {teamState.singleAccountMode ? (
+          {teamState.team.teamType === "professional" && teamState.singleAccountMode ? (
             <p role="status" className="text-sm text-warning-foreground">
               {gt("Single-Account · Trusted Team")}
             </p>
@@ -839,11 +868,22 @@ export function TeamsSettings({
             >
               <SettingsSection
                 id="teams-workspace"
+                headerAction={
+                  <Badge variant="secondary">
+                    {teamState.team.teamType === "personal"
+                      ? gt("Personal Team")
+                      : gt("Professional Team")}
+                  </Badge>
+                }
                 title={teamState.team.name}
                 icon={<UsersIcon className="size-4" />}
               >
                 <SettingsRow
-                  title={gt("Team workspace")}
+                  title={
+                    teamState.team.teamType === "personal"
+                      ? gt("Personal Team")
+                      : gt("Professional Team")
+                  }
                   description={gt("Connected to {server}. {count} members.", {
                     server: serverBaseUrl || selectedEnvironment.label,
                     count: teamState.members.length,
@@ -1292,6 +1332,7 @@ export function TeamsSettings({
               className="space-y-6"
             >
               <TeamViewsSettingsSection
+                teamType={teamState.team.teamType}
                 key={`views:${selectedEnvironmentId}`}
                 environmentId={selectedEnvironmentId}
                 currentMember={currentMember}
@@ -1299,15 +1340,17 @@ export function TeamsSettings({
                 memberById={teamState.memberById}
                 views={teamState.views}
               />
-              <TeamEnvironmentsSettingsSection
-                singleAccountMode={teamState.singleAccountMode ?? false}
-                key={`envs:${selectedEnvironmentId}`}
-                environmentId={selectedEnvironmentId}
-                currentMember={currentMember}
-                members={teamState.members}
-                memberById={teamState.memberById}
-                environments={teamState.environments}
-              />
+              {teamState.team.teamType === "professional" ? (
+                <TeamEnvironmentsSettingsSection
+                  singleAccountMode={teamState.singleAccountMode ?? false}
+                  key={`envs:${selectedEnvironmentId}`}
+                  environmentId={selectedEnvironmentId}
+                  currentMember={currentMember}
+                  members={teamState.members}
+                  memberById={teamState.memberById}
+                  environments={teamState.environments}
+                />
+              ) : null}
             </div>
           ) : null}
 
@@ -1318,13 +1361,22 @@ export function TeamsSettings({
               aria-labelledby="teams-tab-providers"
               className="space-y-6"
             >
-              <TeamProvidersSettingsSection
-                key={`providers:${selectedEnvironmentId}`}
-                environmentId={selectedEnvironmentId}
-                currentMember={currentMember}
-                memberById={teamState.memberById}
-                providers={teamState.providers}
-              />
+              {teamState.team.teamType === "personal" ? (
+                <SettingsRow
+                  title={gt("Share knowledge, not subscriptions")}
+                  description={gt(
+                    "Each member runs agents locally with their own account. Shared providers, environments, and scheduled tasks are unavailable.",
+                  )}
+                />
+              ) : (
+                <TeamProvidersSettingsSection
+                  key={`providers:${selectedEnvironmentId}`}
+                  environmentId={selectedEnvironmentId}
+                  currentMember={currentMember}
+                  memberById={teamState.memberById}
+                  providers={teamState.providers}
+                />
+              )}
               <TeamGitHubSettingsSection
                 singleAccountMode={teamState.singleAccountMode ?? false}
                 {...(teamState.team ? { teamId: teamState.team.id } : {})}

@@ -1,3 +1,4 @@
+import * as TeamProviderManager from "./TeamProviderManager.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- Local mock GitHub API for remote lease HTTP route tests.
 import * as NodeHttp from "node:http";
 
@@ -158,6 +159,11 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
         Layer.provideMerge(base),
       );
       const fullLayer = Layer.mergeAll(
+        Layer.mock(TeamProviderManager.TeamProviderManager)({
+          issueInternalProxySessionToken: () =>
+            Effect.succeed({ T3_TEAM_PROXY_TOKEN: "runner-api-proxy-token" }),
+          revokeRunnerProxyToken: () => Effect.succeed(true),
+        }),
         TeamGitHubBroker.layer.pipe(Layer.provideMerge(teamService)),
         envAuth,
       );
@@ -186,7 +192,11 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
         });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const invite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -420,8 +430,10 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
             sessionId: aliceSession.sessionId,
             payload: {
               providerInstanceId: ProviderInstanceId.make("test"),
-              driver: ProviderDriverKind.make("acpRegistry"),
-              deliveryStrategy: "remote-only",
+              driver: ProviderDriverKind.make("codex"),
+              deliveryStrategy: "proxy",
+              upstreamBaseUrl: "https://api.openai.com/v1",
+              apiKey: "test-api-key",
             },
           });
           yield* sql`UPDATE team_scheduled_task_meta SET project_id = 'project', runner_provider_id = ${providerInstanceId}
@@ -1198,7 +1210,11 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
         });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const secretKey = TeamGitHubRepository.teamMemberGitHubSecretKey(
           init.team.id,

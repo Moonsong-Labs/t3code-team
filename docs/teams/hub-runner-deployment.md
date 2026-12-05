@@ -1,5 +1,9 @@
 # Single-Host Hub / Runner Deployment (`t3hub` + `t3runner`)
 
+Personal Teams are non-executable collaboration hubs for non-commercial and open-source context sharing. Members run agents locally using their own accounts, share read-only textual history through Views, and individually review and approve incoming notes. Shared providers, runners, terminals, and hub-hosted schedules are unavailable.
+
+Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
+
 When deploying T3 Code Teams on a shared company host, split the **Team Control Plane** (`t3hub`) from the **Execution Runner** (`t3runner`) across two dedicated Linux OS users. Coding agents execute arbitrary shell commands, so keeping them in an unprivileged OS user prevents any agent (or prompt injection) from reading `statev2.sqlite`, `ServerSecretStore`, admin-only View transcripts, or team invite hashes.
 
 ## Architecture

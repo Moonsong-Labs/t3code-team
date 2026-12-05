@@ -7,7 +7,6 @@ import {
 import {
   canManageTeamProviders,
   defaultTeamProviderDeliveryStrategy,
-  isTeamProviderInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type EnvironmentId,
@@ -19,11 +18,8 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
   CloudIcon,
   KeyRoundIcon,
-  Link2Icon,
   PlusIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
@@ -32,7 +28,6 @@ import {
 import { useState, type FormEvent } from "react";
 
 import { m } from "~/i18n/messages";
-import { useEnvironmentProviders } from "~/state/environments";
 import { teamEnvironment } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -50,25 +45,14 @@ import {
   TEAM_PROVIDER_DRIVER_OPTIONS,
 } from "./teamProviderDrivers";
 
-const DELIVERY_STRATEGY_OPTIONS: ReadonlyArray<TeamProviderDeliveryStrategy> = [
-  "proxy",
-  "token-lease",
-  "remote-only",
-];
-
-const MANUAL_LINK_SENTINEL = "__manual__";
+const DELIVERY_STRATEGY_OPTIONS: ReadonlyArray<TeamProviderDeliveryStrategy> = ["proxy"];
 
 function strategyBadgeVariant(
   strategy: TeamProviderDeliveryStrategy,
 ): "info" | "success" | "warning" {
   if (strategy === "proxy") return "success";
-  if (strategy === "token-lease") return "info";
-  return "warning";
-}
 
-function readLinkedServerInstanceId(provider: TeamProvider): string {
-  const raw = provider.config?.linkedServerInstanceId;
-  return typeof raw === "string" ? raw : "";
+  return "warning";
 }
 
 export function TeamProvidersSettingsSection({
@@ -83,8 +67,6 @@ export function TeamProvidersSettingsSection({
   readonly providers: ReadonlyArray<TeamProvider>;
 }) {
   const gt = useGT();
-  const providersByEnvironment = useEnvironmentProviders();
-  const serverProviders = providersByEnvironment.get(environmentId) ?? [];
 
   const canManageScope = useAtomValue(teamEnvironment.upsertProvider.permissionAtom(environmentId));
   const canManage =
@@ -117,27 +99,11 @@ export function TeamProvidersSettingsSection({
   const [apiKeyHeaderInput, setApiKeyHeaderInput] = useState("");
   const [apiKeyPrefixInput, setApiKeyPrefixInput] = useState("");
   const [apiKeyInput, setApiKeyInput] = useState("");
-  const [linkedServerInstanceId, setLinkedServerInstanceId] = useState("");
-  const [showManualOAuth, setShowManualOAuth] = useState(false);
-  const [oauthAccessTokenInput, setOauthAccessTokenInput] = useState("");
-  const [oauthRefreshTokenInput, setOauthRefreshTokenInput] = useState("");
-  const [oauthTokenEndpointInput, setOauthTokenEndpointInput] = useState("");
-  const [oauthClientIdInput, setOauthClientIdInput] = useState("");
-  const [oauthClientSecretInput, setOauthClientSecretInput] = useState("");
   const [enabledInput, setEnabledInput] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [usageRows, setUsageRows] = useState<ReadonlyArray<TeamProviderUsageSummary> | null>(null);
   const [loadingUsage, setLoadingUsage] = useState(false);
-
-  const linkableServerProviders = serverProviders.filter(
-    (candidate) =>
-      candidate.driver === driverInput && !isTeamProviderInstanceId(candidate.instanceId),
-  );
-
-  const selectedLinkedServerProvider =
-    linkableServerProviders.find((candidate) => candidate.instanceId === linkedServerInstanceId) ??
-    null;
 
   const reportError = (title: string, error: unknown) => {
     toastManager.add({
@@ -157,19 +123,11 @@ export function TeamProvidersSettingsSection({
     setApiKeyHeaderInput("");
     setApiKeyPrefixInput("");
     setApiKeyInput("");
-    setLinkedServerInstanceId("");
-    setShowManualOAuth(false);
-    setOauthAccessTokenInput("");
-    setOauthRefreshTokenInput("");
-    setOauthTokenEndpointInput("");
-    setOauthClientIdInput("");
-    setOauthClientSecretInput("");
     setEnabledInput(true);
     if (closeForm) setShowForm(false);
   };
 
   const handleEditProvider = (provider: TeamProvider) => {
-    const linked = readLinkedServerInstanceId(provider);
     setEditingProviderId(provider.providerInstanceId);
     setEditingHasSecret(provider.hasSecret);
     setClearSecretInput(false);
@@ -181,13 +139,6 @@ export function TeamProvidersSettingsSection({
     setApiKeyHeaderInput(provider.apiKeyHeader ?? "");
     setApiKeyPrefixInput(provider.apiKeyPrefix ?? "");
     setApiKeyInput("");
-    setLinkedServerInstanceId(linked);
-    setShowManualOAuth(false);
-    setOauthAccessTokenInput("");
-    setOauthRefreshTokenInput("");
-    setOauthTokenEndpointInput("");
-    setOauthClientIdInput("");
-    setOauthClientSecretInput("");
     setEnabledInput(provider.enabled);
     setShowForm(true);
   };
@@ -210,7 +161,6 @@ export function TeamProvidersSettingsSection({
       return;
     }
     setSaving(true);
-    const trimmedLinkedId = linkedServerInstanceId.trim();
     const result = await runUpsertProvider({
       environmentId,
       input: {
@@ -223,28 +173,8 @@ export function TeamProvidersSettingsSection({
         apiKeyPrefix: apiKeyPrefixInput.length > 0 ? apiKeyPrefixInput : null,
         enabled: enabledInput,
         ...(clearSecretInput ? { clearSecret: true } : {}),
-        ...(strategyInput === "token-lease" && !clearSecretInput
-          ? {
-              sourceServerProviderInstanceId:
-                trimmedLinkedId.length > 0 ? ProviderInstanceId.make(trimmedLinkedId) : null,
-            }
-          : {}),
+
         ...(apiKeyInput.trim().length > 0 ? { apiKey: apiKeyInput.trim() } : {}),
-        ...(oauthAccessTokenInput.trim().length > 0
-          ? { oauthAccessToken: oauthAccessTokenInput.trim() }
-          : {}),
-        ...(oauthRefreshTokenInput.trim().length > 0
-          ? { oauthRefreshToken: oauthRefreshTokenInput.trim() }
-          : {}),
-        ...(oauthTokenEndpointInput.trim().length > 0
-          ? { oauthTokenEndpoint: oauthTokenEndpointInput.trim() }
-          : {}),
-        ...(oauthClientIdInput.trim().length > 0
-          ? { oauthClientId: oauthClientIdInput.trim() }
-          : {}),
-        ...(oauthClientSecretInput.trim().length > 0
-          ? { oauthClientSecret: oauthClientSecretInput.trim() }
-          : {}),
       },
     });
     setSaving(false);
@@ -336,7 +266,7 @@ export function TeamProvidersSettingsSection({
         description={
           canManage
             ? gt(
-                "Configure company API keys or OAuth sessions once on the Team Server. Teammates automatically receive isolated team providers without signing in locally.",
+                "Configure authorized API keys once on the Team Server. Teammates automatically receive isolated team providers without signing in locally. Personal consumer subscriptions are not allowed.",
               )
             : gt(
                 "Team providers are configured by team admins on the Team Server and automatically provisioned to your isolated team profiles.",
@@ -351,7 +281,6 @@ export function TeamProvidersSettingsSection({
           ) : (
             providers.map((provider) => {
               const updater = memberById.get(provider.updatedByMemberId)?.pseudo ?? "admin";
-              const linkedInstance = readLinkedServerInstanceId(provider);
               return (
                 <div
                   key={provider.id}
@@ -378,12 +307,6 @@ export function TeamProvidersSettingsSection({
                         <Badge variant="outline" size="sm">
                           <KeyRoundIcon className="mr-1 size-3" />
                           <T>Credentials stored</T>
-                        </Badge>
-                      ) : null}
-                      {linkedInstance ? (
-                        <Badge variant="outline" size="sm">
-                          <Link2Icon className="mr-1 size-3" />
-                          {gt("Linked: {instance}", { instance: linkedInstance })}
                         </Badge>
                       ) : null}
                     </div>
@@ -496,7 +419,6 @@ export function TeamProvidersSettingsSection({
                   onValueChange={(value) => {
                     if (!value) return;
                     setDriverInput(value);
-                    setLinkedServerInstanceId("");
                     setStrategyInput(
                       defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make(value)),
                     );
@@ -509,7 +431,9 @@ export function TeamProvidersSettingsSection({
                     <SelectValue>{formatTeamDriverLabel(driverInput, gt)}</SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
-                    {TEAM_PROVIDER_DRIVER_OPTIONS.map((option) => (
+                    {TEAM_PROVIDER_DRIVER_OPTIONS.filter((option) =>
+                      ["codex", "claudeAgent", "opencode", "pi"].includes(option.value),
+                    ).map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
                       </SelectItem>
@@ -528,7 +452,7 @@ export function TeamProvidersSettingsSection({
                 <Select
                   value={strategyInput}
                   onValueChange={(value) => {
-                    if (value === "proxy" || value === "token-lease" || value === "remote-only") {
+                    if (value === "proxy") {
                       setStrategyInput(value);
                     }
                   }}
@@ -621,179 +545,7 @@ export function TeamProvidersSettingsSection({
               </div>
             ) : null}
 
-            {strategyInput === "token-lease" ? (
-              <div className="space-y-3 rounded-lg border border-border/60 p-3">
-                <p className="text-xs text-muted-foreground">
-                  <T>
-                    The Team Server holds the sole OAuth refresh token and leases short-lived access
-                    tokens to active teammates. Refresh tokens never leave the Team Server.
-                  </T>
-                </p>
-
-                <div className="space-y-1.5">
-                  <label
-                    className="block text-xs font-medium text-foreground"
-                    htmlFor="team-provider-link-server-instance"
-                  >
-                    <T>Link from Team Server&apos;s signed-in provider</T>
-                  </label>
-                  <Select
-                    value={linkedServerInstanceId || MANUAL_LINK_SENTINEL}
-                    onValueChange={(value) => {
-                      if (!value || value === MANUAL_LINK_SENTINEL) {
-                        setLinkedServerInstanceId("");
-                        return;
-                      }
-                      setLinkedServerInstanceId(value);
-                      setClearSecretInput(false);
-                    }}
-                  >
-                    <SelectTrigger
-                      id="team-provider-link-server-instance"
-                      data-testid="team-provider-link-server-select"
-                    >
-                      <SelectValue>
-                        {selectedLinkedServerProvider
-                          ? `${selectedLinkedServerProvider.displayName ?? selectedLinkedServerProvider.instanceId} (${selectedLinkedServerProvider.instanceId})`
-                          : linkedServerInstanceId
-                            ? linkedServerInstanceId
-                            : gt("Do not link (enter OAuth credentials manually)")}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      <SelectItem value={MANUAL_LINK_SENTINEL}>
-                        {gt("Do not link (enter OAuth credentials manually)")}
-                      </SelectItem>
-                      {linkableServerProviders.map((candidate) => (
-                        <SelectItem key={candidate.instanceId} value={candidate.instanceId}>
-                          {`${candidate.displayName ?? candidate.instanceId} (${candidate.instanceId})`}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                  <p className="text-2xs text-muted-foreground">
-                    {linkableServerProviders.length > 0 ? (
-                      <T>
-                        Imports and leases tokens directly from a provider instance already signed
-                        in under Settings → Providers on this Team Server.
-                      </T>
-                    ) : (
-                      <T>
-                        No matching provider instance is configured on this Team Server yet. Sign in
-                        under Settings → Providers first, or expand manual OAuth credentials below.
-                      </T>
-                    )}
-                  </p>
-                </div>
-
-                <div className="border-t border-border/50 pt-2">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setShowManualOAuth((open) => !open)}
-                    data-testid="team-provider-manual-oauth-toggle"
-                  >
-                    {showManualOAuth ? (
-                      <ChevronDownIcon className="size-3.5" />
-                    ) : (
-                      <ChevronRightIcon className="size-3.5" />
-                    )}
-                    <T>Advanced: manual OAuth credentials</T>
-                  </Button>
-                </div>
-
-                {showManualOAuth ? (
-                  <div className="space-y-2 pt-1" data-testid="team-provider-manual-oauth-fields">
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <div className="space-y-1">
-                        <label
-                          className="block text-xs font-medium text-muted-foreground"
-                          htmlFor="team-provider-oauth-access"
-                        >
-                          <T>OAuth access token (write-only)</T>
-                        </label>
-                        <Input
-                          id="team-provider-oauth-access"
-                          type="password"
-                          data-testid="team-provider-oauth-access-input"
-                          value={oauthAccessTokenInput}
-                          onChange={(event) => {
-                            setOauthAccessTokenInput(event.currentTarget.value);
-                            if (clearSecretInput) setClearSecretInput(false);
-                          }}
-                          placeholder="ya29...."
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label
-                          className="block text-xs font-medium text-muted-foreground"
-                          htmlFor="team-provider-oauth-refresh"
-                        >
-                          <T>OAuth refresh token (write-only)</T>
-                        </label>
-                        <Input
-                          id="team-provider-oauth-refresh"
-                          type="password"
-                          data-testid="team-provider-oauth-refresh-input"
-                          value={oauthRefreshTokenInput}
-                          onChange={(event) => {
-                            setOauthRefreshTokenInput(event.currentTarget.value);
-                            if (clearSecretInput) setClearSecretInput(false);
-                          }}
-                          placeholder="1//..."
-                        />
-                      </div>
-                    </div>
-                    <div className="grid gap-2 sm:grid-cols-3">
-                      <div className="space-y-1">
-                        <label
-                          className="block text-xs font-medium text-muted-foreground"
-                          htmlFor="team-provider-oauth-endpoint"
-                        >
-                          <T>Token endpoint (optional)</T>
-                        </label>
-                        <Input
-                          id="team-provider-oauth-endpoint"
-                          value={oauthTokenEndpointInput}
-                          onChange={(event) =>
-                            setOauthTokenEndpointInput(event.currentTarget.value)
-                          }
-                          placeholder="https://oauth2.googleapis.com/token"
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label
-                          className="block text-xs font-medium text-muted-foreground"
-                          htmlFor="team-provider-oauth-client-id"
-                        >
-                          <T>OAuth client ID (optional)</T>
-                        </label>
-                        <Input
-                          id="team-provider-oauth-client-id"
-                          value={oauthClientIdInput}
-                          onChange={(event) => setOauthClientIdInput(event.currentTarget.value)}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label
-                          className="block text-xs font-medium text-muted-foreground"
-                          htmlFor="team-provider-oauth-client-secret"
-                        >
-                          <T>OAuth client secret (optional)</T>
-                        </label>
-                        <Input
-                          id="team-provider-oauth-client-secret"
-                          type="password"
-                          value={oauthClientSecretInput}
-                          onChange={(event) => setOauthClientSecretInput(event.currentTarget.value)}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            {null}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-4">
@@ -810,7 +562,6 @@ export function TeamProvidersSettingsSection({
                       onCheckedChange={(checked) => {
                         setClearSecretInput(checked);
                         if (checked) {
-                          setLinkedServerInstanceId("");
                         }
                       }}
                       data-testid="team-provider-clear-secret-switch"
@@ -843,9 +594,7 @@ export function TeamProvidersSettingsSection({
       {canManage ? (
         <SettingsRow
           title={gt("Centralized provider usage")}
-          description={gt(
-            "Per-member proxy and OAuth lease request counts recorded on this Team Server.",
-          )}
+          description={gt("Per-member API proxy request counts recorded on this Team Server.")}
         >
           <div className="mt-2 space-y-2 pb-3">
             <div>

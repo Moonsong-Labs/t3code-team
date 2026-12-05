@@ -1,3 +1,6 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -83,6 +86,7 @@ test("enforces team RBAC, server-side Views read/post rules, live revocation, an
 }) => {
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
+    fakeTeamLlm: true,
     members: [
       { pseudo: "alice", role: "owner" },
       { pseudo: "charlie", role: "modo" },
@@ -108,7 +112,16 @@ test("enforces team RBAC, server-side Views read/post rules, live revocation, an
 
   await alice.page.getByTestId("team-init-name").fill("Acme Engineering");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: ProviderInstanceId.make("scenario-api"),
+    script: TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+  });
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 
   await createInviteAndJoin({

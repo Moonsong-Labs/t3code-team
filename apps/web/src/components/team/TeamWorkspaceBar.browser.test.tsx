@@ -57,7 +57,13 @@ const threads = projects.map((project) => ({
 
 const teamState: TeamEnvironmentState = {
   ...EMPTY_TEAM_ENVIRONMENT_STATE,
-  team: { id: teamId, name: "Acme Corp", defaultViewId: viewId, ...timestamp },
+  team: {
+    teamType: "professional",
+    id: teamId,
+    name: "Acme Corp",
+    defaultViewId: viewId,
+    ...timestamp,
+  },
   projectAssignmentByRepoKey: new Map([
     [
       teamProject.repositoryIdentity.canonicalKey,

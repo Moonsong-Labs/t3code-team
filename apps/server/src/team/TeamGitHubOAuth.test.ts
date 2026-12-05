@@ -615,7 +615,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         const session = yield* sessions.issue({ subject: "trusted-alice" });
         const init = yield* team.initializeTeam({
           sessionId: session.sessionId,
-          payload: { name: "Trusted", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Trusted",
+            ownerPseudo: "alice",
+          },
         });
         yield* team.memberSocketConnected(session.sessionId);
         yield* team.setGitHubAppConfig({
@@ -783,7 +787,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         const session = yield* sessions.issue({ subject: "automation-owner" });
         const init = yield* team.initializeTeam({
           sessionId: session.sessionId,
-          payload: { name: "Automation", ownerPseudo: "owner" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Automation",
+            ownerPseudo: "owner",
+          },
         });
         mock.registerPat("old-automation-pat", {
           login: "bot",
@@ -840,7 +848,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme OAuth", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme OAuth",
+            ownerPseudo: "alice",
+          },
         });
         const invite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -1196,7 +1208,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme Device", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Device",
+            ownerPseudo: "alice",
+          },
         });
         const invite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -1442,7 +1458,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme Refresh", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Refresh",
+            ownerPseudo: "alice",
+          },
         });
 
         const remoteEnvId = EnvironmentId.make("env-remote-runner");
@@ -1951,7 +1971,11 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
         });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme Secret Gate", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Secret Gate",
+            ownerPseudo: "alice",
+          },
         });
         yield* team.setGitHubAppConfig({
           sessionId: aliceSession.sessionId,

@@ -434,7 +434,11 @@ describe("TeamGitHubBroker", () => {
         const session = yield* sessions.issue({ subject: "alice" });
         const { owner } = yield* teams.initializeTeam({
           sessionId: session.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         yield* teams.connectMyGitHub({
           sessionId: session.sessionId,
@@ -483,7 +487,11 @@ describe("TeamGitHubBroker", () => {
         const session = yield* sessions.issue({ subject: "alice" });
         const { owner } = yield* teams.initializeTeam({
           sessionId: session.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         yield* teams.memberSocketConnected(session.sessionId);
         yield* teams.connectMyGitHub({
@@ -541,7 +549,11 @@ describe("TeamGitHubBroker", () => {
         });
         const init = yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const aliceId = init.owner.id;
 
@@ -1001,7 +1013,11 @@ describe("TeamGitHubBroker", () => {
         });
         const init = yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         yield* teamService.connectMyGitHub({
           sessionId: ownerSession.sessionId,
@@ -1136,7 +1152,11 @@ describe("TeamGitHubBroker", () => {
           });
           const init = yield* teamService.initializeTeam({
             sessionId: ownerSession.sessionId,
-            payload: { name: "Acme", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Acme",
+              ownerPseudo: "alice",
+            },
           });
           yield* teamService.connectMyGitHub({
             sessionId: ownerSession.sessionId,
@@ -2270,7 +2290,11 @@ describe("TeamGitHubBroker", () => {
           });
           const init = yield* team.initializeTeam({
             sessionId: aliceSession.sessionId,
-            payload: { name: "Acme", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Acme",
+              ownerPseudo: "alice",
+            },
           });
           yield* team.connectMyGitHub({
             sessionId: aliceSession.sessionId,

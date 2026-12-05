@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { TeamType, TeamInitializeInput, TeamProviderDeliveryStrategy } from "./schemas.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   assignableTeamRoles,
@@ -781,13 +783,11 @@ describe("Milestone 6 team providers, skills, and pre-prompts contracts", () => 
       }),
     ).toBe("proxy");
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("antigravity"))).toBe(
-      "token-lease",
+      "remote-only",
     );
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("codex"))).toBe(
-      "token-lease",
-    );
+    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("codex"))).toBe("proxy");
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent"))).toBe(
-      "token-lease",
+      "proxy",
     );
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("cursor"))).toBe(
       "remote-only",
@@ -1215,5 +1215,66 @@ it("keeps same-origin web invites usable when the forwarded port changes", () =>
   expect(parseTeamJoinLink(link.toString())).toMatchObject({
     serverUrl: "http://localhost:4773",
     token: "t3team_test",
+  });
+});
+
+const isTeamType = Schema.is(TeamType);
+const isTeamInitializeInput = Schema.is(TeamInitializeInput);
+const isDeliveryStrategy = Schema.is(TeamProviderDeliveryStrategy);
+
+describe("team compliance boundaries", () => {
+  it("keeps colleagues' Personal Team threads read-only for every role while allowing pending notes", () => {
+    const roles = ["owner", "admin", "modo", "regular"] as const;
+    const view = { readRule: { roles, memberIds: [] }, postRule: { roles, memberIds: [] } };
+    const creatorMemberId = TeamMemberId.make("recipient");
+    const attribution = { ownerKind: "member" as const, creatorMemberId, locked: false };
+    for (const role of roles) {
+      const member = { id: TeamMemberId.make("sender"), role, status: "active" as const };
+      expect(canMemberInterruptTeamTurn({ teamType: "personal", member, attribution, view })).toBe(
+        false,
+      );
+      expect(
+        canMemberRespondToTeamRuntimeRequest({ teamType: "personal", member, attribution, view }),
+      ).toBe(false);
+      expect(
+        canMemberManageTeamQueuedRun({ teamType: "personal", member, attribution, view }),
+      ).toBe(false);
+      expect(canMemberPostInTeamThread({ teamType: "personal", member, attribution, view })).toBe(
+        false,
+      );
+      expect(
+        canMemberPostInTeamThread({ teamType: "professional", member, attribution, view }),
+      ).toBe(true);
+      expect(
+        canMemberLeaveTeamThreadNote({
+          teamType: "personal",
+          member,
+          attribution,
+          view: { ...view, postRule: { roles: [], memberIds: [] } },
+        }),
+      ).toBe(true);
+      expect(
+        canMemberPostInTeamThread({
+          teamType: "personal",
+          member: { ...member, id: creatorMemberId },
+          attribution,
+          view,
+        }),
+      ).toBe(true);
+    }
+  });
+
+  it("requires an explicit immutable team type at creation", () => {
+    expect(isTeamType("personal")).toBe(true);
+    expect(isTeamType("professional")).toBe(true);
+    expect(isTeamType("enterprise")).toBe(false);
+    expect(isTeamInitializeInput({ name: "Team", ownerPseudo: "alice" })).toBe(false);
+    expect(isDeliveryStrategy("consumer-oauth")).toBe(false);
+  });
+  it("requires personal note confirmation for every author role", () => {
+    for (const role of ["owner", "admin", "modo", "regular"] as const) {
+      expect(requiresTeamNoteApprovalConfirmation(role, "personal")).toBe(true);
+      expect(requiresTeamNoteApprovalConfirmation(role, "professional")).toBe(role === "regular");
+    }
   });
 });

@@ -331,6 +331,7 @@ export function resolveTeamThreadPostPermission(input: {
   }
   const view = resolveTeamThreadView({ teamState, threadId });
   const reason = resolveTeamThreadPostBlockReason({
+    teamType: teamState.team.teamType,
     member,
     attribution,
     view,
@@ -540,6 +541,7 @@ export function canCurrentMemberInterruptThread(input: {
         ? null
         : attribution.creatorMemberId;
   const canInterrupt = canMemberInterruptTeamTurn({
+    teamType: teamState?.team?.teamType,
     member,
     attribution,
     view,
@@ -561,6 +563,7 @@ function canCurrentMemberRespondToRuntimeRequest(input: {
 }): boolean {
   const { teamState, threadId, activeRunId, activeUserMessageId } = input;
   if (!teamState || teamState.team === null) return true;
+  if (teamState.team.teamType === "personal") return false;
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") return false;
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
@@ -579,6 +582,7 @@ function canCurrentMemberRespondToRuntimeRequest(input: {
         ? null
         : attribution.creatorMemberId;
   return canMemberRespondToTeamRuntimeRequest({
+    teamType: teamState?.team?.teamType,
     member,
     attribution,
     view,
@@ -599,6 +603,7 @@ export function canCurrentMemberManageQueuedRun(input: {
   const view = resolveTeamThreadView({ teamState, threadId });
   const queuedTurn = resolveTurnAttribution({ teamState, threadId, runId, userMessageId });
   return canMemberManageTeamQueuedRun({
+    teamType: teamState?.team?.teamType,
     member: teamState.currentMember,
     attribution,
     view,
@@ -830,6 +835,8 @@ export function resolveTeamForkModelSelection(input: {
   );
   const usableProviders = targetProviders.filter((entry) => {
     if (!entry.enabled || entry.status === "disabled") return false;
+    if (teamState.team!.teamType === "personal")
+      return isLocalTarget && !isTeamProviderInstanceId(entry.instanceId);
     const parsed = parseTeamProviderInstanceId(entry.instanceId);
     if (parsed?.teamId !== teamId) return false;
     const meta = providerMetaBySourceId.get(parsed.sourceInstanceId);
@@ -922,6 +929,7 @@ export function canCurrentMemberLeaveThreadNote(input: {
   if (!attribution) return false;
   const view = resolveTeamThreadView({ teamState, threadId });
   return canMemberLeaveTeamThreadNote({
+    teamType: teamState.team.teamType,
     member: teamState.currentMember,
     attribution,
     view,
@@ -988,7 +996,7 @@ export function filterProviderEntriesForTeamProject<
   readonly entries: ReadonlyArray<T>;
   readonly teamAssignment: ResolvedProjectTeamAssignment | null | undefined;
 }): ReadonlyArray<T> {
-  if (input.teamAssignment != null) {
+  if (input.teamAssignment != null && input.teamAssignment.team.teamType === "professional") {
     const teamId = input.teamAssignment.team.id;
     return input.entries.filter((entry) =>
       isTeamProviderInstanceIdForTeam(entry.instanceId, teamId),
@@ -1000,7 +1008,7 @@ export function filterProviderEntriesForTeamProject<
 export function listRemoteOnlyTeamProviders(
   teamAssignment: ResolvedProjectTeamAssignment | null | undefined,
 ): ReadonlyArray<TeamProvider> {
-  if (teamAssignment == null) return [];
+  if (teamAssignment == null || teamAssignment.team.teamType === "personal") return [];
   return teamAssignment.teamState.providers.filter(
     (provider) => provider.enabled && provider.deliveryStrategy === "remote-only",
   );
@@ -1029,6 +1037,7 @@ export function canCurrentMemberCreateTeamScheduledTask(
   environmentId?: EnvironmentId | null,
 ): boolean {
   if (!teamState || teamState.team === null) return true;
+  if (teamState.team.teamType === "personal") return false;
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") {
     return false;
@@ -1056,6 +1065,7 @@ export function canCurrentMemberMutateTeamScheduledTask(input: {
 }): boolean {
   const { teamState, taskId, environmentId, boundThreadId } = input;
   if (!teamState || teamState.team === null) return true;
+  if (teamState.team.teamType === "personal") return false;
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") return false;
   const meta = teamState.scheduledTaskMetaByTaskId.get(taskId) ?? null;

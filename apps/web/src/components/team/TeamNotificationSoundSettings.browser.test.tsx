@@ -23,6 +23,7 @@ const teamBId = TeamId.make("team-beta");
 const makeTeamState = (teamId: TeamId, name: string): TeamEnvironmentState => ({
   ...EMPTY_TEAM_ENVIRONMENT_STATE,
   team: {
+    teamType: "professional" as const,
     id: teamId,
     name,
     defaultViewId: TeamViewId.make(`view-${teamId}`),

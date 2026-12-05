@@ -10,11 +10,9 @@ import {
   ProviderSessionId,
   TeamSkillSlug,
   type TeamAssetsDeltaResponse,
-  type TeamProviderLeaseResponse,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -94,7 +92,7 @@ const makeTestLayer = () => {
 
 describe("TeamProviderProxyHttp", () => {
   it.live(
-    "proxies API-key requests with server-injected secret, records centralized usage, leases OAuth tokens without refresh_token, serves delta assets, and returns 403 immediately on revocation",
+    "proxies API-key requests with server-injected secret, records centralized usage, serves delta assets, and returns 403 immediately on revocation",
     () =>
       Effect.gen(function* () {
         const upstreamRequests: Array<{
@@ -152,7 +150,11 @@ describe("TeamProviderProxyHttp", () => {
           const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
           yield* team.initializeTeam({
             sessionId: aliceSession.sessionId,
-            payload: { name: "Acme", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Acme",
+              ownerPseudo: "alice",
+            },
           });
           const bobInvite = yield* team.createInvite({
             sessionId: aliceSession.sessionId,
@@ -165,30 +167,16 @@ describe("TeamProviderProxyHttp", () => {
           });
           const bobSession = yield* sessions.verify(bobRedeemed.accessToken);
 
-          // Alice configures a proxy provider and a token-lease provider.
+          // Alice configures a API proxy provider.
           yield* team.upsertProvider({
             sessionId: aliceSession.sessionId,
             payload: {
               providerInstanceId: ProviderInstanceId.make("company-openai"),
-              driver: ProviderDriverKind.make("acpRegistry"),
+              driver: ProviderDriverKind.make("codex"),
               displayName: "Company OpenAI",
               deliveryStrategy: "proxy",
               upstreamBaseUrl: upstreamOrigin,
               apiKey: "COMPANY_SECRET_API_KEY",
-            },
-          });
-          yield* team.upsertProvider({
-            sessionId: aliceSession.sessionId,
-            payload: {
-              providerInstanceId: ProviderInstanceId.make("company-agy"),
-              driver: ProviderDriverKind.make("antigravity"),
-              displayName: "Company Antigravity",
-              deliveryStrategy: "token-lease",
-              oauthAccessToken: "stale",
-              oauthRefreshToken: "company-master-refresh-never-leaked",
-              oauthExpiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 })),
-              oauthTokenEndpoint: `${upstreamOrigin}/oauth/token`,
-              oauthClientId: "cid",
             },
           });
 
@@ -279,25 +267,6 @@ describe("TeamProviderProxyHttp", () => {
                   entry.requestCount === 1,
               ),
             ).toBe(true);
-
-            // 3. OAuth lease returns short-lived accessToken and ZERO refresh_token!
-            const leaseRes = yield* Effect.promise(() =>
-              handler(
-                new Request("http://team.local/api/team/provider-lease/company-agy", {
-                  method: "POST",
-                  headers: {
-                    authorization: `Bearer ${bobSync.token}`,
-                    "content-type": "application/json",
-                  },
-                  body: JSON.stringify({}),
-                }),
-              ),
-            );
-            expect(leaseRes.status).toBe(200);
-            const leaseText = yield* Effect.promise(() => leaseRes.text());
-            expect(leaseText).not.toContain("company-master-refresh-never-leaked");
-            const leaseBody = JSON.parse(leaseText) as TeamProviderLeaseResponse;
-            expect(leaseBody.accessToken).toBe("leased-short-lived-access");
 
             // 4. Delta assets endpoint supports full sync (?since=0) and incremental delta + tombstones!
             const fullAssetsRes = yield* Effect.promise(() =>
@@ -567,16 +536,6 @@ describe("TeamProviderProxyHttp", () => {
             );
             expect(revokedInternalProxy.status).toBe(403);
             expect(yield* revokedInternalProxy.text).toContain("team_access_revoked");
-
-            const revokedLease = yield* Effect.promise(() =>
-              handler(
-                new Request("http://team.local/api/team/provider-lease/company-agy", {
-                  method: "POST",
-                  headers: { authorization: `Bearer ${bobSync.token}` },
-                }),
-              ),
-            );
-            expect(revokedLease.status).toBe(403);
 
             const revokedAssets = yield* Effect.promise(() =>
               handler(

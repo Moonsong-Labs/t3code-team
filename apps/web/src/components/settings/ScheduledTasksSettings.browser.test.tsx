@@ -337,6 +337,7 @@ describe("ScheduledTasksSettings", () => {
               ]
             : [],
           team: {
+            teamType: "professional" as const,
             id: teamId,
             name: "Trusted",
             defaultViewId: viewId,

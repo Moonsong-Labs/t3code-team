@@ -1,3 +1,5 @@
+import * as PersonalTeamHub from "./hubOnly.ts";
+import * as PersonalTeamMcp from "./mcpAccess.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local mock GitHub API server for TeamService GitHub identity tests.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -98,6 +100,78 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 };
 
 describe("TeamService", () => {
+  it.effect(
+    "Personal Teams reject shared providers, scheduled tasks, and hub execution without a CLI flag",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const session = yield* sessions.issue({ subject: "owner" });
+        const initialized = yield* service.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "alice" },
+        });
+        expect(initialized.team.teamType).toBe("personal");
+        expect(
+          (yield* Effect.result(
+            service.upsertProvider({
+              sessionId: session.sessionId,
+              payload: {
+                providerInstanceId: ProviderInstanceId.make("shared"),
+                driver: ProviderDriverKind.make("codex"),
+                deliveryStrategy: "proxy",
+                upstreamBaseUrl: "https://api.openai.com/v1",
+                apiKey: "test-api-key",
+              },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.deleteProvider({
+              sessionId: session.sessionId,
+              payload: { providerInstanceId: ProviderInstanceId.make("shared") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect((yield* Effect.result(service.listProviderUsage(session.sessionId)))._tag).toBe(
+          "Failure",
+        );
+        expect(
+          (yield* Effect.result(
+            service.attachEnvironment({
+              sessionId: session.sessionId,
+              payload: { environmentId: EnvironmentId.make("personal-runner") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.detachEnvironment({
+              sessionId: session.sessionId,
+              payload: { environmentId: EnvironmentId.make("personal-runner") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(service.assertCanUseScheduledTasks(session.sessionId)))._tag,
+        ).toBe("Failure");
+        expect((yield* Effect.result(service.assertCanUseWorkflows(session.sessionId)))._tag).toBe(
+          "Failure",
+        );
+        expect(yield* PersonalTeamHub.isTeamHubOnlyServer).toBe(true);
+        expect(
+          (yield* Effect.result(PersonalTeamHub.assertLocalAgentRpcExecutionAllowed))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(PersonalTeamHub.assertLocalTerminalRpcExecutionAllowed))._tag,
+        ).toBe("Failure");
+        expect((yield* Effect.result(PersonalTeamMcp.assertPersonalTeamWriteAllowed))._tag).toBe(
+          "Failure",
+        );
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect("stores auto-share only in a personal desktop backend and clears it", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;
@@ -128,7 +202,11 @@ describe("TeamService", () => {
       const session = yield* sessions.issue({ subject: "owner" });
       yield* team.initializeTeam({
         sessionId: session.sessionId,
-        payload: { name: "Shared", ownerPseudo: "alice" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Shared",
+          ownerPseudo: "alice",
+        },
       });
       expect(
         (yield* Effect.result(
@@ -147,7 +225,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner" });
         const init = yield* service.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Schedules", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Schedules",
+            ownerPseudo: "alice",
+          },
         });
         const invite = yield* service.createInvite({
           sessionId: ownerSession.sessionId,
@@ -310,7 +392,11 @@ describe("TeamService", () => {
       const session = yield* sessions.issue({ subject: "trusted-owner" });
       const init = yield* team.initializeTeam({
         sessionId: session.sessionId,
-        payload: { name: "Trusted", ownerPseudo: "alice" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Trusted",
+          ownerPseudo: "alice",
+        },
       });
       expect((yield* team.getState(session.sessionId)).singleAccountMode).toBe(true);
       const input = {
@@ -453,7 +539,11 @@ describe("TeamService", () => {
         yield* Deferred.await(subscribed);
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme Engineering", ownerPseudo: "Alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Engineering",
+            ownerPseudo: "Alice",
+          },
         });
         const seeded = (yield* team.getState(ownerSession.sessionId)).preprompts;
         expect(seeded).toEqual([
@@ -624,13 +714,21 @@ describe("TeamService", () => {
           Effect.exit(
             team.initializeTeam({
               sessionId: sessionA.sessionId,
-              payload: { name: "Team A", ownerPseudo: "alice" },
+              payload: {
+                teamType: "professional" as const,
+                name: "Team A",
+                ownerPseudo: "alice",
+              },
             }),
           ),
           Effect.exit(
             team.initializeTeam({
               sessionId: sessionB.sessionId,
-              payload: { name: "Team B", ownerPseudo: "bob" },
+              payload: {
+                teamType: "professional" as const,
+                name: "Team B",
+                ownerPseudo: "bob",
+              },
             }),
           ),
         ],
@@ -661,7 +759,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-concurrent" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Race Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Race Team",
+            ownerPseudo: "alice",
+          },
         });
 
         // Concurrent single-use invite redemption: exactly one succeeds.
@@ -775,7 +877,11 @@ describe("TeamService", () => {
           const ownerSession = yield* sessions.issue({ subject: "owner" });
           yield* team.initializeTeam({
             sessionId: ownerSession.sessionId,
-            payload: { name: "Rollback Team", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Rollback Team",
+              ownerPseudo: "alice",
+            },
           });
           const invite = yield* team.createInvite({
             sessionId: ownerSession.sessionId,
@@ -811,7 +917,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-stream" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Stream Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Stream Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -896,7 +1006,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-attr" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Attr Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Attr Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -970,7 +1084,11 @@ describe("TeamService", () => {
       const charlie = yield* sessions.issue({ subject: "charlie" });
       const { team: workspace, owner } = yield* team.initializeTeam({
         sessionId: charlie.sessionId,
-        payload: { name: "Snooze Team", ownerPseudo: "charlie" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Snooze Team",
+          ownerPseudo: "charlie",
+        },
       });
       const join = (pseudo: string, role: "regular" | "modo" | "admin" | "owner") =>
         Effect.gen(function* () {
@@ -1279,7 +1397,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-follow" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Follow Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Follow Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -1701,7 +1823,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "RBAC Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "RBAC Team",
+            ownerPseudo: "alice",
+          },
         });
         const alice = init.owner;
 
@@ -1857,7 +1983,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-views" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Views Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Views Team",
+            ownerPseudo: "alice",
+          },
         });
 
         const inviteAndJoin = (pseudo: string, role: "admin" | "modo" | "regular") =>
@@ -2127,7 +2257,11 @@ describe("TeamService", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
 
         const adminInvite = yield* team.createInvite({
@@ -2355,7 +2489,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "owner-m4" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M4 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M4 Team",
+            ownerPseudo: "alice",
+          },
         });
         const inviteMember = (role: "admin" | "modo" | "regular", pseudo: string) =>
           Effect.gen(function* () {
@@ -2976,7 +3114,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-m5" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M5 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M5 Team",
+            ownerPseudo: "alice",
+          },
         });
         const inviteAndJoin = (pseudo: string, role: "admin" | "modo" | "regular") =>
           Effect.gen(function* () {
@@ -3434,7 +3576,11 @@ describe("TeamService", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
 
         const envA = EnvironmentId.make("env-remote-a");
@@ -3898,7 +4044,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-m6" });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M6 Org", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M6 Org",
+            ownerPseudo: "alice",
+          },
         });
         const charlieInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -3928,7 +4078,7 @@ describe("TeamService", () => {
             sessionId: charlieSession.sessionId,
             payload: {
               providerInstanceId: ProviderInstanceId.make("company-llm"),
-              driver: ProviderDriverKind.make("acpRegistry"),
+              driver: ProviderDriverKind.make("codex"),
               displayName: "Company LLM",
               deliveryStrategy: "proxy",
               upstreamBaseUrl: "https://llm.example",
@@ -3949,7 +4099,7 @@ describe("TeamService", () => {
           sessionId: aliceSession.sessionId,
           payload: {
             providerInstanceId: ProviderInstanceId.make("company-llm"),
-            driver: ProviderDriverKind.make("acpRegistry"),
+            driver: ProviderDriverKind.make("codex"),
             displayName: "Company LLM",
             deliveryStrategy: "proxy",
             upstreamBaseUrl: "https://llm.example",
@@ -4039,8 +4189,7 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("bad-oauth"),
               driver: ProviderDriverKind.make("antigravity"),
-              deliveryStrategy: "token-lease",
-              oauthTokenEndpoint: "ftp://evil.example/token",
+              deliveryStrategy: "remote-only",
             },
           }),
         );
@@ -4050,7 +4199,7 @@ describe("TeamService", () => {
           sessionId: aliceSession.sessionId,
           payload: {
             providerInstanceId: ProviderInstanceId.make("company-llm"),
-            driver: ProviderDriverKind.make("acpRegistry"),
+            driver: ProviderDriverKind.make("codex"),
             displayName: "Company LLM",
             deliveryStrategy: "proxy",
             upstreamBaseUrl: "https://llm.example",
@@ -4167,7 +4316,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "GitHub Privacy Corp", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "GitHub Privacy Corp",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -4297,7 +4450,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "m8-owner" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Platform Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Platform Team",
+            ownerPseudo: "alice",
+          },
         });
 
         const modoInvite = yield* team.createInvite({
@@ -5135,7 +5292,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme Engineering", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Engineering",
+            ownerPseudo: "alice",
+          },
         });
 
         // Sole active owner cannot leave the team before transferring ownership.
@@ -5333,7 +5494,7 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("team-bad-link"),
               driver: ProviderDriverKind.make("claudeAgent"),
-              deliveryStrategy: "token-lease",
+              deliveryStrategy: "remote-only",
               config: { linkedServerInstanceId: `team:${init.team.id}:claude` },
               enabled: true,
             },
@@ -5346,9 +5507,8 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("team-bad-link"),
               driver: ProviderDriverKind.make("claudeAgent"),
-              deliveryStrategy: "token-lease",
+              deliveryStrategy: "remote-only",
               clearSecret: true,
-              sourceServerProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
               enabled: true,
             },
           }),
@@ -5649,7 +5809,11 @@ describe("TeamService", () => {
         const replacementInitFiber = yield* team
           .initializeTeam({
             sessionId: aliceSession.sessionId,
-            payload: { name: "Replacement Team", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Replacement Team",
+              ownerPseudo: "alice",
+            },
           })
           .pipe(Effect.forkChild);
         yield* TestClock.adjust(Duration.millis(10));

@@ -15,17 +15,27 @@
 >
 > This fork extends T3 Code with first-class **Team** capabilities:
 >
-> - **Team servers & shared environments** — link a team to an owning `t3server`, attach additional remote environments, and configure per-environment access control.
-> - **Team projects & providers** — assign projects to a team and share team-configured model providers across both local and remote environments.
+> - **Personal Teams** — non-commercial and open-source knowledge sharing: each member runs agents locally with their own account; colleagues can read shared threads, fork locally, and leave notes for explicit owner approval. No shared providers or remote execution.
+> - **Professional Teams** — commercial and multi-agent workflows using authorized API-based providers, with shared environments and server-enforced access control. Personal consumer subscriptions are forbidden.
+> - **Team projects & provider isolation** — Personal Team projects use individual local accounts; Professional Team projects use only the team’s authorized API integrations. Subscriptions, credentials, and quotas are never pooled.
 > - **Member identity & uncluttered UI** — join via deep link or settings with a chosen pseudo, auto-attribute threads (`pseudo: <title>`), filter to your own threads by default with a one-click toggle to view colleagues' threads, and receive notifications only for your threads (or colleagues' threads you explicitly follow).
-> - **Roles, Views, and thread locking** — `owner > admin > modo > regular` hierarchy, server-enforced Views controlling who can read and post, and locked threads restricted to `owner`/`admin`.
-> - **Per-turn GitHub identity forwarding** — run agents on shared servers using the GitHub credentials and commit identity of the user who initiated each turn (never a shared bot account, and never leaking the thread creator's credentials to another user's turn), with strict turn-steering isolation.
+> - **Roles, Views, and thread locking** — `owner > admin > modo > regular` hierarchy, server-enforced Views controlling read access, with strictly read-only colleague threads in Personal Teams and configurable posting in Professional Teams.
+> - **Professional Team GitHub identity forwarding** — run agents on shared servers using the GitHub credentials and commit identity of the user who initiated each turn (never a shared bot account, and never leaking the thread creator's credentials to another user's turn), with strict turn-steering isolation.
 >
 > Read the fork specifications and plan:
 >
 > - **[Teams Overview & Motivation](./docs/teams/README.md)**
 > - **[Teams Architecture & Technical Spec](./docs/teams/architecture.md)**
 > - **[Teams Roadmap](./docs/teams/roadmap.md)**
+
+## AI Provider Compliance & Safety
+
+**Share knowledge, not subscriptions.** T3Code Team is designed around server-enforced separation between two immutable team types:
+
+- **Personal Teams** support non-commercial and open-source knowledge sharing. Each member runs agents locally using their own account. Shared threads are read-only, and every incoming Cross-Thread Note requires individual human review and explicit owner approval. Credentials and quotas are never pooled, and the team hub cannot host agents, terminals, scheduled execution, or remote runners.
+- **Professional Teams** support commercial collaboration and multi-agent workflows exclusively through authorized API-based providers whose terms cover the intended use. Personal consumer subscriptions are strictly forbidden.
+
+Read **[COMPLIANCE.md](./COMPLIANCE.md)** for the full policy, prohibited practices and their reasons, and practical steps to keep your setup compliant. Provider terms remain authoritative; an API integration alone does not authorize every workflow.
 
 ---
 

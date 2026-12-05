@@ -59,6 +59,7 @@ const makeTeamState = (
   };
   return {
     team: {
+      teamType: "professional" as const,
       id: teamId,
       name,
       defaultViewId,
@@ -345,6 +346,24 @@ const makeInviteResult = (token: string): TeamInviteCreatedResult => ({
 });
 
 describe("TeamsSettings", () => {
+  it("shows Personal Team settings and hides shared provider controls", async () => {
+    const previous = teamStateA.team;
+    (teamStateA as { team: typeof previous }).team = { ...previous!, teamType: "personal" };
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await expect
+        .element(screen.getByText("Personal Team", { exact: true }).first())
+        .toBeVisible();
+      await screen.getByTestId("teams-tab-providers").click();
+      await expect
+        .element(screen.getByText("Share knowledge, not subscriptions", { exact: true }))
+        .toBeVisible();
+      expect(screen.getByTestId("team-provider-add-open").query()).toBeNull();
+    } finally {
+      (teamStateA as { team: typeof previous }).team = previous;
+    }
+  });
+
   it("opens a targeted server from a GitHub reconnect action", async () => {
     await using screen = await render(<TeamsSettings initialEnvironmentId={envC} />);
     await expect.element(screen.getByTestId("team-server-select")).toHaveTextContent("Server C");
@@ -592,15 +611,15 @@ describe("TeamsSettings", () => {
     }
   });
 
-  it("renders human-readable SelectValue labels, locked edit ID, clearSecret switch, and collapsed manual OAuth in Providers & Skills tabs", async () => {
+  it("renders human-readable SelectValue labels, locked edit ID, clearSecret switch, and API-only provider configuration in Providers & Skills tabs", async () => {
     const existingProvider: TeamProvider = {
       id: TeamProviderId.make("provider-claude-main"),
       teamId: teamStateA.team!.id,
       providerInstanceId: ProviderInstanceId.make("team-claude-main"),
       driver: ProviderDriverKind.make("claudeAgent"),
       displayName: "Team Claude",
-      deliveryStrategy: "token-lease",
-      upstreamBaseUrl: null,
+      deliveryStrategy: "proxy",
+      upstreamBaseUrl: "https://api.anthropic.com",
       apiKeyHeader: null,
       apiKeyPrefix: null,
       hasSecret: true,
@@ -624,19 +643,17 @@ describe("TeamsSettings", () => {
         .toHaveTextContent("Claude Code");
       await expect
         .element(screen.getByTestId("team-provider-strategy-select"))
-        .toHaveTextContent("Token lease (OAuth)");
+        .toHaveTextContent("Team proxy (API key)");
 
-      // Edit existing token-lease provider -> ID input is disabled, clearSecret switch is shown,
+      // Edit existing API proxy provider -> ID input is disabled, clearSecret switch is shown,
       // and manual OAuth inputs are collapsed by default.
       await screen.getByTestId("team-provider-edit-team-claude-main").click();
       await expect.element(screen.getByTestId("team-provider-id-input")).toBeDisabled();
       await expect
         .element(screen.getByTestId("team-provider-strategy-select"))
-        .toHaveTextContent("Token lease (OAuth)");
+        .toHaveTextContent("Team proxy (API key)");
       await expect.element(screen.getByTestId("team-provider-clear-secret-switch")).toBeVisible();
       expect(screen.getByTestId("team-provider-manual-oauth-fields").query()).toBeNull();
-      await screen.getByTestId("team-provider-manual-oauth-toggle").click();
-      await expect.element(screen.getByTestId("team-provider-manual-oauth-fields")).toBeVisible();
 
       // Skills & Pre-prompts tab: verify human-readable <SelectValue> labels.
       await screen.getByTestId("teams-tab-skills").click();

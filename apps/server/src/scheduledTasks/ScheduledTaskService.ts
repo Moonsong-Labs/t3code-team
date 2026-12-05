@@ -1190,7 +1190,7 @@ export const layer = Layer.effect(
             }
             const threadId = existingThreadId ?? ThreadId.make(`thread:${yield* random.uuidV4()}`);
             const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-            const { provider, providerLease } = yield* RunnerBinding.prepareRunnerTurn(
+            const { provider } = yield* RunnerBinding.prepareRunnerTurn(
               store.value,
               client,
               installed.value,
@@ -1211,7 +1211,7 @@ export const layer = Layer.effect(
                   : Effect.void,
               ),
             );
-            yield* syncRunnerProvider(store.value, provider, providerLease);
+            yield* syncRunnerProvider(store.value, provider);
             return threadId;
           },
         );

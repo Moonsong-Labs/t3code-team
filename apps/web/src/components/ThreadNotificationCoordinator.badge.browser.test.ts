@@ -558,6 +558,7 @@ it("gates team thread notifications by creator, follow state, and completing tur
   };
   const baseTeamState: TeamEnvironmentState = {
     team: {
+      teamType: "professional" as const,
       id: teamId,
       name: "Core",
       defaultViewId: viewId,
@@ -755,6 +756,7 @@ it("defers notifications and sound across team stream races without leaking coll
   };
   const teamState: TeamEnvironmentState = {
     team: {
+      teamType: "professional" as const,
       id: teamId,
       name: "Race Team",
       defaultViewId: viewId,
@@ -949,6 +951,7 @@ it("notifies creator and active turn author on queued messages without duplicati
   const baseTeamState: TeamEnvironmentState = {
     ...EMPTY_TEAM_ENVIRONMENT_STATE,
     team: {
+      teamType: "professional" as const,
       id: teamId,
       name: "Queue Team",
       defaultViewId: viewId,
@@ -1116,6 +1119,7 @@ it("plays per-team sound presets for remote Team Server threads and local team-p
   const teamState: TeamEnvironmentState = {
     ...EMPTY_TEAM_ENVIRONMENT_STATE,
     team: {
+      teamType: "professional" as const,
       id: teamId,
       name: "Sound Team",
       defaultViewId: viewId,
