@@ -450,9 +450,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               project.repositoryIdentity?.canonicalKey ??
               null)
             : null;
-        const projectTeamIdOpt = Option.isSome(teamProviderManagerOpt)
+        const professionalTeamIdOpt = Option.isSome(teamProviderManagerOpt)
           ? yield* teamProviderManagerOpt.value
-              .resolveTeamIdForProject({ projectId, repoIdentityKey })
+              .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
               .pipe(
                 Effect.mapError(
                   (error) =>
@@ -468,8 +468,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? (yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
               )).filter((provider) =>
-                Option.isSome(projectTeamIdOpt)
-                  ? isTeamProviderInstanceIdForTeam(provider.instanceId, projectTeamIdOpt.value)
+                Option.isSome(professionalTeamIdOpt)
+                  ? isTeamProviderInstanceIdForTeam(
+                      provider.instanceId,
+                      professionalTeamIdOpt.value,
+                    )
                   : !isTeamProviderInstanceId(provider.instanceId),
               )
             : [];

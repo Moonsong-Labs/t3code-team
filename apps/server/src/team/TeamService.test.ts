@@ -48,6 +48,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -106,6 +107,55 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 };
 
 describe("TeamService", () => {
+  it.effect.each(["local-binding", "provider-management"] as const)(
+    "privileged %s authorization rejects workspace lookup failures",
+    (operation) =>
+      Effect.gen(function* () {
+        const repository = yield* TeamRepository.TeamRepository;
+        const failing = yield* Ref.make(false);
+        const reads = yield* Ref.make(0);
+        const built = yield* Layer.build(
+          Layer.fresh(TeamService.layer).pipe(
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              Layer.succeed(TeamRepository.TeamRepository, {
+                ...repository,
+                getWorkspace: () =>
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(failing)) {
+                      const count = yield* Ref.updateAndGet(reads, (value) => value + 1);
+                      if (operation === "local-binding" || count === 2) {
+                        return yield* new TeamRepository.TeamRepositoryError({
+                          operation: "getWorkspace",
+                          cause: "injected lookup failure",
+                        });
+                      }
+                    }
+                    return yield* repository.getWorkspace();
+                  }),
+              }),
+            ),
+          ),
+        );
+        const service = Context.get(built, TeamService.TeamService);
+        yield* Ref.set(failing, true);
+        const result =
+          operation === "local-binding"
+            ? yield* Effect.result(service.assertLocalBindingHostAllowed())
+            : yield* Effect.result(
+                service.assertCanManageServerProviders(AuthSessionId.make("local-owner")),
+              );
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag:
+              operation === "local-binding"
+                ? "TeamOperationError"
+                : "EnvironmentAuthorizationError",
+          },
+        });
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
   it.effect(
     "Personal Teams isolate the immutable host creator from promoted owners and shared execution",
     () =>

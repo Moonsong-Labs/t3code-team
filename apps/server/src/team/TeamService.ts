@@ -12209,9 +12209,7 @@ const make = Effect.gen(function* () {
 
   const assertLocalBindingHostAllowed = Effect.fn("TeamService.assertLocalBindingHostAllowed")(
     function* () {
-      const workspaceOpt = yield* repository
-        .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none<TeamWorkspace>()));
+      const workspaceOpt = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
       if (Option.isSome(workspaceOpt)) {
         return yield* new TeamOperationError({
           code: "forbidden",
@@ -12226,7 +12224,14 @@ const make = Effect.gen(function* () {
       yield* assertActorCanExecuteLocally(sessionActor(sessionId));
       const workspaceOpt = yield* repository
         .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none<TeamWorkspace>()));
+        .pipe(
+          Effect.mapError(() =>
+            teamAdminAuthError(
+              "Only team owners and admins can configure or authenticate providers on a Team Server.",
+              "team:provider:write",
+            ),
+          ),
+        );
       if (Option.isNone(workspaceOpt)) return;
       if (workspaceOpt.value.teamType === "personal") return;
       const memberOpt = yield* repository
