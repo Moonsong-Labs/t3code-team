@@ -1405,22 +1405,27 @@ const make = Effect.gen(function* () {
     TeamProviderManager.TeamProviderManager,
   );
 
-  const resolveProjectProfessionalTeamId = Effect.fn(
-    "OrchestratorMcpService.resolveProjectProfessionalTeamId",
-  )(function* (projectId: ProjectId) {
-    if (Option.isNone(teamProviderManagerOption)) return Option.none();
-    const projectOpt = yield* projects
-      .getById(projectId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    const repoIdentityKey = Option.isSome(projectOpt)
-      ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-        projectOpt.value.repositoryIdentity?.canonicalKey ??
-        null)
-      : null;
-    return yield* teamProviderManagerOption.value
-      .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
-      .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
-  });
+  const resolveProfessionalTeamId = Effect.fn("OrchestratorMcpService.resolveProfessionalTeamId")(
+    function* (projectId?: ProjectId) {
+      if (Option.isNone(teamProviderManagerOption)) return Option.none();
+      if (projectId === undefined) {
+        return yield* teamProviderManagerOption.value
+          .resolveProfessionalTeamIdForHost()
+          .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+      }
+      const projectOpt = yield* projects
+        .getById(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const repoIdentityKey = Option.isSome(projectOpt)
+        ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
+          projectOpt.value.repositoryIdentity?.canonicalKey ??
+          null)
+        : null;
+      return yield* teamProviderManagerOption.value
+        .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
+        .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+    },
+  );
 
   const assertProjectProviderAllowed = Effect.fn(
     "OrchestratorMcpService.assertProjectProviderAllowed",
@@ -1795,7 +1800,7 @@ const make = Effect.gen(function* () {
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
     let instanceId = requestedInstanceId;
 
-    const teamIdOpt = yield* resolveProjectProfessionalTeamId(input.parent.thread.projectId);
+    const teamIdOpt = yield* resolveProfessionalTeamId(input.parent.thread.projectId);
     const isolatedProviders = Option.isSome(teamIdOpt)
       ? input.providers.filter((candidate) =>
           isTeamProviderInstanceIdForTeam(candidate.instanceId, teamIdOpt.value),
@@ -2971,10 +2976,7 @@ const make = Effect.gen(function* () {
         unscanned.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const callerTeamIdOpt =
-        parent === undefined
-          ? Option.none()
-          : yield* resolveProjectProfessionalTeamId(parent.thread.projectId);
+      const callerTeamIdOpt = yield* resolveProfessionalTeamId(parent?.thread.projectId);
       const providers = Option.isSome(callerTeamIdOpt)
         ? allProviders.filter((provider) =>
             isTeamProviderInstanceIdForTeam(provider.instanceId, callerTeamIdOpt.value),

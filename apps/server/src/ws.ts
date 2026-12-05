@@ -2790,9 +2790,18 @@ export const layerWsRpc = (
                 return yield* threadManagement.listOlderSettledThreads(input);
               }
               const rows = yield* threadManagement.listActiveShellIndex();
+              const projectIds = input.projectIds === undefined ? null : new Set(input.projectIds);
+              const candidates = rows.filter(
+                (row) =>
+                  row.settledOverride === "settled" &&
+                  row.settledAt !== null &&
+                  row.lineage.relationshipToParent !== "subagent" &&
+                  !row.lineage.sideChat &&
+                  (projectIds === null || projectIds.has(row.projectId)),
+              );
               const readableIds = yield* teamService.filterVisibleShellThreadIds(
                 currentSessionId,
-                rows.map((row) => row.id),
+                candidates.map((row) => row.id),
                 { upstreamCompat },
               );
               return yield* threadManagement.listOlderSettledThreads({

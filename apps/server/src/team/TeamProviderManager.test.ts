@@ -101,6 +101,7 @@ describe("TeamProviderManager compliance", () => {
         expect(
           Option.getOrNull(yield* manager.resolveProfessionalTeamIdForProject({ projectId })),
         ).toBe(teamType === "professional" ? teamId : null);
+        expect(Option.getOrNull(yield* manager.resolveProfessionalTeamIdForHost())).toBeNull();
         const localResult = yield* Effect.result(
           manager.assertProviderAllowedForProject({ projectId, instanceId: personal }),
         );
@@ -136,6 +137,9 @@ describe("TeamProviderManager compliance", () => {
         yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('team-1', 1, 'Hub', ${TeamViewId.make("default")}, ${teamType}, '2026-01-01', '2026-01-01')`;
         const projectId = ProjectId.make("unassigned");
         const instanceId = ProviderInstanceId.make("personal-account");
+        expect(Option.getOrNull(yield* manager.resolveProfessionalTeamIdForHost())).toBe(
+          teamType === "professional" ? "team-1" : null,
+        );
         expect(
           Option.getOrNull(yield* manager.resolveProfessionalTeamIdForProject({ projectId })),
         ).toBe(teamType === "professional" ? "team-1" : null);
@@ -263,6 +267,12 @@ describe("TeamProviderManager compliance", () => {
           _tag: local ? "TeamAssetsRepositoryError" : "TeamRepositoryError",
         },
       });
+      if (failure === "hub-workspace") {
+        expect(yield* Effect.result(manager.resolveProfessionalTeamIdForHost())).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "TeamRepositoryError" },
+        });
+      }
       if (failure !== "turn-recheck") {
         yield* Ref.set(workspaceReads, 0);
         expect(

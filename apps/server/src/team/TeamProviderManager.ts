@@ -208,6 +208,10 @@ export class TeamProviderManager extends Context.Service<
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
     }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
+    readonly resolveProfessionalTeamIdForHost: () => Effect.Effect<
+      Option.Option<TeamId>,
+      TeamRepository.TeamRepositoryError
+    >;
     /** Enforces the strict `team:<T>:*` isolation invariant for any team-assigned project. */
     readonly assertProviderAllowedForProject: (input: {
       readonly projectId: ProjectId;
@@ -759,6 +763,15 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const resolveProfessionalTeamIdForHost = Effect.fn(
+    "TeamProviderManager.resolveProfessionalTeamIdForHost",
+  )(function* () {
+    const workspace = yield* teamRepo.getWorkspace();
+    return Option.isSome(workspace) && workspace.value.teamType === "professional"
+      ? Option.some(workspace.value.id)
+      : Option.none<TeamId>();
+  });
+
   const resolveProfessionalTeamIdForProject = Effect.fn(
     "TeamProviderManager.resolveProfessionalTeamIdForProject",
   )(function* (input: { readonly projectId: ProjectId; readonly repoIdentityKey?: string | null }) {
@@ -1121,6 +1134,7 @@ const make = Effect.gen(function* () {
     syncLocalAssetsDelta,
     resolveTeamIdForProject,
     resolveProfessionalTeamIdForProject,
+    resolveProfessionalTeamIdForHost,
     assertProviderAllowedForProject,
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {

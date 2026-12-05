@@ -9881,11 +9881,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${
-            projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
+            projectIds === undefined
+              ? sql``
+              : sql` AND t.project_id IN (SELECT value FROM json_each(${encodeIdList(projectIds)}))`
           }${
             allowedThreadIds === undefined
               ? sql``
-              : sql` AND t.thread_id IN ${sql.in(allowedThreadIds)}`
+              : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(allowedThreadIds)}))`
           }
       `;
       const belowCursor =

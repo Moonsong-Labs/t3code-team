@@ -3176,6 +3176,80 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect.each(["standalone", "personal", "professional", "lookup-error"] as const)(
+    "outside-thread capabilities respect %s host provider isolation",
+    (host) =>
+      Effect.gen(function* () {
+        const teamId = TeamId.make("company");
+        const api = ProviderInstanceId.make("team:company:api");
+        const other = ProviderInstanceId.make("team:other:api");
+        const local = providerSnapshot({
+          instanceId: codexInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          model: "PRIVATE_HOST_MODEL",
+        });
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          ServerSettings.layerTest({
+            favorites: [{ provider: codexInstanceId, model: "PRIVATE_HOST_MODEL" }],
+          }),
+          providerRegistryLayer([
+            { ...local, displayName: "PRIVATE_HOST_PROVIDER" },
+            providerSnapshot({
+              instanceId: api,
+              driver: ProviderDriverKind.make("codex"),
+              model: "authorized-api-model",
+            }),
+            providerSnapshot({
+              instanceId: other,
+              driver: ProviderDriverKind.make("codex"),
+              model: "other-team-model",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId, api, other]),
+          Layer.mock(TeamProviderManager.TeamProviderManager)({
+            resolveProfessionalTeamIdForHost: () =>
+              host === "lookup-error"
+                ? Effect.fail(
+                    new TeamRepository.TeamRepositoryError({
+                      operation: "getWorkspace",
+                      cause: "injected lookup failure",
+                    }),
+                  )
+                : Effect.succeed(host === "professional" ? Option.some(teamId) : Option.none()),
+          }),
+          Layer.mock(ProjectService.ProjectService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const clientScope: McpInvocationScope = {
+            ...scope,
+            thread: undefined,
+            client: { sessionId: "outside-client", label: "External MCP", access: "full-access" },
+          };
+          if (host === "lookup-error") {
+            assert.equal(
+              (yield* service.capabilities(clientScope).pipe(Effect.flip)).code,
+              "capability_denied",
+            );
+            return;
+          }
+          const capabilities = yield* service.capabilities(clientScope);
+          assert.deepEqual(
+            capabilities.providers.map((provider) => provider.providerInstanceId),
+            host === "professional" ? [api] : [codexInstanceId],
+          );
+          if (host === "professional")
+            assert.notInclude(JSON.stringify(capabilities), "PRIVATE_HOST");
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
   it.effect.each(["unassigned", "personal", "lookup-error"] as const)(
     "driver-only delegation and capabilities isolate local providers in %s contexts",
     (teamContext) =>

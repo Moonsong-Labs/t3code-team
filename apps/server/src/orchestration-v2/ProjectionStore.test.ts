@@ -3428,6 +3428,11 @@ it.effect("SQL list older settled threads below a cursor", () =>
       counts: [],
     });
     assert.deepEqual(yield* list(before, 0, undefined, []), { threadIds: [], counts: [] });
+    const manyAllowed = Array.from({ length: 33_000 }, (_, index) => id(`absent-${index}`));
+    assert.deepEqual(yield* list(before, 0, undefined, [...manyAllowed, id("d")]), {
+      threadIds: [],
+      counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 

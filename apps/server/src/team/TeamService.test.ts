@@ -64,6 +64,7 @@ import { localSyncMirroredMessageId, localSyncMirroredRunId } from "./TeamLocalS
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
+import { runTeamMigrations, TEAM_MIGRATIONS } from "./migrations.ts";
 import * as TeamService from "./TeamService.ts";
 import { recordTeamDispatchEvents, recordTeamThreadLaunch } from "./wsHandlers.ts";
 
@@ -107,6 +108,60 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 };
 
 describe("TeamService", () => {
+  it.effect(
+    "earliest inactive owner backfill never transfers Personal host execution to a later owner",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE team_schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`;
+        for (const migration of TEAM_MIGRATIONS.filter((migration) => migration.id < 20)) {
+          yield* migration.up(sql);
+          yield* sql`INSERT INTO team_schema_migrations VALUES (${migration.id}, ${migration.name}, '2026-01-01T00:00:00.000Z')`;
+        }
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('historical', 1, 'Personal history', 'view', 'personal', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('original', 'historical', 'original', 'owner', 'suspended', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'), ('later', 'historical', 'later', 'owner', 'active', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')`;
+        yield* runTeamMigrations();
+        expect(yield* sql`SELECT creator_member_id FROM team_workspaces`).toEqual([
+          { creator_member_id: "original" },
+        ]);
+        const built = yield* Layer.build(
+          TeamService.layer.pipe(
+            Layer.provideMerge(TeamRepository.layer),
+            Layer.provide(
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "migration-test",
+                legacyCookieName: undefined,
+              }),
+            ),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        );
+        const service = Context.get(built, TeamService.TeamService);
+        for (const id of ["original", "later"]) {
+          expect(
+            (yield* Effect.result(
+              service.assertActorCanExecuteLocally({
+                kind: "member",
+                memberId: TeamMemberId.make(id),
+              }),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        yield* sql`UPDATE team_members SET status = 'active' WHERE id = 'original'`;
+        yield* service.assertActorCanExecuteLocally({
+          kind: "member",
+          memberId: TeamMemberId.make("original"),
+        });
+        expect(
+          (yield* Effect.result(
+            service.assertActorCanExecuteLocally({
+              kind: "member",
+              memberId: TeamMemberId.make("later"),
+            }),
+          ))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+  );
   it.effect.each(["local-binding", "provider-management"] as const)(
     "privileged %s authorization rejects workspace lookup failures",
     (operation) =>
