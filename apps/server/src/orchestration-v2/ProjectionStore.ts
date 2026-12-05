@@ -481,6 +481,7 @@ export interface ProjectionTimelinePageOptions {
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
+  readonly sharedTextOnly?: boolean;
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -2469,6 +2470,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       >["inputIntent"];
       readonly createdBy?: "user" | "agent" | "system";
       readonly messageId?: MessageId;
+      readonly workflowScript?: boolean;
       readonly runStatus?: string | undefined;
       readonly attemptId?: string | null;
       readonly attemptStatus?: string | null;
@@ -7186,6 +7188,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           type: OrchestrationV2TurnItem["type"];
           input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
           created_by: "user" | "agent" | "system" | null;
+          workflow_script: number | null;
           message_id: string | null;
           status: OrchestrationV2TurnItem["status"];
           ordinal: number;
@@ -7196,6 +7199,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ${includeAttempts ? sql`attempt.status` : sql`NULL`} AS attempt_status,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
+          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.workflowScript') END AS workflow_script,
           CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
         FROM orchestration_v2_projection_turn_items AS item
         ${
@@ -7225,6 +7229,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           attemptStatus: row.attempt_status,
           ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
           ...(row.created_by === null ? {} : { createdBy: row.created_by }),
+          ...(row.workflow_script === 1 ? { workflowScript: true } : {}),
           ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
         }));
         const local: Array<TimelineIndexRow> = items.map((item) => ({
@@ -7362,6 +7367,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         type: OrchestrationV2TurnItem["type"];
         input_intent: NonNullable<TimelineIndexItem["inputIntent"]> | null;
         created_by: "user" | "agent" | "system" | null;
+        workflow_script: number | null;
         message_id: string | null;
         status: OrchestrationV2TurnItem["status"];
         ordinal: number;
@@ -7376,6 +7382,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ${includePersistentOutput ? sql`item.inline_work_output` : sql`0`} AS persistent_output,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.inputIntent') END AS input_intent,
           CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.createdBy') END AS created_by,
+          CASE WHEN item.type = 'user_message' THEN json_extract(item.payload_json, '$.workflowScript') END AS workflow_script,
           CASE WHEN item.type IN ('user_message', 'assistant_message') THEN json_extract(item.payload_json, '$.messageId') END AS message_id
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
@@ -7406,6 +7413,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         persistentOutput: row.persistent_output === 1,
         ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
         ...(row.created_by === null ? {} : { createdBy: row.created_by }),
+        ...(row.workflow_script === 1 ? { workflowScript: true } : {}),
         ...(row.message_id === null ? {} : { messageId: MessageId.make(row.message_id) }),
       }));
     });
@@ -8069,10 +8077,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       totalItems: number,
     ) {
       const threadId = local.records.thread.id;
+      const sharedText = sql`AND (item.type = 'assistant_message'
+        OR (item.type = 'user_message'
+          AND COALESCE(json_extract(item.payload_json, '$.workflowScript'), 0) = 0))`;
+      const messagesOnly = options.sharedTextOnly === true || options.view !== "activity";
+      const viewFilter = options.sharedTextOnly
+        ? sharedText
+        : messagesOnly
+          ? sql`AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`
+          : sql``;
       if (options.itemId !== undefined) {
-        const found = (yield* local.read(sql`AND item.turn_item_id = ${options.itemId}`)).filter(
-          local.isVisible,
-        );
+        const found = (yield* local.read(
+          sql`AND item.turn_item_id = ${options.itemId} ${options.sharedTextOnly ? sharedText : sql``}`,
+        )).filter(local.isVisible);
         const matching = yield* Effect.forEach(found, (item) =>
           local
             .visibleBefore(item.ordinal, item.id)
@@ -8092,12 +8109,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       if (start === undefined) return { matching: [], totalItems, hasEarlier: false };
       const base = yield* local.visibleBefore(start);
       const hiddenAfter = local.hidden.filter((row) => row.ordinal >= start).length;
-      const messagesOnly = options.view !== "activity";
       const candidates = (yield* local.read(
-        messagesOnly
-          ? sql`AND item.ordinal >= ${start}
-              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`
-          : sql`AND item.ordinal >= ${start}`,
+        sql`AND item.ordinal >= ${start} ${viewFilter}`,
         sql`LIMIT ${firstPosition - base + Math.min(options.limit, totalItems) + 1 + hiddenAfter}`,
       )).filter(local.isVisible);
       const positions = new Map<string, number>();
@@ -8124,8 +8137,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         (base > 0 &&
           (!messagesOnly ||
             (yield* local.read(
-              sql`AND item.ordinal < ${start}
-                AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+              sql`AND item.ordinal < ${start} ${viewFilter}`,
               sql`LIMIT ${local.hidden.length + 1}`,
             )).some(local.isVisible)));
       return { matching, totalItems, hasEarlier };
@@ -8210,6 +8222,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     );
               const inView = index.visible
                 .map((row, position) => ({ ...row, position }))
+                .filter(
+                  (row) =>
+                    !options.sharedTextOnly ||
+                    row.item.type === "assistant_message" ||
+                    (row.item.type === "user_message" && !row.item.workflowScript),
+                )
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||

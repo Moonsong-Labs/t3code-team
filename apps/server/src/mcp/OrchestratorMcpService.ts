@@ -4005,6 +4005,7 @@ const make = Effect.gen(function* () {
             : {}),
           limit,
           view,
+          ...(personalTeamHub ? { sharedTextOnly: true } : {}),
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
