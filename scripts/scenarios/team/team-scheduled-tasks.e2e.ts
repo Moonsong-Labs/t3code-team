@@ -1,3 +1,4 @@
+import { installTeamApiProbe } from "./api-provider-fixture.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -362,6 +363,7 @@ test("Milestone 8: team and member scheduled-task permissions, attribution, and 
 
 async function checkSingleServer(viteUrl: string) {
   await using topology = await startTeamTopology({
+    fakeTeamLlm: true,
     viteUrl,
     members: [
       { pseudo: "alice", role: "owner" },
@@ -385,6 +387,7 @@ async function checkSingleServer(viteUrl: string) {
   NodeFS.writeFileSync(probeScriptPath, AUTOMATION_PROBE_ACP, "utf8");
   const probeLogPath = NodePath.join(projectDir, "automation-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("auto-probe");
+  installTeamApiProbe([topology.teamServer.home], probeInstanceId, probeScriptPath);
 
   await runPromise(
     Effect.gen(function* () {
@@ -512,9 +515,10 @@ async function checkSingleServer(viteUrl: string) {
       yield* owner["team.upsertProvider"]({
         providerInstanceId: probeInstanceId,
         displayName: "Shared Automation Probe",
-        driver: ProviderDriverKind.make("acpRegistry"),
-        deliveryStrategy: "remote-only",
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+        driver: ProviderDriverKind.make("pi"),
+        deliveryStrategy: "proxy",
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
       });
       yield* owner["server.updateSettings"]({
         patch: {
@@ -940,6 +944,8 @@ async function checkAttachedRunner(viteUrl: string) {
   NodeFS.writeFileSync(probePath, AUTOMATION_PROBE_ACP, "utf8");
   const records = NodePath.join(projectDir, "automation-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("scheduled-runner-probe");
+  installTeamApiProbe([runner.home], probeInstanceId, probePath);
+  installTeamApiProbe([runner.home], "scheduled-runner-proxy", probePath);
   await alice.pairWithRemoteServer({ host: hub.origin, pairingToken: hub.pairingToken });
   await alice.open("/settings/teams");
   await alice.page.getByTestId("team-server-select").click();
@@ -978,19 +984,19 @@ async function checkAttachedRunner(viteUrl: string) {
       yield* owner["team.upsertProvider"]({
         providerInstanceId: probeInstanceId,
         displayName: "Attached runner probe",
-        driver: ProviderDriverKind.make("acpRegistry"),
-        deliveryStrategy: "remote-only",
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
+        driver: ProviderDriverKind.make("pi"),
+        deliveryStrategy: "proxy",
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
       });
       const proxyProviderId = ProviderInstanceId.make("scheduled-runner-proxy");
       yield* owner["team.upsertProvider"]({
         providerInstanceId: proxyProviderId,
         displayName: "Attached runner proxy probe",
-        driver: ProviderDriverKind.make("acpRegistry"),
+        driver: ProviderDriverKind.make("pi"),
         deliveryStrategy: "proxy",
         upstreamBaseUrl: llm.origin,
         apiKey: llm.expectedApiKey,
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probePath] },
       });
       const projects = yield* worker[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
         Stream.runHead,

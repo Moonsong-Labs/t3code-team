@@ -1,3 +1,4 @@
+import { installTeamApiProbe } from "./api-provider-fixture.ts";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessTokenType,
@@ -28,7 +29,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
@@ -156,6 +156,7 @@ test("unmodified upstream mobile client inherits member identity via standard pa
   app,
 }) => {
   await using topology = await startTeamTopology({
+    fakeTeamLlm: true,
     viteUrl: app.baseUrl ?? "",
     members: [
       { pseudo: "alice", role: "owner" },
@@ -697,20 +698,21 @@ test("unmodified upstream mobile client inherits member identity via standard pa
         expect(String(localPostError.message)).toContain("Note");
 
         const teamState = yield* aliceWsClient["team.getState"]({});
-        const path = yield* Path.Path;
+
         const replaySource = ProviderInstanceId.make("scheduled-mobile-replay");
+        installTeamApiProbe(
+          [topology.teamServer.home],
+          replaySource,
+          TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+        );
         const replayInstance = makeTeamProviderInstanceId(teamState.team!.id, replaySource);
         yield* aliceWsClient["team.upsertProvider"]({
           providerInstanceId: replaySource,
           displayName: "Scheduled Replay",
-          driver: ProviderDriverKind.make("acpRegistry"),
+          driver: ProviderDriverKind.make("pi"),
           deliveryStrategy: "proxy",
-          upstreamBaseUrl: "http://127.0.0.1:1",
-          config: {
-            source: "local",
-            commandPath: process.execPath,
-            commandArgs: [path.join(TEAM_APP_DIR, "apps/server/scripts/dev-replay-agent.ts")],
-          },
+          apiKey: topology.fakeTeamLlm!.expectedApiKey,
+          upstreamBaseUrl: topology.fakeTeamLlm!.origin,
         });
         yield* Effect.promise(() =>
           expect

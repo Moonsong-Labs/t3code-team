@@ -1,3 +1,4 @@
+import { installTeamApiProbe } from "./api-provider-fixture.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe script and reads its JSONL log.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -342,6 +343,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   app,
 }) => {
   await using topology = await startTeamTopology({
+    fakeTeamLlm: true,
     viteUrl: app.baseUrl ?? "",
     extraRemoteEnvironments: 1,
     members: [
@@ -462,21 +464,28 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
     "apps/server/scripts/dev-replay-agent.ts",
   );
 
+  const apiProbeHomes = [
+    topology.teamServer.home,
+    ...Object.values(topology.members).map((member) => member.home),
+  ];
+  installTeamApiProbe(apiProbeHomes, teamReplaySourceId, devReplayAgentPath);
+  installTeamApiProbe(
+    apiProbeHomes,
+    probeInstanceId,
+    NodePath.join(teamProjectDir, "mcp-probe-agent.mjs"),
+  );
+
   const upsertReplayRes = await callBearerRpc(
     topology.teamServer.origin,
     claraBearerToken,
     (client) =>
       client["team.upsertProvider"]({
         providerInstanceId: teamReplaySourceId,
-        driver: ProviderDriverKind.make("acpRegistry"),
+        driver: ProviderDriverKind.make("pi"),
         displayName: "Team Replay (dev)",
         deliveryStrategy: "proxy",
-        upstreamBaseUrl: "http://127.0.0.1:1",
-        config: {
-          source: "local",
-          commandPath: process.execPath,
-          commandArgs: [devReplayAgentPath],
-        },
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
         enabled: true,
       }),
   );
@@ -915,7 +924,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
         patch: {
           defaultModelSelection: {
             instanceId: teamReplayVirtualId,
-            model: "approval",
+            model: "openai/approval",
           },
           defaultRuntimeMode: "approval-required",
         },
@@ -1159,15 +1168,11 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
     (client) =>
       client["team.upsertProvider"]({
         providerInstanceId: probeInstanceId,
-        driver: ProviderDriverKind.make("acpRegistry"),
+        driver: ProviderDriverKind.make("pi"),
         displayName: "Team MCP Probe",
         deliveryStrategy: "proxy",
-        upstreamBaseUrl: "http://127.0.0.1:1",
-        config: {
-          source: "local",
-          commandPath: process.execPath,
-          commandArgs: [NodePath.join(teamProjectDir, "mcp-probe-agent.mjs")],
-        },
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
         enabled: true,
       }),
   );

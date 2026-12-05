@@ -1,3 +1,4 @@
+import { installTeamApiProbe } from "./api-provider-fixture.ts";
 import { selectTeamWorkspace } from "./ui-helpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP git probe and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
@@ -301,6 +302,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   app,
 }) => {
   await using topology = await startTeamTopology({
+    fakeTeamLlm: true,
     viteUrl: app.baseUrl ?? "",
     members: [
       { pseudo: "alice", role: "owner" },
@@ -326,6 +328,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   NodeFS.writeFileSync(probeScriptPath, GITHUB_PROBE_ACP, "utf8");
   const probeLogPath = NodePath.join(projectDir, "github-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("github-probe");
+  installTeamApiProbe([topology.teamServer.home], probeInstanceId, probeScriptPath);
 
   // Register our GitHub Probe ACP agent and set it as default model on Team Server.
   await runPromise(
@@ -399,10 +402,11 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
       if (state.team === null) throw new Error("Missing team");
       yield* client["team.upsertProvider"]({
         providerInstanceId: probeInstanceId,
-        driver: ProviderDriverKind.make("acpRegistry"),
+        driver: ProviderDriverKind.make("pi"),
         displayName: "GitHub Probe",
-        deliveryStrategy: "remote-only",
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+        deliveryStrategy: "proxy",
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
         enabled: true,
       });
       yield* client["server.updateSettings"]({

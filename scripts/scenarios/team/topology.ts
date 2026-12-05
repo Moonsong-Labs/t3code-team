@@ -851,6 +851,10 @@ export function startT3ServerProcess(input: {
     const node = yield* HostProcess.ExecutablePath;
     const hostEnvironment = yield* HostProcess.Environment;
     yield* prepareHome(input.home);
+    // Keep host login profiles from moving real provider CLIs ahead of test shims.
+    const scenarioShell = path.join(input.home, "bin", "bash");
+    yield* fs.writeFileString(scenarioShell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
+    yield* fs.chmod(scenarioShell, 0o755);
     if (input.settingsPatch !== undefined) {
       const settingsPath = path.join(input.home, "userdata/settings.json");
       const currentRaw = yield* fs.readFileString(settingsPath);
@@ -881,6 +885,7 @@ export function startT3ServerProcess(input: {
       ],
       env: {
         PATH: `${path.join(input.home, "bin")}:${hostEnvironment.PATH ?? ""}`,
+        SHELL: scenarioShell,
         HOME: input.userHomeOverride ?? hostEnvironment.HOME,
         T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
         T3CODE_DEV_ALLOWED_ORIGINS: input.allowedOrigins.join(","),
