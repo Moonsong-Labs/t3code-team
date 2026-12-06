@@ -1,3 +1,4 @@
+import * as PersonalTeamHub from "./hubOnly.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local mock GitHub API server for TeamService GitHub identity tests.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -8,6 +9,7 @@ import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthRelayWriteScope,
   AuthSessionId,
@@ -23,15 +25,21 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   TeamMemberId,
+  TeamEnvironmentRecordId,
+  TeamSkillId,
+  TeamPrepromptId,
   ThreadId,
   effectiveTeamThreadNoteHash,
   type AuthClientMetadata,
+  type EnvironmentAuthorizationError,
+  type TeamOperationError,
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
   type ScheduledTask,
   type TeamStateStreamEvent,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -40,11 +48,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 
+import { createPendingAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
@@ -55,6 +65,7 @@ import { localSyncMirroredMessageId, localSyncMirroredRunId } from "./TeamLocalS
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
+import { runTeamMigrations, TEAM_MIGRATIONS } from "./migrations.ts";
 import * as TeamService from "./TeamService.ts";
 import { recordTeamDispatchEvents, recordTeamThreadLaunch } from "./wsHandlers.ts";
 
@@ -98,6 +109,858 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 };
 
 describe("TeamService", () => {
+  it.effect(
+    "earliest inactive owner backfill never transfers Personal host execution to a later owner",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE team_schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`;
+        for (const migration of TEAM_MIGRATIONS.filter((migration) => migration.id < 20)) {
+          yield* migration.up(sql);
+          yield* sql`INSERT INTO team_schema_migrations VALUES (${migration.id}, ${migration.name}, '2026-01-01T00:00:00.000Z')`;
+        }
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('historical', 1, 'Personal history', 'view', 'personal', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('original', 'historical', 'original', 'owner', 'suspended', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'), ('later', 'historical', 'later', 'owner', 'active', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')`;
+        yield* runTeamMigrations();
+        expect(yield* sql`SELECT creator_member_id FROM team_workspaces`).toEqual([
+          { creator_member_id: "original" },
+        ]);
+        const built = yield* Layer.build(
+          TeamService.layer.pipe(
+            Layer.provideMerge(TeamRepository.layer),
+            Layer.provide(
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "migration-test",
+                legacyCookieName: undefined,
+              }),
+            ),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        );
+        const service = Context.get(built, TeamService.TeamService);
+        for (const id of ["original", "later"]) {
+          expect(
+            (yield* Effect.result(
+              service.assertActorCanExecuteLocally({
+                kind: "member",
+                memberId: TeamMemberId.make(id),
+              }),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        yield* sql`UPDATE team_members SET status = 'active' WHERE id = 'original'`;
+        yield* service.assertActorCanExecuteLocally({
+          kind: "member",
+          memberId: TeamMemberId.make("original"),
+        });
+        expect(
+          (yield* Effect.result(
+            service.assertActorCanExecuteLocally({
+              kind: "member",
+              memberId: TeamMemberId.make("later"),
+            }),
+          ))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+  );
+  it.effect.each(["local-binding", "provider-management"] as const)(
+    "privileged %s authorization rejects workspace lookup failures",
+    (operation) =>
+      Effect.gen(function* () {
+        const repository = yield* TeamRepository.TeamRepository;
+        const failing = yield* Ref.make(false);
+        const reads = yield* Ref.make(0);
+        const built = yield* Layer.build(
+          Layer.fresh(TeamService.layer).pipe(
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              Layer.succeed(TeamRepository.TeamRepository, {
+                ...repository,
+                getWorkspace: () =>
+                  Effect.gen(function* () {
+                    if (yield* Ref.get(failing)) {
+                      const count = yield* Ref.updateAndGet(reads, (value) => value + 1);
+                      if (operation === "local-binding" || count === 2) {
+                        return yield* new TeamRepository.TeamRepositoryError({
+                          operation: "getWorkspace",
+                          cause: "injected lookup failure",
+                        });
+                      }
+                    }
+                    return yield* repository.getWorkspace();
+                  }),
+              }),
+            ),
+          ),
+        );
+        const service = Context.get(built, TeamService.TeamService);
+        yield* Ref.set(failing, true);
+        const result =
+          operation === "local-binding"
+            ? yield* Effect.result(service.assertLocalBindingHostAllowed())
+            : yield* Effect.result(
+                service.assertCanManageServerProviders(AuthSessionId.make("local-owner")),
+              );
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag:
+              operation === "local-binding"
+                ? "TeamOperationError"
+                : "EnvironmentAuthorizationError",
+          },
+        });
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+  it.effect.each([false, true])(
+    "Personal pending attachments belong only to the active creator with teamHubOnly=%s",
+    (teamHubOnly) =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* service.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Attachments", ownerPseudo: "alice" },
+        });
+        const pending = createPendingAttachmentId("png");
+        expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(!teamHubOnly);
+        expect(yield* service.canReadAttachment(creator.sessionId, "unscoped.png")).toBe(false);
+        for (const role of ["admin", "owner"] as const) {
+          const invite = yield* service.createInvite({
+            sessionId: creator.sessionId,
+            payload: { role, prefilledPseudo: role },
+          });
+          const joined = yield* service.redeemInvite({
+            token: invite.token,
+            pseudo: role,
+            client: testClient,
+            proofKeyThumbprint: `jkt-${role}`,
+          });
+          const colleague = yield* sessions.verify(joined.accessToken);
+          expect(yield* service.canReadAttachment(colleague.sessionId, pending)).toBe(false);
+        }
+        yield* sql`UPDATE team_members SET status = 'suspended' WHERE id = ${initialized.owner.id}`;
+        expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(false);
+        expect(yield* assets.listPreprompts(initialized.team.id)).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(teamHubOnly))),
+  );
+
+  it.effect(
+    "Personal Teams isolate the immutable host creator from promoted owners and shared execution",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const session = yield* sessions.issue({ subject: "owner" });
+        const initialized = yield* service.initializeTeam({
+          sessionId: session.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "alice" },
+        });
+        expect(initialized.team.teamType).toBe("personal");
+        expect(
+          (yield* Effect.result(
+            service.upsertProvider({
+              sessionId: session.sessionId,
+              payload: {
+                providerInstanceId: ProviderInstanceId.make("shared"),
+                driver: ProviderDriverKind.make("codex"),
+                deliveryStrategy: "proxy",
+                upstreamBaseUrl: "https://api.openai.com/v1",
+                apiKey: "test-api-key",
+              },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.deleteProvider({
+              sessionId: session.sessionId,
+              payload: { providerInstanceId: ProviderInstanceId.make("shared") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect((yield* Effect.result(service.listProviderUsage(session.sessionId)))._tag).toBe(
+          "Failure",
+        );
+        expect(
+          (yield* Effect.result(
+            service.attachEnvironment({
+              sessionId: session.sessionId,
+              payload: { environmentId: EnvironmentId.make("personal-runner") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.detachEnvironment({
+              sessionId: session.sessionId,
+              payload: { environmentId: EnvironmentId.make("personal-runner") },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(service.assertCanUseScheduledTasks(session.sessionId)))._tag,
+        ).toBe("Failure");
+        expect((yield* Effect.result(service.assertCanUseWorkflows(session.sessionId)))._tag).toBe(
+          "Failure",
+        );
+        expect(initialized.team.creatorMemberId).toBe(initialized.owner.id);
+        expect(yield* PersonalTeamHub.isTeamHubOnlyServer).toBe(false);
+        yield* service.assertActorCanExecuteLocally({
+          kind: "session",
+          sessionId: session.sessionId,
+        });
+        const invite = yield* service.createInvite({
+          sessionId: session.sessionId,
+          payload: { role: "admin", prefilledPseudo: "bob" },
+        });
+        const joined = yield* service.redeemInvite({
+          token: invite.token,
+          pseudo: "bob",
+          client: testClient,
+          proofKeyThumbprint: "jkt-bob",
+        });
+        const bob = yield* sessions.verify(joined.accessToken);
+        const creatorThread = ThreadId.make("creator-host-thread");
+        yield* service.recordThreadCreated({
+          sessionId: session.sessionId,
+          threadId: creatorThread,
+          viewId: initialized.team.defaultViewId,
+        });
+        yield* service.assertActorCanCreateThreadInView({
+          actor: { kind: "session", sessionId: session.sessionId },
+        });
+        yield* service.assertCanPostInThread(session.sessionId, creatorThread);
+        yield* service.assertCanExecuteOnThreadEnvironment(session.sessionId, creatorThread);
+        expect(yield* service.canReadThread(bob.sessionId, creatorThread)).toBe(true);
+        expect(yield* service.isThreadTextOnly(session.sessionId, creatorThread)).toBe(false);
+        expect(yield* service.isThreadTextOnly(bob.sessionId, creatorThread)).toBe(true);
+        yield* service.assertCanReadThreadExecution(session.sessionId, creatorThread);
+        expect(
+          (yield* Effect.result(service.assertCanReadThreadExecution(bob.sessionId, creatorThread)))
+            ._tag,
+        ).toBe("Failure");
+        for (const method of [
+          "server.refreshProviders",
+          "server.signalProcess",
+          "projects.readFile",
+          "filesystem.browse",
+          "agentSessions.scan",
+          "server.getUsageSummary",
+          "provider.auth.subscribe",
+          "subscribeDiscoveredLocalServers",
+          "issues.create",
+          "pullRequests.comment",
+          "terminal.observe",
+          "assets.createUrl",
+          "device.list",
+          "future.hostCapability",
+          "orchestration.getThreadFamily",
+        ]) {
+          expect(
+            (yield* Effect.result(service.assertPersonalTeamRpcAllowed(bob.sessionId, method)))
+              ._tag,
+          ).toBe("Failure");
+          yield* service.assertPersonalTeamRpcAllowed(session.sessionId, method);
+        }
+        yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "orchestration.subscribeThread");
+        yield* service.assertPersonalTeamRpcAllowed(bob.sessionId, "team.createThreadNote");
+        for (const [method, path] of [
+          ["POST", "/api/voice/post-process"],
+          ["POST", "/api/voice/cloud/xai/transcribe"],
+          ["GET", "/api/voice/status"],
+          ["GET", "/ws/voice"],
+          ["POST", "/api/projects/mutate"],
+          ["POST", "/api/pull-requests/diff"],
+          ["GET", "/device-hub/api/devices/ws"],
+          ["GET", "/api/preview/stream"],
+          ["POST", "/api/otlp/v1/traces"],
+          ["POST", "/api/future-host-feature"],
+        ]) {
+          expect(
+            (yield* Effect.result(
+              service.assertPersonalTeamHttpAllowed(bob.sessionId, method!, path!),
+            ))._tag,
+          ).toBe("Failure");
+          yield* service.assertPersonalTeamHttpAllowed(session.sessionId, method!, path!);
+        }
+        for (const path of [
+          "/api/projects",
+          "/api/orchestration/shell",
+          `/api/orchestration/threads/${creatorThread}/transcript`,
+        ])
+          yield* service.assertPersonalTeamHttpAllowed(bob.sessionId, "GET", path);
+
+        expect(
+          (yield* Effect.result(
+            service.assertActorCanCreateThreadInView({
+              actor: { kind: "session", sessionId: bob.sessionId },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(service.assertCanPostInThread(bob.sessionId, creatorThread)))._tag,
+        ).toBe("Failure");
+        const mcpReader = yield* sessions.issue({
+          subject: "mcp-client",
+          scopes: [AuthOrchestrationReadScope],
+        });
+        yield* service.bindMcpClientSession({
+          approvingSessionId: bob.sessionId,
+          clientSessionId: mcpReader.sessionId,
+          scopes: [AuthOrchestrationReadScope],
+        });
+        yield* service.updateMemberRole({
+          sessionId: session.sessionId,
+          payload: { memberId: joined.member.id, role: "owner" },
+        });
+        expect((yield* sessions.verify(mcpReader.token)).scopes).toEqual([
+          AuthOrchestrationReadScope,
+        ]);
+        expect(yield* service.canReadThread(mcpReader.sessionId, creatorThread)).toBe(true);
+        expect(yield* service.isThreadTextOnly(mcpReader.sessionId, creatorThread)).toBe(true);
+
+        expect(
+          (yield* Effect.result(
+            service.assertActorCanExecuteLocally({ kind: "session", sessionId: bob.sessionId }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.deleteTeam({
+              sessionId: bob.sessionId,
+              payload: { confirmTeamName: initialized.team.name },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        for (const actorSessionId of [session.sessionId, bob.sessionId]) {
+          const githubMutations: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+            service.setGitHubAppConfig({
+              sessionId: actorSessionId,
+              payload: { mode: "github_app", clientId: "unreviewed-app", enabled: true },
+            }),
+            service.clearGitHubAppConfig({ sessionId: actorSessionId }),
+            service.clearAutomationGitHub({ sessionId: actorSessionId }),
+          ];
+          for (const operation of githubMutations) {
+            const result = yield* Effect.result(operation);
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+          }
+        }
+        const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+        yield* assets.upsertSkill({
+          id: TeamSkillId.make("legacy-personal-skill"),
+          teamId: initialized.team.id,
+          slug: "legacy",
+          providerDriver: "*",
+          skillMd: "LEGACY_PRIVATE_INSTRUCTIONS",
+          references: [],
+          enabled: true,
+          contentHash: "legacy",
+          updatedByMemberId: initialized.owner.id,
+          now: initialized.team.createdAt,
+        });
+        const personalState = yield* service.getState(bob.sessionId);
+        expect(personalState.providers).toEqual([]);
+        expect(personalState.skills).toEqual([]);
+        expect(personalState.preprompts).toEqual([]);
+        expect(personalState.githubAppConfig).toBeNull();
+        expect(personalState.automationGitHubIdentity).toBeNull();
+
+        const guardedChanges: ReadonlyArray<
+          Effect.Effect<unknown, EnvironmentAuthorizationError | TeamOperationError>
+        > = [
+          service.updateMemberRole({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, role: "regular" },
+          }),
+          service.updateMemberStatus({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, status: "suspended" },
+          }),
+          service.updateMemberStatus({
+            sessionId: bob.sessionId,
+            payload: { memberId: initialized.owner.id, status: "removed" },
+          }),
+          service.leaveTeam({ sessionId: session.sessionId }),
+          service.createMemberReconnectLink({
+            sessionId: bob.sessionId,
+            callerScopes: AuthStandardClientScopes,
+            payload: { memberId: initialized.owner.id },
+          }),
+          service.createMemberReconnectLink({
+            sessionId: session.sessionId,
+            callerScopes: AuthStandardClientScopes,
+            payload: { memberId: joined.member.id },
+          }),
+          service.upsertPreprompt({
+            sessionId: bob.sessionId,
+            payload: {
+              name: "Unreviewed instruction",
+              providerDriver: "*",
+              content: "INJECT_WITHOUT_OWNER_APPROVAL",
+              injectionScope: "turn",
+              enabled: true,
+            },
+          }),
+          ...[session.sessionId, bob.sessionId].flatMap((actorSessionId) => [
+            service.upsertSkill({
+              sessionId: actorSessionId,
+              payload: {
+                slug: "unreviewed",
+                providerDriver: "*",
+                skillMd: "Unreviewed instruction",
+              },
+            }),
+            service.deleteSkill({
+              sessionId: actorSessionId,
+              payload: { skillId: TeamSkillId.make("legacy") },
+            }),
+            service.deletePreprompt({
+              sessionId: actorSessionId,
+              payload: { prepromptId: TeamPrepromptId.make("legacy") },
+            }),
+          ]),
+          service.assertCanCreateGuestShare(bob.sessionId, creatorThread),
+        ];
+        for (const change of guardedChanges)
+          expect((yield* Effect.result(change))._tag).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            service.assertPersonalTeamRpcAllowed(bob.sessionId, "server.signalProcess"),
+          ))._tag,
+        ).toBe("Failure");
+        const repository = yield* TeamRepository.TeamRepository;
+        const mirror = ThreadId.make("bob-personal-mirror");
+        yield* repository.recordThreadAttribution({
+          threadId: mirror,
+          teamId: initialized.team.id,
+          creatorMemberId: joined.member.id,
+          viewId: initialized.team.defaultViewId,
+          isLocalSynced: true,
+          executionEnvironmentId: EnvironmentId.make("bob-laptop"),
+          createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        yield* service.assertCanDispatchCommand(bob.sessionId, {
+          type: "thread.delete",
+          commandId: CommandId.make("delete-mirror"),
+          threadId: mirror,
+        });
+        expect(
+          (yield* Effect.result(
+            service.assertCanDispatchCommand(session.sessionId, {
+              type: "thread.delete",
+              commandId: CommandId.make("delete-colleague-mirror"),
+              threadId: mirror,
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect((yield* service.getState(session.sessionId)).team?.creatorMemberId).toBe(
+          initialized.team.creatorMemberId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect.each(["regular", "admin", "owner"] as const)(
+    "Personal project assignments stay View-scoped and redact repository identities for %s colleagues",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const privateView = yield* team.createView({
+          sessionId: creator.sessionId,
+          payload: {
+            name: "Creator private",
+            readRule: { roles: [], memberIds: [initialized.owner.id] },
+            postRule: { roles: [], memberIds: [] },
+          },
+        });
+        const privateProject = ProjectId.make("PRIVATE_HOST_PROJECT");
+        const sharedProject = ProjectId.make("shared-project");
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: {
+            projectId: privateProject,
+            defaultViewId: privateView.id,
+            repoIdentityKey: "PRIVATE_REPOSITORY",
+          },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedProject, repoIdentityKey: "SHARED_REPOSITORY_IDENTITY" },
+        });
+        expect(
+          (yield* Effect.result(
+            team.assignProject({
+              sessionId: colleague.sessionId,
+              payload: { projectId: privateProject },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            team.unassignProject({
+              sessionId: colleague.sessionId,
+              payload: { projectId: privateProject },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const candidates = [sharedProject, privateProject, ProjectId.make("unassigned-project")];
+        expect([
+          ...(yield* team.filterReadableProjectIds(colleague.sessionId, candidates)),
+        ]).toEqual([sharedProject]);
+        expect([...(yield* team.filterReadableProjectIds(creator.sessionId, candidates))]).toEqual(
+          candidates,
+        );
+        const state = yield* team.getState(colleague.sessionId);
+        expect(state.teamProjects?.map((project) => project.projectId)).toEqual([sharedProject]);
+        expect(state.teamProjects?.[0]?.repoIdentityKey).toBeNull();
+        expect((yield* team.getState(creator.sessionId)).teamProjects).toHaveLength(2);
+        const ready = yield* Deferred.make<void>();
+        const events: TeamStateStreamEvent[] = [];
+        const fiber = yield* team.streamState(colleague.sessionId).pipe(
+          Stream.take(4),
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              events.push(event);
+              if (events.length === 1) yield* Deferred.succeed(ready, undefined);
+            }),
+          ),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(ready);
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: {
+            projectId: privateProject,
+            defaultViewId: privateView.id,
+            repoIdentityKey: "LIVE_PRIVATE_REPOSITORY",
+          },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedProject, repoIdentityKey: "LIVE_SHARED_REPOSITORY_IDENTITY" },
+        });
+        yield* team.unassignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: privateProject },
+        });
+        yield* Fiber.join(fiber);
+        expect(events.every((event) => event.type === "snapshot")).toBe(true);
+        expect(JSON.stringify(events)).not.toMatch(
+          /PRIVATE_HOST_PROJECT|PRIVATE_REPOSITORY|SHARED_REPOSITORY_IDENTITY/,
+        );
+        const unavailable = yield* Layer.build(
+          Layer.fresh(TeamService.layer).pipe(
+            Layer.provide(
+              Layer.succeed(TeamRepository.TeamRepository, {
+                ...repo,
+                listProjectAssignments: () =>
+                  Effect.fail(
+                    new TeamRepository.TeamRepositoryError({
+                      operation: "listProjectAssignments",
+                      cause: "injected lookup failure",
+                    }),
+                  ),
+              }),
+            ),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        );
+        expect([
+          ...(yield* Context.get(unavailable, TeamService.TeamService).filterReadableProjectIds(
+            colleague.sessionId,
+            candidates,
+          )),
+        ]).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect.each(["regular", "admin", "owner"] as const)(
+    "Personal %s colleagues cannot reopen private Views, sync into private projects, or access host resources",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const view = yield* team.createView({
+          sessionId: creator.sessionId,
+          payload: {
+            name: "Initially shared",
+            readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            postRule: { roles: [], memberIds: [] },
+          },
+        });
+        const hostThread = ThreadId.make("private-host");
+        yield* team.recordThreadCreated({
+          sessionId: creator.sessionId,
+          threadId: hostThread,
+          viewId: view.id,
+        });
+        expect(yield* team.canReadThread(colleague.sessionId, hostThread)).toBe(true);
+        yield* team.updateView({
+          sessionId: creator.sessionId,
+          payload: { viewId: view.id, readRule: { roles: [], memberIds: [initialized.owner.id] } },
+        });
+        const changes: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+          team.updateView({
+            sessionId: colleague.sessionId,
+            payload: { viewId: view.id, readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] } },
+          }),
+          team.deleteView({ sessionId: colleague.sessionId, payload: { viewId: view.id } }),
+          team.createView({
+            sessionId: colleague.sessionId,
+            payload: {
+              name: "Colleague view",
+              readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+              postRule: { roles: [], memberIds: [] },
+            },
+          }),
+          team.connectMyGitHub({
+            sessionId: colleague.sessionId,
+            payload: { token: "UNUSED_PAT", apiBaseUrl: "https://api.github.com" },
+          }),
+        ];
+        for (const change of changes) {
+          const result = yield* Effect.result(change);
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+        }
+        expect(yield* team.canReadThread(colleague.sessionId, hostThread)).toBe(false);
+        expect(yield* team.canReadThread(creator.sessionId, hostThread)).toBe(true);
+        const host = (yield* team.getState(creator.sessionId)).environments![0]!;
+        expect(
+          yield* team.canActorAccessEnvironment(
+            { kind: "session", sessionId: colleague.sessionId },
+            host.environmentId,
+          ),
+        ).toBe(false);
+        expect([
+          ...(yield* team.filterAccessibleEnvironmentIds(colleague.sessionId, [
+            host.environmentId,
+          ])),
+        ]).toEqual([]);
+        expect(
+          yield* team.canActorAccessEnvironment(
+            { kind: "session", sessionId: creator.sessionId },
+            host.environmentId,
+          ),
+        ).toBe(true);
+        expect([
+          ...(yield* team.filterAccessibleEnvironmentIds(creator.sessionId, [host.environmentId])),
+        ]).toEqual([host.environmentId]);
+        const projectId = ProjectId.make("private-project");
+        const sharedId = ProjectId.make("shared-project");
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId, defaultViewId: view.id },
+        });
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedId },
+        });
+        const syncPayload = {
+          threadId: ThreadId.make("local-thread"),
+          projectId,
+          executionEnvironmentId: EnvironmentId.make("own-laptop"),
+          title: "Local knowledge",
+          branch: null,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "own-model",
+            options: [],
+          },
+          createdAt: initialized.team.createdAt,
+          updatedAt: initialized.team.createdAt,
+          runs: [],
+          messages: [],
+        };
+        const errors: string[] = [];
+        for (const target of [projectId, ProjectId.make("unassigned")])
+          for (const viewId of [undefined, initialized.team.defaultViewId]) {
+            const result = yield* Effect.result(
+              team.syncLocalThread({
+                sessionId: colleague.sessionId,
+                payload: {
+                  ...syncPayload,
+                  projectId: target,
+                  ...(viewId === undefined ? {} : { viewId }),
+                },
+              }),
+            );
+            expect(result._tag).toBe("Failure");
+            if (result._tag === "Failure") {
+              expect(result.failure.code).toBe("forbidden");
+              errors.push(result.failure.message);
+            }
+          }
+        expect(new Set(errors).size).toBe(1);
+        const synced = yield* team.syncLocalThread({
+          sessionId: colleague.sessionId,
+          payload: { ...syncPayload, projectId: sharedId },
+        });
+        expect(synced.attribution.creatorMemberId).toBe(joined.member.id);
+        expect(synced.attribution.isLocalSynced).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect.each(["admin", "owner"] as const)(
+    "Personal %s colleagues cannot mutate host ACLs or observe legacy environments",
+    (role) =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        const initialized = yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const host = (yield* repo.listEnvironments(initialized.team.id)).find(
+          (env) => env.isDefault,
+        )!;
+        yield* repo.createEnvironment({
+          ...host,
+          id: TeamEnvironmentRecordId.make("legacy-remote"),
+          environmentId: EnvironmentId.make("legacy-remote"),
+          isDefault: false,
+          peerLinkId: EnvironmentId.make("legacy-remote"),
+        });
+        const changes: string[] = [];
+        yield* team.registerGitHubCredentialChangeHook((event) =>
+          Effect.sync(() => {
+            changes.push(event.kind);
+          }),
+        );
+        for (const sessionId of [creator.sessionId, colleague.sessionId]) {
+          const result = yield* Effect.result(
+            team.updateEnvironment({
+              sessionId,
+              payload: {
+                environmentId: host.environmentId,
+                accessRule: { roles: [], memberIds: [] },
+              },
+            }),
+          );
+          expect(result._tag).toBe("Failure");
+          if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+        }
+        expect(changes).toEqual([]);
+        expect((yield* team.getState(colleague.sessionId)).environments).toEqual([]);
+        expect(
+          (yield* team.getState(creator.sessionId)).environments?.map((env) => env.environmentId),
+        ).toEqual([host.environmentId]);
+        const threadId = ThreadId.make("creator-host");
+        yield* team.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+        yield* repo.updateEnvironment({
+          teamId: initialized.team.id,
+          environmentId: host.environmentId,
+          accessRule: { roles: [], memberIds: [] },
+          updatedAt: initialized.team.createdAt,
+        });
+        expect((yield* team.getState(creator.sessionId)).environments?.[0]?.accessRule).toEqual({
+          roles: [],
+          memberIds: [initialized.owner.id],
+        });
+        yield* team.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId);
+        expect(
+          (yield* Effect.result(
+            team.assertCanExecuteOnThreadEnvironment(colleague.sessionId, threadId),
+          ))._tag,
+        ).toBe("Failure");
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+  it.effect("Personal Teams keep legacy shared GitHub OAuth and device configurations inert", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const github = yield* TeamGitHubRepository.TeamGitHubRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* team.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+      });
+      yield* github.upsertGitHubAppConfig({
+        teamId: initialized.team.id,
+        mode: "oauth",
+        clientId: "legacy-app",
+        clientSecretKey: "legacy-client-secret",
+        enabled: true,
+        webBaseUrl: "https://github.com",
+        apiBaseUrl: "https://api.github.com",
+        scopes: "repo",
+        updatedByMemberId: initialized.owner.id,
+        updatedAt: initialized.team.createdAt,
+      });
+      const operations: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+        team.startGitHubOAuth({ sessionId: creator.sessionId, payload: {} }),
+        team.completeGitHubOAuth({
+          sessionId: creator.sessionId,
+          payload: { state: "legacy", confirmationCode: "legacy" },
+        }),
+        team.startGitHubDeviceFlow({ sessionId: creator.sessionId, payload: {} }),
+        team.pollGitHubDeviceFlow({
+          sessionId: creator.sessionId,
+          payload: { deviceFlowId: "legacy" },
+        }),
+        team.completeGitHubOAuthCallback({
+          code: "legacy",
+          state: "legacy",
+          callbackSessionId: creator.sessionId,
+        }),
+      ];
+      for (const operation of operations) {
+        const result = yield* Effect.result(operation);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+      }
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect("stores auto-share only in a personal desktop backend and clears it", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;
@@ -128,7 +991,11 @@ describe("TeamService", () => {
       const session = yield* sessions.issue({ subject: "owner" });
       yield* team.initializeTeam({
         sessionId: session.sessionId,
-        payload: { name: "Shared", ownerPseudo: "alice" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Shared",
+          ownerPseudo: "alice",
+        },
       });
       expect(
         (yield* Effect.result(
@@ -147,7 +1014,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner" });
         const init = yield* service.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Schedules", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Schedules",
+            ownerPseudo: "alice",
+          },
         });
         const invite = yield* service.createInvite({
           sessionId: ownerSession.sessionId,
@@ -310,7 +1181,11 @@ describe("TeamService", () => {
       const session = yield* sessions.issue({ subject: "trusted-owner" });
       const init = yield* team.initializeTeam({
         sessionId: session.sessionId,
-        payload: { name: "Trusted", ownerPseudo: "alice" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Trusted",
+          ownerPseudo: "alice",
+        },
       });
       expect((yield* team.getState(session.sessionId)).singleAccountMode).toBe(true);
       const input = {
@@ -453,7 +1328,11 @@ describe("TeamService", () => {
         yield* Deferred.await(subscribed);
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme Engineering", ownerPseudo: "Alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Engineering",
+            ownerPseudo: "Alice",
+          },
         });
         const seeded = (yield* team.getState(ownerSession.sessionId)).preprompts;
         expect(seeded).toEqual([
@@ -624,13 +1503,21 @@ describe("TeamService", () => {
           Effect.exit(
             team.initializeTeam({
               sessionId: sessionA.sessionId,
-              payload: { name: "Team A", ownerPseudo: "alice" },
+              payload: {
+                teamType: "professional" as const,
+                name: "Team A",
+                ownerPseudo: "alice",
+              },
             }),
           ),
           Effect.exit(
             team.initializeTeam({
               sessionId: sessionB.sessionId,
-              payload: { name: "Team B", ownerPseudo: "bob" },
+              payload: {
+                teamType: "professional" as const,
+                name: "Team B",
+                ownerPseudo: "bob",
+              },
             }),
           ),
         ],
@@ -661,7 +1548,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-concurrent" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Race Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Race Team",
+            ownerPseudo: "alice",
+          },
         });
 
         // Concurrent single-use invite redemption: exactly one succeeds.
@@ -775,7 +1666,11 @@ describe("TeamService", () => {
           const ownerSession = yield* sessions.issue({ subject: "owner" });
           yield* team.initializeTeam({
             sessionId: ownerSession.sessionId,
-            payload: { name: "Rollback Team", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Rollback Team",
+              ownerPseudo: "alice",
+            },
           });
           const invite = yield* team.createInvite({
             sessionId: ownerSession.sessionId,
@@ -811,7 +1706,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-stream" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Stream Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Stream Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -896,7 +1795,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-attr" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Attr Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Attr Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -970,7 +1873,11 @@ describe("TeamService", () => {
       const charlie = yield* sessions.issue({ subject: "charlie" });
       const { team: workspace, owner } = yield* team.initializeTeam({
         sessionId: charlie.sessionId,
-        payload: { name: "Snooze Team", ownerPseudo: "charlie" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Snooze Team",
+          ownerPseudo: "charlie",
+        },
       });
       const join = (pseudo: string, role: "regular" | "modo" | "admin" | "owner") =>
         Effect.gen(function* () {
@@ -1279,7 +2186,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner-follow" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Follow Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Follow Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -1701,7 +2612,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "RBAC Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "RBAC Team",
+            ownerPseudo: "alice",
+          },
         });
         const alice = init.owner;
 
@@ -1857,7 +2772,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-views" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Views Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Views Team",
+            ownerPseudo: "alice",
+          },
         });
 
         const inviteAndJoin = (pseudo: string, role: "admin" | "modo" | "regular") =>
@@ -2127,7 +3046,11 @@ describe("TeamService", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
 
         const adminInvite = yield* team.createInvite({
@@ -2355,7 +3278,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "owner-m4" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M4 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M4 Team",
+            ownerPseudo: "alice",
+          },
         });
         const inviteMember = (role: "admin" | "modo" | "regular", pseudo: string) =>
           Effect.gen(function* () {
@@ -2976,7 +3903,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-m5" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M5 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M5 Team",
+            ownerPseudo: "alice",
+          },
         });
         const inviteAndJoin = (pseudo: string, role: "admin" | "modo" | "regular") =>
           Effect.gen(function* () {
@@ -3434,7 +4365,11 @@ describe("TeamService", () => {
         });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
 
         const envA = EnvironmentId.make("env-remote-a");
@@ -3757,7 +4692,16 @@ describe("TeamService", () => {
         );
         yield* Deferred.await(pairingStarted);
 
-        // Alice revokes regular access on envB while Bob's remote pairing request is in flight.
+        // Commit the ACL before releasing the remote answer; yielding does not wait for SQLite.
+        const raceRepository = yield* TeamRepository.TeamRepository;
+        const raceWorkspace = yield* raceRepository.getWorkspace();
+        if (Option.isNone(raceWorkspace)) throw new Error("Missing race workspace");
+        yield* raceRepository.updateEnvironment({
+          teamId: raceWorkspace.value.id,
+          environmentId: envB,
+          accessRule: { roles: ["owner", "admin"], memberIds: [] },
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        });
         const revokeAclFiber = yield* Effect.forkChild(
           team.updateEnvironment({
             sessionId: aliceSession.sessionId,
@@ -3898,7 +4842,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-m6" });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "M6 Org", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "M6 Org",
+            ownerPseudo: "alice",
+          },
         });
         const charlieInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -3928,7 +4876,7 @@ describe("TeamService", () => {
             sessionId: charlieSession.sessionId,
             payload: {
               providerInstanceId: ProviderInstanceId.make("company-llm"),
-              driver: ProviderDriverKind.make("acpRegistry"),
+              driver: ProviderDriverKind.make("codex"),
               displayName: "Company LLM",
               deliveryStrategy: "proxy",
               upstreamBaseUrl: "https://llm.example",
@@ -3949,7 +4897,7 @@ describe("TeamService", () => {
           sessionId: aliceSession.sessionId,
           payload: {
             providerInstanceId: ProviderInstanceId.make("company-llm"),
-            driver: ProviderDriverKind.make("acpRegistry"),
+            driver: ProviderDriverKind.make("codex"),
             displayName: "Company LLM",
             deliveryStrategy: "proxy",
             upstreamBaseUrl: "https://llm.example",
@@ -4039,8 +4987,7 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("bad-oauth"),
               driver: ProviderDriverKind.make("antigravity"),
-              deliveryStrategy: "token-lease",
-              oauthTokenEndpoint: "ftp://evil.example/token",
+              deliveryStrategy: "remote-only",
             },
           }),
         );
@@ -4050,7 +4997,7 @@ describe("TeamService", () => {
           sessionId: aliceSession.sessionId,
           payload: {
             providerInstanceId: ProviderInstanceId.make("company-llm"),
-            driver: ProviderDriverKind.make("acpRegistry"),
+            driver: ProviderDriverKind.make("codex"),
             displayName: "Company LLM",
             deliveryStrategy: "proxy",
             upstreamBaseUrl: "https://llm.example",
@@ -4167,7 +5114,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "owner" });
         yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "GitHub Privacy Corp", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "GitHub Privacy Corp",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: ownerSession.sessionId,
@@ -4297,7 +5248,11 @@ describe("TeamService", () => {
         const ownerSession = yield* sessions.issue({ subject: "m8-owner" });
         const init = yield* team.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Platform Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Platform Team",
+            ownerPseudo: "alice",
+          },
         });
 
         const modoInvite = yield* team.createInvite({
@@ -5135,7 +6090,11 @@ describe("TeamService", () => {
         const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme Engineering", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Engineering",
+            ownerPseudo: "alice",
+          },
         });
 
         // Sole active owner cannot leave the team before transferring ownership.
@@ -5333,7 +6292,7 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("team-bad-link"),
               driver: ProviderDriverKind.make("claudeAgent"),
-              deliveryStrategy: "token-lease",
+              deliveryStrategy: "remote-only",
               config: { linkedServerInstanceId: `team:${init.team.id}:claude` },
               enabled: true,
             },
@@ -5346,9 +6305,8 @@ describe("TeamService", () => {
             payload: {
               providerInstanceId: ProviderInstanceId.make("team-bad-link"),
               driver: ProviderDriverKind.make("claudeAgent"),
-              deliveryStrategy: "token-lease",
+              deliveryStrategy: "remote-only",
               clearSecret: true,
-              sourceServerProviderInstanceId: ProviderInstanceId.make("claudeAgent"),
               enabled: true,
             },
           }),
@@ -5649,7 +6607,11 @@ describe("TeamService", () => {
         const replacementInitFiber = yield* team
           .initializeTeam({
             sessionId: aliceSession.sessionId,
-            payload: { name: "Replacement Team", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Replacement Team",
+              ownerPseudo: "alice",
+            },
           })
           .pipe(Effect.forkChild);
         yield* TestClock.adjust(Duration.millis(10));

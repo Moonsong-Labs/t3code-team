@@ -26,7 +26,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isTeamHubOnlyServer } from "../team/hubOnly.ts";
+import { isTeamHubOnlyServer, isPersonalTeamServer } from "../team/hubOnly.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
@@ -112,14 +112,16 @@ export class PeerClientPairing extends Context.Service<
 const makeIssuer = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const teamHubOnly = yield* isTeamHubOnlyServer;
+  const policyContext = yield* Effect.context<never>();
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const enabled = teamHubOnly
-    ? Effect.succeed(true)
-    : serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+  const enabled = Effect.gen(function* () {
+    if (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext))) return false;
+    if (yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext))) return true;
+    return yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+      Effect.orElseSucceed(() => false),
+    );
+  });
 
   const issue: PeerClientPairingIssuer["Service"]["issue"] = Effect.fn(
     "PeerClientPairingIssuer.issue",

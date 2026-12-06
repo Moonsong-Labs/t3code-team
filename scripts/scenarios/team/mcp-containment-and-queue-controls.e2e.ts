@@ -1,3 +1,4 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe script and reads its JSONL log.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -11,6 +12,7 @@ import {
   ProviderInstanceId,
   WsRpcGroup,
   parseTeamJoinLink,
+  makeTeamProviderInstanceId,
 } from "@t3tools/contracts";
 import * as NetService from "@t3tools/shared/Net";
 import { test } from "@e2e-dev/web";
@@ -24,7 +26,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import { TEAM_SCENARIOS_HOME } from "../../e2e.team.config.ts";
+import { TEAM_APP_DIR, TEAM_SCENARIOS_HOME } from "../../e2e.team.config.ts";
 import { rpcClient, runPromise } from "../t3.ts";
 import { startT3ServerProcess, startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
@@ -280,6 +282,7 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
   // (waiting on tool approval) with canPromoteToSteer=true and zero timing races.
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
+    fakeTeamLlm: true,
     members: [
       { pseudo: "alice", role: "owner" },
       { pseudo: "charlie", role: "modo" },
@@ -336,6 +339,8 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
   await alice.page.getByRole("option", { name: /Team Server/ }).click();
   await alice.page.getByTestId("team-init-name").fill("Containment Corp");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
 
@@ -371,6 +376,39 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
   const { accessToken: adminBearerToken } = (await adminRedeemRes.json()) as {
     readonly accessToken: string;
   };
+
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    bearerToken: adminBearerToken,
+    source: ProviderInstanceId.make("team-replay"),
+    script: NodePath.join(TEAM_APP_DIR, "apps/server/scripts/dev-replay-agent.ts"),
+    model: "openai/approval",
+  });
+  const teamProbeInstanceId = await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    bearerToken: adminBearerToken,
+    source: probeInstanceId,
+    script: NodePath.join(projectDir, "mcp-probe-agent.mjs"),
+  });
+  await runPromise(
+    Effect.gen(function* () {
+      const client = yield* rpcClientForBearer(topology.teamServer.origin, adminBearerToken);
+      const state = yield* client["team.getState"]({});
+      yield* client["server.updateSettings"]({
+        patch: {
+          defaultModelSelection: {
+            instanceId: makeTeamProviderInstanceId(
+              state.team!.id,
+              ProviderInstanceId.make("team-replay"),
+            ),
+            model: "openai/approval",
+          },
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
 
   // Create "Staff Only" View (owner/admin/modo only) for MCP read-containment checks.
   await selectTeamSettingsTab(alice.page, "access");
@@ -644,7 +682,7 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
       const client = yield* rpcClientForBearer(topology.teamServer.origin, adminBearerToken);
       yield* client["server.updateSettings"]({
         patch: {
-          defaultModelSelection: { instanceId: probeInstanceId, model: "default" },
+          defaultModelSelection: { instanceId: teamProbeInstanceId, model: "default" },
         },
       });
     }).pipe(Effect.scoped),

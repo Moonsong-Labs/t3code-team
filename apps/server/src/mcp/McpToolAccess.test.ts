@@ -8,11 +8,14 @@ import {
   RuntimeMode,
   ThreadId,
   TeamMemberId,
+  TeamId,
+  TeamViewId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as TeamService from "../team/TeamService.ts";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -24,6 +27,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
@@ -589,3 +593,56 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     );
   }),
 );
+
+it.effect("Personal hub context reads cannot forward to ordinary linked environments", () => {
+  const memberCaller = {
+    ...supervised,
+    thread: { ...supervised.thread!, actingMemberId: TeamMemberId.make("reader") },
+  };
+  const toolkit = Toolkit.make(Tool.make("t3_thread_read", linkedProbe));
+  const server = McpHttpServer.toolkitRegistration(
+    toolkit,
+    McpToolAccess.toLayer(toolkit, { t3_thread_read: McpToolAccess.reads(ranHere) }),
+  ).pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provideMerge(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (threadId) => Effect.succeed(shells.get(threadId) ?? null),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(TeamService.TeamService)({
+        isTeamConfigured: () => Effect.succeed(true),
+        assertActorIsActiveMember: () => Effect.void,
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(TeamRepository)({
+        getWorkspace: () =>
+          Effect.succeedSome({
+            creatorMemberId: null,
+            id: TeamId.make("personal"),
+            teamType: "personal",
+            name: "Personal",
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(PeerForwarding.PeerForwarding)({
+        call: () => Effect.die("Private peer must never receive this read"),
+      }),
+    ),
+  );
+  return Effect.gen(function* () {
+    expect(
+      yield* call("t3_thread_read", memberCaller, {
+        environmentId: box,
+        threadId: fullAccessThreadId,
+      }),
+    ).toBe("capability_denied");
+    expect(yield* call("t3_thread_read", memberCaller, { environmentId: here })).toBe("here");
+  }).pipe(Effect.provide(server));
+});

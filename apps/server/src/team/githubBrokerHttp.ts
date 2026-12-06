@@ -17,7 +17,6 @@ import {
   TeamRunnerScheduledTurnPrepareRequest,
   AuthSessionId,
   type TeamMember,
-  type TeamProviderLeaseResponse,
   type TeamWorkspace,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -240,6 +239,12 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
   if (!auth.ok) {
     return jsonResponse(auth.status, { code: auth.code, message: auth.message });
   }
+  if (auth.team.teamType === "personal")
+    return jsonResponse(403, {
+      code: "forbidden",
+      message:
+        "Personal Team host credentials belong to the immutable server creator; shared remote GitHub leases are unavailable.",
+    });
   if (!auth.scopes.includes(AuthOrchestrationOperateScope)) {
     return jsonResponse(403, {
       code: "forbidden",
@@ -769,16 +774,9 @@ const handleRunnerPrepare = Effect.fn("TeamGitHubHttp.prepareRunnerTurn")(functi
     return yield* rejectPreparedTurn("GitHub reconnect required");
   }
   const manager = Option.getOrUndefined(yield* Effect.serviceOption(TeamProviderManager));
-  let providerLease: TeamProviderLeaseResponse | null = null;
   let providerProxyToken: string | null = null;
   const strategy = provider.success.provider.deliveryStrategy;
-  if (manager !== undefined && strategy === "token-lease") {
-    providerLease = yield* manager
-      .getLeasedAccessToken(input.providerInstanceId, {
-        actingMemberId: memberId,
-      })
-      .pipe(Effect.orElseSucceed(() => null));
-  } else if (manager !== undefined && strategy === "proxy") {
+  if (manager !== undefined && strategy === "proxy") {
     const expiresAt = (yield* Clock.currentTimeMillis) + 60 * 60 * 1000;
     const credentials = yield* manager.issueInternalProxySessionToken({
       virtualInstanceId: input.providerInstanceId,
@@ -800,10 +798,7 @@ const handleRunnerPrepare = Effect.fn("TeamGitHubHttp.prepareRunnerTurn")(functi
     });
     providerProxyToken = credentials?.T3_TEAM_PROXY_TOKEN ?? null;
   }
-  if (
-    (strategy === "proxy" && providerProxyToken === null) ||
-    (strategy === "token-lease" && providerLease === null)
-  ) {
+  if (strategy === "proxy" && providerProxyToken === null) {
     return yield* rejectPreparedTurn("The team provider credential is unavailable.");
   }
   return jsonResponse(200, {
@@ -813,7 +808,6 @@ const handleRunnerPrepare = Effect.fn("TeamGitHubHttp.prepareRunnerTurn")(functi
     viewId: meta.viewId,
     leaseVersion,
     provider: provider.success,
-    providerLease,
     providerProxyToken,
     githubLease,
   });
@@ -909,6 +903,12 @@ const handleRevokeRemoteLease = Effect.fn("TeamGitHubHttp.revoke")(function* () 
   if (!auth.ok) {
     return jsonResponse(auth.status, { code: auth.code, message: auth.message });
   }
+  if (auth.team.teamType === "personal" && auth.member.id !== auth.team.creatorMemberId)
+    return jsonResponse(403, {
+      code: "forbidden",
+      message:
+        "Personal Team host credentials belong to the immutable server creator; shared remote GitHub leases are unavailable.",
+    });
   if (!auth.scopes.includes(AuthOrchestrationOperateScope)) {
     return jsonResponse(403, {
       code: "forbidden",

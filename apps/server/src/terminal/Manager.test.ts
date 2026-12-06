@@ -1,3 +1,4 @@
+import { TeamRepository } from "../team/TeamRepository.ts";
 import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +9,9 @@ import {
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
   type TerminalWriteInput,
+  TeamId,
+  TeamMemberId,
+  TeamViewId,
   ProjectId,
   ThreadId,
   TerminalCwdNotFoundError,
@@ -592,6 +596,45 @@ it.layer(
   ),
   { excludeTestServices: true },
 )("TerminalManager", (it) => {
+  it.effect("Personal host terminals run only on creator-owned host threads", () =>
+    Effect.gen(function* () {
+      const creator = TeamMemberId.make("host-creator");
+      const teamId = TeamId.make("personal");
+      const viewId = TeamViewId.make("default");
+      const repository = Layer.mock(TeamRepository)({
+        getWorkspace: () =>
+          Effect.succeedSome({
+            creatorMemberId: creator,
+            id: teamId,
+            teamType: "personal",
+            name: "Context",
+            defaultViewId: viewId,
+            createdAt: "2026-01-01",
+            updatedAt: "2026-01-01",
+          }),
+        getThreadAttribution: (threadId) =>
+          Effect.succeedSome({
+            threadId,
+            teamId,
+            creatorMemberId: threadId === "thread-1" ? creator : TeamMemberId.make("colleague"),
+            creatorPseudo: null,
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: "2026-01-01",
+          }),
+      });
+      const { manager, ptyAdapter } = yield* createManager().pipe(Effect.provide(repository));
+      const opened = yield* manager.open(openInput());
+      assert.equal(opened.threadId, "thread-1");
+      assert.equal(ptyAdapter.spawnInputs.length, 1);
+      assert.equal(
+        (yield* Effect.result(manager.open(openInput({ threadId: "colleague" }))))._tag,
+        "Failure",
+      );
+      assert.equal(ptyAdapter.spawnInputs.length, 1);
+    }),
+  );
   it.effect.each([
     { method: "open", location: "managed" },
     { method: "attach", location: "managed" },

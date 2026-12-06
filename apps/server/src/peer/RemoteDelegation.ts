@@ -671,7 +671,7 @@ const make = Effect.gen(function* () {
           ) ?? error;
       }
       if (!read.hasMore || read.nextPosition === null) break;
-      if (!failed && probeSuccess && !tailProbed) {
+      if (!failed && probeSuccess && !tailProbed && read.thread.itemCount !== undefined) {
         tailProbed = true;
         const tailPosition = Math.floor((read.thread.itemCount - 1) / 100) * 100 - 1;
         if (tailPosition > read.nextPosition) {
@@ -692,7 +692,8 @@ const make = Effect.gen(function* () {
         }
       }
       afterPosition = read.nextPosition;
-      remainingItems = read.thread.itemCount - afterPosition - 1;
+      remainingItems =
+        read.thread.itemCount === undefined ? 100 : read.thread.itemCount - afterPosition - 1;
     }
     reply = error ?? reply;
     const executedModel = run?.executedModel ?? undefined;

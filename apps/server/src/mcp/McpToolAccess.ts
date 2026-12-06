@@ -121,7 +121,8 @@ export class Declaration<out Handler> {
   }
 }
 
-const refuseReadOnlyClient = McpInvocationContext.McpInvocationContext.pipe(
+const refuseReadOnlyClient = TeamMcpAccess.assertPersonalTeamWriteAllowed.pipe(
+  Effect.andThen(McpInvocationContext.McpInvocationContext),
   Effect.flatMap((scope) =>
     scope.client?.access === "read-only"
       ? Effect.fail(
@@ -493,6 +494,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
       handlers[name] = (params: object) =>
         TeamMcpAccess.assertActiveMemberIfTeamConfigured.pipe(
+          Effect.andThen(TeamMcpAccess.assertPersonalTeamToolAllowed(name, params)),
           Effect.andThen(pinTeamGitHubTool(name, here(params))),
         );
       continue;
@@ -510,9 +512,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         yield* TeamMcpAccess.assertActiveMemberIfTeamConfigured;
+        yield* TeamMcpAccess.assertPersonalTeamToolAllowed(name, params);
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* pinTeamGitHubTool(name, here(params));
+        if (yield* TeamMcpAccess.isPersonalTeamHub)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Personal Team context cannot relay private remote environments.",
+          });
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         // Enforce per-environment team ACLs before forwarding across environments.
         yield* TeamMcpAccess.assertCanAccessEnvironment(target);

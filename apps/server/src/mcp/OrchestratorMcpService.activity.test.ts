@@ -1,5 +1,7 @@
 import {
   EnvironmentId,
+  EventId,
+  PlanId,
   MessageId,
   NodeId,
   type OrchestratorMcpThreadReadResult,
@@ -12,6 +14,9 @@ import {
   RunId,
   ScheduledTaskId,
   SECRET_REQUEST_UNSAVED_NOTE,
+  TeamMemberId,
+  TeamId,
+  TeamViewId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -25,6 +30,10 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TeamService from "../team/TeamService.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -36,7 +45,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import type * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
 
@@ -1673,4 +1682,391 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       fields,
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("Personal shared history omits execution state and preserves message pagination and text offsets", async () => {
+  const hiddenSourceId = ThreadId.make("PRIVATE_SOURCE_THREAD");
+  const hiddenSenderId = ThreadId.make("PRIVATE_SENDER_THREAD");
+  const memberId = TeamMemberId.make("creator");
+  const scope = { ...makeScope(), thread: { ...makeScope().thread!, actingMemberId: memberId } };
+  const shell = {
+    ...liveThreadShell(parentThreadId, { activeRunId }),
+    linkedPullRequest: {
+      projectId: ProjectId.make("parent-project"),
+      repository: "PRIVATE_PR_METADATA/repo",
+      number: 42,
+      url: "https://github.com/PRIVATE_PR_METADATA/repo/pull/42",
+    },
+    pullRequests: [
+      {
+        host: "github.com",
+        repository: "PRIVATE_PR_METADATA/repo",
+        number: 42,
+        url: "https://github.com/PRIVATE_PR_METADATA/repo/pull/42",
+        source: "agent" as const,
+        linkedAt: DateTime.formatIso(now),
+        snapshot: null,
+        stack: null,
+      },
+    ],
+  };
+  const projection = {
+    thread: {
+      ...baseThread({
+        threadId: parentThreadId,
+        title: "Shared",
+        instanceId: parentInstanceId,
+        model: "private-model",
+      }),
+      branch: "private-branch",
+      worktreePath: "/private/worktree",
+    },
+    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    messages: [
+      {
+        id: MessageId.make("shared"),
+        role: "assistant",
+        text: "hello world",
+        createdBy: "agent",
+        creationSource: "provider",
+        senderThreadId: hiddenSenderId,
+      },
+    ],
+    visibleTurnItems: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+  const itemId = TurnItemId.make("shared-message");
+  const rows = [
+    {
+      position: 9,
+      visibility: "inherited",
+      sourceThreadId: hiddenSourceId,
+      sourceItemId: itemId,
+      item: {
+        type: "assistant_message",
+        runId: activeRunId,
+        messageId: MessageId.make("shared"),
+        status: "completed",
+        title: null,
+        text: "hello world",
+        attachments: [],
+        updatedAt: now,
+      },
+    },
+    {
+      position: 10,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("private-trace"),
+      item: {
+        type: "reasoning",
+        runId: activeRunId,
+        status: "completed",
+        title: null,
+        text: "private encrypted trace",
+        updatedAt: now,
+      },
+    },
+    {
+      position: 11,
+      visibility: "visible",
+      sourceThreadId: parentThreadId,
+      sourceItemId: TurnItemId.make("private-script"),
+      item: {
+        type: "user_message",
+        runId: activeRunId,
+        messageId: MessageId.make("workflow"),
+        status: "completed",
+        title: null,
+        text: "PRIVATE_WORKFLOW_SCRIPT",
+        attachments: [],
+        updatedAt: now,
+        workflowScript: true,
+      },
+    },
+  ];
+  let realPageStore: ProjectionStore.ProjectionStoreV2["Service"] | undefined;
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getThreadShell: () => Effect.succeed(shell),
+          getRunCount: () => Effect.succeed(1),
+          listProjectThreads: () => Effect.succeed([shell]),
+          getShellSnapshot: () => Effect.succeed({ threads: [shell] } as never),
+          getTimelinePage: (_threadId, options) => {
+            expect(options.view).toBe("messages");
+            if (realPageStore !== undefined)
+              return realPageStore
+                .getTimelinePage(_threadId, options)
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new Orchestrator.OrchestratorProjectionError({ threadId: _threadId, cause }),
+                  ),
+                );
+            return Effect.succeed({
+              items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              totalItems: 11,
+              hasMore: false,
+              hasEarlier: true,
+            });
+          },
+        }),
+        Layer.mock(TeamRepository.TeamRepository)({
+          getMemberById: () =>
+            Effect.succeedSome({
+              id: memberId,
+              teamId: TeamId.make("personal"),
+              pseudo: "alice",
+              role: "owner",
+              status: "active",
+              createdAt: "2026-01-01",
+              updatedAt: "2026-01-01",
+            }),
+          getThreadAttribution: (threadId) =>
+            Effect.succeedSome({
+              threadId,
+              teamId: TeamId.make("personal"),
+              creatorMemberId: memberId,
+              creatorPseudo: null,
+              viewId: TeamViewId.make("default"),
+              locked: false,
+              lockedByMemberId: null,
+              createdAt: "2026-01-01",
+            }),
+          getViewById: () =>
+            Effect.succeedSome({
+              id: TeamViewId.make("default"),
+              teamId: TeamId.make("personal"),
+              name: "Shared",
+              description: null,
+              isDefault: true,
+              readRule: { roles: ["owner"], memberIds: [] },
+              postRule: { roles: [], memberIds: [] },
+              createdAt: "2026-01-01",
+              updatedAt: "2026-01-01",
+            }),
+          getWorkspace: () =>
+            Effect.succeedSome({
+              creatorMemberId: null,
+              id: TeamId.make("personal"),
+              teamType: "personal",
+              name: "Context",
+              defaultViewId: TeamViewId.make("default"),
+              createdAt: "2026-01-01T00:00:00Z",
+              updatedAt: "2026-01-01T00:00:00Z",
+            }),
+        }),
+        Layer.mock(TeamService.TeamService)({
+          isTeamConfigured: () => Effect.succeed(true),
+          assertActorIsActiveMember: () => Effect.void,
+          assertActorCanReadThread: () => Effect.void,
+          filterReadableThreadIdsForActor: (_actor, ids) => Effect.succeed(new Set(ids)),
+          listActorThreadPins: () => Effect.succeed([]),
+          listActorThreadSnoozes: () => Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+        NodeCrypto.layer,
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      ),
+    ),
+  );
+  await Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const page = yield* service.readThread(scope, {
+      threadId: parentThreadId,
+      view: "activity",
+    });
+    expect(page.items.map((item) => item.text)).toEqual(["hello world"]);
+    expect(page.items[0]?.runId).toBeNull();
+    expect(page.items[0]?.visibility).toBe("local");
+    expect(page.items[0]?.sourceThreadId).toBe(parentThreadId);
+    expect(JSON.stringify(page)).not.toContain("PRIVATE_");
+    expect(page.nextPosition).toBe(9);
+    expect(page.earlierPosition).toBe(9);
+    expect(page.recentRuns).toEqual([]);
+    expect(page.thread).toMatchObject({
+      worktreePath: null,
+      branch: null,
+      linkedPullRequest: null,
+    });
+    expect(page.thread.pullRequests).toBeUndefined();
+    for (const key of [
+      "providerInstanceId",
+      "model",
+      "runtimeMode",
+      "activeRunId",
+      "latestRunId",
+      "runCount",
+      "itemCount",
+      "status",
+    ])
+      expect(page.thread[key as keyof typeof page.thread]).toBeUndefined();
+    const partial = yield* service.readThread(scope, {
+      threadId: parentThreadId,
+      itemId,
+      textOffset: 6,
+      maxCharsPerItem: 5,
+    });
+    expect(partial.items[0]?.text).toBe("world");
+    const listed = yield* service.listThreads(scope, { allProjects: true });
+    expect(listed.threads[0]?.providerInstanceId).toBeUndefined();
+    expect(Reflect.get(listed.threads[0]!, "activeRunId")).toBeUndefined();
+    expect(JSON.stringify(listed)).not.toContain("PRIVATE_PR_METADATA");
+    expect(listed.threads[0]?.linkedPullRequest).toBeNull();
+    yield* store.apply({
+      id: EventId.make("shared-pagination-thread"),
+      type: "thread.created",
+      threadId: parentThreadId,
+      occurredAt: now,
+      payload: {
+        ...baseThread({
+          threadId: parentThreadId,
+          title: "Shared",
+          instanceId: parentInstanceId,
+          model: "local",
+        }),
+        activeProviderThreadId: null,
+        forkedFrom: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+      },
+    });
+    const contents = [
+      {
+        type: "assistant_message",
+        messageId: MessageId.make("earlier"),
+        text: "Earlier shared text",
+        streaming: false,
+      },
+      {
+        type: "proposed_plan",
+        planId: PlanId.make("private-plan-1"),
+        markdown: "PRIVATE_PLAN",
+        streaming: false,
+      },
+      {
+        type: "user_message",
+        messageId: MessageId.make("script-1"),
+        text: "PRIVATE_WORKFLOW",
+        workflowScript: true,
+        inputIntent: "turn_start",
+        createdBy: "agent",
+        creationSource: "server",
+        attachments: [],
+      },
+      {
+        type: "assistant_message",
+        messageId: MessageId.make("later"),
+        text: "Later shared text",
+        streaming: false,
+      },
+      {
+        type: "proposed_plan",
+        planId: PlanId.make("private-plan-2"),
+        markdown: "PRIVATE_PLAN",
+        streaming: false,
+      },
+      {
+        type: "user_message",
+        messageId: MessageId.make("script-2"),
+        text: "PRIVATE_WORKFLOW",
+        workflowScript: true,
+        inputIntent: "turn_start",
+        createdBy: "agent",
+        creationSource: "server",
+        attachments: [],
+      },
+    ] as const;
+    for (const [ordinal, content] of contents.entries()) {
+      yield* store.apply({
+        id: EventId.make(`shared-pagination-item-${ordinal}`),
+        type: "turn-item.updated",
+        threadId: parentThreadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`shared-pagination-item-${ordinal}`),
+          threadId: parentThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          ...content,
+        },
+      });
+    }
+    realPageStore = store;
+    for (const cached of [false, true]) {
+      if (cached)
+        yield* store.getTimelinePage(parentThreadId, { attachmentId: "cache-warm", limit: 1 });
+      const newest = yield* service.readThread(scope, { threadId: parentThreadId, limit: 1 });
+      expect(newest.items.map((item) => item.text)).toEqual(["Later shared text"]);
+      expect(newest.earlierPosition).toBe(3);
+      const older = yield* service.readThread(scope, {
+        threadId: parentThreadId,
+        limit: 1,
+        beforePosition: newest.earlierPosition!,
+      });
+      expect(older.items.map((item) => item.text)).toEqual(["Earlier shared text"]);
+      expect(older.earlierPosition).toBeNull();
+      const forward = yield* service.readThread(scope, {
+        threadId: parentThreadId,
+        limit: 1,
+        afterPosition: -1,
+      });
+      expect(forward.items.map((item) => item.text)).toEqual(["Earlier shared text"]);
+      expect(forward.hasMore).toBe(true);
+      const next = yield* service.readThread(scope, {
+        threadId: parentThreadId,
+        limit: 1,
+        afterPosition: forward.nextPosition!,
+      });
+      expect(next.items.map((item) => item.text)).toEqual(["Later shared text"]);
+      expect(next.hasMore).toBe(false);
+      expect(newest.hasMore).toBe(false);
+      expect(JSON.stringify([newest, older, forward, next])).not.toContain("PRIVATE_");
+      for (const itemId of [
+        TurnItemId.make("shared-pagination-item-1"),
+        TurnItemId.make("shared-pagination-item-2"),
+      ]) {
+        expect(
+          (yield* service.readThread(scope, { threadId: parentThreadId, itemId })).items,
+        ).toEqual([]);
+      }
+    }
+  }).pipe(
+    Effect.provide(
+      layer.pipe(
+        Layer.provideMerge(
+          ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+        ),
+      ),
+    ),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.runPromise,
+  );
 });

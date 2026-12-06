@@ -45,8 +45,6 @@ export function formatTeamDeliveryStrategyLabel(
   switch (strategy) {
     case "proxy":
       return gt("Team proxy (API key)");
-    case "token-lease":
-      return gt("Token lease (OAuth)");
     case "remote-only":
       return gt("Remote environments only");
   }

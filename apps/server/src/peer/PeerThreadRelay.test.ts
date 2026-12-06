@@ -1,5 +1,8 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
+  TeamId,
+  TeamViewId,
+  type TeamWorkspace,
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
@@ -20,6 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -33,6 +37,7 @@ import { TestClock } from "effect/testing";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -327,4 +332,45 @@ it.effect("gives up on an answer whose body never arrives", () =>
       expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "an existing peer credential cannot read raw Personal Team history or traces after initialization",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workspace = yield* Ref.make<Option.Option<TeamWorkspace>>(Option.none());
+        const b = yield* serveBox.pipe(
+          Effect.provide(Layer.mock(TeamRepository)({ getWorkspace: () => Ref.get(workspace) })),
+        );
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b);
+        const token = (yield* a.links.resolve(box.environmentId)).token;
+        yield* Ref.set(
+          workspace,
+          Option.some({
+            creatorMemberId: null,
+            id: TeamId.make("personal"),
+            teamType: "personal",
+            name: "Context",
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          }),
+        );
+        const http = yield* HttpClient.HttpClient;
+        for (const route of [
+          PEER_LINK_THREAD_STREAM_ROUTE,
+          PEER_LINK_THREAD_HISTORY_ROUTE,
+          PEER_LINK_THREAD_ITEM_ROUTE,
+        ]) {
+          const response = yield* http.execute(
+            HttpClientRequest.get(
+              `${b.url}${route}?thread=${encodeURIComponent(boxThread)}&item=${boxItem}`,
+            ).pipe(HttpClientRequest.setHeader("authorization", `Bearer ${token}`)),
+          );
+          expect(response.status).toBe(403);
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(NodeHttpServer.layerTest, FetchHttpClient.layer))),
 );

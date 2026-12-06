@@ -59,6 +59,7 @@ import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
   annotateEnvironmentRequest,
   failEnvironmentScopeRequired,
+  assertPersonalTeamHttpAccess,
   failEnvironmentAuthInvalid,
   failEnvironmentInternal,
 } from "./auth/http.ts";
@@ -386,6 +387,7 @@ const authenticateRawRouteWithScope =
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
+    yield* assertPersonalTeamHttpAccess(session.sessionId);
   });
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
@@ -478,6 +480,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       );
   }).pipe(
     Effect.catchTags({
+      EnvironmentOperationForbiddenError: HttpServerRespondable.toResponse,
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentInternalError: HttpServerRespondable.toResponse,
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,

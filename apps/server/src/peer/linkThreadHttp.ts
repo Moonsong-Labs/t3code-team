@@ -12,6 +12,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TeamService from "../team/TeamService.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -22,7 +25,7 @@ import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isTeamHubOnlyServer } from "../team/hubOnly.ts";
+import { isTeamHubOnlyServer, isPersonalTeamServer } from "../team/hubOnly.ts";
 import { subscribeOrchestrationV2Thread } from "../ws.ts";
 
 /** How soon an open stream ends after its link is revoked here or the beta is turned off. */
@@ -44,6 +47,7 @@ const refusal = (status: number, error: string) =>
  * Linked environments beta on here. Every access level may read, as each reads through `/mcp`.
  */
 const admitLink = Effect.gen(function* () {
+  if (yield* isPersonalTeamServer) return refusal(403, "personal_team_read_only_context");
   const request = yield* HttpServerRequest.HttpServerRequest;
   if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -64,6 +68,17 @@ const admitLink = Effect.gen(function* () {
   const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
   const threadId = params.get("thread");
   if (!threadId) return refusal(400, "invalid_request");
+  const teamService = yield* Effect.serviceOption(TeamService.TeamService);
+  const teamRepository = yield* Effect.serviceOption(TeamRepository);
+  const canRead = Option.isSome(teamService)
+    ? teamService.value.canReadThread(client.value.sessionId, ThreadId.make(threadId))
+    : Option.isSome(teamRepository)
+      ? teamRepository.value.getWorkspace().pipe(
+          Effect.map(Option.isNone),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(true);
+  if (!(yield* canRead)) return refusal(403, "thread_access_denied");
   const threads = yield* ThreadManagement.ThreadManagementService;
   const shell = yield* threads.getThreadShell(ThreadId.make(threadId)).pipe(Effect.option);
   if (shell._tag === "None") return refusal(500, "thread_read_failed");
@@ -73,12 +88,13 @@ const admitLink = Effect.gen(function* () {
   return {
     threadId: shell.value.id,
     params,
+    canRead,
     linkExpiresAt: client.value.linkExpiresAt,
     /** Completes once the link's session or the beta no longer admits it. */
-    revoked: Effect.all([verify, linksEnabled]).pipe(
+    revoked: Effect.all([verify, linksEnabled, canRead]).pipe(
       Effect.repeat({
         schedule: Schedule.spaced(ACCESS_RECHECK_INTERVAL),
-        until: ([current, enabled]) => current._tag === "None" || !enabled,
+        until: ([current, enabled, readable]) => current._tag === "None" || !enabled || !readable,
       }),
     ),
   };
@@ -111,6 +127,7 @@ const streamRoute = HttpRouter.add(
     return withLinkExpiry(
       eventStreamResponse(
         items.value.pipe(
+          Stream.filterEffect(() => admitted.canRead),
           // A failed read closes the response; the linking environment reports it and reconnects.
           Stream.catchCause(() => Stream.empty),
           Stream.interruptWhen(admitted.revoked),

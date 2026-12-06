@@ -227,7 +227,11 @@ describe("upstreamMobileCompat integration", () => {
         });
         const init = yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme Engineering", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Engineering",
+            ownerPseudo: "alice",
+          },
         });
 
         // Invite Bob as regular and Dana as admin.
@@ -383,7 +387,11 @@ describe("upstreamMobileCompat integration", () => {
         });
         const init = yield* teamService.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* teamService.createInvite({
           sessionId: aliceSession.sessionId,
@@ -638,7 +646,7 @@ describe("upstreamMobileCompat integration", () => {
           true,
         );
         expect(
-          adaptedStreamEvent.kind === "event"
+          adaptedStreamEvent?.kind === "event"
             ? (adaptedStreamEvent.event.payload as { title: string }).title
             : null,
         ).toBe("alice: Deploy fix v2");
@@ -795,7 +803,11 @@ describe("upstreamMobileCompat integration", () => {
         });
         yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
 
         // Invite Dana (admin) and Bob (regular).
@@ -1035,7 +1047,11 @@ describe("upstreamMobileCompat integration", () => {
         });
         yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* teamService.createInvite({
           sessionId: ownerSession.sessionId,
@@ -1138,7 +1154,11 @@ describe("upstreamMobileCompat integration", () => {
         });
         yield* teamService.initializeTeam({
           sessionId: ownerSession.sessionId,
-          payload: { name: "Acme Corp", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "Acme Corp",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* teamService.createInvite({
           sessionId: ownerSession.sessionId,

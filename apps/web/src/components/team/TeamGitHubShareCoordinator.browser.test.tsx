@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   connected: true,
   localConnected: false,
   generation: 1,
+  teamType: "professional" as "personal" | "professional",
+  creatorMemberId: "host-creator",
   read: vi.fn(async () => ({ _tag: "Success", value: { token: "local-only-pat" } })),
   share: vi.fn(async () => ({ _tag: "Success" })),
 }));
@@ -42,7 +44,11 @@ vi.mock(import("~/state/team"), () => ({
     new Map([
       [
         EnvironmentId.make("shared"),
-        { singleAccountMode: true, team: { id: "team" }, currentMember: { status: "active" } },
+        {
+          singleAccountMode: true,
+          team: { id: "team", teamType: mocks.teamType, creatorMemberId: mocks.creatorMemberId },
+          currentMember: { id: "peer", teamId: "team", role: "owner", status: "active" },
+        },
       ],
     ])) as never,
 }));
@@ -51,6 +57,27 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 describe("desktop GitHub auto-share", () => {
+  it("never reads or sends a Personal colleague's cached credentials, even when auto-share is enabled", async () => {
+    mocks.connected = true;
+    mocks.localConnected = true;
+    mocks.teamType = "personal";
+    mocks.creatorMemberId = "host-creator";
+    setTeamGitHubShareEnabled("team", true);
+    mocks.read.mockClear();
+    mocks.share.mockClear();
+    try {
+      await using screen = await render(<TeamGitHubShareCoordinator />);
+      expect(mocks.read).not.toHaveBeenCalled();
+      expect(mocks.share).not.toHaveBeenCalled();
+      mocks.creatorMemberId = "peer";
+      await screen.rerender(<TeamGitHubShareCoordinator />);
+      await expect.poll(() => mocks.share.mock.calls.length).toBe(1);
+    } finally {
+      mocks.teamType = "professional";
+      mocks.creatorMemberId = "host-creator";
+    }
+  });
+
   it("reads only the local backend and re-shares on each remote reconnect", async () => {
     mocks.connected = true;
     mocks.localConnected = false;

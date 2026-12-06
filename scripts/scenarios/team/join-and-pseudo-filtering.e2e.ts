@@ -1,3 +1,6 @@
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
@@ -15,6 +18,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
 }) => {
   await using topology = await startTeamTopology({
     viteUrl: app.baseUrl ?? "",
+    fakeTeamLlm: true,
     members: [
       { pseudo: "alice", role: "owner", usageMode: "unconfigured" },
       { pseudo: "bob", role: "regular", usageMode: "unconfigured" },
@@ -50,7 +54,16 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
 
   await alice.page.getByTestId("team-init-name").fill("Acme Engineering");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
+  await alice.page.getByTestId("teams-settings-tabs").waitFor({ state: "visible" });
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: ProviderInstanceId.make("scenario-api"),
+    script: TEAM_APP_DIR + "/apps/server/scripts/dev-replay-agent.ts",
+  });
 
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible", timeout: 15_000 });
   expect(await alice.page.getByTestId("team-github-onboarding").count()).toBe(0);

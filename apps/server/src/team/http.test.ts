@@ -72,6 +72,7 @@ describe("TeamHttp", () => {
       yield* teamService.initializeTeam({
         sessionId: ownerSessionId,
         payload: {
+          teamType: "professional" as const,
           name: "HTTP Team",
           ownerPseudo: "alice",
         },
@@ -362,7 +363,11 @@ it.effect(
       const ownerSessionId = AuthSessionId.make("reconnect-owner");
       const { owner } = yield* service.initializeTeam({
         sessionId: ownerSessionId,
-        payload: { name: "Reconnect Team", ownerPseudo: "owner" },
+        payload: {
+          teamType: "professional" as const,
+          name: "Reconnect Team",
+          ownerPseudo: "owner",
+        },
       });
       const adminInvite = yield* service.createInvite({
         sessionId: ownerSessionId,

@@ -20,9 +20,11 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 export function TeamDraftAccessControls({
   environmentId,
   draftKey,
+  viewingOnLocalExecutionEnvironment = false,
 }: {
   readonly environmentId: EnvironmentId;
   readonly draftKey: string;
+  readonly viewingOnLocalExecutionEnvironment?: boolean;
 }) {
   const gt = useGT();
   const teamState = useTeamEnvironmentState(environmentId);
@@ -34,7 +36,7 @@ export function TeamDraftAccessControls({
     return null;
   }
 
-  const creatableViews = listCreatableTeamViews(teamState);
+  const creatableViews = listCreatableTeamViews(teamState, viewingOnLocalExecutionEnvironment);
   const defaultView = resolveTeamDefaultView(teamState);
   const selectedView =
     (viewId !== null ? creatableViews.find((view) => view.id === viewId) : undefined) ??

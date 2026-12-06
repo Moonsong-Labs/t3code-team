@@ -1,3 +1,4 @@
+import { sharedProject, sharedTurnItem } from "../team/sharedText.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import {
   AuthOrchestrationReadScope,
@@ -168,7 +169,22 @@ export const layer = HttpApiBuilder.group(
               ),
             )
         : snapshot.threads;
-      const projects = yield* enrichProjectShells(snapshot.projects);
+      const personalColleague =
+        Option.isSome(teamServiceOption) &&
+        (yield* teamServiceOption.value.isPersonalTeamColleague(sessionId));
+      const visibleProjectIds =
+        personalColleague && Option.isSome(teamServiceOption)
+          ? yield* teamServiceOption.value.filterReadableProjectIds(
+              sessionId,
+              snapshot.projects.map((project) => project.id),
+            )
+          : null;
+      const enrichedProjects = yield* enrichProjectShells(
+        visibleProjectIds === null
+          ? snapshot.projects
+          : snapshot.projects.filter((project) => visibleProjectIds.has(project.id)),
+      );
+      const projects = personalColleague ? enrichedProjects.map(sharedProject) : enrichedProjects;
       return {
         ...snapshot,
         threads: filteredThreads,
@@ -328,7 +344,7 @@ export const layer = HttpApiBuilder.group(
           );
           const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           yield* assertTeamThreadReadable(session.sessionId, args.params.threadId);
-          const transcript = yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
+          let transcript = yield* threadManagement.getThreadTranscript(args.params.threadId).pipe(
             Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
             traceLocalHandlerWork,
             Effect.catch(
@@ -346,6 +362,31 @@ export const layer = HttpApiBuilder.group(
               }),
             ),
           );
+          if (
+            Option.isSome(teamServiceOption) &&
+            (yield* teamServiceOption.value.isThreadTextOnly(
+              session.sessionId,
+              args.params.threadId,
+            ))
+          ) {
+            transcript = {
+              ...transcript,
+              items: transcript.items.flatMap((row) => {
+                const item = sharedTurnItem(row.item);
+                return item
+                  ? [
+                      {
+                        position: row.position,
+                        sourceThreadId: args.params.threadId,
+                        sourceItemId: item.id,
+                        visibility: "local" as const,
+                        item,
+                      },
+                    ]
+                  : [];
+              }),
+            };
+          }
           if (Option.isSome(teamServiceOption) && upstreamCompat) {
             const title = yield* teamServiceOption.value.formatUpstreamCompatThreadTitle(
               args.params.threadId,
@@ -422,8 +463,36 @@ export const layer = HttpApiBuilder.group(
                   : undefined,
             )
             .pipe(
-              Effect.map((page) =>
-                args.query.compactIds === "1" ? { ...page, idTable: true as const } : page,
+              Effect.flatMap((page) =>
+                Effect.gen(function* () {
+                  if (
+                    Option.isSome(teamServiceOption) &&
+                    (yield* teamServiceOption.value.isThreadTextOnly(
+                      session.sessionId,
+                      args.params.threadId,
+                    ))
+                  ) {
+                    page = {
+                      ...page,
+                      subagents: [],
+                      items: page.items.flatMap((row) => {
+                        const item = sharedTurnItem(row.item);
+                        return item
+                          ? [
+                              {
+                                position: row.position,
+                                sourceThreadId: args.params.threadId,
+                                sourceItemId: item.id,
+                                visibility: "local" as const,
+                                item,
+                              },
+                            ]
+                          : [];
+                      }),
+                    };
+                  }
+                  return args.query.compactIds === "1" ? { ...page, idTable: true as const } : page;
+                }),
               ),
               traceLocalHandlerWork,
               Effect.catch(

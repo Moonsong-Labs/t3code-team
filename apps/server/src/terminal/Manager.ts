@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import {
+  ThreadId,
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   retainTerminalSnapshotHistory,
@@ -93,7 +94,8 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { teamHubOnlyTerminalError } from "../team/hubOnly.ts";
+import { TeamRepository } from "../team/TeamRepository.ts";
+import { teamHubOnlyTerminalError, isTeamHubOnlyServer } from "../team/hubOnly.ts";
 import {
   BwrapSandboxUnavailableError,
   isBwrapSandboxPathError,
@@ -1909,7 +1911,8 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       env,
     }),
   );
-  return yield* makeWithOptions({
+  const policyContext = yield* Effect.context<never>();
+  const manager = yield* makeWithOptions({
     logsDir: terminalLogsDir,
     ...(serverConfig.teamHubOnly === true ? { teamHubOnly: true } : {}),
     ...(serverConfig.teamBwrapSandbox === true ? { teamBwrapSandbox: true } : {}),
@@ -1926,6 +1929,14 @@ export const make = Effect.fn("TerminalManager.make")(function* (
     unregisterTerminal: portDiscovery.unregisterTerminal,
     resolveProviderInstanceEnvironment,
   });
+  return {
+    ...manager,
+    open: Effect.fn("TerminalManager.openAuthorized")(function* (input: TerminalOpenInput) {
+      if (yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext)))
+        return yield* teamHubOnlyTerminalError(input.cwd);
+      return yield* manager.open(input);
+    }),
+  };
 });
 
 export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(function* (
@@ -3513,6 +3524,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const openWithWorkspaceLease = Effect.fn("terminal.openLocked")(function* (
     requestedInput: TerminalOpenInput,
   ) {
+    const repository = yield* Effect.serviceOption(TeamRepository).pipe(Effect.provide(context));
+    if (Option.isSome(repository)) {
+      const permitted = yield* Effect.gen(function* () {
+        const workspace = yield* repository.value.getWorkspace();
+        if (Option.isNone(workspace) || workspace.value.teamType !== "personal") return true;
+        const attribution = yield* repository.value.getThreadAttribution(
+          ThreadId.make(requestedInput.threadId),
+        );
+        return (
+          workspace.value.creatorMemberId !== null &&
+          Option.isSome(attribution) &&
+          attribution.value.creatorMemberId === workspace.value.creatorMemberId &&
+          attribution.value.isLocalSynced !== true
+        );
+      }).pipe(Effect.orElseSucceed(() => false));
+      if (!permitted)
+        return yield* teamHubOnlyTerminalError(
+          requestedInput.cwd,
+          "Personal Team terminals can only execute on the immutable host creator’s own server-hosted threads.",
+        );
+    }
     const terminalId = requestedInput.terminalId;
     yield* assertValidCwd(requestedInput.cwd);
 

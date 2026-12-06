@@ -229,6 +229,8 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 });
 
 interface WorkspaceRow {
+  readonly team_type: TeamWorkspace["teamType"];
+  readonly creator_member_id: string | null;
   readonly icon_json: string | null;
   readonly id: string;
   readonly name: string;
@@ -384,6 +386,8 @@ const decodeWorkspaceIcon = Schema.decodeUnknownOption(WorkspaceIconJson);
 const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
+  teamType: row.team_type,
+  creatorMemberId: row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
   id: TeamId.make(row.id),
   name: row.name,
   icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
@@ -1280,7 +1284,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, default_view_id, created_at, updated_at, icon_json
+          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1
@@ -1300,11 +1304,13 @@ const make = Effect.gen(function* () {
               return yield* new TeamAlreadyConfiguredError({});
             }
             yield* sql`
-              INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at)
+              INSERT INTO team_workspaces (id, singleton, name, team_type, creator_member_id, default_view_id, created_at, updated_at)
               VALUES (
                 ${input.team.id},
                 1,
                 ${input.team.name},
+                ${input.team.teamType},
+                ${input.owner.id},
                 ${input.team.defaultViewId},
                 ${input.team.createdAt},
                 ${input.team.updatedAt}
@@ -1325,7 +1331,7 @@ const make = Effect.gen(function* () {
                 1,
                 ${encodeStringArrayJson(ALL_TEAM_ROLES)},
                 '[]',
-                ${encodeStringArrayJson(ALL_TEAM_ROLES)},
+                ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
                 ${input.team.createdAt},
                 ${input.team.updatedAt}
@@ -1547,6 +1553,16 @@ const make = Effect.gen(function* () {
                 reason: `You cannot assign role "${input.role}" above your own role "${actor.role}".`,
               });
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              input.role !== "owner"
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (current.role === "owner" && current.status === "active" && input.role !== "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count
@@ -1637,6 +1653,16 @@ const make = Effect.gen(function* () {
                 reason: "Removed members cannot be reactivated; send a new invite instead.",
               });
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              input.status !== "active"
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (
               current.role === "owner" &&
               current.status === "active" &&
@@ -1800,6 +1826,16 @@ const make = Effect.gen(function* () {
             if (!current || current.status !== "active") {
               return Option.none();
             }
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
+            if (
+              workspace[0]?.team_type === "personal" &&
+              workspace[0].creator_member_id === current.id &&
+              true
+            )
+              return yield* new TeamLastOwnerProtectedError({});
             if (current.role === "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count

@@ -1,8 +1,20 @@
 # Team Owner Production Setup Guide
 
+The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members, including promoted owners, cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
+
+Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
+
+[AI Provider Compliance & Safety](../../COMPLIANCE.md) — share knowledge, not subscriptions.
+
+## Read Shared Context from a Local Agent
+
+Authorize MCP access while signed in as your own team member. Team MCP sign-ins are bound to that member and retain the approved permission ceiling when roles change; anonymous pairing codes cannot grant team context access.
+
+For a Personal Team, authorize a **read-only** linked-environment connection from your own local environment. It can use `t3_thread_list`, `t3_thread_search`, and `t3_thread_read` to consult textual conversation histories permitted by your Views. It cannot observe terminals or runtime traces, operate the host, or send instructions to another agent. The Personal Team hub cannot attach remote runners or forward into private peer environments.
+
 ## Single-Account (Trusted Team) and Split Hub/Runner
 
-Without `--team-hub-only`, a configured Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
+For Professional Teams, without `--team-hub-only`, the Team Server runs in **Single-Account (Trusted Team)** mode: one OS account, one server process, with agents running on that account. There is no OS-level privilege separation between agents and the team control plane. Use it only when every teammate is trusted; agents can access the server account's files and processes.
 
 Personal GitHub PAT, OAuth, and GitHub App user credentials stay in server memory, bound to the WebSocket session that shared them. Closing the app or losing its last socket immediately removes that session's access and refresh tokens and revokes its member's active GitHub leases. Overlapping reconnect sockets are counted independently. Another connected device can keep its own share. Old persisted member credentials are never read in this mode. Refresh happens only while a share remains connected.
 
@@ -47,15 +59,13 @@ This guide walks a team **owner** (or **admin**) through setting up a T3 Code Te
 
 ## 3. Configure Team Model Providers (Once on the Team Server)
 
-Team providers are authenticated **only once by an `owner` or `admin` on the Team Server**. Teammates never enter company API keys or sign in to team model subscriptions on their laptops—team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
+For Professional Teams, an **`owner` or `admin` configures authorized API credentials on the Team Server**. Teammates never enter those API keys on their laptops. Team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
 
 Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Provider**:
 
-| Delivery strategy | When to use                                                                                     | How it works                                                                                                                                                                                                                                                                        |
-| ----------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`proxy`**       | API-key / gateway providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM) | Execution environments call `/api/team/provider-proxy/:id/*` using the member's team session; the real API key never leaves the Team Server.                                                                                                                                        |
-| **`token-lease`** | OAuth subscription harnesses (Antigravity/Gemini, Codex ChatGPT, Claude OAuth)                  | Use **"Link from Team Server's signed-in provider"** (recommended) or expand **Advanced: manual OAuth credentials**. The Team Server holds the sole `refresh_token` and issues short-lived (~1 h) access-token leases without ever sending a `refresh_token` to laptops or runners. |
-| **`remote-only`** | Drivers that cannot safely proxy or lease credentials                                           | Available strictly on remote team environments, never on local laptops.                                                                                                                                                                                                             |
+| Delivery strategy | When to use                                                                                     | How it works                                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`proxy`**       | API-key / gateway providers (Anthropic API, OpenAI API, Gemini API/Vertex, OpenRouter, LiteLLM) | Execution environments call `/api/team/provider-proxy/:id/*` using the member's team session; the real API key never leaves the Team Server. |
 
 ---
 
@@ -132,7 +142,9 @@ Each member can also manage their GitHub connection anytime under **Settings →
 Members can optionally override their **Git author name** and **Git author email** under **Git commit author overrides**.
 
 > [!NOTE]
-> Every team automatically includes a default editable English pre-prompt (**"GitHub access via T3 Code tools"** under **Settings → Teams → Skills & Pre-prompts**) instructing agents across all harnesses to use T3 Code's per-turn authenticated GitHub MCP tools (`github_status`, `github_search`, `pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`) rather than ambient `gh` CLI credentials.
+> Personal Teams do not apply shared skills or pre-prompts to local agents. Use pending Cross-Thread Notes for instructions, with individual review and explicit approval by the thread owner.
+
+> Professional Teams include a default editable English pre-prompt (**"GitHub access via T3 Code tools"** under **Settings → Teams → Skills & Pre-prompts**) instructing agents across all harnesses to use T3 Code's per-turn authenticated GitHub MCP tools (`github_status`, `github_search`, `pull_request_*`, `ci_logs`, `ci_rerun`, `*_issue`) rather than ambient `gh` CLI credentials.
 
 ### 4.5 _(Optional)_ Configure a Dedicated Team Automation GitHub Account
 
@@ -168,9 +180,11 @@ Open **Settings → Teams → Overview & Members → Invites**:
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
 2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
 
+These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable regardless of role. Promoting a colleague to `owner` does not transfer host ownership.
+
 | Role          | Typical use                    | Key permissions                                                                                                                                                                                                                                                         |
 | ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`owner`**   | Team creator / principal admin | Full control, transfer ownership, delete team (at least one active `owner` is always required).                                                                                                                                                                         |
+| **`owner`**   | Team creator / principal admin | Manage owners and delete the team (at least one active `owner` is always required).                                                                                                                                                                                     |
 | **`admin`**   | Infrastructure / lead admin    | Manage Views, lock threads, Team Providers, GitHub App/Automation account, Environments/ACLs, Team-owned scheduled tasks, Team logo, invite up to `admin`.                                                                                                              |
 | **`modo`**    | Tech lead / moderator          | Invite up to `modo`, move thread Views, manage Team Skills & Pre-prompts, `Interrupt` unlocked turns, pause/delete member scheduled tasks, manage non-privileged team-owned scheduled tasks in Single-Account mode; emergency-pause readable team tasks in either mode. |
 | **`regular`** | Standard team member           | Create local & remote team threads, follow/unfollow & per-member snooze, leave Thread Notes, create/manage own member scheduled tasks (`<pseudo> (scheduled): `).                                                                                                       |
@@ -180,7 +194,7 @@ Open **Settings → Teams → Overview & Members → Invites**:
 ## 6. Configure Team Skills, Pre-Prompts & Scheduled Tasks
 
 - **Team Skills & Pre-prompts** (**Settings → Teams → Skills & Pre-prompts**, manageable by `owner`/`admin`/`modo`):
-  - Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`antigravity`, `codex`, `claudeAgent`, etc.). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
+  - **Professional Teams only:** Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`codex`, `claudeAgent`, `opencode`, or `pi`). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
   - Add **`thread`**-scoped pre-prompts (injected once per session, prefix-cached) and short **`turn`**-scoped pre-prompts (re-injected every turn; keep Codex turn pre-prompts under 4,000 bytes).
 - **Scheduled Tasks** (**Settings → Scheduled Tasks**):
   - **Team-owned (`scheduled: <title>`):** Created/edited/run by `owner`/`admin`, and by `modo` for non-privileged tasks in Single-Account mode. Locked/elevated tasks and Split Hub/Runner team tasks stay owner/admin-only; moderators can pause readable tasks in emergencies. Uses the Team Automation GitHub account (or none).

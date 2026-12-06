@@ -27,7 +27,11 @@ import {
   selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isTeamHubOnlyServerConfig } from "@t3tools/client-runtime/team";
+import { readTeamEnvironmentStateFromRegistry } from "../state/team";
+import {
+  canCurrentMemberExecuteOnTeamHost,
+  isTeamHubOnlyServerConfig,
+} from "@t3tools/client-runtime/team";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   readProjects,
@@ -120,7 +124,12 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-    if (isTeamHubOnlyServerConfig(environmentServerConfigs.get(projectRef.environmentId))) {
+    const executionBlocked = (environmentId: ScopedProjectRef["environmentId"]) =>
+      isTeamHubOnlyServerConfig(environmentServerConfigs.get(environmentId)) ||
+      !canCurrentMemberExecuteOnTeamHost(
+        readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId),
+      );
+    if (executionBlocked(projectRef.environmentId)) {
       const source = projects.find(
         (project) =>
           project.id === projectRef.projectId && project.environmentId === projectRef.environmentId,
@@ -132,7 +141,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         (project) =>
           project.archivedAt == null &&
           connected.includes(project.environmentId) &&
-          !isTeamHubOnlyServerConfig(environmentServerConfigs.get(project.environmentId)) &&
+          !executionBlocked(project.environmentId) &&
           deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings) === key,
       );
       if (!target) return Promise.resolve(null);

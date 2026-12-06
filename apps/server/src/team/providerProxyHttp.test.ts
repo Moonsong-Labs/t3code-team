@@ -9,12 +9,12 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   TeamSkillSlug,
+  TeamSkillId,
+  TeamPrepromptId,
   type TeamAssetsDeltaResponse,
-  type TeamProviderLeaseResponse,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -93,8 +93,80 @@ const makeTestLayer = () => {
 };
 
 describe("TeamProviderProxyHttp", () => {
+  it.live("Personal asset sync never returns legacy executable assets", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const sessions = yield* SessionStore.SessionStore;
+      const assets = yield* TeamAssetsRepository.TeamAssetsRepository;
+      const owner = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* team.initializeTeam({
+        sessionId: owner.sessionId,
+        payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+      });
+      yield* assets.upsertSkill({
+        id: TeamSkillId.make("legacy-skill"),
+        teamId: initialized.team.id,
+        slug: "legacy",
+        providerDriver: "*",
+        skillMd: "PRIVATE_SKILL",
+        references: [],
+        enabled: true,
+        contentHash: "legacy",
+        updatedByMemberId: initialized.owner.id,
+        now: initialized.team.createdAt,
+      });
+      yield* assets.upsertPreprompt({
+        id: TeamPrepromptId.make("legacy-prompt"),
+        teamId: initialized.team.id,
+        name: "legacy",
+        providerDriver: "*",
+        content: "PRIVATE_PROMPT",
+        injectionScope: "turn",
+        enabled: true,
+        contentHash: "legacy",
+        updatedByMemberId: initialized.owner.id,
+        now: initialized.team.createdAt,
+      });
+      const token = (yield* team.issueLocalSyncToken(owner.sessionId)).token;
+      const context = yield* Effect.context<
+        | TeamRepository.TeamRepository
+        | TeamAssetsRepository.TeamAssetsRepository
+        | TeamProviderManager.TeamProviderManager
+        | AuthSessions.AuthSessionRepository
+        | EnvironmentAuth.EnvironmentAuth
+        | ServerSecretStore.ServerSecretStore
+        | HttpClient.HttpClient
+        | SecureRandom.SecureRandom
+      >();
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        TeamProviderProxyHttp.layer.pipe(Layer.provideMerge(Layer.succeedContext(context))),
+        { disableLogger: true },
+      );
+      try {
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request("http://team.local/api/team/assets?since=0", {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+          ),
+        );
+        expect(response.status).toBe(200);
+        expect(yield* Effect.promise(() => response.json())).toEqual({
+          teamId: initialized.team.id,
+          revision: 0,
+          fullSync: true,
+          skills: [],
+          preprompts: [],
+          deletedSkillIds: [],
+          deletedPrepromptIds: [],
+        });
+      } finally {
+        yield* Effect.promise(dispose);
+      }
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
   it.live(
-    "proxies API-key requests with server-injected secret, records centralized usage, leases OAuth tokens without refresh_token, serves delta assets, and returns 403 immediately on revocation",
+    "proxies API-key requests with server-injected secret, records centralized usage, serves delta assets, and returns 403 immediately on revocation",
     () =>
       Effect.gen(function* () {
         const upstreamRequests: Array<{
@@ -152,7 +224,11 @@ describe("TeamProviderProxyHttp", () => {
           const aliceSession = yield* sessions.issue({ subject: "alice-owner" });
           yield* team.initializeTeam({
             sessionId: aliceSession.sessionId,
-            payload: { name: "Acme", ownerPseudo: "alice" },
+            payload: {
+              teamType: "professional" as const,
+              name: "Acme",
+              ownerPseudo: "alice",
+            },
           });
           const bobInvite = yield* team.createInvite({
             sessionId: aliceSession.sessionId,
@@ -165,30 +241,16 @@ describe("TeamProviderProxyHttp", () => {
           });
           const bobSession = yield* sessions.verify(bobRedeemed.accessToken);
 
-          // Alice configures a proxy provider and a token-lease provider.
+          // Alice configures a API proxy provider.
           yield* team.upsertProvider({
             sessionId: aliceSession.sessionId,
             payload: {
               providerInstanceId: ProviderInstanceId.make("company-openai"),
-              driver: ProviderDriverKind.make("acpRegistry"),
+              driver: ProviderDriverKind.make("codex"),
               displayName: "Company OpenAI",
               deliveryStrategy: "proxy",
               upstreamBaseUrl: upstreamOrigin,
               apiKey: "COMPANY_SECRET_API_KEY",
-            },
-          });
-          yield* team.upsertProvider({
-            sessionId: aliceSession.sessionId,
-            payload: {
-              providerInstanceId: ProviderInstanceId.make("company-agy"),
-              driver: ProviderDriverKind.make("antigravity"),
-              displayName: "Company Antigravity",
-              deliveryStrategy: "token-lease",
-              oauthAccessToken: "stale",
-              oauthRefreshToken: "company-master-refresh-never-leaked",
-              oauthExpiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 })),
-              oauthTokenEndpoint: `${upstreamOrigin}/oauth/token`,
-              oauthClientId: "cid",
             },
           });
 
@@ -279,25 +341,6 @@ describe("TeamProviderProxyHttp", () => {
                   entry.requestCount === 1,
               ),
             ).toBe(true);
-
-            // 3. OAuth lease returns short-lived accessToken and ZERO refresh_token!
-            const leaseRes = yield* Effect.promise(() =>
-              handler(
-                new Request("http://team.local/api/team/provider-lease/company-agy", {
-                  method: "POST",
-                  headers: {
-                    authorization: `Bearer ${bobSync.token}`,
-                    "content-type": "application/json",
-                  },
-                  body: JSON.stringify({}),
-                }),
-              ),
-            );
-            expect(leaseRes.status).toBe(200);
-            const leaseText = yield* Effect.promise(() => leaseRes.text());
-            expect(leaseText).not.toContain("company-master-refresh-never-leaked");
-            const leaseBody = JSON.parse(leaseText) as TeamProviderLeaseResponse;
-            expect(leaseBody.accessToken).toBe("leased-short-lived-access");
 
             // 4. Delta assets endpoint supports full sync (?since=0) and incremental delta + tombstones!
             const fullAssetsRes = yield* Effect.promise(() =>
@@ -567,16 +610,6 @@ describe("TeamProviderProxyHttp", () => {
             );
             expect(revokedInternalProxy.status).toBe(403);
             expect(yield* revokedInternalProxy.text).toContain("team_access_revoked");
-
-            const revokedLease = yield* Effect.promise(() =>
-              handler(
-                new Request("http://team.local/api/team/provider-lease/company-agy", {
-                  method: "POST",
-                  headers: { authorization: `Bearer ${bobSync.token}` },
-                }),
-              ),
-            );
-            expect(revokedLease.status).toBe(403);
 
             const revokedAssets = yield* Effect.promise(() =>
               handler(

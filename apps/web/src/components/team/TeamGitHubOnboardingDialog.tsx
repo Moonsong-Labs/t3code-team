@@ -1,3 +1,4 @@
+import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
 import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
@@ -38,6 +39,7 @@ export function TeamGitHubOnboardingDialog() {
     pendingJoin !== null ||
     environmentId === null ||
     state.currentMember === null ||
+    !canCurrentMemberExecuteOnTeamHost(state) ||
     state.myGitHubIdentity !== null
   )
     return null;

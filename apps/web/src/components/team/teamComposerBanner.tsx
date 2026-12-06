@@ -1,4 +1,7 @@
-import type { TeamThreadPostPermission } from "@t3tools/client-runtime/team";
+import {
+  canCurrentMemberExecuteOnTeamHost,
+  type TeamThreadPostPermission,
+} from "@t3tools/client-runtime/team";
 import type { TeamThreadEnvironmentAccess, TeamThreadNote } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import {
@@ -271,6 +274,7 @@ export function teamMissingGitHubComposerBannerItem(
   if (
     teamEnvironmentId === null ||
     teamState.currentMember === null ||
+    !canCurrentMemberExecuteOnTeamHost(teamState) ||
     teamState.myGitHubIdentity !== null
   )
     return null;

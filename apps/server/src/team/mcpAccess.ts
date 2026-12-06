@@ -22,6 +22,73 @@ import { TeamRepository } from "./TeamRepository.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as RunnerBinding from "./RunnerBinding.ts";
 
+export const isPersonalTeamHub = Effect.gen(function* () {
+  const repository = yield* Effect.serviceOption(TeamRepository);
+  if (Option.isNone(repository)) {
+    const service = yield* Effect.serviceOption(TeamService.TeamService);
+    if (
+      Option.isSome(service) &&
+      (yield* service.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => true)))
+    )
+      return yield* forbiddenFailure("Team context permissions could not be verified.");
+    return false;
+  }
+  return yield* repository.value.getWorkspace().pipe(
+    Effect.map((workspace) => Option.isSome(workspace) && workspace.value.teamType === "personal"),
+    Effect.mapError(() => forbiddenFailure("Cannot verify Personal Team compliance permissions.")),
+  );
+});
+
+const PERSONAL_TEAM_CONTEXT_TOOLS: ReadonlySet<string> = new Set([
+  "t3_thread_list",
+  "t3_thread_search",
+  "t3_thread_read",
+]);
+
+const PERSONAL_TEAM_AUTOMATION_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_task",
+  "t3_thread_transfer",
+  "schedule_task",
+  "run_scheduled_task_now",
+]);
+
+const assertPersonalTeamCreatorExecutionAllowed = Effect.gen(function* () {
+  if (!(yield* isPersonalTeamHub)) return;
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller))
+    return yield* forbiddenFailure("Cannot verify Personal Team server creator.");
+  yield* caller.value.teamService
+    .assertActorCanExecuteLocally(caller.value.actor)
+    .pipe(Effect.mapError(toMcpForbidden));
+});
+
+export const assertPersonalTeamToolAllowed = Effect.fn(
+  "TeamMcpAccess.assertPersonalTeamToolAllowed",
+)(function* (name: string, params?: object) {
+  if (!(yield* isPersonalTeamHub) || PERSONAL_TEAM_CONTEXT_TOOLS.has(name)) return;
+  if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
+    return yield* forbiddenFailure(
+      "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
+    );
+  const invocation = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  if (
+    Option.isSome(invocation) &&
+    invocation.value.thread !== undefined &&
+    (name === "t3_thread_launch" ||
+      name === "create_threads" ||
+      (params !== undefined &&
+        "threadId" in params &&
+        params.threadId !== undefined &&
+        params.threadId !== invocation.value.thread.threadId))
+  )
+    return yield* forbiddenFailure(
+      "Personal Team agents cannot send instructions to another agent. Leave a pending note for individual human approval.",
+    );
+  yield* assertPersonalTeamCreatorExecutionAllowed;
+});
+
+export const assertPersonalTeamWriteAllowed = assertPersonalTeamCreatorExecutionAllowed;
+
 export interface ResolvedTeamMcpCaller {
   readonly teamService: TeamService.TeamService["Service"];
   readonly actor: TeamService.TeamActor;
@@ -74,6 +141,16 @@ const assertTaskManagedHere = Effect.fn("TeamMcpAccess.assertTaskManagedHere")(f
 const resolveTeamMcpCaller = Effect.fn("TeamMcpAccess.resolveTeamMcpCaller")(function* () {
   const teamOption = yield* Effect.serviceOption(TeamService.TeamService);
   if (Option.isNone(teamOption)) {
+    const repository = yield* Effect.serviceOption(TeamRepository);
+    if (
+      Option.isSome(repository) &&
+      Option.isSome(
+        yield* repository.value
+          .getWorkspace()
+          .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify team authorization."))),
+      )
+    )
+      return yield* forbiddenFailure("Team authorization service is unavailable.");
     return Option.none<ResolvedTeamMcpCaller>();
   }
   const teamService = teamOption.value;
@@ -239,6 +316,37 @@ export const assertCanAccessCallerThread = Effect.fn("TeamMcpAccess.assertCanAcc
   },
 );
 
+const assertPersonalSharedThreadReadable = Effect.fn(
+  "TeamMcpAccess.assertPersonalSharedThreadReadable",
+)(function* (threadId: ThreadId, caller: ResolvedTeamMcpCaller) {
+  if (!(yield* isPersonalTeamHub)) return;
+  if (caller.memberId === null)
+    return yield* forbiddenFailure(
+      "Personal Team context reads require an individual member account.",
+    );
+  const repositoryOption = yield* Effect.serviceOption(TeamRepository);
+  if (Option.isNone(repositoryOption))
+    return yield* forbiddenFailure("Personal Team authorization is unavailable.");
+  const repository = repositoryOption.value;
+  const member = yield* repository
+    .getMemberById(caller.memberId)
+    .pipe(Effect.mapError(() => forbiddenFailure("Could not verify shared View membership.")));
+  const attribution = yield* repository
+    .getThreadAttribution(threadId)
+    .pipe(Effect.mapError(() => forbiddenFailure("Could not verify thread sharing.")));
+  if (Option.isNone(member) || Option.isNone(attribution))
+    return yield* forbiddenFailure("Only explicitly shared Personal Team histories are readable.");
+  const view = yield* repository
+    .getViewById(attribution.value.viewId)
+    .pipe(Effect.mapError(() => forbiddenFailure("Could not verify shared View permissions.")));
+  if (
+    Option.isNone(view) ||
+    (!view.value.readRule.roles.includes(member.value.role) &&
+      !view.value.readRule.memberIds.includes(member.value.id))
+  )
+    return yield* forbiddenFailure("This Personal Team history is outside your readable Views.");
+});
+
 export const assertCanReadThread = Effect.fn("TeamMcpAccess.assertCanReadThread")(function* (
   threadId: ThreadId,
 ) {
@@ -247,6 +355,7 @@ export const assertCanReadThread = Effect.fn("TeamMcpAccess.assertCanReadThread"
     return yield* assertRunnerMcpOperation(runner.check({ _tag: "readThread", threadId }));
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) return;
+  yield* assertPersonalSharedThreadReadable(threadId, caller.value);
   yield* caller.value.teamService
     .assertActorCanReadThread(caller.value.actor, threadId)
     .pipe(Effect.mapError(toMcpForbidden));
@@ -265,9 +374,18 @@ export const filterReadableThreadIds = Effect.fn("TeamMcpAccess.filterReadableTh
     if (Option.isNone(caller)) {
       return new Set<ThreadId>(threadIds) as ReadonlySet<ThreadId>;
     }
-    return yield* caller.value.teamService.filterReadableThreadIdsForActor(
+    const readable = yield* caller.value.teamService.filterReadableThreadIdsForActor(
       caller.value.actor,
       threadIds,
+    );
+    if (!(yield* isPersonalTeamHub)) return readable;
+    return new Set(
+      yield* Effect.filter([...readable], (threadId) =>
+        assertPersonalSharedThreadReadable(threadId, caller.value).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ),
+      ),
     );
   },
 );

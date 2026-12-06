@@ -888,6 +888,50 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
         BEGIN DELETE FROM team_member_thread_pins WHERE thread_id = OLD.thread_id; END`;
     }),
   },
+  {
+    id: 19,
+    name: "team_type_compliance",
+    up: Effect.fn("TeamMigrations.teamTypeCompliance")(function* (sql) {
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN team_type TEXT NOT NULL DEFAULT 'professional' CHECK (team_type IN ('personal', 'professional'))`;
+      yield* sql`CREATE TRIGGER team_type_immutable BEFORE UPDATE OF team_type ON team_workspaces
+        WHEN NEW.team_type <> OLD.team_type BEGIN SELECT RAISE(ABORT, 'Team type is immutable'); END`;
+      yield* sql`CREATE TABLE team_retired_provider_secrets (secret_key TEXT PRIMARY KEY NOT NULL)`;
+      yield* sql`CREATE TABLE team_retired_provider_profiles (team_id TEXT NOT NULL, provider_instance_id TEXT NOT NULL, driver TEXT NOT NULL, PRIMARY KEY (team_id, provider_instance_id, driver))`;
+      yield* sql`INSERT OR IGNORE INTO team_retired_provider_profiles SELECT team_id, provider_instance_id, driver FROM team_providers WHERE delivery_strategy <> 'proxy' OR driver NOT IN ('codex', 'claudeAgent', 'opencode', 'pi')`;
+      yield* sql`INSERT OR IGNORE INTO team_retired_provider_profiles
+        SELECT team_id, json_extract(value, '$.providerInstanceId'), json_extract(value, '$.driver')
+        FROM team_local_bindings, json_each(CASE WHEN json_valid(providers_json) THEN providers_json ELSE '[]' END)
+        WHERE json_extract(value, '$.providerInstanceId') IS NOT NULL AND json_extract(value, '$.driver') IS NOT NULL
+          AND (json_extract(value, '$.deliveryStrategy') <> 'proxy' OR json_extract(value, '$.driver') NOT IN ('codex', 'claudeAgent', 'opencode', 'pi'))`;
+
+      yield* sql`INSERT OR IGNORE INTO team_retired_provider_secrets SELECT secret_key FROM team_providers WHERE secret_key IS NOT NULL AND (delivery_strategy <> 'proxy' OR driver NOT IN ('codex', 'claudeAgent', 'opencode', 'pi'))`;
+      yield* sql`DELETE FROM team_provider_usage WHERE strategy = 'token-lease'`;
+      yield* sql`DELETE FROM team_providers WHERE delivery_strategy = 'token-lease'`;
+      yield* sql`UPDATE team_providers SET enabled = 0, secret_key = NULL, config_json = '{}' WHERE delivery_strategy <> 'proxy' OR driver NOT IN ('codex', 'claudeAgent', 'opencode', 'pi')`;
+      yield* sql`ALTER TABLE team_local_bindings ADD COLUMN team_type TEXT NOT NULL DEFAULT 'professional' CHECK (team_type IN ('personal', 'professional'))`;
+      yield* sql`UPDATE team_providers SET config_json = '{}'`;
+      yield* sql`UPDATE team_local_bindings SET providers_json = (
+        SELECT json_group_array(json_set(value, '$.config', json('{}')))
+        FROM json_each(CASE WHEN json_valid(providers_json) THEN providers_json ELSE '[]' END)
+        WHERE json_extract(value, '$.deliveryStrategy') = 'proxy'
+          AND json_extract(value, '$.driver') IN ('codex', 'claudeAgent', 'opencode', 'pi')
+      )`;
+    }),
+  },
+  {
+    id: 20,
+    name: "immutable_workspace_creator",
+    up: Effect.fnUntraced(function* (sql) {
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN creator_member_id TEXT`;
+      yield* sql`UPDATE team_workspaces SET creator_member_id = (
+        SELECT id FROM team_members WHERE team_id = team_workspaces.id AND role = 'owner'
+        ORDER BY created_at ASC, id ASC LIMIT 1
+      )`;
+      yield* sql`CREATE TRIGGER team_creator_immutable BEFORE UPDATE OF creator_member_id ON team_workspaces
+        WHEN NEW.creator_member_id IS NOT OLD.creator_member_id
+        BEGIN SELECT RAISE(ABORT, 'Team creator is immutable'); END`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

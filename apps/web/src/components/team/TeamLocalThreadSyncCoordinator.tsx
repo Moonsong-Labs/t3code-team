@@ -118,6 +118,12 @@ export function createStreamingSyncThrottleController(input: {
   };
 }
 
+export function isLocalSyncConversationMessage<
+  Message extends { readonly role: string; readonly workflowScript?: boolean | undefined },
+>(message: Message): message is Message & { readonly role: "user" | "assistant" } {
+  return !message.workflowScript && (message.role === "user" || message.role === "assistant");
+}
+
 function buildLocalSyncPayload(input: {
   readonly localEnvironmentId: EnvironmentId;
   readonly localEnvironmentLabel: string;
@@ -158,19 +164,14 @@ function buildLocalSyncPayload(input: {
     : [];
 
   const messages: TeamSyncLocalThreadInput["messages"] = detail
-    ? detail.messages
-        .filter(
-          (message): message is typeof message & { role: "user" | "assistant" | "system" } =>
-            message.role === "user" || message.role === "assistant" || message.role === "system",
-        )
-        .map((message) => ({
-          id: message.id,
-          role: message.role,
-          text: message.text,
-          runId: message.runId,
-          createdAt: DateTime.formatIso(message.createdAt),
-          updatedAt: DateTime.formatIso(message.updatedAt),
-        }))
+    ? detail.messages.filter(isLocalSyncConversationMessage).map((message) => ({
+        id: message.id,
+        role: message.role,
+        text: message.text,
+        runId: message.runId,
+        createdAt: DateTime.formatIso(message.createdAt),
+        updatedAt: DateTime.formatIso(message.updatedAt),
+      }))
     : [];
 
   return {
@@ -876,6 +877,7 @@ export function TeamLocalThreadSyncCoordinator() {
         };
       });
       const bindingFingerprint = JSON.stringify({
+        teamType: state.team.teamType,
         teamId,
         teamName,
         teamServerUrl,
@@ -910,6 +912,7 @@ export function TeamLocalThreadSyncCoordinator() {
             input: {
               teamId,
               teamName,
+              teamType: state.team!.teamType,
               teamServerUrl,
               memberToken,
               providers: [...state.providers],

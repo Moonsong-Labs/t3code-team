@@ -1,3 +1,4 @@
+import { installTeamApiProbe } from "./api-provider-fixture.ts";
 import { selectTeamWorkspace } from "./ui-helpers.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP git probe and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
@@ -301,6 +302,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   app,
 }) => {
   await using topology = await startTeamTopology({
+    fakeTeamLlm: true,
     viteUrl: app.baseUrl ?? "",
     members: [
       { pseudo: "alice", role: "owner" },
@@ -312,6 +314,19 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const fakeGitHub = topology.fakeGitHub!;
   const alice = topology.member("alice");
   const bob = topology.member("bob");
+
+  // A rejected Git POST can close CGI stdin before consuming the request body.
+  const rejectedGitPost = await alice.page.request.post(
+    `http://127.0.0.1:${new URL(fakeGitHub.origin).port}/org/repo.git/info/refs?service=git-upload-pack`,
+    {
+      headers: {
+        authorization: `Basic ${Buffer.from(`x-access-token:${fakeGitHub.tokens.alice}`).toString("base64")}`,
+      },
+      data: "x".repeat(4 * 1024 * 1024),
+    },
+  );
+  expect([400, 405]).toContain(rejectedGitPost.status());
+  fakeGitHub.reset();
 
   // Create a shared Team Server project pointing at our Fake Git HTTP repository.
   const projectDir = await topology.teamServer.project(
@@ -326,6 +341,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   NodeFS.writeFileSync(probeScriptPath, GITHUB_PROBE_ACP, "utf8");
   const probeLogPath = NodePath.join(projectDir, "github-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("github-probe");
+  installTeamApiProbe([topology.teamServer.home], probeInstanceId, probeScriptPath);
 
   // Register our GitHub Probe ACP agent and set it as default model on Team Server.
   await runPromise(
@@ -363,6 +379,8 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await alice.page.getByRole("option", { name: /Team Server/ }).click();
   await alice.page.getByTestId("team-init-name").fill("Acme GitHub M7");
   await alice.page.getByTestId("team-init-pseudo").fill("alice");
+  await alice.page.getByTestId("team-type-select").click();
+  await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page
     .getByTestId("teams-settings-tabs")
@@ -397,10 +415,11 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
       if (state.team === null) throw new Error("Missing team");
       yield* client["team.upsertProvider"]({
         providerInstanceId: probeInstanceId,
-        driver: ProviderDriverKind.make("acpRegistry"),
+        driver: ProviderDriverKind.make("pi"),
         displayName: "GitHub Probe",
-        deliveryStrategy: "remote-only",
-        config: { source: "local", commandPath: process.execPath, commandArgs: [probeScriptPath] },
+        deliveryStrategy: "proxy",
+        apiKey: topology.fakeTeamLlm!.expectedApiKey,
+        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
         enabled: true,
       });
       yield* client["server.updateSettings"]({

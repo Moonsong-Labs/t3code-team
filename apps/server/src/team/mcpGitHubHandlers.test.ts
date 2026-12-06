@@ -1,7 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, TeamMemberId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EnvironmentAuthorizationError,
+  AuthOrchestrationOperateScope,
+  ProviderInstanceId,
+  TeamId,
+  TeamMemberId,
+  TeamViewId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -11,6 +20,7 @@ import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitH
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as TeamService from "./TeamService.ts";
+import { TeamRepository } from "./TeamRepository.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
 import * as Handlers from "./mcpGitHubHandlers.ts";
 import { TeamGitHubToolkit } from "./mcpGitHubTools.ts";
@@ -77,16 +87,38 @@ describe("team GitHub MCP tools", () => {
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect(
-    "pins member searches, returns compact issue/PR results and fails closed without credentials",
-    () =>
+  it.effect.each(["professional", "personal", "missing"] as const)(
+    "%s team metadata controls GitHub MCP access and member credential pinning",
+    (teamType) =>
       Effect.gen(function* () {
         const hits: Array<{ path: string; token: string }> = [];
         let connected = true;
         const deps = Layer.mergeAll(
+          teamType === "missing"
+            ? Layer.empty
+            : Layer.mock(TeamRepository)({
+                getWorkspace: () =>
+                  Effect.succeedSome({
+                    creatorMemberId: null,
+                    id: TeamId.make("github-team"),
+                    name: "GitHub team",
+                    teamType,
+                    defaultViewId: TeamViewId.make("default"),
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  }),
+              }),
           Layer.mock(TeamService.TeamService)({
             isTeamConfigured: () => Effect.succeed(true),
             assertActorIsActiveMember: () => Effect.void,
+            assertActorCanExecuteLocally: () =>
+              Effect.fail(
+                new EnvironmentAuthorizationError({
+                  requiredScope: AuthOrchestrationOperateScope,
+                  requiredPermission: "team:creator",
+                  message: "Only the Personal Team creator can execute on this host.",
+                }),
+              ),
           }),
           Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
             resolveMcpContext: () => Effect.succeed(null),
@@ -140,6 +172,24 @@ describe("team GitHub MCP tools", () => {
             McpToolAccess.HandlersLayer.layer(Handlers.layer).pipe(Layer.provide(deps)),
           ),
         );
+        if (teamType !== "professional") {
+          const status = yield* toolkit
+            .handle("github_status", {})
+            .pipe(
+              Stream.unwrap,
+              Stream.runCollect,
+              Effect.provideService(
+                McpInvocationContext.McpInvocationContext,
+                invocation(TeamMemberId.make("alice")),
+              ),
+            );
+          expect(status.at(-1)?.result).toMatchObject({
+            _tag: "OrchestratorMcpFailure",
+            code: "capability_denied",
+          });
+          expect(hits).toEqual([]);
+          return;
+        }
         for (const name of ["alice", "bob"]) {
           const context = invocation(TeamMemberId.make(name));
           const status = yield* toolkit

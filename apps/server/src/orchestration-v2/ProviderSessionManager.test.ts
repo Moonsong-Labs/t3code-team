@@ -6774,7 +6774,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 injects per-session proxy overrides on open, isolates member-targeted release, records lease generation, and preserves leases on author-switch recycle",
+  "ProviderSessionManagerV2 injects per-session proxy overrides on open, isolates member-targeted release, refreshes proxy tokens on author-switch recycle",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -6791,14 +6791,8 @@ it.effect(
         readonly providerSessionId: ProviderSessionId;
         readonly override: Readonly<Record<string, string>> | undefined;
       }> = [];
-      const recordedGenerations: Array<{
-        readonly providerSessionId: ProviderSessionId;
-        readonly generation: number | undefined;
-      }> = [];
       const revokedSessions: Array<ProviderSessionId> = [];
-      let purgeCount = 0;
       let tokenSeq = 0;
-      let leaseGen = 1;
 
       const teamProviderManagerLayer = Layer.mock(TeamProviderManager.TeamProviderManager)({
         issueInternalProxySessionToken: (input) =>
@@ -6816,15 +6810,6 @@ it.effect(
         revokeInternalProxySessionToken: (providerSessionId) =>
           Effect.sync(() => {
             revokedSessions.push(providerSessionId);
-          }),
-        getLeaseGeneration: () => Effect.sync(() => leaseGen),
-        recordSessionLeaseGeneration: (_virtualInstanceId, providerSessionId, generation) =>
-          Effect.sync(() => {
-            recordedGenerations.push({ providerSessionId, generation });
-          }),
-        purgeEphemeralTokensForInstance: () =>
-          Effect.sync(() => {
-            purgeCount += 1;
           }),
       });
 
@@ -6866,10 +6851,6 @@ it.effect(
           observedOpens[0]?.override?.OPENAI_API_KEY,
           observedOpens[1]?.override?.OPENAI_API_KEY,
         );
-        assert.deepStrictEqual(recordedGenerations, [
-          { providerSessionId: aliceRuntime.providerSessionId, generation: 1 },
-          { providerSessionId: bobRuntime.providerSessionId, generation: 2 },
-        ]);
 
         // Member-targeted release MUST release ONLY Bob's warm session while leaving Alice's live
         // and preserving team ephemeral token files!
@@ -6897,26 +6878,15 @@ it.effect(
           }),
         );
         assert.deepStrictEqual(revokedSessions, [bobRuntime.providerSessionId]);
-        assert.strictEqual(purgeCount, 0);
-
-        // Author-switch recycle inside `open` (Bob takes over Alice's single-attached session)
-        // MUST preserve team ephemeral tokens instead of purging them before reopen!
-        const switchedRuntime = yield* manager.open({
+        yield* manager.open({
           threadId: threadAlice,
           providerSessionId: baseSessionId,
           modelSelection: teamModelSelection,
           runtimePolicy,
           actingMemberId: bobId,
         });
-        assert.strictEqual(purgeCount, 0);
         assert.strictEqual(observedOpens.length, 3);
         assert.include(observedOpens[2]?.override?.OPENAI_API_KEY ?? "", "t3teamint_session_3_");
-        assert.strictEqual(
-          recordedGenerations[2]?.providerSessionId,
-          switchedRuntime.providerSessionId,
-        );
-        // Generation snapshot captured BEFORE openSession must win even if lease rotated mid-startup!
-        assert.strictEqual(recordedGenerations[2]?.generation, 3);
       }).pipe(
         Effect.provide(
           layerTest({
@@ -6926,8 +6896,6 @@ it.effect(
             teamProviderManagerLayer,
             beforeOpen: (openInput) =>
               Effect.sync(() => {
-                // Simulate a background lease rotation happening while adapter.openSession is starting!
-                leaseGen += 1;
                 observedOpens.push({
                   providerSessionId: openInput.providerSessionId,
                   override: openInput.sessionEnvironmentOverride,

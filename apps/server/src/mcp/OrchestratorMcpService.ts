@@ -1006,7 +1006,7 @@ function threadPullRequests(
 // Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
 function threadStatus(
   activeStatus: OrchestratorMcpThreadListItem["status"] | null | undefined,
-  settledStatus: OrchestratorMcpThreadListItem["status"],
+  settledStatus: NonNullable<OrchestratorMcpThreadListItem["status"]>,
   pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"],
 ) {
   if (activeStatus != null) return activeStatus;
@@ -1014,17 +1014,33 @@ function threadStatus(
   return backgroundWorkHoldsCompletion(pendingBackgroundTasks ?? []) ? "waiting" : settledStatus;
 }
 
-const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["status"]> = new Set([
-  "queued",
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
+const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<
+  NonNullable<OrchestratorMcpThreadListItem["status"]>
+> = new Set(["queued", "preparing", "starting", "running", "waiting"]);
 
 function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
 }
+
+const personalThreadStateRedactions = {
+  linkedPullRequest: null,
+  pullRequests: undefined,
+  pullRequestCount: undefined,
+  openPullRequestCount: undefined,
+  blockedOnThreadWait: false,
+  status: undefined,
+  latestRunId: undefined,
+  activeRunId: undefined,
+  providerInstanceId: undefined,
+  model: undefined,
+  runtimeMode: undefined,
+  interactionMode: undefined,
+  itemCount: undefined,
+  runCount: undefined,
+  pendingRequestCount: undefined,
+  settled: undefined,
+  settledAt: undefined,
+} as const;
 
 function listItemFromShell(
   scope: McpInvocationScope,
@@ -1368,6 +1384,13 @@ function timelineItemsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const serviceContext = yield* Effect.context<never>();
+  const bind =
+    <Args extends ReadonlyArray<unknown>, A, E, R>(
+      method: (...args: Args) => Effect.Effect<A, E, R>,
+    ) =>
+    (...args: Args) =>
+      method(...args).pipe(Effect.provide(serviceContext));
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -1382,23 +1405,27 @@ const make = Effect.gen(function* () {
     TeamProviderManager.TeamProviderManager,
   );
 
-  const resolveProjectTeamId = Effect.fn("OrchestratorMcpService.resolveProjectTeamId")(function* (
-    projectId: ProjectId,
-  ) {
-    if (Option.isNone(teamProviderManagerOption)) return Option.none();
-    const projectOpt = yield* projects
-      .getById(projectId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    const repoIdentityKey = Option.isSome(projectOpt)
-      ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-        projectOpt.value.repositoryIdentity?.canonicalKey ??
-        null)
-      : null;
-    return yield* teamProviderManagerOption.value.resolveTeamIdForProject({
-      projectId,
-      repoIdentityKey,
-    });
-  });
+  const resolveProfessionalTeamId = Effect.fn("OrchestratorMcpService.resolveProfessionalTeamId")(
+    function* (projectId?: ProjectId) {
+      if (Option.isNone(teamProviderManagerOption)) return Option.none();
+      if (projectId === undefined) {
+        return yield* teamProviderManagerOption.value
+          .resolveProfessionalTeamIdForHost()
+          .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+      }
+      const projectOpt = yield* projects
+        .getById(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const repoIdentityKey = Option.isSome(projectOpt)
+        ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
+          projectOpt.value.repositoryIdentity?.canonicalKey ??
+          null)
+        : null;
+      return yield* teamProviderManagerOption.value
+        .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
+        .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
+    },
+  );
 
   const assertProjectProviderAllowed = Effect.fn(
     "OrchestratorMcpService.assertProjectProviderAllowed",
@@ -1773,7 +1800,7 @@ const make = Effect.gen(function* () {
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
     let instanceId = requestedInstanceId;
 
-    const teamIdOpt = yield* resolveProjectTeamId(input.parent.thread.projectId);
+    const teamIdOpt = yield* resolveProfessionalTeamId(input.parent.thread.projectId);
     const isolatedProviders = Option.isSome(teamIdOpt)
       ? input.providers.filter((candidate) =>
           isTeamProviderInstanceIdForTeam(candidate.instanceId, teamIdOpt.value),
@@ -2516,7 +2543,7 @@ const make = Effect.gen(function* () {
     return task;
   });
 
-  return OrchestratorMcpService.of({
+  const service = OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
@@ -2949,8 +2976,7 @@ const make = Effect.gen(function* () {
         unscanned.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const callerTeamIdOpt =
-        parent === undefined ? Option.none() : yield* resolveProjectTeamId(parent.thread.projectId);
+      const callerTeamIdOpt = yield* resolveProfessionalTeamId(parent?.thread.projectId);
       const providers = Option.isSome(callerTeamIdOpt)
         ? allProviders.filter((provider) =>
             isTeamProviderInstanceIdForTeam(provider.instanceId, callerTeamIdOpt.value),
@@ -3829,6 +3855,14 @@ const make = Effect.gen(function* () {
       },
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
+      if (
+        (yield* TeamMcpAccess.isPersonalTeamHub) &&
+        (input.statuses?.length || input.settled !== undefined)
+      )
+        return yield* failure(
+          "capability_denied",
+          "Personal Team shared context does not expose private execution status filters.",
+        );
       const { parent } = yield* loadCaller(scope, []);
       const projectId = input.allProjects
         ? null
@@ -3927,10 +3961,24 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => {
+          const item = listItemFromShell(scope, shell, nowMs);
+          return personalTeamHub
+            ? {
+                ...item,
+                ...personalThreadStateRedactions,
+                parentThreadId: null,
+                relationshipToParent: null,
+                delegatedFrom: undefined,
+                pendingBackgroundTasks: [],
+                blockedOnThreadWait: false,
+              }
+            : item;
+        }),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3946,7 +3994,8 @@ const make = Effect.gen(function* () {
       const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
         makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
       );
-      const view = input.view ?? "messages";
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
+      const view = personalTeamHub ? "messages" : (input.view ?? "messages");
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
@@ -3958,6 +4007,7 @@ const make = Effect.gen(function* () {
             : {}),
           limit,
           view,
+          ...(personalTeamHub ? { sharedTextOnly: true } : {}),
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
@@ -3989,6 +4039,66 @@ const make = Effect.gen(function* () {
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
       );
+      if (personalTeamHub) {
+        const sharedThread = {
+          ...thread,
+          ...personalThreadStateRedactions,
+          delegatedFrom: undefined,
+          lastTitleRegeneration: undefined,
+          blockedOnThreadWait: false,
+          worktreePath: null,
+          branch: null,
+          parentThreadId: null,
+          relationshipToParent: null,
+          titleRegeneration: null,
+          pendingBackgroundTasks: [],
+        };
+        const messages = timeline.items.filter(
+          (row) =>
+            row.item.type === "assistant_message" ||
+            (row.item.type === "user_message" && !row.item.workflowScript),
+        );
+        const { items, start } = timelineItemsWithinBudget(
+          {
+            thread: sharedThread,
+            recentRuns: [],
+            nextPosition: null,
+            hasMore: false,
+            earlierPosition: null,
+          },
+          messages.map((row) => ({
+            row,
+            maxChars,
+            messagesByThreadId,
+            ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+          })),
+          newestFirst,
+        );
+        return {
+          thread: sharedThread,
+          recentRuns: [],
+          items: items.map((item) => ({
+            position: item.position,
+            visibility: "local" as const,
+            sourceThreadId: input.threadId,
+            itemId: item.itemId,
+            runId: null,
+            messageId: item.messageId,
+            createdBy: item.createdBy,
+            creationSource: item.creationSource,
+            type: item.type,
+            status: item.status,
+            title: null,
+            text: item.text,
+            textTruncated: item.textTruncated,
+            nextTextOffset: item.nextTextOffset,
+            updatedAt: item.updatedAt,
+          })),
+          nextPosition: items.at(-1)?.position ?? null,
+          hasMore: timeline.hasMore || (!newestFirst && items.length < messages.length),
+          earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
+        } satisfies OrchestratorMcpThreadReadResult;
+      }
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
         .slice(0, runLimit)
@@ -4342,6 +4452,24 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadInterruptResult;
     }),
   });
+  return {
+    ...service,
+    scheduleTask: bind(service.scheduleTask),
+    listScheduledTasks: bind(service.listScheduledTasks),
+    updateScheduledTask: bind(service.updateScheduledTask),
+    deleteScheduledTask: bind(service.deleteScheduledTask),
+    requestSecret: bind(service.requestSecret),
+    capabilities: bind(service.capabilities),
+    delegateTask: bind(service.delegateTask),
+    taskStatus: bind(service.taskStatus),
+    cancelTask: bind(service.cancelTask),
+    createThreads: bind(service.createThreads),
+    listThreads: bind(service.listThreads),
+    readThread: bind(service.readThread),
+    sendToThread: bind(service.sendToThread),
+    waitForThread: bind(service.waitForThread),
+    interruptThread: bind(service.interruptThread),
+  };
 });
 
 export const layer: Layer.Layer<

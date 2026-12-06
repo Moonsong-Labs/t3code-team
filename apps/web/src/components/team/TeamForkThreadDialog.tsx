@@ -14,6 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   extractProjectRepoIdentityKey,
+  canCurrentMemberExecuteOnTeamHost,
   isTeamHubOnlyServerConfig,
   listAccessibleTeamEnvironments,
   resolveTeamForkModelSelection,
@@ -104,6 +105,10 @@ export function TeamForkThreadDialogHost() {
 
   if (request === null) return null;
 
+  const personal = teamState.team?.teamType === "personal";
+  const personalForkHint = gt(
+    "Add or clone this repository in your own local environment, then choose a local provider to fork this thread.",
+  );
   const repoKey = extractProjectRepoIdentityKey(request.repositoryIdentity);
   const accessibleTeamEnvs = listAccessibleTeamEnvironments(teamState);
   const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
@@ -147,6 +152,11 @@ export function TeamForkThreadDialogHost() {
   }
 
   for (const teamEnv of accessibleTeamEnvs) {
+    if (
+      teamEnv.environmentId === request.teamEnvironmentId &&
+      !canCurrentMemberExecuteOnTeamHost(teamState)
+    )
+      continue;
     if (seenEnvIds.has(teamEnv.environmentId)) continue;
     const connectedEnv = envById.get(teamEnv.environmentId);
     if (isTeamHubOnlyServerConfig(connectedEnv?.serverConfig)) continue;
@@ -189,19 +199,27 @@ export function TeamForkThreadDialogHost() {
       sourceModelSelection: sourceProjection?.thread.modelSelection ?? null,
       targetProviders,
       teamState,
-      isLocalTarget: option.isLocal,
+      isLocalTarget:
+        option.isLocal ||
+        (personal &&
+          option.environmentId === request.teamEnvironmentId &&
+          canCurrentMemberExecuteOnTeamHost(teamState)),
     });
     if (resolvedModelSelection === null) {
       toastManager.add({
         type: "error",
-        title: gt("No compatible team provider available on {environment}", {
-          environment: option.label,
-        }),
-        description: option.isLocal
-          ? gt(
-              "Remote-only team providers cannot run locally. Choose a remote team environment or ask an admin to enable a local-compatible team provider.",
-            )
-          : gt("No enabled team provider is available on this target environment."),
+        title: personal
+          ? gt("No providers available")
+          : gt("No compatible team provider available on {environment}", {
+              environment: option.label,
+            }),
+        description: personal
+          ? personalForkHint
+          : option.isLocal
+            ? gt(
+                "Remote-only team providers cannot run locally. Choose a remote team environment or ask an admin to enable a local-compatible team provider.",
+              )
+            : gt("No enabled team provider is available on this target environment."),
       });
       return;
     }
@@ -331,25 +349,31 @@ export function TeamForkThreadDialogHost() {
                 <T>No accessible environments with this project are available.</T>
               </p>
               <p className="text-xs text-muted-foreground">
-                <T>
-                  To fork this thread, add or clone this repository on your local machine or ask a
-                  team admin to grant you access to a remote environment that has the project. You
-                  can also leave a thread note instead.
-                </T>
+                {personal ? (
+                  personalForkHint
+                ) : (
+                  <T>
+                    To fork this thread, add or clone this repository on your local machine or ask a
+                    team admin to grant you access to a remote environment that has the project. You
+                    can also leave a thread note instead.
+                  </T>
+                )}
               </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  onClick={() => {
-                    closeTeamForkDialog();
-                    void navigate({ to: "/settings/teams", hash: "teams-environments" });
-                  }}
-                >
-                  <T>View team environments</T>
-                </Button>
-              </div>
+              {!personal && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      closeTeamForkDialog();
+                      void navigate({ to: "/settings/teams", hash: "teams-environments" });
+                    }}
+                  >
+                    <T>View team environments</T>
+                  </Button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-2" data-testid="team-fork-env-options">

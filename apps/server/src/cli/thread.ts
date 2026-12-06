@@ -469,6 +469,27 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
     { threadId, limit: 1, runLimit: 1 },
     OrchestratorMcpThreadReadResult,
   );
+  if (thread.itemCount === undefined) {
+    let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
+    let beforePosition: number | undefined;
+    while (messages.length < count) {
+      const page = yield* tools.call(
+        "t3_thread_read",
+        {
+          threadId,
+          view: "messages",
+          limit: Math.min(READ_PAGE_LIMIT, count - messages.length),
+          maxCharsPerItem: READ_ITEM_MAX_CHARS,
+          ...(beforePosition === undefined ? {} : { beforePosition }),
+        },
+        OrchestratorMcpThreadReadResult,
+      );
+      messages = page.items.concat(messages);
+      if (page.earlierPosition == null || page.earlierPosition === beforePosition) break;
+      beforePosition = page.earlierPosition;
+    }
+    return { thread, messages: messages.slice(-count) };
+  }
   let messages: Array<OrchestratorMcpThreadTimelineItem> = [];
   // The newest window has no upper bound, so items added since the first
   // read are still shown.
@@ -563,7 +584,8 @@ export const latestRunError = Effect.fn("cli.thread.latestRunError")(function* (
   thread: Pick<OrchestratorMcpThreadDetail, "threadId" | "status" | "latestRunId">,
 ) {
   const { status, latestRunId } = thread;
-  if (latestRunId === null || status === "idle" || status === "completed") return null;
+  if (latestRunId == null || status === undefined || status === "idle" || status === "completed")
+    return null;
   if (!TERMINAL_RUN_STATUSES.has(status)) return null;
   return yield* runResultText(tools, thread.threadId, latestRunId, "error");
 });
@@ -661,7 +683,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         { threadId, limit: 1, runLimit: 1 },
         OrchestratorMcpThreadReadResult,
       );
-      if (thread.pendingRequestCount > 0) {
+      if ((thread.pendingRequestCount ?? 0) > 0) {
         // The count is thread-wide: if this run ended since the slice, the
         // request belongs to a later run.
         const recheck = yield* waitSlice(1);
@@ -714,7 +736,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       OrchestratorMcpThreadReadResult,
     );
     // Earlier runs have ended, so the request is on a run this one's work woke.
-    if (thread.pendingRequestCount > 0) return { type: "needs_input" } satisfies WaitOutcome;
+    if ((thread.pendingRequestCount ?? 0) > 0) return { type: "needs_input" } satisfies WaitOutcome;
   }
 });
 
@@ -909,7 +931,9 @@ const threadListCommand = Command.make("list", {
           return yield* printJson(threads);
         }
         for (const thread of threads) {
-          yield* Console.log(`${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.title}`);
+          yield* Console.log(
+            `${thread.threadId}  ${(thread.status ?? "private").padEnd(11)}  ${thread.title}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),
@@ -1088,14 +1112,20 @@ const threadShowCommand = Command.make("show", {
           }
           yield* Console.log(thread.title);
           yield* Console.log(
-            [thread.threadId, thread.status, `${thread.providerInstanceId}/${thread.model}`].join(
-              "  ",
-            ),
+            [
+              thread.threadId,
+              thread.status,
+              thread.providerInstanceId === undefined
+                ? undefined
+                : `${thread.providerInstanceId}/${thread.model}`,
+            ]
+              .filter((value) => value !== undefined)
+              .join("  "),
           );
           if (thread.worktreePath !== null) {
             yield* Console.log(`${thread.branch ?? "(no branch)"}  ${thread.worktreePath}`);
           }
-          if (thread.pendingRequestCount > 0) {
+          if ((thread.pendingRequestCount ?? 0) > 0) {
             yield* Console.log(`Waiting for ${thread.pendingRequestCount} answer(s).`);
           }
           if (error !== null) {

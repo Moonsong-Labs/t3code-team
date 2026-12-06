@@ -9,6 +9,8 @@ import {
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  TeamId,
+  TeamViewId,
   ThreadId,
   type AuthClientMetadata,
 } from "@t3tools/contracts";
@@ -129,6 +131,161 @@ const withClientCaller = <A, E, R>(sessionId: AuthSessionId, effect: Effect.Effe
   );
 
 describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () => {
+  it.effect(
+    "Personal Team context respects explicit Views even for admins and rejects all hub MCP writes",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "personal-owner" });
+        const init = yield* team.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "personal", name: "Context", ownerPseudo: "alice" },
+        });
+        const invitation = yield* team.createInvite({
+          sessionId: owner.sessionId,
+          payload: { role: "admin" },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invitation.token,
+          pseudo: "bob",
+          client: testClient,
+        });
+        const admin = yield* sessions.verify(joined.accessToken);
+        const privateView = yield* team.createView({
+          sessionId: owner.sessionId,
+          payload: {
+            name: "Private",
+            readRule: { roles: [], memberIds: [init.owner.id] },
+            postRule: { roles: ["owner", "admin"], memberIds: [] },
+          },
+        });
+        expect(privateView.postRule).toEqual({ roles: [], memberIds: [] });
+        const sharedThread = ThreadId.make("personal-shared");
+        const privateThread = ThreadId.make("personal-private");
+        yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId: sharedThread });
+        yield* team.recordThreadCreated({
+          sessionId: owner.sessionId,
+          threadId: privateThread,
+          viewId: privateView.id,
+        });
+        const readable = yield* withClientCaller(
+          admin.sessionId,
+          TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread]),
+        );
+        expect([...readable]).toEqual([sharedThread]);
+        expect(
+          (yield* Effect.result(
+            withClientCaller(admin.sessionId, TeamMcpAccess.assertCanReadThread(privateThread)),
+          ))._tag,
+        ).toBe("Failure");
+        yield* withClientCaller(
+          admin.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_read"),
+        );
+        for (const name of [
+          "t3_thread_send",
+          "delegate_task",
+          "schedule_task",
+          "workspace_read",
+          "terminal_read",
+        ]) {
+          expect(
+            (yield* Effect.result(
+              withClientCaller(admin.sessionId, TeamMcpAccess.assertPersonalTeamToolAllowed(name)),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_launch"),
+        );
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const credential = yield* registry.issue({
+          threadId: sharedThread,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          actingMemberId: init.owner.id,
+        });
+        const caller = yield* registry.resolve(
+          credential.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        expect(caller).not.toBeNull();
+        yield* withThreadCaller(
+          caller!,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_update", { threadId: undefined }),
+        );
+        for (const name of [
+          "t3_thread_launch",
+          "create_threads",
+          "t3_thread_send",
+          "t3_thread_interrupt",
+          "t3_thread_update",
+        ]) {
+          expect(
+            (yield* Effect.result(
+              withThreadCaller(
+                caller!,
+                TeamMcpAccess.assertPersonalTeamToolAllowed(name, { threadId: privateThread }),
+              ),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        yield* team.updateMemberRole({
+          sessionId: owner.sessionId,
+          payload: { memberId: joined.member.id, role: "owner" },
+        });
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_launch"),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        const denied = yield* Effect.result(
+          withClientCaller(admin.sessionId, TeamMcpAccess.assertPersonalTeamWriteAllowed),
+        );
+        expect(denied._tag).toBe("Failure");
+        if (denied._tag === "Failure") expect(denied.failure.code).toBe("capability_denied");
+        expect(yield* team.canPostInThread(admin.sessionId, sharedThread)).toBe(false);
+        const note = yield* team.createThreadNote({
+          sessionId: admin.sessionId,
+          payload: { threadId: sharedThread, body: "Please review this suggestion." },
+        });
+        expect(note.status).toBe("pending");
+        expect(
+          (yield* Effect.result(
+            team.resolveThreadNote({
+              sessionId: admin.sessionId,
+              payload: {
+                noteId: note.id,
+                status: "accepted",
+                expectedContentHash: note.originalContentHash,
+              },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            team.resolveThreadNote({
+              sessionId: owner.sessionId,
+              payload: { noteId: note.id, status: "accepted" },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const approved = yield* team.editThreadNote({
+          sessionId: owner.sessionId,
+          payload: {
+            noteId: note.id,
+            editedBody: "Owner-reviewed suggestion.",
+            expectedOriginalContentHash: note.originalContentHash,
+          },
+        });
+        expect(approved.status).toBe("accepted");
+        expect(approved.editedBody).toBe("Owner-reviewed suggestion.");
+      }).pipe(Effect.provide(makeTeamLayer())),
+  );
+
   it.effect("keeps snoozes from member-bound MCP invocations private to the follower", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;
@@ -136,7 +293,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
       const owner = yield* sessions.issue({ subject: "mcp-snooze-owner" });
       yield* team.initializeTeam({
         sessionId: owner.sessionId,
-        payload: { name: "MCP Snooze", ownerPseudo: "charlie" },
+        payload: {
+          teamType: "professional" as const,
+          name: "MCP Snooze",
+          ownerPseudo: "charlie",
+        },
       });
       const invite = yield* team.createInvite({
         sessionId: owner.sessionId,
@@ -227,7 +388,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         const aliceSession = yield* sessions.issue({ subject: "owner-mcp" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "MCP Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "MCP Team",
+            ownerPseudo: "alice",
+          },
         });
         const inviteAndJoin = (role: "modo" | "regular", pseudo: string) =>
           Effect.gen(function* () {
@@ -615,7 +780,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         const aliceSession = yield* sessions.issue({ subject: "alice-mcp-m5" });
         yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "MCP M5 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "MCP M5 Team",
+            ownerPseudo: "alice",
+          },
         });
         const bobInvite = yield* team.createInvite({
           sessionId: aliceSession.sessionId,
@@ -729,7 +898,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         const aliceSession = yield* sessions.issue({ subject: "alice-mcp-m8" });
         const init = yield* team.initializeTeam({
           sessionId: aliceSession.sessionId,
-          payload: { name: "MCP M8 Team", ownerPseudo: "alice" },
+          payload: {
+            teamType: "professional" as const,
+            name: "MCP M8 Team",
+            ownerPseudo: "alice",
+          },
         });
         const aliceState = yield* team.getState(aliceSession.sessionId);
         const defaultEnvId = (aliceState.environments ?? []).find(
@@ -990,3 +1163,28 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
       }).pipe(Effect.provide(makeTeamLayer())),
   );
 });
+
+it.effect("configured Personal Team reads fail closed without their authorization service", () =>
+  Effect.gen(function* () {
+    const outcome = yield* Effect.result(
+      TeamMcpAccess.assertCanReadThread(ThreadId.make("shared")),
+    );
+    expect(outcome._tag).toBe("Failure");
+    if (outcome._tag === "Failure") expect(outcome.failure.code).toBe("capability_denied");
+  }).pipe(
+    Effect.provide(
+      Layer.mock(TeamRepository.TeamRepository)({
+        getWorkspace: () =>
+          Effect.succeedSome({
+            creatorMemberId: null,
+            id: TeamId.make("personal"),
+            teamType: "personal",
+            name: "Context",
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01",
+            updatedAt: "2026-01-01",
+          }),
+      }),
+    ),
+  ),
+);

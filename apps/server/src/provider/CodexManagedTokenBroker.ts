@@ -11,11 +11,9 @@ import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import * as Protocol from "./CodexManagedTokenProtocol.ts";
 
@@ -49,9 +47,6 @@ const acquireListener = Effect.gen(function* () {
   const environmentId = yield* identity.getEnvironmentId;
   const platform = yield* HostProcess.Platform;
   const uid = yield* HostProcess.UserId;
-  const teamProviderManagerOption = yield* Effect.serviceOption(
-    TeamProviderManager.TeamProviderManager,
-  );
   const owned = yield* Effect.acquireRelease(
     io(async () => {
       if (platform === "win32")
@@ -154,22 +149,7 @@ const acquireListener = Effect.gen(function* () {
         runJob(
           Effect.scoped(
             Effect.gen(function* () {
-              // Virtual team Codex instances obtain ephemeral OAuth access tokens in memory via
-              // TeamProviderManager — zero team OAuth tokens or refresh tokens are ever written to disk.
-              if (
-                isTeamProviderInstanceId(request.instanceId) &&
-                Option.isSome(teamProviderManagerOption)
-              ) {
-                const lease = yield* teamProviderManagerOption.value
-                  .getLeasedAccessToken(request.instanceId)
-                  .pipe(Effect.timeout(Protocol.COMMAND_TIMEOUT_MS));
-                yield* Protocol.writeFrame(
-                  socket,
-                  encodeResponse({ token: lease.accessToken }),
-                  Protocol.RESPONSE_BYTES,
-                );
-                return;
-              }
+              if (isTeamProviderInstanceId(request.instanceId)) return;
               const auth = yield* makeCodexChatGptAuth({
                 instanceId: request.instanceId,
                 expectedProfileKey: request.profileKey,

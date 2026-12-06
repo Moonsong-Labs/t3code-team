@@ -1,3 +1,5 @@
+import * as TeamService from "../team/TeamService.ts";
+import { AuthStandardClientScopes, type AuthSessionId } from "@t3tools/contracts";
 import {
   AuthAccessWriteScope,
   type AuthMcpApprovalDecision,
@@ -35,7 +37,7 @@ import { HttpServerRequest } from "effect/http";
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isTeamHubOnlyServer } from "../team/hubOnly.ts";
+import { isPersonalTeamServer, isTeamHubOnlyServer } from "../team/hubOnly.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
@@ -199,6 +201,7 @@ interface PendingCode {
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
   readonly approvedAtRevocationCount: number;
+  readonly approvingSessionId: AuthSessionId | null;
   readonly expiresAtMs: number;
 }
 
@@ -220,7 +223,11 @@ export class McpOAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
       authorization: AuthorizationRequest,
     ) => Effect.Effect<
-      | { readonly csrfToken: string; readonly scopes: ReadonlyArray<AuthEnvironmentScope> }
+      | {
+          readonly csrfToken: string;
+          readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+          readonly sessionId: AuthSessionId;
+        }
       | undefined
     >;
     readonly approve: (input: {
@@ -264,17 +271,20 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const teamService = yield* Effect.serviceOption(TeamService.TeamService);
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const teamHubOnly = yield* isTeamHubOnlyServer;
-  const linksEnabled = teamHubOnly
-    ? Effect.succeed(true)
-    : serverSettings.getSettings.pipe(
-        Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+  const policyContext = yield* Effect.context<never>();
+  const linksEnabled = Effect.gen(function* () {
+    if (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext))) return true;
+    if (yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext))) return true;
+    return yield* serverSettings.getSettings.pipe(
+      Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+      Effect.orElseSucceed(() => false),
+    );
+  });
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32).pipe(Effect.orDie),
   );
@@ -429,28 +439,41 @@ const make = Effect.gen(function* () {
     } satisfies AuthorizationRequest;
   });
 
-  const approvingSession: McpOAuth["Service"]["approvingSession"] = (request, authorization) =>
-    environmentAuth.authenticateHttpRequest(request).pipe(
-      Effect.flatMap((session) =>
-        // Approving manages access, and a session may only hand out scopes it holds.
-        session.scopes.includes(AuthAccessWriteScope) &&
-        session.scopes.includes(AuthOrchestrationReadScope)
-          ? // The hosted app may get a fresh credential per call, all bound to one browser key.
-            csrfToken(
-              session.proofKeyThumbprint === undefined
-                ? session.sessionId
-                : `dpop:${session.proofKeyThumbprint}`,
-              authorization,
-            ).pipe(Effect.map((token) => ({ csrfToken: token, scopes: session.scopes })))
-          : Effect.undefined,
-      ),
-      Effect.orElseSucceed(() => undefined),
-    );
+  const approvingSession: McpOAuth["Service"]["approvingSession"] = Effect.fn(
+    "McpOAuth.approvingSession",
+  )(
+    function* (request, authorization) {
+      const session = yield* environmentAuth.authenticateHttpRequest(request);
+      if (!session.scopes.includes(AuthOrchestrationReadScope)) return undefined;
+      let scopes = session.scopes;
+      let personalReadOnly = false;
+      if (Option.isSome(teamService) && (yield* teamService.value.isTeamConfigured())) {
+        const state = yield* teamService.value.getState(session.sessionId);
+        if (state.currentMember?.status !== "active") return undefined;
+        if (
+          state.team?.teamType === "personal" &&
+          (authorization.client.peerLink || state.team.creatorMemberId !== state.currentMember.id)
+        )
+          personalReadOnly = true;
+      }
+      if (personalReadOnly) scopes = [AuthOrchestrationReadScope];
+      else if (!session.scopes.includes(AuthAccessWriteScope)) return undefined;
+      const token = yield* csrfToken(
+        session.proofKeyThumbprint === undefined
+          ? session.sessionId
+          : `dpop:${session.proofKeyThumbprint}`,
+        authorization,
+      );
+      return { csrfToken: token, scopes, sessionId: session.sessionId };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
 
   const mintCode = Effect.fn("McpOAuth.mintCode")(function* (
     authorization: AuthorizationRequest,
     access: AuthMcpClientAccess,
     approvedAtRevocationCount: number,
+    approvingSessionId: AuthSessionId | null,
   ) {
     const now = yield* Clock.currentTimeMillis;
     const code = Buffer.from(yield* random.randomBytes(32)).toString("base64url");
@@ -465,6 +488,7 @@ const make = Effect.gen(function* () {
         resource: authorization.resource,
         access,
         approvedAtRevocationCount,
+        approvingSessionId,
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
       return next;
@@ -478,7 +502,15 @@ const make = Effect.gen(function* () {
     // it lands before the check or after the code is handed out.
     const approvedAtRevocationCount = yield* environmentAuth.otherSessionRevocationCount;
     let access = decision.access;
+    let approvingSessionId: AuthSessionId | null = null;
+    const configuredTeam =
+      Option.isSome(teamService) && (yield* teamService.value.isTeamConfigured());
     if (decision._tag === "pairing-code") {
+      if (configuredTeam)
+        return yield* new McpOAuthPageError({
+          description:
+            "Team MCP access requires approval from an authenticated team member. Sign in with your member account instead of an unbound pairing code.",
+        });
       // An approval code is for one app's sign-in, never for linking another environment.
       if (input.authorization.client.peerLink && parseMcpApprovalCode(decision.code)) {
         return yield* new McpOAuthPageError({
@@ -508,11 +540,43 @@ const make = Effect.gen(function* () {
         !mcpClientScopes(decision.access).every((scope) => session.scopes.includes(scope))
       ) {
         return yield* new McpOAuthPageError({
-          description: "Your session cannot approve this request. Enter a pairing code instead.",
+          description: configuredTeam
+            ? "This team membership cannot approve the requested access. Personal Team context links require read-only access."
+            : "Your session cannot approve this request. Enter a pairing code instead.",
         });
       }
+      approvingSessionId = session.sessionId;
+      if (configuredTeam && Option.isSome(teamService)) {
+        const state = yield* teamService.value
+          .getState(session.sessionId)
+          .pipe(
+            Effect.mapError(
+              () =>
+                new McpOAuthPageError({ description: "Cannot verify the approving team member." }),
+            ),
+          );
+        if (state.currentMember?.status !== "active")
+          return yield* new McpOAuthPageError({
+            description: "MCP access requires an active team member.",
+          });
+        if (
+          state.team?.teamType === "personal" &&
+          access !== "read-only" &&
+          (input.authorization.client.peerLink ||
+            state.team.creatorMemberId !== state.currentMember.id)
+        )
+          return yield* new McpOAuthPageError({
+            description:
+              "Personal Team links and colleagues are limited to read-only shared textual context. Select read-only access.",
+          });
+      }
     }
-    const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
+    const code = yield* mintCode(
+      input.authorization,
+      access,
+      approvedAtRevocationCount,
+      approvingSessionId,
+    );
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
       access,
@@ -590,6 +654,27 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      if (Option.isSome(teamService) && (yield* teamService.value.isTeamConfigured())) {
+        const bound =
+          pending.approvingSessionId === null
+            ? Effect.succeed(false)
+            : teamService.value
+                .bindMcpClientSession({
+                  approvingSessionId: pending.approvingSessionId,
+                  clientSessionId: issued.sessionId,
+                  scopes: AuthStandardClientScopes.filter((scope) =>
+                    mcpClientScopes(pending.access).includes(scope),
+                  ),
+                })
+                .pipe(
+                  Effect.as(true),
+                  Effect.orElseSucceed(() => false),
+                );
+        if (!(yield* bound)) {
+          yield* environmentAuth.revokeMcpClientToken(issued.token).pipe(Effect.ignore);
+          return yield* fail("invalid_grant", "The approving team member is no longer authorized.");
+        }
+      }
       return {
         access_token: issued.token,
         token_type: "Bearer",

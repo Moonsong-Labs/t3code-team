@@ -59,7 +59,7 @@ function makeEmptyCreateDraft(): ViewEditorDraft {
   };
 }
 
-function makeEditDraft(view: TeamView): ViewEditorDraft {
+function makeEditDraft(view: TeamView, personal: boolean): ViewEditorDraft {
   return {
     mode: "edit",
     viewId: view.id,
@@ -68,8 +68,8 @@ function makeEditDraft(view: TeamView): ViewEditorDraft {
     description: view.description ?? "",
     readRoles: [...view.readRule.roles],
     readMemberIds: [...view.readRule.memberIds],
-    postRoles: [...view.postRule.roles],
-    postMemberIds: [...view.postRule.memberIds],
+    postRoles: personal ? [] : [...view.postRule.roles],
+    postMemberIds: personal ? [] : [...view.postRule.memberIds],
   };
 }
 
@@ -85,6 +85,7 @@ function formatRuleSummary(
   kind: "read" | "post",
   memberById: ReadonlyMap<TeamMemberId, TeamMember>,
   gt: ReturnType<typeof useGT>,
+  personal: boolean,
 ): string {
   const parts: string[] = [];
   if (rule.roles.length === ALL_TEAM_ROLES.length) {
@@ -97,7 +98,11 @@ function formatRuleSummary(
     parts.push(names.join(", "));
   }
   if (parts.length === 0) {
-    return kind === "read" ? gt("Owners & admins only") : gt("Thread creator only");
+    return kind === "read"
+      ? personal
+        ? gt("No members")
+        : gt("Owners & admins only")
+      : gt("Thread creator only");
   }
   return parts.join(" · ");
 }
@@ -108,7 +113,11 @@ export function TeamViewsSettingsSection({
   members,
   memberById,
   views,
+  teamType = "professional",
+  creatorMemberId = null,
 }: {
+  readonly teamType?: "personal" | "professional";
+  readonly creatorMemberId?: TeamMemberId | null;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -130,9 +139,12 @@ export function TeamViewsSettingsSection({
   const actorCanManage =
     currentMember !== null &&
     currentMember.status === "active" &&
-    canManageTeamViews(currentMember.role);
+    canManageTeamViews(currentMember.role) &&
+    (teamType !== "personal" || currentMember.id === creatorMemberId);
   const activeMembers = members.filter((member) => member.status === "active");
-  const nonAdminActiveMembers = activeMembers.filter((member) => !isTeamAdminRole(member.role));
+  const nonAdminActiveMembers = activeMembers.filter(
+    (member) => teamType === "personal" || !isTeamAdminRole(member.role),
+  );
 
   const handleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -153,8 +165,11 @@ export function TeamViewsSettingsSection({
         : draft.readMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),
     };
     const postRule: TeamAccessRule = {
-      roles: [...draft.postRoles],
-      memberIds: draft.postMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),
+      roles: teamType === "personal" ? [] : [...draft.postRoles],
+      memberIds:
+        teamType === "personal"
+          ? []
+          : draft.postMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),
     };
 
     setSaving(true);
@@ -248,7 +263,12 @@ export function TeamViewsSettingsSection({
             size="xs"
             variant="outline"
             data-testid="team-view-create-open"
-            onClick={() => setDraft(makeEmptyCreateDraft())}
+            onClick={() => {
+              const draft = makeEmptyCreateDraft();
+              setDraft(
+                teamType === "personal" ? { ...draft, postRoles: [], postMemberIds: [] } : draft,
+              );
+            }}
           >
             <PlusIcon />
             <T>New view</T>
@@ -261,13 +281,17 @@ export function TeamViewsSettingsSection({
           <SettingsRow
             title={draft.mode === "create" ? gt("Create view") : gt("Edit view")}
             description={
-              draft.isDefault
+              teamType === "personal"
                 ? gt(
-                    "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
+                    "Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.",
                   )
-                : gt(
-                    "Control which roles or specific members can read and post in threads assigned to this view.",
-                  )
+                : draft.isDefault
+                  ? gt(
+                      "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
+                    )
+                  : gt(
+                      "Control which roles or specific members can read and post in threads assigned to this view.",
+                    )
             }
           >
             <form
@@ -325,7 +349,8 @@ export function TeamViewsSettingsSection({
                   </p>
                   <div className="space-y-1.5">
                     {ALL_TEAM_ROLES.map((role) => {
-                      const isAlwaysReadableRole = role === "owner" || role === "admin";
+                      const isAlwaysReadableRole =
+                        teamType === "professional" && (role === "owner" || role === "admin");
                       const checked =
                         draft.isDefault || isAlwaysReadableRole || draft.readRoles.includes(role);
                       return (
@@ -355,7 +380,13 @@ export function TeamViewsSettingsSection({
                     })}
                   </div>
                   <p className="text-2xs text-muted-foreground">
-                    <T>Owners and admins can always read all views.</T>
+                    {teamType === "personal" ? (
+                      <T>
+                        Personal Team read rules apply to every role, including owners and admins.
+                      </T>
+                    ) : (
+                      <T>Owners and admins can always read all views.</T>
+                    )}
                   </p>
                   {!draft.isDefault && nonAdminActiveMembers.length > 0 ? (
                     <div className="border-t border-border/50 pt-2">
@@ -413,7 +444,7 @@ export function TeamViewsSettingsSection({
                         >
                           <Checkbox
                             checked={checked}
-                            disabled={saving}
+                            disabled={saving || teamType === "personal"}
                             data-testid={`team-view-post-role-${role}`}
                             onCheckedChange={(nextChecked) => {
                               const isChecked = nextChecked === true;
@@ -450,7 +481,7 @@ export function TeamViewsSettingsSection({
                             >
                               <Checkbox
                                 checked={checked}
-                                disabled={saving}
+                                disabled={saving || teamType === "personal"}
                                 data-testid={`team-view-post-member-${member.pseudo}`}
                                 onCheckedChange={(nextChecked) => {
                                   const isChecked = nextChecked === true;
@@ -524,12 +555,24 @@ export function TeamViewsSettingsSection({
                   <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
                     <span>
                       {gt("Read: {summary}", {
-                        summary: formatRuleSummary(view.readRule, "read", memberById, gt),
+                        summary: formatRuleSummary(
+                          view.readRule,
+                          "read",
+                          memberById,
+                          gt,
+                          teamType === "personal",
+                        ),
                       })}
                     </span>
                     <span>
                       {gt("Post: {summary}", {
-                        summary: formatRuleSummary(view.postRule, "post", memberById, gt),
+                        summary: formatRuleSummary(
+                          view.postRule,
+                          "post",
+                          memberById,
+                          gt,
+                          teamType === "personal",
+                        ),
                       })}
                     </span>
                   </div>
@@ -544,7 +587,7 @@ export function TeamViewsSettingsSection({
                         variant="ghost"
                         disabled={isDeleting}
                         data-testid={`team-view-edit-${view.name}`}
-                        onClick={() => setDraft(makeEditDraft(view))}
+                        onClick={() => setDraft(makeEditDraft(view, teamType === "personal"))}
                       >
                         <PencilIcon />
                         <T>Edit</T>

@@ -1034,9 +1034,16 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
         claims.kind === "attachment"
           ? yield* maybeTeam.value.canReadAttachment(claims.teamSessionId, claims.attachmentId)
           : claims.kind === "tool-output-image"
-            ? yield* maybeTeam.value.canReadThread(claims.teamSessionId, claims.threadId)
+            ? (yield* Effect.result(
+                maybeTeam.value.assertCanReadThreadExecution(claims.teamSessionId, claims.threadId),
+              ))._tag === "Success"
             : "teamThreadId" in claims && claims.teamThreadId !== undefined
-              ? yield* maybeTeam.value.canReadThread(claims.teamSessionId, claims.teamThreadId)
+              ? (yield* Effect.result(
+                  maybeTeam.value.assertCanReadThreadExecution(
+                    claims.teamSessionId,
+                    claims.teamThreadId,
+                  ),
+                ))._tag === "Success"
               : true;
       if (!allowed) return null;
     }

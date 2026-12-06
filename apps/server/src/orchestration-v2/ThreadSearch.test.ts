@@ -1593,3 +1593,87 @@ it.effect("searches on the reader worker while the writer is busy", () =>
     }).pipe(Effect.provide(layerFile));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("filters shared context before ranking limits and never matches private branches", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const search = yield* ThreadSearch.ThreadSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const project = ProjectId.make("project:privacy");
+    const visible = ThreadId.make("thread:visible");
+    const hidden = ThreadId.make("thread:hidden");
+    yield* createProject(project);
+    yield* Effect.forEach(
+      [
+        thread(visible, project),
+        thread(hidden, project, { title: "needle" }),
+        message(hidden, "hidden-hit", "assistant", "needle private", { minute: 5 }),
+        message(visible, "shared-hit", "assistant", "needle public"),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.branch', 'secretbranch') WHERE thread_id = ${visible}`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.linkedPullRequest', json('{"projectId":"project:privacy","repository":"secretprtitle/repo","number":42,"url":"https://github.com/private/repo/pull/42"}')) WHERE thread_id = ${visible}`;
+    const filterReadableThreadIds = () => Effect.succeed(new Set([visible]));
+    assert.deepEqual(
+      (yield* search.search({ query: "needle", limit: 1, filterReadableThreadIds })).matches.map(
+        (match) => match.threadId,
+      ),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretprtitle",
+        filterReadableThreadIds,
+      })).matches.map((match) => match.threadId),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretprtitle",
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches,
+      [],
+    );
+
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "needle",
+        limit: 1,
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches.map((match) => match.threadId),
+      [visible],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretbranch",
+        filterReadableThreadIds,
+        includeBranch: false,
+      })).matches,
+      [],
+    );
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.settledOverride', 'settled', '$.settledAt', '2020-01-01T00:00:00Z') WHERE thread_id = ${visible}`;
+    assert.deepEqual(
+      yield* search.searchOlderSettled({
+        query: "secretprtitle",
+        before: "2026-12-01T00:00:00Z",
+        filterReadableThreadIds,
+        messageThreadIds: [],
+      }),
+      [visible],
+    );
+    assert.deepEqual(
+      yield* search.searchOlderSettled({
+        query: "secretprtitle",
+        before: "2026-12-01T00:00:00Z",
+        includeBranch: false,
+        filterReadableThreadIds,
+        messageThreadIds: [],
+      }),
+      [],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);

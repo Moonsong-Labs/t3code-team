@@ -1,3 +1,4 @@
+import { isPersonalTeamServer } from "../team/hubOnly.ts";
 import {
   type ChatAttachment,
   ChatAttachmentId,
@@ -228,6 +229,7 @@ const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem
 ): Row => ({ ...row, item: withoutFileText(row.item) });
 
 const make = Effect.gen(function* () {
+  const context = yield* Effect.context<never>();
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -295,7 +297,12 @@ const make = Effect.gen(function* () {
   );
   // A beta: while it is off, no link opens and every guest request is refused.
   const sharingEnabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.guestSharingEnabled),
+    Effect.flatMap((settings) =>
+      isPersonalTeamServer.pipe(
+        Effect.provide(context),
+        Effect.map((personal) => settings.guestSharingEnabled && !personal),
+      ),
+    ),
     Effect.orElseSucceed(() => false),
   );
 
@@ -567,6 +574,7 @@ const make = Effect.gen(function* () {
     const live = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
+        Stream.filterEffect(() => sharingEnabled),
         Stream.map(threadStreamEventItem),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),

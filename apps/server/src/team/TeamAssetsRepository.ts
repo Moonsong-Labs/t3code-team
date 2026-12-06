@@ -70,6 +70,7 @@ export interface StoredLocalSyncTokenRecord {
 
 export interface StoredLocalTeamBinding {
   readonly teamId: TeamId;
+  readonly teamType: "personal" | "professional";
   readonly teamName: string;
   readonly teamServerUrl: string;
   readonly tokenSecretKey: string | null;
@@ -103,7 +104,7 @@ interface UsageRow {
   readonly member_id: string;
   readonly member_pseudo: string;
   readonly provider_instance_id: string;
-  readonly strategy: "proxy" | "token-lease";
+  readonly strategy: "proxy";
   readonly request_count: number;
   readonly last_used_at: string;
 }
@@ -153,6 +154,7 @@ interface LocalSyncTokenRow {
 }
 
 interface LocalBindingRow {
+  readonly team_type: "personal" | "professional";
   readonly team_id: string;
   readonly team_name: string;
   readonly team_server_url: string;
@@ -250,6 +252,7 @@ const mapPrepromptRow = (row: PrepromptRow): TeamPreprompt => ({
 const mapLocalBindingRow = (row: LocalBindingRow): StoredLocalTeamBinding => ({
   teamId: TeamId.make(row.team_id),
   teamName: row.team_name,
+  teamType: row.team_type,
   teamServerUrl: row.team_server_url,
   tokenSecretKey: row.token_secret_key,
   providers: parseJsonArray<TeamProvider>(row.providers_json),
@@ -283,6 +286,26 @@ const errorChainIncludes = (cause: unknown, needle: string): boolean => {
 export class TeamAssetsRepository extends Context.Service<
   TeamAssetsRepository,
   {
+    readonly listRetiredProviderProfiles: () => Effect.Effect<
+      ReadonlyArray<{
+        readonly teamId: TeamId;
+        readonly providerInstanceId: ProviderInstanceId;
+        readonly driver: ProviderDriverKind;
+      }>,
+      TeamAssetsRepositoryError
+    >;
+    readonly forgetRetiredProviderProfile: (profile: {
+      readonly teamId: TeamId;
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly driver: ProviderDriverKind;
+    }) => Effect.Effect<void, TeamAssetsRepositoryError>;
+    readonly listRetiredProviderSecretKeys: () => Effect.Effect<
+      ReadonlyArray<string>,
+      TeamAssetsRepositoryError
+    >;
+    readonly forgetRetiredProviderSecretKey: (
+      key: string,
+    ) => Effect.Effect<void, TeamAssetsRepositoryError>;
     readonly listProviders: (
       teamId: TeamId,
     ) => Effect.Effect<ReadonlyArray<StoredTeamProviderRecord>, TeamAssetsRepositoryError>;
@@ -315,7 +338,7 @@ export class TeamAssetsRepository extends Context.Service<
       readonly teamId: TeamId;
       readonly providerInstanceId: ProviderInstanceId;
       readonly memberId: TeamMemberId;
-      readonly strategy: "proxy" | "token-lease";
+      readonly strategy: "proxy";
       readonly requestPath: string | null;
       readonly statusCode: number;
       readonly createdAt: string;
@@ -419,6 +442,7 @@ export class TeamAssetsRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<StoredLocalTeamBinding>, TeamAssetsRepositoryError>;
     readonly upsertLocalBinding: (input: {
       readonly teamId: TeamId;
+      readonly teamType: "personal" | "professional";
       readonly teamName: string;
       readonly teamServerUrl: string;
       readonly tokenSecretKey: string | null;
@@ -474,6 +498,50 @@ const make = Effect.gen(function* () {
   });
 
   return TeamAssetsRepository.of({
+    listRetiredProviderProfiles: Effect.fn("TeamAssetsRepository.listRetiredProviderProfiles")(
+      function* () {
+        const rows = yield* runSql(
+          "listRetiredProviderProfiles",
+          sql<{
+            readonly team_id: string;
+            readonly provider_instance_id: string;
+            readonly driver: string;
+          }>`SELECT * FROM team_retired_provider_profiles`,
+        );
+        return rows.map((row) => ({
+          teamId: TeamId.make(row.team_id),
+          providerInstanceId: ProviderInstanceId.make(row.provider_instance_id),
+          driver: ProviderDriverKind.make(row.driver),
+        }));
+      },
+    ),
+    forgetRetiredProviderProfile: Effect.fn("TeamAssetsRepository.forgetRetiredProviderProfile")(
+      function* (profile) {
+        yield* runSql(
+          "forgetRetiredProviderProfile",
+          sql`DELETE FROM team_retired_provider_profiles WHERE team_id = ${profile.teamId} AND provider_instance_id = ${profile.providerInstanceId} AND driver = ${profile.driver}`,
+        );
+      },
+    ),
+    listRetiredProviderSecretKeys: Effect.fn("TeamAssetsRepository.listRetiredProviderSecretKeys")(
+      function* () {
+        const rows = yield* runSql(
+          "listRetiredProviderSecretKeys",
+          sql<{
+            readonly secret_key: string;
+          }>`SELECT secret_key FROM team_retired_provider_secrets`,
+        );
+        return rows.map((row) => row.secret_key);
+      },
+    ),
+    forgetRetiredProviderSecretKey: Effect.fn(
+      "TeamAssetsRepository.forgetRetiredProviderSecretKey",
+    )(function* (key) {
+      yield* runSql(
+        "forgetRetiredProviderSecretKey",
+        sql`DELETE FROM team_retired_provider_secrets WHERE secret_key = ${key}`,
+      );
+    }),
     listProviders: Effect.fn("TeamAssetsRepository.listProviders")(function* (teamId) {
       const rows = yield* runSql(
         "listProviders",
@@ -964,7 +1032,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "listLocalBindings",
         sql<LocalBindingRow>`
-          SELECT team_id, team_name, team_server_url, token_secret_key,
+          SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
                  providers_json, projects_json, skills_json, preprompts_json,
                  assets_revision, updated_at
           FROM team_local_bindings
@@ -978,7 +1046,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getLocalBinding",
         sql<LocalBindingRow>`
-          SELECT team_id, team_name, team_server_url, token_secret_key,
+          SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
                  providers_json, projects_json, skills_json, preprompts_json,
                  assets_revision, updated_at
           FROM team_local_bindings
@@ -997,7 +1065,7 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const existing = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
                      providers_json, projects_json, skills_json, preprompts_json,
                      assets_revision, updated_at
               FROM team_local_bindings
@@ -1017,13 +1085,14 @@ const make = Effect.gen(function* () {
             const tokenSecretKey = input.tokenSecretKey ?? prev?.token_secret_key ?? null;
             yield* sql`
               INSERT INTO team_local_bindings (
-                team_id, team_name, team_server_url, token_secret_key,
+                team_id, team_name, team_type, team_server_url, token_secret_key,
                 providers_json, projects_json, skills_json, preprompts_json,
                 assets_revision, updated_at
               )
               VALUES (
                 ${input.teamId},
                 ${input.teamName},
+                ${input.teamType},
                 ${input.teamServerUrl},
                 ${tokenSecretKey},
                 ${providersJson},
@@ -1035,6 +1104,7 @@ const make = Effect.gen(function* () {
               )
               ON CONFLICT(team_id) DO UPDATE SET
                 team_name = excluded.team_name,
+                team_type = excluded.team_type,
                 team_server_url = excluded.team_server_url,
                 token_secret_key = excluded.token_secret_key,
                 providers_json = excluded.providers_json,
@@ -1045,7 +1115,7 @@ const make = Effect.gen(function* () {
                 updated_at = excluded.updated_at
             `;
             const rows = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
                      providers_json, projects_json, skills_json, preprompts_json,
                      assets_revision, updated_at
               FROM team_local_bindings
@@ -1082,7 +1152,7 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const rows = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
                      providers_json, projects_json, skills_json, preprompts_json,
                      assets_revision, updated_at
               FROM team_local_bindings

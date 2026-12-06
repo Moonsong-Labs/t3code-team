@@ -7,7 +7,6 @@ import {
   ThreadId,
   TeamGitHubRemoteLeaseIssueResponse,
   TeamGitHubRemoteLeaseRevokeRequest,
-  TeamProviderLeaseResponse,
   TeamRunnerScheduledTurnPrepareRequest,
   TeamScheduledTaskMcpAccessLevel,
   TeamThreadSnoozeState,
@@ -160,7 +159,6 @@ const prepareResponseJson = Schema.fromJsonString(
     viewId: TeamViewId,
     leaseVersion: Schema.String,
     provider: RunnerProviderBundle,
-    providerLease: Schema.NullOr(TeamProviderLeaseResponse),
     providerProxyToken: Schema.NullOr(Schema.String),
   }),
 );
@@ -171,7 +169,7 @@ const prepareErrorJson = Schema.fromJsonString(
   }),
 );
 const revokeRequestJson = Schema.fromJsonString(TeamGitHubRemoteLeaseRevokeRequest);
-type PreparedTurn = Omit<typeof prepareResponseJson.Type, "provider" | "providerLease"> & {
+type PreparedTurn = Omit<typeof prepareResponseJson.Type, "provider"> & {
   readonly teamServerUrl: string;
   readonly environmentId: EnvironmentId;
   readonly teamId: TeamId;
@@ -389,8 +387,7 @@ export const prepareRunnerTurn = Effect.fn("RunnerBinding.prepareTurn")(function
       inactiveOwner: Option.getOrUndefined(parsed)?.code === "inactive_owner",
     });
   }
-  const { provider, providerLease, ...prepared } =
-    yield* Schema.decodeEffect(prepareResponseJson)(body);
+  const { provider, ...prepared } = yield* Schema.decodeEffect(prepareResponseJson)(body);
   let turns = preparedTurns.get(store);
   if (turns === undefined) {
     turns = new Map();
@@ -410,5 +407,5 @@ export const prepareRunnerTurn = Effect.fn("RunnerBinding.prepareTurn")(function
     const oldest = turns.keys().next().value;
     if (oldest !== undefined) turns.delete(oldest);
   }
-  return { provider, providerLease };
+  return { provider };
 });

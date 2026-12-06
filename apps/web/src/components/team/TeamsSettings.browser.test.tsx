@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 import { TeamsSettings } from "./TeamsSettings";
 
 const envA = EnvironmentId.make("env-team-a");
@@ -59,6 +60,8 @@ const makeTeamState = (
   };
   return {
     team: {
+      creatorMemberId: null,
+      teamType: "professional" as const,
       id: teamId,
       name,
       defaultViewId,
@@ -272,6 +275,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
         command && typeof command === "object" && "tag" in command
           ? (command as { readonly tag?: string }).tag
           : undefined;
+      if (tag === "createView")
+        return AsyncResult.success({ ...teamStateA.views[0]!, name: "Shared knowledge" });
       if (tag === "createInvite") {
         return mockState.createInviteHandler(args);
       }
@@ -345,6 +350,83 @@ const makeInviteResult = (token: string): TeamInviteCreatedResult => ({
 });
 
 describe("TeamsSettings", () => {
+  it("shows Personal Team settings and hides shared provider controls", async () => {
+    const previous = teamStateA.team;
+    (teamStateA as { team: typeof previous }).team = { ...previous!, teamType: "personal" };
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await expect
+        .element(screen.getByText("Personal Team", { exact: true }).first())
+        .toBeVisible();
+      expect(screen.getByTestId("team-delete-open-button").query()).toBeNull();
+      await screen.getByTestId("teams-tab-providers").click();
+      await expect
+        .element(screen.getByText("Share knowledge, not subscriptions", { exact: true }))
+        .toBeVisible();
+      expect(screen.getByTestId("team-provider-add-open").query()).toBeNull();
+      await screen.getByTestId("teams-tab-skills").click();
+      await expect
+        .element(
+          screen.getByText(
+            "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+          ),
+        )
+        .toBeVisible();
+      expect(screen.getByTestId("team-preprompt-add-open").query()).toBeNull();
+    } finally {
+      (teamStateA as { team: typeof previous }).team = previous;
+    }
+  });
+
+  it("hides host GitHub and View administration from a promoted Personal owner", async () => {
+    const previous = teamStateA.team;
+    (teamStateA as { team: typeof previous }).team = {
+      ...previous!,
+      teamType: "personal",
+      creatorMemberId: TeamMemberId.make("different-creator"),
+    };
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await screen.getByTestId("teams-tab-providers").click();
+      expect(screen.getByTestId("team-my-github-status").query()).toBeNull();
+      expect(screen.getByText("Your GitHub identity", { exact: true }).query()).toBeNull();
+      await screen.getByTestId("teams-tab-access").click();
+      expect(screen.getByTestId("team-view-create-open").query()).toBeNull();
+      expect(screen.getByTestId("team-view-edit-Default").query()).toBeNull();
+    } finally {
+      (teamStateA as { team: typeof previous }).team = previous;
+    }
+  });
+
+  it("keeps the immutable Personal creator's leave action disabled with another owner", async () => {
+    const previousTeam = teamStateA.team;
+    const previousMembers = teamStateA.members;
+    const currentMember = teamStateA.currentMember!;
+    (teamStateA as { team: typeof previousTeam }).team = {
+      ...previousTeam!,
+      teamType: "personal",
+      creatorMemberId: currentMember.id,
+    };
+    (teamStateA as { members: typeof previousMembers }).members = [
+      currentMember,
+      {
+        ...currentMember,
+        id: TeamMemberId.make("promoted-owner"),
+        pseudo: "colleague" as TeamPseudo,
+      },
+    ];
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await expect.element(screen.getByTestId("team-leave-button")).toBeDisabled();
+      await expect.element(screen.getByTestId("team-delete-open-button")).toBeVisible();
+      await screen.getByTestId("teams-tab-providers").click();
+      await expect.element(screen.getByTestId("team-my-github-status")).toBeVisible();
+    } finally {
+      (teamStateA as { team: typeof previousTeam }).team = previousTeam;
+      (teamStateA as { members: typeof previousMembers }).members = previousMembers;
+    }
+  });
+
   it("opens a targeted server from a GitHub reconnect action", async () => {
     await using screen = await render(<TeamsSettings initialEnvironmentId={envC} />);
     await expect.element(screen.getByTestId("team-server-select")).toHaveTextContent("Server C");
@@ -592,15 +674,15 @@ describe("TeamsSettings", () => {
     }
   });
 
-  it("renders human-readable SelectValue labels, locked edit ID, clearSecret switch, and collapsed manual OAuth in Providers & Skills tabs", async () => {
+  it("renders human-readable SelectValue labels, locked edit ID, clearSecret switch, and API-only provider configuration in Providers & Skills tabs", async () => {
     const existingProvider: TeamProvider = {
       id: TeamProviderId.make("provider-claude-main"),
       teamId: teamStateA.team!.id,
       providerInstanceId: ProviderInstanceId.make("team-claude-main"),
       driver: ProviderDriverKind.make("claudeAgent"),
       displayName: "Team Claude",
-      deliveryStrategy: "token-lease",
-      upstreamBaseUrl: null,
+      deliveryStrategy: "proxy",
+      upstreamBaseUrl: "https://api.anthropic.com",
       apiKeyHeader: null,
       apiKeyPrefix: null,
       hasSecret: true,
@@ -624,19 +706,17 @@ describe("TeamsSettings", () => {
         .toHaveTextContent("Claude Code");
       await expect
         .element(screen.getByTestId("team-provider-strategy-select"))
-        .toHaveTextContent("Token lease (OAuth)");
+        .toHaveTextContent("Team proxy (API key)");
 
-      // Edit existing token-lease provider -> ID input is disabled, clearSecret switch is shown,
+      // Edit existing API proxy provider -> ID input is disabled, clearSecret switch is shown,
       // and manual OAuth inputs are collapsed by default.
       await screen.getByTestId("team-provider-edit-team-claude-main").click();
       await expect.element(screen.getByTestId("team-provider-id-input")).toBeDisabled();
       await expect
         .element(screen.getByTestId("team-provider-strategy-select"))
-        .toHaveTextContent("Token lease (OAuth)");
+        .toHaveTextContent("Team proxy (API key)");
       await expect.element(screen.getByTestId("team-provider-clear-secret-switch")).toBeVisible();
       expect(screen.getByTestId("team-provider-manual-oauth-fields").query()).toBeNull();
-      await screen.getByTestId("team-provider-manual-oauth-toggle").click();
-      await expect.element(screen.getByTestId("team-provider-manual-oauth-fields")).toBeVisible();
 
       // Skills & Pre-prompts tab: verify human-readable <SelectValue> labels.
       await screen.getByTestId("teams-tab-skills").click();
@@ -733,3 +813,34 @@ describe("TeamsSettings", () => {
 vi.mock("./useDirectTeamWeb", () => ({ useDirectTeamWeb: () => false }));
 
 vi.mock("./MemberSignInLink", () => ({ MemberSignInLink: () => null }));
+
+describe("Personal Team Views", () => {
+  it("keeps read access editable and permits saving and cancelling read-only sharing", async () => {
+    await using screen = await render(
+      <TeamViewsSettingsSection
+        environmentId={envA}
+        teamType="personal"
+        creatorMemberId={teamStateA.currentMember!.id}
+        currentMember={teamStateA.currentMember}
+        members={teamStateA.members}
+        memberById={teamStateA.memberById}
+        views={teamStateA.views}
+      />,
+    );
+    await screen.getByTestId("team-view-create-open").click();
+    await expect.element(screen.getByTestId("team-view-post-role-regular")).toBeDisabled();
+    await expect.element(screen.getByTestId("team-view-read-role-regular")).toBeEnabled();
+    await expect.element(screen.getByTestId("team-view-read-role-owner")).toBeEnabled();
+    await expect.element(screen.getByTestId("team-view-read-role-admin")).toBeEnabled();
+    await screen.getByTestId("team-view-read-role-owner").click();
+    await expect.element(screen.getByTestId("team-view-read-role-owner")).not.toBeChecked();
+    await expect.element(screen.getByTestId("team-view-cancel")).toBeEnabled();
+    await screen.getByTestId("team-view-cancel").click();
+    expect(screen.getByTestId("team-view-save").query()).toBeNull();
+    await screen.getByTestId("team-view-create-open").click();
+    await screen.getByTestId("team-view-name-input").fill("Shared knowledge");
+    await expect.element(screen.getByTestId("team-view-save")).toBeEnabled();
+    await screen.getByTestId("team-view-save").click();
+    await expect.poll(() => screen.getByTestId("team-view-save").query()).toBeNull();
+  });
+});

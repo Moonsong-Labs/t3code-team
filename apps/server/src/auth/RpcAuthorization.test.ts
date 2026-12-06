@@ -133,6 +133,38 @@ describe("RPC scope middleware", () => {
     ),
   );
 
+  it.effect("applies the live Personal Team policy before a fully scoped host handler", () =>
+    Effect.gen(function* () {
+      let invoked = false;
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.serverProbe, () => Effect.succeed({})),
+            group.toLayerHandler(WS_METHODS.serverRetryResourceTelemetry, () =>
+              Effect.sync(() => {
+                invoked = true;
+              }).pipe(Effect.andThen(Effect.never)),
+            ),
+            RpcAuthorization.layer(
+              [AuthOrchestrationReadScope, AuthDiagnosticsReadScope, AuthEnvironmentMaintainScope],
+              undefined,
+              Effect.succeed(true),
+              (method) =>
+                method === WS_METHODS.serverProbe
+                  ? Effect.void
+                  : RpcAuthorization.rpcAuthorizationError(AuthEnvironmentMaintainScope),
+            ),
+          ),
+        ),
+      );
+      expect(yield* client[WS_METHODS.serverProbe]({})).toEqual({});
+      expect((yield* Effect.result(client[WS_METHODS.serverRetryResourceTelemetry]({})))._tag).toBe(
+        "Failure",
+      );
+      expect(invoked).toBe(false);
+    }),
+  );
+
   it.effect.each([
     { scopes: [AuthOrchestrationReadScope], missing: AuthEnvironmentMaintainScope },
     {

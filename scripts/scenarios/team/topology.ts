@@ -657,7 +657,15 @@ function startFakeGitHubServer(input: {
           });
           const outChunks: Array<Buffer> = [];
           child.stdout.on("data", (c: Buffer) => outChunks.push(c));
+          child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+            // Git can reject a POST before reading its body; forward the CGI error response.
+            if (error.code === "EPIPE") return;
+            child.kill();
+            if (!res.headersSent) res.writeHead(502);
+            res.end("Git request body failed");
+          });
           child.on("close", () => {
+            if (res.writableEnded || res.destroyed) return;
             const raw = Buffer.concat(outChunks);
             let headerEnd = raw.indexOf("\r\n\r\n");
             let sepLen = 4;
@@ -851,6 +859,10 @@ export function startT3ServerProcess(input: {
     const node = yield* HostProcess.ExecutablePath;
     const hostEnvironment = yield* HostProcess.Environment;
     yield* prepareHome(input.home);
+    // Keep host login profiles from moving real provider CLIs ahead of test shims.
+    const scenarioShell = path.join(input.home, "bin", "bash");
+    yield* fs.writeFileString(scenarioShell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
+    yield* fs.chmod(scenarioShell, 0o755);
     if (input.settingsPatch !== undefined) {
       const settingsPath = path.join(input.home, "userdata/settings.json");
       const currentRaw = yield* fs.readFileString(settingsPath);
@@ -881,6 +893,7 @@ export function startT3ServerProcess(input: {
       ],
       env: {
         PATH: `${path.join(input.home, "bin")}:${hostEnvironment.PATH ?? ""}`,
+        SHELL: scenarioShell,
         HOME: input.userHomeOverride ?? hostEnvironment.HOME,
         T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
         T3CODE_DEV_ALLOWED_ORIGINS: input.allowedOrigins.join(","),

@@ -1820,6 +1820,22 @@ const make = Effect.gen(function* () {
       if (Option.isNone(secretsOption) || Option.isNone(githubRepoOption)) {
         return null;
       }
+      let personalHost = false;
+      if (Option.isSome(teamRepoOption)) {
+        const workspace = yield* Effect.result(teamRepoOption.value.getWorkspace());
+        if (workspace._tag === "Failure") return null;
+        if (Option.isSome(workspace.success) && workspace.success.value.teamType === "personal") {
+          const team = workspace.success.value;
+          if (
+            team.id !== input.teamId ||
+            team.creatorMemberId === null ||
+            input.authorKind !== "member" ||
+            input.authorMemberId !== team.creatorMemberId
+          )
+            return null;
+          personalHost = true;
+        }
+      }
       if (input.authorKind === "team_automation") {
         const recordOpt = yield* githubRepoOption.value
           .getAutomationCredential(input.teamId)
@@ -1865,7 +1881,7 @@ const make = Effect.gen(function* () {
         ) {
           return null;
         }
-        if (input.enforceDefaultEnvironmentAcl === true) {
+        if (input.enforceDefaultEnvironmentAcl === true && !personalHost) {
           const envsOpt = yield* teamRepoOption.value
             .listEnvironments(input.teamId)
             .pipe(Effect.option);

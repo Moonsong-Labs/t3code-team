@@ -83,6 +83,7 @@ const SearchRequest = Schema.Struct({
   projectId: Schema.NullOr(ProjectId),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  includedThreadIds: Schema.optionalKey(Schema.NullOr(TokenList)),
 });
 const SearchRow = Schema.Struct({
   messageRowid: Schema.Number,
@@ -241,6 +242,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectId,
     excludedThreadIds,
+    includedThreadIds = null,
   }: typeof SearchRequest.Encoded,
 ) => sql`
     WITH eligible AS MATERIALIZED (
@@ -253,6 +255,7 @@ export const messageHitsQuery = (
         AND projects.deleted_at IS NULL
         AND (${projectId} IS NULL OR threads.project_id = ${projectId})
         AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+        AND (${includedThreadIds} IS NULL OR threads.thread_id IN (SELECT value FROM json_each(${includedThreadIds})))
         AND json_extract(threads.payload_json, '$.lineage.relationshipToParent')
           IS NOT 'subagent'
         AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
@@ -371,14 +374,24 @@ export class ThreadSearch extends Context.Service<
   {
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
-      input: OrchestrationSearchThreadsInput,
+      input: OrchestrationSearchThreadsInput & {
+        readonly filterReadableThreadIds?: (
+          ids: ReadonlyArray<ThreadId>,
+        ) => Effect.Effect<ReadonlySet<ThreadId>>;
+      },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
     /**
      * Title, branch, pull request, and project matches ranked as the command
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        readonly includeBranch?: boolean;
+        readonly filterReadableThreadIds?: (
+          ids: ReadonlyArray<ThreadId>,
+        ) => Effect.Effect<ReadonlySet<ThreadId>>;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -392,6 +405,10 @@ export class ThreadSearch extends Context.Service<
       /** The caller's name for this environment, which its palette also matches. */
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
+      readonly includeBranch?: boolean;
+      readonly filterReadableThreadIds?: (
+        ids: ReadonlyArray<ThreadId>,
+      ) => Effect.Effect<ReadonlySet<ThreadId>>;
     }) => Effect.Effect<ReadonlyArray<ThreadId>, ThreadSearchError>;
   }
 >()("t3/orchestration-v2/ThreadSearch") {}
@@ -534,6 +551,7 @@ export const make = Effect.gen(function* () {
       readonly projectId: ProjectId | null;
       /** Threads the caller already lists, which must not use up the limit. */
       readonly excludedThreadIds?: ReadonlySet<ThreadId>;
+      readonly allowedThreadIds?: ReadonlySet<ThreadId>;
       /** Off for an agent's search, which has no use for the user's picks. */
       readonly picks?: boolean;
     },
@@ -567,6 +585,8 @@ export const make = Effect.gen(function* () {
               ...messageSearch,
               projectId: input.projectId,
               excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+              includedThreadIds:
+                input.allowedThreadIds === undefined ? null : [...input.allowedThreadIds],
             });
       }),
     );
@@ -631,8 +651,20 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const search: ThreadSearch["Service"]["search"] = (input) =>
-    searchMessages({ ...input, projectId: null });
+  const search: ThreadSearch["Service"]["search"] = Effect.fn(
+    "ThreadSearch.searchReadableMessages",
+  )(function* (input) {
+    if (input.filterReadableThreadIds === undefined)
+      return yield* searchMessages({ ...input, projectId: null });
+    const candidates = yield* read(sql<{ readonly threadId: ThreadId }>`
+      SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND archived_at IS NULL
+    `);
+    const allowedThreadIds = yield* input.filterReadableThreadIds(
+      candidates.map((row) => row.threadId),
+    );
+    return yield* searchMessages({ ...input, projectId: null, allowedThreadIds });
+  });
 
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
@@ -642,16 +674,25 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const allCandidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const readable =
+      input.filterReadableThreadIds === undefined
+        ? undefined
+        : yield* input.filterReadableThreadIds(allCandidates.map((row) => row.thread.id));
+    const candidates =
+      readable === undefined
+        ? allCandidates
+        : allCandidates.filter((row) => readable.has(row.thread.id));
+    if (candidates.length === 0) return { matches: [] };
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,
         {
           id: row.thread.id,
           title: row.thread.title,
-          branch: row.thread.branch,
+          branch: input.includeBranch === false ? null : row.thread.branch,
           projectTitle: row.projectTitle,
-          pullRequests: threadSearchPullRequests(row.thread),
+          pullRequests: input.includeBranch === false ? [] : threadSearchPullRequests(row.thread),
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -680,6 +721,7 @@ export const make = Effect.gen(function* () {
       limit: 50,
       projectId: input.projectId ?? null,
       excludedThreadIds: shown,
+      ...(readable === undefined ? {} : { allowedThreadIds: readable }),
       picks: false,
     });
     const messageHits = matches
@@ -698,23 +740,38 @@ export const make = Effect.gen(function* () {
 
   const searchOlderSettled: ThreadSearch["Service"]["searchOlderSettled"] = Effect.fn(
     "ThreadSearch.searchOlderSettled",
-  )(function* ({ query, before, projectIds, environmentLabel, messageThreadIds }) {
+  )(function* ({
+    query,
+    before,
+    projectIds,
+    environmentLabel,
+    messageThreadIds,
+    includeBranch,
+    filterReadableThreadIds,
+  }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const candidates = yield* read(
+    let candidates = yield* read(
       olderSettledTitleCandidates({ before, projectIds: projectIds ?? null }),
     );
+    if (filterReadableThreadIds !== undefined) {
+      const readable = yield* filterReadableThreadIds(candidates.map((row) => row.id));
+      candidates = candidates.filter((row) => readable.has(row.id));
+    }
     const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
       id: row.id,
       title: row.title,
-      branch: row.branch,
+      branch: includeBranch === false ? null : row.branch,
       projectTitle: row.projectTitle,
       environmentLabel: environmentLabel ?? null,
-      pullRequests: threadSearchPullRequests({
-        pullRequests: row.pullRequests ?? undefined,
-        linkedPullRequest: row.linkedPullRequest,
-        branchPullRequest: row.branchPullRequest,
-      }),
+      pullRequests:
+        includeBranch === false
+          ? []
+          : threadSearchPullRequests({
+              pullRequests: row.pullRequests ?? undefined,
+              linkedPullRequest: row.linkedPullRequest,
+              branchPullRequest: row.branchPullRequest,
+            }),
       // Like the clients: what the user last wrote, else when the thread began.
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),

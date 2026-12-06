@@ -696,6 +696,7 @@ export const adaptThreadStreamForSession = <E, R>(
         sessionId,
       ),
     ),
+    Stream.filter((item): item is OrchestrationV2ThreadStreamItem => item !== null),
   );
 
 export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeamThreadSnooze")(
@@ -756,7 +757,7 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
       snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
       expiredOnly,
     });
-    return !expiredOnly;
+    return !expiredOnly || (yield* teamService.isThreadTextOnly(sessionId, command.threadId));
   },
 );
 
@@ -787,10 +788,12 @@ export const assertCanReadAssetResource = (
   resource: AssetResource,
 ): Effect.Effect<void, EnvironmentAuthorizationError> => {
   switch (resource._tag) {
+    case "draft-workspace-file":
+      return teamService.assertCanAccessLocalEnvironment(sessionId);
     case "workspace-file":
     case "media-file":
     case "tool-output-image":
-      return teamService.assertCanReadThread(sessionId, resource.threadId);
+      return teamService.assertCanReadThreadExecution(sessionId, resource.threadId);
     case "attachment":
       return teamService.assertCanReadAttachment(sessionId, resource.attachmentId);
     default:
@@ -849,10 +852,15 @@ export const filterTerminalMetadataStreamForSession = <E, R>(
         }
         if (event.type === "snapshot") {
           if (event.terminals.length === 0) return event;
-          const readableIds = yield* teamService.filterReadableThreadIds(
-            sessionId,
-            event.terminals.map((terminal) => ThreadId.make(terminal.threadId)),
+          const readableIds = new Set(
+            yield* teamService.filterReadableThreadIds(
+              sessionId,
+              event.terminals.map((terminal) => ThreadId.make(terminal.threadId)),
+            ),
           );
+          for (const id of readableIds) {
+            if (yield* teamService.isThreadTextOnly(sessionId, id)) readableIds.delete(id);
+          }
           return {
             ...event,
             terminals: event.terminals.filter((terminal) =>
@@ -865,7 +873,9 @@ export const filterTerminalMetadataStreamForSession = <E, R>(
             ? ThreadId.make(event.terminal.threadId)
             : ThreadId.make(event.threadId);
         const readable = yield* teamService.canReadThread(sessionId, threadId);
-        return readable ? event : null;
+        return readable && !(yield* teamService.isThreadTextOnly(sessionId, threadId))
+          ? event
+          : null;
       }),
     ),
     Stream.filter((event): event is TerminalMetadataStreamEvent => event !== null),
@@ -883,7 +893,10 @@ export const filterPreviewEventsStreamForSession = <E, R>(
           return event;
         }
         const readable = yield* teamService.canReadThread(sessionId, ThreadId.make(event.threadId));
-        return readable ? event : null;
+        return readable &&
+          !(yield* teamService.isThreadTextOnly(sessionId, ThreadId.make(event.threadId)))
+          ? event
+          : null;
       }),
     ),
     Stream.filter((event): event is PreviewEvent => event !== null),
@@ -904,7 +917,10 @@ export const filterDeviceStateForSession = Effect.fn("TeamWsHandlers.filterDevic
   if (threadIds.length === 0) {
     return state;
   }
-  const readableIds = yield* teamService.filterReadableThreadIds(sessionId, threadIds);
+  const readableIds = new Set(yield* teamService.filterReadableThreadIds(sessionId, threadIds));
+  for (const id of readableIds) {
+    if (yield* teamService.isThreadTextOnly(sessionId, id)) readableIds.delete(id);
+  }
   return {
     ...state,
     sessions: state.sessions.filter((session) => readableIds.has(session.threadId)),
@@ -951,6 +967,31 @@ export const guardThreadScopedStreamForSession = <A, E, R>(
         ) as Stream.Stream<never, EnvironmentAuthorizationError>;
       return Stream.merge(stream, revocationStream, { haltStrategy: "either" });
     }),
+  );
+
+export const guardThreadExecutionStreamForSession = <A, E, R>(
+  teamService: TeamService.TeamService["Service"],
+  sessionId: AuthSessionId,
+  threadId: ThreadId,
+  stream: Stream.Stream<A, E, R>,
+): Stream.Stream<A, E | EnvironmentAuthorizationError, R> =>
+  guardThreadScopedStreamForSession(
+    teamService,
+    sessionId,
+    threadId,
+    Stream.unwrap(
+      teamService
+        .assertCanReadThreadExecution(sessionId, threadId)
+        .pipe(
+          Effect.as(
+            stream.pipe(
+              Stream.mapEffect((item) =>
+                teamService.assertCanReadThreadExecution(sessionId, threadId).pipe(Effect.as(item)),
+              ),
+            ),
+          ),
+        ),
+    ),
   );
 
 /**

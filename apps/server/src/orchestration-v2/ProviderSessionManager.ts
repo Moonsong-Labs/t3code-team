@@ -65,6 +65,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import type { McpTeamAutomationPrincipal } from "../mcp/McpInvocationContext.ts";
 import {
   isTeamHubOnlyServer,
+  isPersonalTeamServer,
   TEAM_HUB_ONLY_AGENT_ERROR_MESSAGE,
   TeamHubOnlyExecutionRefusedError,
 } from "../team/hubOnly.ts";
@@ -1817,23 +1818,7 @@ export const layerWithOptions = (
                         const revokeSessionToken = teamProviderManagerOption.value
                           .revokeInternalProxySessionToken(entry.runtime.providerSessionId)
                           .pipe(Effect.ignore);
-                        if (input.preserveTeamEphemeralTokens === true) {
-                          return revokeSessionToken;
-                        }
-                        const stillInUse = Array.from(current.values()).some(
-                          (other) =>
-                            other !== entry &&
-                            other.runtime.providerSession.providerInstanceId === instanceId,
-                        );
-                        return stillInUse
-                          ? revokeSessionToken
-                          : revokeSessionToken.pipe(
-                              Effect.andThen(
-                                teamProviderManagerOption.value
-                                  .purgeEphemeralTokensForInstance(instanceId)
-                                  .pipe(Effect.ignore),
-                              ),
-                            );
+                        return revokeSessionToken;
                       }),
                     ),
                   ),
@@ -3511,7 +3496,7 @@ export const layerWithOptions = (
           return sessionOpen.withLock(
             baseSessionId,
             Effect.gen(function* () {
-              if (teamHubOnly) {
+              if (teamHubOnly || (yield* isTeamHubOnlyServer)) {
                 return yield* new ProviderSessionOpenError({
                   instanceId: input.modelSelection.instanceId,
                   providerSessionId: input.providerSessionId,
@@ -3531,6 +3516,22 @@ export const layerWithOptions = (
                   }),
                 });
               }
+              if ((yield* isPersonalTeamServer) && Option.isSome(teamServiceOption))
+                yield* teamServiceOption.value
+                  .assertActorCanExecuteLocally({
+                    kind: "member",
+                    memberId: input.actingMemberId ?? null,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new ProviderSessionOpenError({
+                          instanceId: input.modelSelection.instanceId,
+                          providerSessionId: input.providerSessionId,
+                          cause,
+                        }),
+                    ),
+                  );
               const cwd = input.runtimePolicy.cwd;
               if ((teamBwrapSandbox || processSandbox.enabled) && cwd === null) {
                 return yield* new ProviderSessionOpenError({
@@ -3797,13 +3798,6 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
-              const teamLeaseGenerationBeforeOpen =
-                Option.isSome(teamProviderManagerOption) &&
-                isTeamProviderInstanceId(input.modelSelection.instanceId)
-                  ? yield* teamProviderManagerOption.value
-                      .getLeaseGeneration(input.modelSelection.instanceId)
-                      .pipe(Effect.orElseSucceed(() => 0))
-                  : undefined;
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
@@ -4024,18 +4018,6 @@ export const layerWithOptions = (
                 ),
               );
               yield* startEventPump(entry, sessionClosed);
-              if (
-                Option.isSome(teamProviderManagerOption) &&
-                isTeamProviderInstanceId(input.modelSelection.instanceId)
-              ) {
-                yield* teamProviderManagerOption.value
-                  .recordSessionLeaseGeneration(
-                    input.modelSelection.instanceId,
-                    effectiveProviderSessionId,
-                    teamLeaseGenerationBeforeOpen,
-                  )
-                  .pipe(Effect.ignore);
-              }
               yield* scheduleIdleRelease(effectiveProviderSessionId);
               return exposedRuntime;
             }),

@@ -42,6 +42,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamService from "../team/TeamService.ts";
+import { isPersonalTeamServer } from "../team/hubOnly.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
@@ -257,7 +258,8 @@ const make = Effect.gen(function* () {
   const teamHubOnly =
     Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true;
   const isOwnLoopback = yield* LoopbackHost;
-  const enabled = teamHubOnly
+  const policyContext = yield* Effect.context<never>();
+  const baseEnabled = teamHubOnly
     ? Effect.succeed(true)
     : Effect.gen(function* () {
         if (
@@ -271,6 +273,12 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         );
       });
+
+  const enabled = Effect.gen(function* () {
+    return (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext)))
+      ? false
+      : yield* baseEnabled;
+  });
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = random.randomBytes(16).pipe(

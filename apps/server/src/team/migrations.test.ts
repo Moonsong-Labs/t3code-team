@@ -6,6 +6,88 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { runTeamMigrations, TEAM_MIGRATIONS } from "./migrations.ts";
 
 describe("team sidecar migrations", () => {
+  it.effect(
+    "retires legacy subscription registrations and usage before new schemas decode them",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE team_schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`;
+        for (const migration of TEAM_MIGRATIONS.filter((migration) => migration.id < 19)) {
+          yield* migration.up(sql);
+          yield* sql`INSERT INTO team_schema_migrations VALUES (${migration.id}, ${migration.name}, '2026-01-01')`;
+        }
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at) VALUES ('legacy', 1, 'Legacy', 'view', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('owner', 'legacy', 'alice', 'owner', 'active', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_providers (id, team_id, provider_instance_id, driver, delivery_strategy, secret_key, config_json, enabled, updated_by_member_id, created_at, updated_at) VALUES ('old', 'legacy', 'consumer', 'codex', 'token-lease', 'retired-credential', '{}', 1, 'owner', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_provider_usage (id, team_id, provider_instance_id, member_id, strategy, status_code, created_at) VALUES ('usage', 'legacy', 'consumer', 'owner', 'token-lease', 200, '2026-01-01')`;
+        const legacyBindings = JSON.stringify([
+          {
+            driver: "codex",
+            deliveryStrategy: "proxy",
+            providerInstanceId: "authorized-api",
+            config: { linkedServerInstanceId: "old-link" },
+          },
+          {
+            driver: "claudeAgent",
+            deliveryStrategy: "token-lease",
+            providerInstanceId: "consumer",
+            config: {},
+          },
+        ]);
+        yield* sql`INSERT INTO team_local_bindings (team_id, team_name, team_server_url, providers_json, projects_json, updated_at) VALUES ('legacy', 'Legacy', 'https://team.example', ${legacyBindings}, '[]', '2026-01-01')`;
+        yield* runTeamMigrations();
+        expect(yield* sql`SELECT creator_member_id FROM team_workspaces`).toEqual([
+          { creator_member_id: "owner" },
+        ]);
+        expect(
+          (yield* Effect.result(sql`UPDATE team_workspaces SET creator_member_id = NULL`))._tag,
+        ).toBe("Failure");
+        const bindings = yield* sql<{
+          readonly providers_json: string;
+        }>`SELECT providers_json FROM team_local_bindings`;
+        expect(JSON.parse(bindings[0]!.providers_json)).toEqual([
+          {
+            driver: "codex",
+            deliveryStrategy: "proxy",
+            providerInstanceId: "authorized-api",
+            config: {},
+          },
+        ]);
+        expect(yield* sql`SELECT * FROM team_retired_provider_profiles ORDER BY driver`).toEqual([
+          { team_id: "legacy", provider_instance_id: "consumer", driver: "claudeAgent" },
+          { team_id: "legacy", provider_instance_id: "consumer", driver: "codex" },
+        ]);
+        expect(yield* sql`SELECT * FROM team_providers`).toEqual([]);
+        expect(yield* sql`SELECT * FROM team_provider_usage`).toEqual([]);
+        expect(yield* sql`SELECT secret_key FROM team_retired_provider_secrets`).toEqual([
+          { secret_key: "retired-credential" },
+        ]);
+        expect(yield* sql`SELECT team_type FROM team_workspaces`).toEqual([
+          { team_type: "professional" },
+        ]);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("defaults legacy workspaces to professional and prevents team type changes", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runTeamMigrations();
+      yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at) VALUES ('old-team', 1, 'Old', 'view', '2026-01-01', '2026-01-01')`;
+      const rows = yield* sql<{
+        readonly team_type: string;
+      }>`SELECT team_type FROM team_workspaces`;
+      expect(rows[0]?.team_type).toBe("professional");
+      expect(
+        (yield* Effect.result(sql`UPDATE team_workspaces SET team_type = 'personal'`))._tag,
+      ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('invalid', 2, 'Invalid', 'view', 'other', 'now', 'now')`,
+        ))._tag,
+      ).toBe("Failure");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
   it.effect("creates all team_* tables independently without touching effect_sql_migrations", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -46,6 +128,8 @@ describe("team sidecar migrations", () => {
         "team_provider_usage",
         "team_providers",
         "team_relay_binding",
+        "team_retired_provider_profiles",
+        "team_retired_provider_secrets",
         "team_runner_scheduled_tasks",
         "team_scheduled_task_meta",
         "team_schema_migrations",

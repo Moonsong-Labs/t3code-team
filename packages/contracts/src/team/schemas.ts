@@ -193,8 +193,11 @@ export function canManagePrivilegedTeamScheduledTasks(role: TeamRole): boolean {
 }
 
 /** Regular authors require an explicit UI confirmation dialog before note approval/edit-approval. */
-export function requiresTeamNoteApprovalConfirmation(authorRole: TeamRole): boolean {
-  return authorRole === "regular";
+export function requiresTeamNoteApprovalConfirmation(
+  authorRole: TeamRole,
+  teamType: TeamType = "professional",
+): boolean {
+  return teamType === "personal" || authorRole === "regular";
 }
 
 export const TeamMemberStatus = Schema.Literals(["active", "suspended", "removed"]);
@@ -255,7 +258,12 @@ export {
 export const TeamUpdateIconInput = Schema.Struct({ icon: Schema.NullOr(WorkspaceIcon) });
 export type TeamUpdateIconInput = typeof TeamUpdateIconInput.Type;
 
+export const TeamType = Schema.Literals(["personal", "professional"]);
+export type TeamType = typeof TeamType.Type;
+
 export const TeamWorkspace = Schema.Struct({
+  creatorMemberId: Schema.NullOr(TeamMemberId),
+  teamType: TeamType,
   id: TeamId,
   icon: Schema.optionalKey(Schema.NullOr(WorkspaceIcon)),
   name: TrimmedNonEmptyString,
@@ -501,13 +509,15 @@ export function isTeamOwnedThreadAttribution(
 }
 
 export function canMemberReadTeamScheduledTask(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
 }): boolean {
+  if (input.teamType === "personal") return false;
   if (!input.member || input.member.status !== "active") return false;
   if (!canMemberAccessTeamEnvironment(input.member, input.environment)) return false;
-  return canMemberReadTeamView(input.member, input.view);
+  return canMemberReadTeamView(input.member, input.view, input.teamType);
 }
 
 export type TeamScheduledTaskAction = "manage" | "pause" | "delete";
@@ -515,6 +525,7 @@ export type TeamScheduledTaskAction = "manage" | "pause" | "delete";
 type ScheduledTaskOwner = Partial<Pick<TeamScheduledTaskMeta, "ownerKind" | "ownerMemberId">>;
 
 export function canMemberMutateTeamScheduledTask(input: {
+  readonly teamType?: TeamType | undefined;
   readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
@@ -527,6 +538,7 @@ export function canMemberMutateTeamScheduledTask(input: {
   readonly action?: TeamScheduledTaskAction;
 }): boolean {
   const { member, existingMeta, action = "manage" } = input;
+  if (input.teamType === "personal") return false;
   if (!member || !canMemberReadTeamScheduledTask(input)) return false;
   const admin = canManagePrivilegedTeamScheduledTasks(member.role);
   if (existingMeta?.ownerKind === "member") {
@@ -546,6 +558,7 @@ export function canMemberMutateTeamScheduledTask(input: {
 }
 
 export function canMemberSeeTeamScheduledTaskWebhook(input: {
+  readonly teamType?: TeamType | undefined;
   readonly singleAccountMode?: boolean;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly environment: Pick<TeamEnvironment, "accessRule"> | null | undefined;
@@ -556,6 +569,7 @@ export function canMemberSeeTeamScheduledTaskWebhook(input: {
     | undefined;
 }): boolean {
   return canMemberMutateTeamScheduledTask({
+    teamType: input.teamType,
     member: input.member,
     environment: input.environment,
     view: input.view,
@@ -567,10 +581,12 @@ export function canMemberSeeTeamScheduledTaskWebhook(input: {
 }
 
 export function canMemberLeaveTeamThreadNote(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution: Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">;
   readonly view: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
 }): boolean {
+  if (input.teamType === "personal") return canMemberReadTeamThread(input);
   return canMemberPostInTeamThread(input);
 }
 
@@ -667,9 +683,10 @@ function matchesTeamAccessRule(
 export function canMemberReadTeamView(
   member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined,
   view: Pick<TeamView, "readRule"> | null | undefined,
+  teamType: TeamType = "professional",
 ): boolean {
   if (!member || member.status !== "active") return false;
-  if (isTeamAdminRole(member.role)) return true;
+  if (teamType === "professional" && isTeamAdminRole(member.role)) return true;
   if (!view) return false;
   return matchesTeamAccessRule(view.readRule, member);
 }
@@ -679,29 +696,35 @@ export function canMemberCreateThreadInTeamView(
   member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined,
   view: Pick<TeamView, "readRule"> | null | undefined,
   locked = false,
+  teamType: TeamType = "professional",
 ): boolean {
   if (!member || member.status !== "active") return false;
   if (locked && !canToggleTeamThreadLock(member.role)) return false;
-  return canMemberReadTeamView(member, view);
+  return canMemberReadTeamView(member, view, teamType);
 }
 
 export function canMemberReadTeamThread(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly view: Pick<TeamView, "readRule"> | null | undefined;
 }): boolean {
-  return canMemberReadTeamView(input.member, input.view);
+  return canMemberReadTeamView(input.member, input.view, input.teamType);
 }
 
 export type TeamThreadPostBlockReason = "ok" | "locked" | "view_read_only" | "no_access";
 
 export function resolveTeamThreadPostBlockReason(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution: Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">;
   readonly view: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
 }): TeamThreadPostBlockReason {
   const { member, attribution, view } = input;
-  if (!canMemberReadTeamThread({ member, view }) || !member) {
+  if (!canMemberReadTeamThread({ member, view, teamType: input.teamType }) || !member) {
     return "no_access";
+  }
+  if (input.teamType === "personal" && attribution.creatorMemberId !== member.id) {
+    return "view_read_only";
   }
   if (attribution.locked) {
     return isTeamAdminRole(member.role) ? "ok" : "locked";
@@ -726,6 +749,7 @@ export function resolveTeamThreadPostBlockReason(input: {
 }
 
 export function canMemberPostInTeamThread(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution: Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">;
   readonly view: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
@@ -739,6 +763,7 @@ export function canMemberPostInTeamThread(input: {
  * `Send now` / steer on team-owned threads or active automation runs.
  */
 export function canMemberSteerActiveTeamTurn(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution:
     | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
@@ -753,7 +778,8 @@ export function canMemberSteerActiveTeamTurn(input: {
   if (activeTurnAuthorKind === "team_automation") return false;
   if (attribution.creatorMemberId !== member.id) return false;
   if (attribution.locked && !isTeamAdminRole(member.role)) return false;
-  if (view !== undefined && !canMemberReadTeamThread({ member, view })) return false;
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
+    return false;
   return true;
 }
 
@@ -770,6 +796,7 @@ export function canMemberPromoteTeamQueuedRun(
  * - `regular` (or any active readable member) can interrupt their own active turn or their own unlocked member-owned thread.
  */
 export function canMemberInterruptTeamTurn(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution:
     | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
@@ -778,9 +805,15 @@ export function canMemberInterruptTeamTurn(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
+  if (
+    input.teamType === "personal" &&
+    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
+  )
+    return false;
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
-  if (view !== undefined && !canMemberReadTeamThread({ member, view })) return false;
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
+    return false;
   if (isTeamAdminRole(member.role)) return true;
   if (activeTurnAuthorMemberId != null && activeTurnAuthorMemberId === member.id) {
     return true;
@@ -804,6 +837,7 @@ export function canMemberInterruptTeamTurn(input: {
  * member's credentials.
  */
 export function canMemberRespondToTeamRuntimeRequest(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution:
     | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
@@ -812,9 +846,15 @@ export function canMemberRespondToTeamRuntimeRequest(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
+  if (
+    input.teamType === "personal" &&
+    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
+  )
+    return false;
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
-  if (view !== undefined && !canMemberReadTeamThread({ member, view })) return false;
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
+    return false;
   if (isTeamAdminRole(member.role)) return true;
   if (activeTurnAuthorMemberId != null && activeTurnAuthorMemberId === member.id) {
     return true;
@@ -833,6 +873,7 @@ export function canMemberRespondToTeamRuntimeRequest(input: {
  * which is strictly thread-creator-only via `canMemberPromoteTeamQueuedRun`).
  */
 export function canMemberManageTeamQueuedRun(input: {
+  readonly teamType?: TeamType | undefined;
   readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
   readonly attribution:
     | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
@@ -841,9 +882,15 @@ export function canMemberManageTeamQueuedRun(input: {
   readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
   readonly queuedRunAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
+  if (
+    input.teamType === "personal" &&
+    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
+  )
+    return false;
   const { member, attribution, view, queuedRunAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
-  if (view !== undefined && !canMemberReadTeamThread({ member, view })) return false;
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
+    return false;
   if (isTeamAdminRole(member.role)) return true;
   if (attribution?.locked) return false;
   if (
@@ -971,18 +1018,8 @@ export const TeamThreadNoteDeletedPayload = Schema.Struct({
 });
 export type TeamThreadNoteDeletedPayload = typeof TeamThreadNoteDeletedPayload.Type;
 
-export const TeamProviderDeliveryStrategy = Schema.Literals([
-  "proxy",
-  "token-lease",
-  "remote-only",
-]);
+export const TeamProviderDeliveryStrategy = Schema.Literals(["proxy", "remote-only"]);
 export type TeamProviderDeliveryStrategy = typeof TeamProviderDeliveryStrategy.Type;
-
-const TEAM_TOKEN_LEASE_DRIVERS: ReadonlySet<string> = new Set([
-  "antigravity",
-  "codex",
-  "claudeAgent",
-]);
 
 /**
  * Classifies the safe default local delivery strategy for a driver. Drivers that cannot be
@@ -992,12 +1029,10 @@ export function defaultTeamProviderDeliveryStrategy(
   driver: ProviderDriverKind,
   options?: { readonly hasUpstreamBaseUrl?: boolean },
 ): TeamProviderDeliveryStrategy {
-  if (options?.hasUpstreamBaseUrl) {
+  if (options?.hasUpstreamBaseUrl || ["codex", "claudeAgent", "opencode", "pi"].includes(driver)) {
     return "proxy";
   }
-  if (TEAM_TOKEN_LEASE_DRIVERS.has(driver)) {
-    return "token-lease";
-  }
+
   return "remote-only";
 }
 
@@ -1029,7 +1064,7 @@ export const TeamProviderUsageSummary = Schema.Struct({
   memberId: TeamMemberId,
   memberPseudo: TeamPseudo,
   providerInstanceId: ProviderInstanceId,
-  strategy: Schema.Literals(["proxy", "token-lease"]),
+  strategy: Schema.Literals(["proxy"]),
   requestCount: NonNegativeInt,
   lastUsedAt: IsoDateTime,
 });
@@ -1116,27 +1151,6 @@ export const TeamAssetsDeltaResponse = Schema.Struct({
   deletedPrepromptIds: Schema.Array(TeamPrepromptId),
 });
 export type TeamAssetsDeltaResponse = typeof TeamAssetsDeltaResponse.Type;
-
-export const TeamProviderLeaseRequest = Schema.Struct({
-  forceRefresh: Schema.optionalKey(Schema.Boolean),
-});
-export type TeamProviderLeaseRequest = typeof TeamProviderLeaseRequest.Type;
-
-/**
- * Ephemeral OAuth access token lease returned by `POST /api/team/provider-lease/:providerInstanceId`.
- * Explicitly omits `refresh_token` / `refreshToken` so refresh credentials never leave the Team Server.
- */
-export const TeamProviderLeaseResponse = Schema.Struct({
-  providerInstanceId: ProviderInstanceId,
-  driver: ProviderDriverKind,
-  accessToken: TrimmedNonEmptyString,
-  tokenType: TrimmedNonEmptyString,
-  expiresAt: IsoDateTime,
-  expiresInSeconds: NonNegativeInt,
-  email: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  authMethod: Schema.optionalKey(Schema.NullOr(Schema.String)),
-});
-export type TeamProviderLeaseResponse = typeof TeamProviderLeaseResponse.Type;
 
 export const TeamGitHubAuthMethod = Schema.Literals(["pat", "oauth", "github_app"]);
 export type TeamGitHubAuthMethod = typeof TeamGitHubAuthMethod.Type;
@@ -1690,6 +1704,7 @@ export function shouldNotifyTeamMemberForThread(
 }
 
 export const TeamInitializeInput = Schema.Struct({
+  teamType: TeamType,
   name: TrimmedNonEmptyString,
   ownerPseudo: TrimmedNonEmptyString,
 });
@@ -2045,17 +2060,6 @@ export const TeamUpsertProviderInput = Schema.Struct({
   apiKeyPrefix: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Write-only company API key stored exclusively in Team Server's ServerSecretStore. */
   apiKey: Schema.optionalKey(Schema.String),
-  /** Write-only OAuth credentials stored exclusively in Team Server's ServerSecretStore for token-lease. */
-  oauthAccessToken: Schema.optionalKey(Schema.String),
-  oauthRefreshToken: Schema.optionalKey(Schema.String),
-  oauthExpiresAt: Schema.optionalKey(IsoDateTime),
-  oauthTokenEndpoint: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
-  oauthClientId: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
-  oauthClientSecret: Schema.optionalKey(Schema.String),
-  oauthEmail: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  oauthAuthMethod: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /** Optional signed-in Team Server provider instance to import/link OAuth credentials from for `token-lease`. */
-  sourceServerProviderInstanceId: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   clearSecret: Schema.optionalKey(Schema.Boolean),
   config: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -2130,6 +2134,7 @@ export const TeamLocalProjectMapping = Schema.Struct({
 export type TeamLocalProjectMapping = typeof TeamLocalProjectMapping.Type;
 
 export const TeamSyncLocalBindingInput = Schema.Struct({
+  teamType: TeamType,
   teamId: TeamId,
   teamName: TrimmedNonEmptyString,
   teamServerUrl: TrimmedNonEmptyString,

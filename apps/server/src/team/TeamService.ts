@@ -1,3 +1,8 @@
+import {
+  isPersonalTeamCollaborationHttp,
+  isPersonalTeamCollaborationRpc,
+  personalTeamMemberScopes,
+} from "./personalTeamPolicy.ts";
 import * as Schema from "effect/Schema";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 digest for invite token hashing.
@@ -237,7 +242,6 @@ import * as AuthSessions from "../persistence/AuthSessions.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import { rpcInitialItems } from "../rpcInitialItems.ts";
 import type * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
@@ -247,14 +251,10 @@ import {
   mirrorLocalThreadSnapshotToEventSink,
 } from "./TeamLocalSyncService.ts";
 import {
-  clearTeamProviderRefreshLock,
-  readTeamProviderSecret,
   removeTeamProviderSecret,
-  resolveLinkedServerProviderProfileDir,
   teamProviderSecretKey,
   writeTeamProviderSecret,
-  type StoredTeamProviderSecret,
-} from "./TeamProviderLeaseService.ts";
+} from "./TeamProviderSecrets.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import { DEFAULT_GITHUB_PREPROMPT } from "./defaultGitHubPreprompt.ts";
@@ -350,6 +350,7 @@ export type TeamNotificationTriggerEvent =
 
 export type TeamAccessChangeEvent =
   | { readonly type: "workspace" }
+  | { readonly type: "project"; readonly projectId: ProjectId }
   | { readonly type: "view"; readonly viewId: TeamViewId }
   | { readonly type: "member"; readonly memberId: TeamMemberId }
   | { readonly type: "memberVisibility"; readonly memberId: TeamMemberId }
@@ -604,6 +605,37 @@ export class TeamService extends Context.Service<
       sessionId: AuthSessionId,
       threadId: ThreadId,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly bindMcpClientSession: (input: {
+      readonly approvingSessionId: AuthSessionId;
+      readonly clientSessionId: AuthSessionId;
+      readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+    }) => Effect.Effect<void, TeamOperationError>;
+    readonly isPersonalTeamColleague: (sessionId: AuthSessionId) => Effect.Effect<boolean>;
+    readonly getThreadTextOnlyIds: (
+      sessionId: AuthSessionId,
+      threadIds: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlySet<ThreadId>>;
+    readonly isThreadTextOnly: (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+    ) => Effect.Effect<boolean>;
+    readonly assertCanReadThreadExecution: (
+      sessionId: AuthSessionId,
+      threadId: ThreadId,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly assertPersonalTeamRpcAllowed: (
+      sessionId: AuthSessionId,
+      method: string,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly assertPersonalTeamHttpAllowed: (
+      sessionId: AuthSessionId,
+      method: string,
+      pathname: string,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly assertPersonalTeamScopeAllowed: (
+      sessionId: AuthSessionId,
+      scope: AuthEnvironmentScope,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly canReadAttachment: (
       sessionId: AuthSessionId,
       attachmentId: string,
@@ -612,6 +644,10 @@ export class TeamService extends Context.Service<
       sessionId: AuthSessionId,
       attachmentId: string,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly filterReadableProjectIds: (
+      sessionId: AuthSessionId,
+      projectIds: ReadonlyArray<ProjectId>,
+    ) => Effect.Effect<ReadonlySet<ProjectId>>;
     readonly filterReadableThreadIds: (
       sessionId: AuthSessionId,
       threadIds: ReadonlyArray<ThreadId>,
@@ -982,6 +1018,9 @@ export class TeamService extends Context.Service<
       readonly userMessageId?: string | null;
       readonly continuedFromRunId?: string | null;
     }) => Effect.Effect<Option.Option<TeamMemberId>>;
+    readonly assertActorCanExecuteLocally: (
+      actor: TeamActor,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertActorIsActiveMember: (
       actor: TeamActor,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
@@ -1379,7 +1418,6 @@ const make = Effect.gen(function* () {
   const authSessionsOption = yield* Effect.serviceOption(AuthSessions.AuthSessionRepository);
   const environmentAuthOption = yield* Effect.serviceOption(EnvironmentAuth.EnvironmentAuth);
   const pairingGrantStoreOption = yield* Effect.serviceOption(PairingGrantStore.PairingGrantStore);
-  const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const providerManagerOption = yield* Effect.serviceOption(
     TeamProviderManager.TeamProviderManager,
   );
@@ -1838,11 +1876,32 @@ const make = Effect.gen(function* () {
     const defaultView = viewById.get(team.defaultViewId) ?? null;
     const envById = new Map(allEnvironments.map((env) => [env.environmentId, env] as const));
 
-    const visibleViews = allViews.filter((view) => canMemberReadTeamView(currentMember, view));
+    const visibleViews = allViews.filter((view) =>
+      canMemberReadTeamView(currentMember, view, team.teamType),
+    );
+    const visibleTeamProjects =
+      team.teamType === "personal" &&
+      (currentMember?.status !== "active" ||
+        team.creatorMemberId === null ||
+        currentMember.id !== team.creatorMemberId)
+        ? teamProjects
+            .filter((project) =>
+              canMemberReadTeamView(
+                currentMember,
+                viewById.get(project.defaultViewId ?? team.defaultViewId),
+                team.teamType,
+              ),
+            )
+            .map((project) => ({ ...project, repoIdentityKey: null }))
+        : teamProjects;
     const readableThreadIds = new Set<ThreadId>();
     const threadAttributions = allThreadAttributions.filter((attribution) => {
       const view = viewById.get(attribution.viewId) ?? defaultView;
-      const readable = canMemberReadTeamThread({ member: currentMember, view });
+      const readable = canMemberReadTeamThread({
+        member: currentMember,
+        view,
+        teamType: team.teamType,
+      });
       if (readable) {
         readableThreadIds.add(attribution.threadId);
       }
@@ -1852,21 +1911,35 @@ const make = Effect.gen(function* () {
       readableThreadIds.has(turn.threadId),
     );
     const visibleEnvironments =
-      currentMember !== null &&
-      currentMember.status === "active" &&
-      canManageTeamEnvironments(currentMember.role)
-        ? allEnvironments
-        : allEnvironments.filter((env) => canMemberAccessTeamEnvironment(currentMember, env));
+      team.teamType === "personal"
+        ? currentMember?.status === "active" &&
+          team.creatorMemberId !== null &&
+          currentMember.id === team.creatorMemberId
+          ? allEnvironments
+              .filter((environment) => environment.isDefault)
+              .map((environment) => ({
+                ...environment,
+                accessRule: { roles: [], memberIds: [currentMember.id] },
+              }))
+          : []
+        : currentMember !== null &&
+            currentMember.status === "active" &&
+            canManageTeamEnvironments(currentMember.role)
+          ? allEnvironments
+          : allEnvironments.filter((env) => canMemberAccessTeamEnvironment(currentMember, env));
     const visibleThreadNotes = allThreadNotes.filter((note) =>
       readableThreadIds.has(note.threadId),
     );
-    const visibleScheduledTaskMetas = allScheduledTaskMetas.filter((meta) =>
-      canMemberReadTeamScheduledTask({
-        member: currentMember,
-        environment: envById.get(meta.environmentId) ?? null,
-        view: viewById.get(meta.viewId) ?? defaultView,
-      }),
-    );
+    const visibleScheduledTaskMetas =
+      team.teamType === "personal"
+        ? []
+        : allScheduledTaskMetas.filter((meta) =>
+            canMemberReadTeamScheduledTask({
+              member: currentMember,
+              environment: envById.get(meta.environmentId) ?? null,
+              view: viewById.get(meta.viewId) ?? defaultView,
+            }),
+          );
 
     const [
       invites,
@@ -1889,6 +1962,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<ThreadId>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value.listProviders(team.id).pipe(
             Effect.map((rows) => rows.map(TeamAssetsRepository.stripProviderSecretKey)),
@@ -1897,11 +1971,13 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<TeamProvider>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value.listSkills(team.id).pipe(Effect.mapError(toInternalError))
         : Effect.succeed<ReadonlyArray<TeamSkill>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value
             .listPreprompts(team.id)
@@ -1909,6 +1985,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<ReadonlyArray<TeamPreprompt>>([]),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       Option.isSome(assetsRepositoryOption)
         ? assetsRepositoryOption.value
             .getAssetsRevision(team.id)
@@ -1917,6 +1994,7 @@ const make = Effect.gen(function* () {
       // Strictly scoped to `currentMember` so GitHub identity metadata is never exposed to other members.
       currentMember !== null &&
       currentMember.status === "active" &&
+      (team.teamType !== "personal" || currentMember.id === team.creatorMemberId) &&
       Option.isSome(githubRepositoryOption)
         ? githubRepositoryOption.value.getMemberCredential(currentMember.id).pipe(
             Effect.map((opt) =>
@@ -1929,6 +2007,7 @@ const make = Effect.gen(function* () {
         : Effect.succeed<TeamGitHubIdentity | null>(null),
       currentMember !== null &&
       currentMember.status === "active" &&
+      team.teamType !== "personal" &&
       canManageTeamAutomationGitHub(currentMember.role) &&
       Option.isSome(githubRepositoryOption)
         ? githubRepositoryOption.value.getAutomationCredential(team.id).pipe(
@@ -1940,6 +2019,7 @@ const make = Effect.gen(function* () {
             Effect.mapError(toInternalError),
           )
         : Effect.succeed<TeamAutomationGitHubIdentity | null>(null),
+      team.teamType !== "personal" &&
       currentMember !== null &&
       currentMember.status === "active" &&
       Option.isSome(githubRepositoryOption)
@@ -1983,7 +2063,7 @@ const make = Effect.gen(function* () {
             )
           : [],
       latestTurnAttributions,
-      teamProjects,
+      teamProjects: visibleTeamProjects,
       environments: visibleEnvironments,
       threadNotes: visibleThreadNotes,
       providers,
@@ -2004,6 +2084,7 @@ const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(eventsPubSub);
         const snapshot = yield* getState(sessionId);
         let currentMember = snapshot.currentMember;
+        let currentTeam = snapshot.team;
         let knownReadableThreadIds = new Set<ThreadId>(
           snapshot.threadAttributions.map((attribution) => attribution.threadId),
         );
@@ -2015,6 +2096,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               if (event.type === "teamDeleted") {
                 currentMember = null;
+                currentTeam = null;
                 knownReadableThreadIds.clear();
                 knownReadableScheduledTaskIds.clear();
                 return Option.some<TeamStateStreamEvent>(event);
@@ -2024,7 +2106,9 @@ const make = Effect.gen(function* () {
                 event.type === "viewUpserted" ||
                 event.type === "viewDeleted" ||
                 event.type === "environmentUpserted" ||
-                event.type === "environmentRemoved"
+                event.type === "environmentRemoved" ||
+                ((event.type === "projectAssigned" || event.type === "projectUnassigned") &&
+                  (yield* isPersonalTeamColleague(sessionId)))
               ) {
                 if (
                   event.type !== "teamUpdated" &&
@@ -2035,6 +2119,7 @@ const make = Effect.gen(function* () {
                 }
                 const fresh = yield* getState(sessionId);
                 currentMember = fresh.currentMember;
+                currentTeam = fresh.team;
                 knownReadableThreadIds = new Set<ThreadId>(
                   fresh.threadAttributions.map((attribution) => attribution.threadId),
                 );
@@ -2056,6 +2141,7 @@ const make = Effect.gen(function* () {
                   if (accessChanged) {
                     const fresh = yield* getState(sessionId);
                     currentMember = fresh.currentMember;
+                    currentTeam = fresh.team;
                     knownReadableThreadIds = new Set<ThreadId>(
                       fresh.threadAttributions.map((attribution) => attribution.threadId),
                     );
@@ -2134,6 +2220,21 @@ const make = Effect.gen(function* () {
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
+              if (
+                currentTeam?.teamType === "personal" &&
+                (event.type === "automationGitHubIdentityUpdated" ||
+                  event.type === "githubAppConfigUpdated" ||
+                  event.type === "providerUpserted" ||
+                  event.type === "providerDeleted" ||
+                  event.type === "skillUpserted" ||
+                  event.type === "skillDeleted" ||
+                  event.type === "prepromptUpserted" ||
+                  event.type === "prepromptDeleted" ||
+                  event.type === "assetsUpdated" ||
+                  (event.type === "myGitHubIdentityUpdated" &&
+                    currentMember?.id !== currentTeam.creatorMemberId))
+              )
+                return Option.none<TeamStateStreamEvent>();
               if (event.type === "myGitHubIdentityUpdated") {
                 return currentMember !== null &&
                   currentMember.status === "active" &&
@@ -2252,6 +2353,8 @@ const make = Effect.gen(function* () {
 
     const trimmedName = input.payload.name.trim();
     const team: TeamWorkspace = {
+      creatorMemberId: ownerId,
+      teamType: input.payload.teamType,
       id: teamId,
       name: trimmedName,
       defaultViewId,
@@ -2299,23 +2402,24 @@ const make = Effect.gen(function* () {
                   ),
               }),
             );
-          const seededAssets = Option.isSome(assetsRepositoryOption)
-            ? yield* Effect.gen(function* () {
-                const validated = yield* validateTeamPrepromptPayload(
-                  DEFAULT_GITHUB_PREPROMPT,
-                ).pipe(Effect.mapError(toInternalError));
-                return yield* assetsRepositoryOption.value
-                  .upsertPreprompt({
-                    ...DEFAULT_GITHUB_PREPROMPT,
-                    id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-                    teamId,
-                    contentHash: validated.contentHash,
-                    updatedByMemberId: ownerId,
-                    now: nowIso,
-                  })
-                  .pipe(Effect.mapError(toInternalError));
-              })
-            : null;
+          const seededAssets =
+            team.teamType !== "personal" && Option.isSome(assetsRepositoryOption)
+              ? yield* Effect.gen(function* () {
+                  const validated = yield* validateTeamPrepromptPayload(
+                    DEFAULT_GITHUB_PREPROMPT,
+                  ).pipe(Effect.mapError(toInternalError));
+                  return yield* assetsRepositoryOption.value
+                    .upsertPreprompt({
+                      ...DEFAULT_GITHUB_PREPROMPT,
+                      id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+                      teamId,
+                      contentHash: validated.contentHash,
+                      updatedByMemberId: ownerId,
+                      now: nowIso,
+                    })
+                    .pipe(Effect.mapError(toInternalError));
+                })
+              : null;
           return { defaultEnvironment: yield* ensureDefaultEnvironmentForTeam(team), seededAssets };
         }),
       ),
@@ -2371,9 +2475,152 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const scopesForTeamMember = Effect.fn("TeamService.scopesForTeamMember")(function* (
+    memberId: TeamMemberId,
+    role: TeamRole,
+  ) {
+    const workspace = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
+    const scopes = scopesForTeamRole(role);
+    return Option.isSome(workspace) &&
+      workspace.value.teamType === "personal" &&
+      workspace.value.creatorMemberId !== memberId
+      ? scopes.filter((scope) => personalTeamMemberScopes.has(scope))
+      : scopes;
+  });
+
+  const isPersonalTeamColleague = Effect.fn("TeamService.isPersonalTeamColleague")(
+    function* (sessionId: AuthSessionId) {
+      const workspace = yield* repository.getWorkspace();
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal") return false;
+      const member = yield* repository.getMemberForSession(sessionId);
+      return (
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== workspace.value.id ||
+        workspace.value.creatorMemberId === null ||
+        member.value.id !== workspace.value.creatorMemberId
+      );
+    },
+    Effect.orElseSucceed(() => true),
+  );
+
+  const filterReadableProjectIds = Effect.fn("TeamService.filterReadableProjectIds")(function* (
+    sessionId: AuthSessionId,
+    projectIds: ReadonlyArray<ProjectId>,
+  ) {
+    return yield* Effect.gen(function* () {
+      const workspace = yield* repository.getWorkspace();
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal")
+        return new Set(projectIds);
+      const team = workspace.value;
+      const member = yield* repository.getMemberForSession(sessionId);
+      if (
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== team.id
+      )
+        return new Set<ProjectId>();
+      if (team.creatorMemberId !== null && member.value.id === team.creatorMemberId)
+        return new Set(projectIds);
+      const [assignments, views] = yield* Effect.all([
+        repository.listProjectAssignments(team.id),
+        repository.listViews(team.id),
+      ]);
+      const requested = new Set(projectIds);
+      const viewById = new Map(views.map((view) => [view.id, view]));
+      return new Set(
+        assignments
+          .filter(
+            (project) =>
+              requested.has(project.projectId) &&
+              canMemberReadTeamView(
+                member.value,
+                viewById.get(project.defaultViewId ?? team.defaultViewId),
+                team.teamType,
+              ),
+          )
+          .map((project) => project.projectId),
+      );
+    }).pipe(Effect.orElseSucceed(() => new Set<ProjectId>()));
+  });
+
+  const assertPersonalTeamRpcAllowed = Effect.fn("TeamService.assertPersonalTeamRpcAllowed")(
+    function* (sessionId: AuthSessionId, method: string) {
+      if (!isPersonalTeamCollaborationRpc(method) && (yield* isPersonalTeamColleague(sessionId)))
+        return yield* teamReadAuthError(
+          "Personal Team members can only read shared conversation text, fork locally, or leave notes. Host capabilities belong to the immutable server creator.",
+        );
+    },
+  );
+
+  const assertPersonalTeamHttpAllowed = Effect.fn("TeamService.assertPersonalTeamHttpAllowed")(
+    function* (sessionId: AuthSessionId, method: string, pathname: string) {
+      if (
+        !isPersonalTeamCollaborationHttp(method, pathname) &&
+        (yield* isPersonalTeamColleague(sessionId))
+      )
+        return yield* teamReadAuthError(
+          "Personal Team members can only read shared conversation text, fork locally, or leave notes. Host capabilities belong to the immutable server creator.",
+        );
+    },
+  );
+
+  const assertPersonalTeamScopeAllowed = Effect.fn("TeamService.assertPersonalTeamScopeAllowed")(
+    function* (sessionId: AuthSessionId, scope: AuthEnvironmentScope) {
+      if (
+        (!personalTeamMemberScopes.has(scope) || scope === AuthAccessWriteScope) &&
+        (yield* isPersonalTeamColleague(sessionId))
+      )
+        return yield* teamReadAuthError(
+          "Personal Team host capabilities are private to the immutable server creator.",
+        );
+    },
+  );
+
+  const bindMcpClientSession = Effect.fn("TeamService.bindMcpClientSession")(function* (input: {
+    readonly approvingSessionId: AuthSessionId;
+    readonly clientSessionId: AuthSessionId;
+    readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  }) {
+    yield* withMembershipMutationGate(
+      Effect.gen(function* () {
+        const workspace = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
+        if (Option.isNone(workspace)) return;
+        const member = yield* requireActiveMember(input.approvingSessionId);
+        if (member.teamId !== workspace.value.id)
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "MCP approval requires an active member of this team.",
+          });
+        const allowed = yield* scopesForTeamMember(member.id, member.role);
+        if (input.scopes.some((scope) => !allowed.includes(scope)))
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "MCP approval cannot exceed the approving member's current permissions.",
+          });
+        const boundAt = DateTime.formatIso(yield* DateTime.now);
+        yield* repository
+          .setSessionScopeCeiling({
+            sessionId: input.clientSessionId,
+            maxScopes: input.scopes,
+            createdAt: boundAt,
+          })
+          .pipe(Effect.mapError(toInternalError));
+        yield* repository
+          .bindSession({
+            sessionId: input.clientSessionId,
+            teamId: workspace.value.id,
+            memberId: member.id,
+            boundAt,
+          })
+          .pipe(Effect.mapError(toInternalError));
+      }),
+    );
+  });
+
   const reconcileMemberSessionScopes = Effect.fn("TeamService.reconcileMemberSessionScopes")(
     function* (memberId: TeamMemberId, nextRole: TeamRole) {
-      const nextRoleScopes = scopesForTeamRole(nextRole);
+      const nextRoleScopes = yield* scopesForTeamMember(memberId, nextRole);
       const sessionIds = yield* repository.listSessionIdsForMember(memberId).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("TeamService.reconcileMemberSessionScopes list failed", {
@@ -2476,6 +2723,17 @@ const make = Effect.gen(function* () {
       });
     }
     const target = targetOption.value;
+    if (
+      team.teamType === "personal" &&
+      target.id === team.creatorMemberId &&
+      (("role" in input.payload && input.payload.role !== "owner") ||
+        ("status" in input.payload && input.payload.status !== "active"))
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "The immutable Personal Team server creator cannot be demoted, suspended, or removed. Delete the team to leave the host.",
+      });
     if (target.status === "removed") {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -2620,6 +2878,17 @@ const make = Effect.gen(function* () {
       });
     }
     const target = targetOption.value;
+    if (
+      team.teamType === "personal" &&
+      target.id === team.creatorMemberId &&
+      (("role" in input.payload && input.payload.role !== "owner") ||
+        ("status" in input.payload && input.payload.status !== "active"))
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "The immutable Personal Team server creator cannot be demoted, suspended, or removed. Delete the team to leave the host.",
+      });
     if (!canModifyTeamMember(actor.role, target.role)) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -2767,6 +3036,12 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const activeTeam = yield* requireWorkspace();
               const actor = yield* requireActiveMember(input.sessionId);
+              if (activeTeam.teamType === "personal" && actor.id === activeTeam.creatorMemberId)
+                return yield* new TeamOperationError({
+                  code: "forbidden",
+                  message:
+                    "The Personal Team server creator must delete the team instead of leaving it.",
+                });
               if (actor.teamId !== activeTeam.id) {
                 return yield* new TeamOperationError({
                   code: "forbidden",
@@ -2975,6 +3250,11 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const activeTeam = yield* requireWorkspace();
             const actor = yield* requireActiveMember(input.sessionId);
+            if (activeTeam.teamType === "personal" && actor.id !== activeTeam.creatorMemberId)
+              return yield* new TeamOperationError({
+                code: "forbidden",
+                message: "Only the immutable Personal Team server creator can delete this team.",
+              });
             if (actor.teamId !== activeTeam.id || actor.role !== "owner") {
               return yield* new TeamOperationError({
                 code: "forbidden",
@@ -3242,7 +3522,6 @@ const make = Effect.gen(function* () {
           const secrets = secretStoreOption.value;
           for (const secretKey of cleanupResult.providerSecretKeys) {
             yield* removeTeamProviderSecret(secrets, secretKey).pipe(Effect.ignore);
-            clearTeamProviderRefreshLock(secretKey);
           }
           for (const secretKey of cleanupResult.githubSecretKeys) {
             yield* TeamGitHubRepository.removeTeamGitHubSecret(
@@ -3292,10 +3571,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can create team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can create team views.",
       });
     }
     const name = input.payload.name.trim();
@@ -3310,7 +3596,10 @@ const make = Effect.gen(function* () {
         ? input.payload.description.trim() || null
         : null;
     const readRule = normalizeAccessRule(input.payload.readRule);
-    const postRule = normalizeAccessRule(input.payload.postRule);
+    const postRule =
+      team.teamType === "personal"
+        ? { roles: [], memberIds: [] }
+        : normalizeAccessRule(input.payload.postRule);
     const view = yield* withMembershipMutationGate(
       Effect.gen(function* () {
         const activeTeam = yield* requireWorkspace();
@@ -3321,10 +3610,17 @@ const make = Effect.gen(function* () {
           });
         }
         const activeActor = yield* requireActiveMember(input.sessionId);
-        if (activeActor.teamId !== activeTeam.id || !canManageTeamViews(activeActor.role)) {
+        if (
+          activeActor.teamId !== activeTeam.id ||
+          !canManageTeamViews(activeActor.role) ||
+          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+        ) {
           return yield* new TeamOperationError({
             code: "forbidden",
-            message: "Only owner and admin members can create team views.",
+            message:
+              team.teamType === "personal"
+                ? "Only the immutable Personal Team server creator can manage sharing Views."
+                : "Only owner and admin members can create team views.",
           });
         }
         yield* validateAccessRuleMemberIds(activeTeam.id, [readRule, postRule]);
@@ -3369,10 +3665,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can edit team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can edit team views.",
       });
     }
     const existingOption = yield* repository
@@ -3413,9 +3716,11 @@ const make = Effect.gen(function* () {
         ? normalizeAccessRule(input.payload.readRule)
         : undefined;
     const nextPostRule =
-      input.payload.postRule !== undefined
-        ? normalizeAccessRule(input.payload.postRule)
-        : undefined;
+      team.teamType === "personal"
+        ? { roles: [], memberIds: [] }
+        : input.payload.postRule !== undefined
+          ? normalizeAccessRule(input.payload.postRule)
+          : undefined;
     const updated = yield* withMembershipMutationGate(
       Effect.gen(function* () {
         const activeTeam = yield* requireWorkspace();
@@ -3426,10 +3731,17 @@ const make = Effect.gen(function* () {
           });
         }
         const activeActor = yield* requireActiveMember(input.sessionId);
-        if (activeActor.teamId !== activeTeam.id || !canManageTeamViews(activeActor.role)) {
+        if (
+          activeActor.teamId !== activeTeam.id ||
+          !canManageTeamViews(activeActor.role) ||
+          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+        ) {
           return yield* new TeamOperationError({
             code: "forbidden",
-            message: "Only owner and admin members can edit team views.",
+            message:
+              team.teamType === "personal"
+                ? "Only the immutable Personal Team server creator can manage sharing Views."
+                : "Only owner and admin members can edit team views.",
           });
         }
         yield* validateAccessRuleMemberIds(activeTeam.id, [nextReadRule, nextPostRule]);
@@ -3475,10 +3787,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamViews(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamViews(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can delete team views.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage sharing Views."
+            : "Only owner and admin members can delete team views.",
       });
     }
     const existingOption = yield* repository
@@ -3537,7 +3856,21 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canChangeThreadTeamView(actor.role)) {
+    if (team.teamType === "personal") {
+      const attribution = yield* repository
+        .getThreadAttribution(input.payload.threadId)
+        .pipe(Effect.mapError(toInternalError));
+      if (Option.isNone(attribution) || attribution.value.creatorMemberId !== actor.id)
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Personal Team shared threads can only be modified by their owner.",
+        });
+    }
+
+    if (
+      actor.teamId !== team.id ||
+      (team.teamType !== "personal" && !canChangeThreadTeamView(actor.role))
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only modo, admin, and owner members can change a thread's view.",
@@ -3552,7 +3885,7 @@ const make = Effect.gen(function* () {
         message: "Target team view could not be found.",
       });
     }
-    if (!canMemberReadTeamView(actor, targetViewOption.value)) {
+    if (!canMemberReadTeamView(actor, targetViewOption.value, team.teamType)) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "You do not have access to the target view.",
@@ -3599,7 +3932,21 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canToggleTeamThreadLock(actor.role)) {
+    if (team.teamType === "personal") {
+      const attribution = yield* repository
+        .getThreadAttribution(input.payload.threadId)
+        .pipe(Effect.mapError(toInternalError));
+      if (Option.isNone(attribution) || attribution.value.creatorMemberId !== actor.id)
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Personal Team shared threads can only be modified by their owner.",
+        });
+    }
+
+    if (
+      actor.teamId !== team.id ||
+      (team.teamType !== "personal" && !canToggleTeamThreadLock(actor.role))
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only owner and admin members can lock or unlock threads.",
@@ -3867,10 +4214,17 @@ const make = Effect.gen(function* () {
           code: "forbidden",
           message: "You cannot issue a sign-in link for this member.",
         });
+      if (team.teamType === "personal" && member.value.id !== actor.id)
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Personal Team sign-in links can only be issued for your own member account.",
+        });
       const callerScopes = new Set(input.callerScopes);
       if (
         !callerScopes.has(AuthAccessWriteScope) ||
-        scopesForTeamRole(member.value.role).some((scope) => !callerScopes.has(scope))
+        (yield* scopesForTeamMember(member.value.id, member.value.role)).some(
+          (scope) => !callerScopes.has(scope),
+        )
       )
         return yield* new TeamOperationError({
           code: "forbidden",
@@ -3921,7 +4275,7 @@ const make = Effect.gen(function* () {
             ? "dpop-access-token"
             : "bearer-access-token",
         client: input.client,
-        scopes: scopesForTeamRole(member.role),
+        scopes: yield* scopesForTeamMember(member.id, member.role),
         ttl: input.proofKeyThumbprint ? RENEWABLE_ACCESS_TOKEN_TTL : Duration.days(90),
         ...(input.proofKeyThumbprint ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
         ...(input.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
@@ -4039,7 +4393,7 @@ const make = Effect.gen(function* () {
             ? "dpop-access-token"
             : "bearer-access-token",
         ...(input.establishBrowserSession ? { ttl: Duration.days(90) } : {}),
-        scopes: scopesForTeamRole(member.role),
+        scopes: yield* scopesForTeamMember(member.id, member.role),
         client: {
           ...input.client,
           label: input.client.label ?? `${member.pseudo} (Team)`,
@@ -4417,6 +4771,30 @@ const make = Effect.gen(function* () {
   const resolveThreadAccessContext = (sessionId: AuthSessionId, threadId: ThreadId) =>
     resolveThreadAccessContextForActor(sessionActor(sessionId), threadId);
 
+  const assertActorCanExecuteLocally = Effect.fn("TeamService.assertActorCanExecuteLocally")(
+    function* (actor: TeamActor) {
+      const workspace = yield* repository
+        .getWorkspace()
+        .pipe(Effect.mapError(() => teamPostAuthError()));
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal") return;
+      if (Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true)
+        return yield* teamPostAuthError("--team-hub-only blocks local execution for everyone.");
+      const member = yield* resolveMemberForActor(actor).pipe(
+        Effect.mapError(() => teamPostAuthError()),
+      );
+      if (
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== workspace.value.id ||
+        workspace.value.creatorMemberId === null ||
+        member.value.id !== workspace.value.creatorMemberId
+      )
+        return yield* teamPostAuthError(
+          "Only the immutable Personal Team server creator can run threads or terminals on this host. Read shared context, fork locally, or leave a pending note.",
+        );
+    },
+  );
+
   const assertActorIsActiveMember = Effect.fn("TeamService.assertActorIsActiveMember")(function* (
     actor: TeamActor,
   ) {
@@ -4519,6 +4897,7 @@ const make = Effect.gen(function* () {
       if (ctx.kind === "personal") return true;
       if (ctx.kind === "wrong_team") return false;
       if (ctx.kind === "unattributed") {
+        if (ctx.team.teamType === "personal") return false;
         if (isMinimalAutomationActor(actor)) return false;
         if (!ctx.member || ctx.member.status !== "active") return false;
         // Post-team unattributed threads fail closed for non-admin members; pre-team legacy threads stay readable.
@@ -4532,7 +4911,13 @@ const make = Effect.gen(function* () {
           Option.getOrUndefined(projectIdOption),
         );
       }
-      if (!canMemberReadTeamThread({ member: ctx.member, view: ctx.view })) {
+      if (
+        !canMemberReadTeamThread({
+          member: ctx.member,
+          view: ctx.view,
+          teamType: ctx.team.teamType,
+        })
+      ) {
         return false;
       }
       return true;
@@ -4563,6 +4948,65 @@ const make = Effect.gen(function* () {
   const assertCanReadThread = (sessionId: AuthSessionId, threadId: ThreadId) =>
     assertActorCanReadThread(sessionActor(sessionId), threadId);
 
+  const getThreadTextOnlyIds = Effect.fn("TeamService.getThreadTextOnlyIds")(function* (
+    sessionId: AuthSessionId,
+    threadIds: ReadonlyArray<ThreadId>,
+  ) {
+    return yield* Effect.gen(function* () {
+      const workspace = yield* repository.getWorkspace();
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal")
+        return new Set<ThreadId>();
+      if (yield* isPersonalTeamColleague(sessionId)) return new Set(threadIds);
+      const attributions = yield* repository.listThreadAttributions(workspace.value.id);
+      const own = new Set(
+        attributions
+          .filter(
+            (row) =>
+              row.creatorMemberId === workspace.value.creatorMemberId && row.isLocalSynced !== true,
+          )
+          .map((row) => row.threadId),
+      );
+      return new Set(threadIds.filter((id) => !own.has(id)));
+    }).pipe(Effect.orElseSucceed(() => new Set(threadIds)));
+  });
+
+  const isThreadTextOnly = Effect.fn("TeamService.isThreadTextOnly")(function* (
+    sessionId: AuthSessionId,
+    threadId: ThreadId,
+  ) {
+    return yield* Effect.gen(function* () {
+      const workspace = yield* repository.getWorkspace();
+      if (Option.isNone(workspace) || workspace.value.teamType !== "personal") return false;
+      const team = workspace.value;
+      const member = yield* repository.getMemberForSession(sessionId);
+      if (
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== team.id ||
+        team.creatorMemberId === null ||
+        member.value.id !== team.creatorMemberId
+      )
+        return true;
+      const attribution = yield* repository.getThreadAttribution(threadId);
+      return (
+        Option.isNone(attribution) ||
+        attribution.value.creatorMemberId !== team.creatorMemberId ||
+        attribution.value.isLocalSynced === true
+      );
+    }).pipe(Effect.orElseSucceed(() => true));
+  });
+
+  const assertCanReadThreadExecution = Effect.fn("TeamService.assertCanReadThreadExecution")(
+    function* (sessionId: AuthSessionId, threadId: ThreadId) {
+      yield* assertCanReadThread(sessionId, threadId);
+      if (yield* isThreadTextOnly(sessionId, threadId)) {
+        return yield* teamReadAuthError(
+          "Personal Teams share conversation text only. Private execution state is available only to the server creator on their own host threads.",
+        );
+      }
+    },
+  );
+
   const canReadAttachment = Effect.fn("TeamService.canReadAttachment")(function* (
     sessionId: AuthSessionId,
     attachmentId: string,
@@ -4582,14 +5026,23 @@ const make = Effect.gen(function* () {
         return false;
       }
       const segment = parseThreadSegmentFromAttachmentId(attachmentId);
-      if (segment === null || segment === PENDING_ATTACHMENT_THREAD_SEGMENT) {
-        return true;
+      if (segment === null) {
+        return team.teamType !== "personal";
+      }
+      if (segment === PENDING_ATTACHMENT_THREAD_SEGMENT) {
+        return (
+          team.teamType !== "personal" ||
+          (team.creatorMemberId !== null &&
+            member.id === team.creatorMemberId &&
+            !(Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true))
+        );
       }
       const matchedThreadId = yield* repository.findThreadIdByAttachmentSegment({
         teamId: team.id,
         segment,
       });
       if (Option.isNone(matchedThreadId)) {
+        if (team.teamType === "personal") return false;
         // Check projection for pre-team legacy threads when no attribution exists yet.
         const createdAtOption = yield* repository.getThreadCreatedAtInProjection(
           segment as ThreadId,
@@ -4599,7 +5052,10 @@ const make = Effect.gen(function* () {
           isTeamAdminOrOwner(member)
         );
       }
-      return yield* canReadThread(sessionId, matchedThreadId.value);
+      return (
+        !(yield* isThreadTextOnly(sessionId, matchedThreadId.value)) &&
+        (yield* canReadThread(sessionId, matchedThreadId.value))
+      );
     }).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("TeamService.canReadAttachment failed; denying access", {
@@ -4670,6 +5126,7 @@ const make = Effect.gen(function* () {
         for (const threadId of threadIds) {
           const attribution = attributionByThreadId.get(threadId);
           if (!attribution) {
+            if (team.teamType === "personal") continue;
             if (isMinimalAutomationActor(actor)) continue;
             if (
               isTeamAdminOrOwner(member) ||
@@ -4693,7 +5150,7 @@ const make = Effect.gen(function* () {
             continue;
           }
           const view = viewById.get(attribution.viewId) ?? defaultView;
-          if (!canMemberReadTeamThread({ member, view })) {
+          if (!canMemberReadTeamThread({ member, view, teamType: team.teamType })) {
             continue;
           }
           allowed.add(threadId);
@@ -4721,7 +5178,13 @@ const make = Effect.gen(function* () {
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId);
       if (ctx.kind === "personal") return true;
       if (ctx.kind === "wrong_team") return false;
+      if (
+        ctx.team.teamType === "personal" &&
+        (ctx.member?.id !== ctx.team.creatorMemberId || ctx.team.creatorMemberId === null)
+      )
+        return false;
       if (ctx.kind === "unattributed") {
+        if (ctx.team.teamType === "personal") return false;
         if (isMinimalAutomationActor(actor)) return false;
         if (!ctx.member || ctx.member.status !== "active") return false;
         return ctx.isLegacyPreTeam || isTeamAdminOrOwner(ctx.member);
@@ -4737,6 +5200,7 @@ const make = Effect.gen(function* () {
       }
       return (
         resolveTeamThreadPostBlockReason({
+          teamType: ctx.team.teamType,
           member: ctx.member,
           attribution: ctx.attribution,
           view: ctx.view,
@@ -4761,6 +5225,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     options?: { readonly upstreamCompat?: boolean },
   ) {
+    yield* assertActorCanExecuteLocally(actor);
     const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("TeamService.assertActorCanPostInThread failed; denying access", {
@@ -4777,6 +5242,8 @@ const make = Effect.gen(function* () {
       return yield* teamPostAuthError();
     }
     if (ctx.kind === "unattributed") {
+      if (ctx.team.teamType === "personal")
+        return yield* teamPostAuthError("Personal Team writes require verified thread ownership.");
       if (isMinimalAutomationActor(actor)) {
         return yield* teamPostAuthError(
           "Minimal team automations can only act on threads within their configured project, environment, and view.",
@@ -4810,6 +5277,7 @@ const make = Effect.gen(function* () {
       return;
     }
     const reason = resolveTeamThreadPostBlockReason({
+      teamType: ctx.team.teamType,
       member: ctx.member,
       attribution: ctx.attribution,
       view: ctx.view,
@@ -4844,12 +5312,14 @@ const make = Effect.gen(function* () {
       if (ctx.kind === "personal") return true;
       if (ctx.kind === "wrong_team") return false;
       if (ctx.kind === "unattributed") {
+        if (ctx.team.teamType === "personal") return false;
         if (isMinimalAutomationActor(actor)) return false;
         if (!ctx.member || ctx.member.status !== "active") return false;
         return ctx.isLegacyPreTeam || isTeamAdminOrOwner(ctx.member);
       }
       const activeTurnAuthorKind = yield* resolveActiveTurnAuthorKind(threadId);
       return canMemberSteerActiveTeamTurn({
+        teamType: ctx.team.teamType,
         member: ctx.member,
         attribution: ctx.attribution,
         view: ctx.view,
@@ -4879,6 +5349,7 @@ const make = Effect.gen(function* () {
 
   const assertActorCanPromoteQueuedRun = Effect.fn("TeamService.assertActorCanPromoteQueuedRun")(
     function* (actor: TeamActor, threadId: ThreadId) {
+      yield* assertActorCanExecuteLocally(actor);
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("TeamService.assertActorCanPromoteQueuedRun failed; denying", {
@@ -4891,6 +5362,15 @@ const make = Effect.gen(function* () {
         ),
       );
       if (ctx.kind === "personal") return;
+      if (
+        (ctx.kind === "unattributed" && ctx.team.teamType === "personal") ||
+        (ctx.kind === "team_thread" &&
+          ctx.team.teamType === "personal" &&
+          ctx.attribution.creatorMemberId !== ctx.member?.id)
+      )
+        return yield* teamPostAuthError(
+          "Only the thread owner can control a Personal Team thread. Leave a pending note instead.",
+        );
       if (ctx.kind === "wrong_team") {
         return yield* teamPostAuthError("Only the thread creator can send a queued message now.");
       }
@@ -4931,6 +5411,7 @@ const make = Effect.gen(function* () {
 
   const assertActorCanInterruptThread = Effect.fn("TeamService.assertActorCanInterruptThread")(
     function* (actor: TeamActor, threadId: ThreadId, runId?: string | null) {
+      yield* assertActorCanExecuteLocally(actor);
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("TeamService.assertActorCanInterruptThread failed; denying", {
@@ -4946,6 +5427,15 @@ const make = Effect.gen(function* () {
         ),
       );
       if (ctx.kind === "personal") return;
+      if (
+        (ctx.kind === "unattributed" && ctx.team.teamType === "personal") ||
+        (ctx.kind === "team_thread" &&
+          ctx.team.teamType === "personal" &&
+          ctx.attribution.creatorMemberId !== ctx.member?.id)
+      )
+        return yield* teamPostAuthError(
+          "Only the thread owner can control a Personal Team thread. Leave a pending note instead.",
+        );
       if (ctx.kind === "wrong_team") {
         return yield* teamPostAuthError(
           "Only the thread creator, active turn author, admins, or owners can interrupt this turn.",
@@ -5053,6 +5543,7 @@ const make = Effect.gen(function* () {
       }
       if (
         !canMemberInterruptTeamTurn({
+          teamType: ctx.team.teamType,
           member: ctx.member,
           attribution: ctx.attribution,
           view: ctx.view,
@@ -5069,6 +5560,7 @@ const make = Effect.gen(function* () {
   const assertActorCanRespondToRuntimeRequest = Effect.fn(
     "TeamService.assertActorCanRespondToRuntimeRequest",
   )(function* (actor: TeamActor, threadId: ThreadId, runId?: string | null) {
+    yield* assertActorCanExecuteLocally(actor);
     const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("TeamService.assertActorCanRespondToRuntimeRequest failed; denying", {
@@ -5081,6 +5573,15 @@ const make = Effect.gen(function* () {
       ),
     );
     if (ctx.kind === "personal") return;
+    if (
+      (ctx.kind === "unattributed" && ctx.team.teamType === "personal") ||
+      (ctx.kind === "team_thread" &&
+        ctx.team.teamType === "personal" &&
+        ctx.attribution.creatorMemberId !== ctx.member?.id)
+    )
+      return yield* teamPostAuthError(
+        "Only the thread owner can control a Personal Team thread. Leave a pending note instead.",
+      );
     if (ctx.kind === "wrong_team") {
       return yield* teamPostAuthError(
         "You do not have permission to respond to requests in this turn.",
@@ -5123,6 +5624,7 @@ const make = Effect.gen(function* () {
     }
     if (
       !canMemberRespondToTeamRuntimeRequest({
+        teamType: ctx.team.teamType,
         member: ctx.member,
         attribution: ctx.attribution,
         view: ctx.view,
@@ -5143,6 +5645,7 @@ const make = Effect.gen(function* () {
 
   const assertActorCanManageQueuedRun = Effect.fn("TeamService.assertActorCanManageQueuedRun")(
     function* (actor: TeamActor, threadId: ThreadId, runId: string) {
+      yield* assertActorCanExecuteLocally(actor);
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("TeamService.assertActorCanManageQueuedRun failed; denying", {
@@ -5156,6 +5659,15 @@ const make = Effect.gen(function* () {
         ),
       );
       if (ctx.kind === "personal") return;
+      if (
+        (ctx.kind === "unattributed" && ctx.team.teamType === "personal") ||
+        (ctx.kind === "team_thread" &&
+          ctx.team.teamType === "personal" &&
+          ctx.attribution.creatorMemberId !== ctx.member?.id)
+      )
+        return yield* teamPostAuthError(
+          "Only the thread owner can control a Personal Team thread. Leave a pending note instead.",
+        );
       if (ctx.kind === "wrong_team") {
         return yield* teamPostAuthError(
           "You do not have permission to modify this queued message.",
@@ -5207,6 +5719,7 @@ const make = Effect.gen(function* () {
       const queuedRunAuthorOption = yield* resolveTurnAuthorMemberId({ threadId, runId });
       if (
         !canMemberManageTeamQueuedRun({
+          teamType: ctx.team.teamType,
           member: ctx.member,
           attribution: ctx.attribution,
           view: ctx.view,
@@ -5458,6 +5971,7 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     threadId: ThreadId,
   ) {
+    yield* assertActorCanExecuteLocally(sessionActor(sessionId));
     const ctx = yield* resolveThreadAccessContext(sessionId, threadId).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("TeamService.assertCanCreateGuestShare failed; denying access", {
@@ -5496,10 +6010,13 @@ const make = Effect.gen(function* () {
       }
       return;
     }
-    if (!canMemberReadTeamThread({ member: ctx.member, view: ctx.view })) {
+    if (
+      !canMemberReadTeamThread({ member: ctx.member, view: ctx.view, teamType: ctx.team.teamType })
+    ) {
       return yield* teamReadAuthError();
     }
     const reason = resolveTeamThreadPostBlockReason({
+      teamType: ctx.team.teamType,
       member: ctx.member,
       attribution: ctx.attribution,
       view: ctx.view,
@@ -5533,6 +6050,14 @@ const make = Effect.gen(function* () {
     if (Option.isNone(workspaceOption)) {
       return;
     }
+    if (
+      workspaceOption.value.teamType === "personal" &&
+      requiredPermission === "team:environment:write"
+    )
+      return yield* teamAdminAuthError(
+        "Personal Team hubs cannot link remote execution environments.",
+        requiredPermission,
+      );
     const memberOption = yield* resolveMemberForActor(actor).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("TeamService.assertActorIsAdmin member lookup failed", { cause }),
@@ -5548,12 +6073,27 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const assertActorCanUseWorkflows = (actor: TeamActor) =>
-    assertActorIsAdmin(
+  const assertActorCanUseWorkflows = Effect.fn("TeamService.assertActorCanUseWorkflows")(function* (
+    actor: TeamActor,
+  ) {
+    const workspace = yield* repository
+      .getWorkspace()
+      .pipe(
+        Effect.mapError(() =>
+          teamAdminAuthError("Could not verify workflow permissions.", "team:workflows"),
+        ),
+      );
+    if (Option.isSome(workspace) && workspace.value.teamType === "personal")
+      return yield* teamAdminAuthError(
+        "Personal Teams cannot host automated execution workflows.",
+        "team:workflows",
+      );
+    yield* assertActorIsAdmin(
       actor,
       "Only owner and admin members can access team workflows.",
       "team:workflows",
     );
+  });
 
   const assertCanUseWorkflows = (sessionId: AuthSessionId) =>
     assertActorCanUseWorkflows(sessionActor(sessionId));
@@ -5574,6 +6114,11 @@ const make = Effect.gen(function* () {
         ),
       );
       if (Option.isNone(workspaceOption)) return;
+      if (workspaceOption.value.teamType === "personal")
+        return yield* teamAdminAuthError(
+          "Personal Teams cannot host scheduled tasks.",
+          "team:scheduled_tasks",
+        );
       if (isMinimalAutomationActor(actor)) {
         return yield* teamAdminAuthError(
           "Minimal team automations cannot manage team scheduled tasks.",
@@ -5620,6 +6165,7 @@ const make = Effect.gen(function* () {
       const workspaceOption = yield* repository.getWorkspace();
       if (Option.isNone(workspaceOption)) return tasks;
       const team = workspaceOption.value;
+      if (team.teamType === "personal") return [];
       const memberOption = yield* resolveMemberForActor(actor);
       const member =
         Option.isSome(memberOption) && memberOption.value.teamId === team.id
@@ -5689,6 +6235,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         let canSeeWebhook = canMemberSeeTeamScheduledTaskWebhook({
+          teamType: team.teamType,
           singleAccountMode,
           member,
           environment,
@@ -5744,6 +6291,10 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(() => teamReadAuthError("You cannot view this scheduled task.")));
       if (Option.isNone(workspaceOption)) return;
       const team = workspaceOption.value;
+      if (team.teamType === "personal")
+        return yield* teamPostAuthError(
+          "Personal Team hubs cannot host or manage scheduled tasks.",
+        );
       const memberOption = yield* resolveMemberForActor(actor).pipe(
         Effect.mapError(() => teamReadAuthError("You cannot view this scheduled task.")),
       );
@@ -5833,6 +6384,8 @@ const make = Effect.gen(function* () {
       );
     if (Option.isNone(workspaceOption)) return;
     const team = workspaceOption.value;
+    if (team.teamType === "personal")
+      return yield* teamPostAuthError("Personal Team hubs cannot host or manage scheduled tasks.");
     if (isMinimalAutomationActor(actor)) {
       return yield* teamReadAuthError(
         "Minimal team automations cannot inspect scheduled task webhook deliveries.",
@@ -5900,6 +6453,7 @@ const make = Effect.gen(function* () {
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
       !canMemberSeeTeamScheduledTaskWebhook({
+        teamType: team.teamType,
         singleAccountMode,
         member,
         environment: metaEnvironment,
@@ -5947,6 +6501,10 @@ const make = Effect.gen(function* () {
       return Option.none<AuthorizedTeamScheduledTaskUpsert>();
     }
     const team = workspaceOption.value;
+    if (team.teamType === "personal")
+      return yield* teamPostAuthError(
+        "Personal Teams cannot host scheduled tasks. Run agents locally using your own account.",
+      );
     if (isMinimalAutomationActor(args.actor)) {
       return yield* teamPostAuthError(
         "Minimal team automations cannot create or modify team scheduled tasks.",
@@ -6076,6 +6634,7 @@ const make = Effect.gen(function* () {
         const existingView = Option.getOrNull(existingViewOpt) ?? Option.getOrNull(defaultViewOpt);
         if (
           !canMemberMutateTeamScheduledTask({
+            teamType: team.teamType,
             singleAccountMode,
             member,
             environment: existingEnv,
@@ -6167,7 +6726,7 @@ const make = Effect.gen(function* () {
     if (
       ownerKind === "member" &&
       boundThreadId === null &&
-      !canMemberCreateThreadInTeamView(member, targetView, nextLocked)
+      !canMemberCreateThreadInTeamView(member, targetView, nextLocked, team.teamType)
     ) {
       return yield* teamPostAuthError("You do not have permission to create threads in this view.");
     }
@@ -6331,6 +6890,8 @@ const make = Effect.gen(function* () {
       );
     if (Option.isNone(workspaceOption)) return;
     const team = workspaceOption.value;
+    if (team.teamType === "personal")
+      return yield* teamPostAuthError("Personal Team hubs cannot host or manage scheduled tasks.");
     if (isMinimalAutomationActor(actor)) {
       return yield* teamPostAuthError(
         "Minimal team automations cannot modify or run team scheduled tasks.",
@@ -6431,6 +6992,7 @@ const make = Effect.gen(function* () {
     if (
       (actor.kind === "team_automation" && meta.ownerKind === "member") ||
       !canMemberMutateTeamScheduledTask({
+        teamType: team.teamType,
         singleAccountMode,
         member,
         environment,
@@ -6495,6 +7057,7 @@ const make = Effect.gen(function* () {
     if (!member || member.status !== "active") {
       return yield* teamPostAuthError("This session is not bound to an active team member.");
     }
+    yield* assertActorCanExecuteLocally(input.actor);
     const targetViewId = input.viewId ?? team.defaultViewId;
     if (isMinimalAutomationActor(input.actor)) {
       if (targetViewId !== input.actor.principal.viewId) {
@@ -6537,7 +7100,7 @@ const make = Effect.gen(function* () {
     );
     const view =
       Option.isSome(viewOption) && viewOption.value.teamId === team.id ? viewOption.value : null;
-    if (!canMemberCreateThreadInTeamView(member, view, input.locked === true)) {
+    if (!canMemberCreateThreadInTeamView(member, view, input.locked === true, team.teamType)) {
       return yield* teamPostAuthError(
         "You do not have permission to create a thread in this view.",
       );
@@ -6619,6 +7182,19 @@ const make = Effect.gen(function* () {
         cmd,
         upstreamCompat,
       );
+    if (
+      ![
+        "thread.delete",
+        "thread.visit",
+        "thread.mark-unread",
+        "thread.pin",
+        "thread.unpin",
+        "thread.pin.reorder",
+        "thread.snooze",
+        "thread.unsnooze",
+      ].includes(command.type)
+    )
+      yield* assertActorCanExecuteLocally(actor);
     switch (command.type) {
       case "thread.create": {
         const localEnv = yield* resolveLocalEnvironmentIdentity();
@@ -6673,6 +7249,13 @@ const make = Effect.gen(function* () {
         if (!ctx.member || ctx.member.status !== "active") {
           return yield* teamPostAuthError("This session is not bound to an active team member.");
         }
+        if (
+          ctx.team.teamType === "personal" &&
+          (ctx.kind === "unattributed" || ctx.attribution.creatorMemberId !== ctx.member.id)
+        )
+          return yield* teamPostAuthError(
+            "Personal Team shared threads can only be deleted by their owner.",
+          );
         if (ctx.kind === "unattributed") {
           if (!ctx.isLegacyPreTeam && !isTeamAdminOrOwner(ctx.member)) {
             return yield* teamPostAuthError("You do not have permission to delete this thread.");
@@ -8118,6 +8701,13 @@ const make = Effect.gen(function* () {
       readonly expectedCreatedAt?: string;
       readonly skipGitHubVerification?: boolean;
     }): Effect.fn.Return<TeamMemberId | null, EnvironmentAuthorizationError> {
+      const workspace = yield* repository
+        .getWorkspace()
+        .pipe(
+          Effect.mapError(() => teamPostAuthError("Could not verify the scheduled task team.")),
+        );
+      if (Option.isSome(workspace) && workspace.value.teamType === "personal")
+        return yield* teamPostAuthError("Personal Team hubs cannot run scheduled tasks.");
       const meta = yield* repository
         .getScheduledTaskMeta(input.taskId)
         .pipe(
@@ -8274,6 +8864,8 @@ const make = Effect.gen(function* () {
     instanceId: ProviderInstanceId,
   ) {
     const denied = teamPostAuthError("The scheduled provider is not enabled for this team.");
+    const workspace = yield* repository.getWorkspace().pipe(Effect.mapError(() => denied));
+    if (Option.isNone(workspace) || workspace.value.teamType === "personal") return yield* denied;
     const parsed = parseTeamProviderInstanceId(instanceId);
     if (parsed?.teamId !== teamId || Option.isNone(assetsRepositoryOption)) return yield* denied;
     const assets = assetsRepositoryOption.value;
@@ -9132,10 +9724,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamProjects(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamProjects(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can assign projects to a team.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage host project assignments."
+            : "Only owner and admin members can assign projects to a team.",
       });
     }
     const defaultViewId = input.payload.defaultViewId ?? null;
@@ -9175,6 +9774,8 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(toInternalError));
     yield* publish({ version: 1, type: "projectAssigned", payload: saved });
+    if (team.teamType === "personal")
+      yield* publishAccessChange({ type: "project", projectId: saved.projectId });
     return saved;
   });
 
@@ -9184,10 +9785,17 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !canManageTeamProjects(actor.role)) {
+    if (
+      actor.teamId !== team.id ||
+      !canManageTeamProjects(actor.role) ||
+      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Only owner and admin members can unassign projects from a team.",
+        message:
+          team.teamType === "personal"
+            ? "Only the immutable Personal Team server creator can manage host project assignments."
+            : "Only owner and admin members can unassign projects from a team.",
       });
     }
     const unassigned = yield* repository
@@ -9203,6 +9811,8 @@ const make = Effect.gen(function* () {
         payload: { projectId: input.payload.projectId },
       });
     }
+    if (unassigned && team.teamType === "personal")
+      yield* publishAccessChange({ type: "project", projectId: input.payload.projectId });
     return { unassigned } satisfies TeamUnassignProjectResult;
   });
 
@@ -9212,6 +9822,12 @@ const make = Effect.gen(function* () {
     readonly peerLinks?: PeerLinks.PeerLinks["Service"];
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams share knowledge only. Shared providers and execution environments are unavailable; run agents locally using your own account.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamEnvironments(actor.role)) {
       return yield* new TeamOperationError({
@@ -9433,6 +10049,12 @@ const make = Effect.gen(function* () {
     readonly peerClientPairing?: PeerClientPairing.PeerClientPairing["Service"];
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team host execution belongs to the immutable server creator. Shared environment settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamEnvironments(actor.role)) {
       return yield* new TeamOperationError({
@@ -9529,6 +10151,12 @@ const make = Effect.gen(function* () {
     readonly peerClientPairing?: PeerClientPairing.PeerClientPairing["Service"];
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams share knowledge only. Shared providers and execution environments are unavailable; run agents locally using your own account.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamEnvironments(actor.role)) {
       return yield* new TeamOperationError({
@@ -9804,6 +10432,7 @@ const make = Effect.gen(function* () {
 
   const assertCanAccessLocalEnvironment = Effect.fn("TeamService.assertCanAccessLocalEnvironment")(
     function* (sessionId: AuthSessionId) {
+      yield* assertActorCanExecuteLocally(sessionActor(sessionId));
       const workspaceOption = yield* repository.getWorkspace().pipe(
         Effect.tapError((cause) =>
           Effect.logWarning("TeamService.assertCanAccessLocalEnvironment(getWorkspace) failed", {
@@ -9832,6 +10461,12 @@ const make = Effect.gen(function* () {
           ? memberOption.value
           : null;
       if (!member || member.status !== "active") return false;
+      if (team.teamType === "personal")
+        return (
+          team.creatorMemberId !== null &&
+          member.id === team.creatorMemberId &&
+          environmentId === (yield* resolveLocalEnvironmentIdentity()).environmentId
+        );
       yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
       const envOption = yield* repository.getEnvironmentByEnvironmentId({
         teamId: team.id,
@@ -9892,6 +10527,12 @@ const make = Effect.gen(function* () {
       if (!member || member.status !== "active") {
         return new Set<EnvironmentId>() as ReadonlySet<EnvironmentId>;
       }
+      if (team.teamType === "personal") {
+        if (team.creatorMemberId === null || member.id !== team.creatorMemberId)
+          return new Set<EnvironmentId>();
+        const local = yield* resolveLocalEnvironmentIdentity();
+        return new Set(environmentIds.filter((id) => id === local.environmentId));
+      }
       yield* ensureDefaultEnvironmentForTeam(team).pipe(Effect.ignore);
       const envs = yield* repository.listEnvironments(team.id);
       const envById = new Map(envs.map((env) => [env.environmentId, env] as const));
@@ -9938,6 +10579,7 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     options?: { readonly upstreamCompat?: boolean },
   ) {
+    yield* assertActorCanExecuteLocally(actor);
     const failClosed =
       <A, E, R>(label: string) =>
       (effect: Effect.Effect<A, E, R>) =>
@@ -9988,6 +10630,17 @@ const make = Effect.gen(function* () {
           ? formatUpstreamCompatLocalEnvironmentBlockedMessage(label)
           : `Cannot execute turns on "${label}". Local-environment threads run exclusively on their owner's machine; fork the thread or leave a note instead.`,
       );
+    }
+    if (team.teamType === "personal") {
+      const localEnv = yield* resolveLocalEnvironmentIdentity();
+      if (
+        attribution.creatorMemberId !== team.creatorMemberId ||
+        (attribution.executionEnvironmentId ?? localEnv.environmentId) !== localEnv.environmentId
+      )
+        return yield* teamPostAuthError(
+          "Personal Team execution is limited to the immutable creator's own host threads.",
+        );
+      return;
     }
     yield* ensureDefaultEnvironmentForTeam(team).pipe(
       failClosed("ensureDefaultEnvironmentForTeam"),
@@ -10065,8 +10718,22 @@ const make = Effect.gen(function* () {
     if (Option.isNone(projectAssignment) || projectAssignment.value.teamId !== team.id) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Local threads can only be synced to projects assigned to this team.",
+        message: "Local threads can only be synced to readable projects assigned to this team.",
       });
+    }
+    if (team.teamType === "personal" && actor.id !== team.creatorMemberId) {
+      const projectView = yield* repository
+        .getViewById(projectAssignment.value.defaultViewId ?? team.defaultViewId)
+        .pipe(Effect.mapError(toInternalError));
+      if (
+        Option.isNone(projectView) ||
+        projectView.value.teamId !== team.id ||
+        !canMemberReadTeamView(actor, projectView.value, team.teamType)
+      )
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Local threads can only be synced to readable projects assigned to this team.",
+        });
     }
     const existingAttribution = yield* repository
       .getThreadAttribution(input.payload.threadId)
@@ -10100,6 +10767,7 @@ const make = Effect.gen(function* () {
           ? persistedViewOption.value
           : null;
       const postBlockReason = resolveTeamThreadPostBlockReason({
+        teamType: team.teamType,
         member: actor,
         attribution: existing,
         view: persistedView,
@@ -10167,7 +10835,7 @@ const make = Effect.gen(function* () {
       const view =
         Option.isSome(viewOption) && viewOption.value.teamId === team.id ? viewOption.value : null;
       locked = input.payload.locked === true;
-      if (view === null || !canMemberCreateThreadInTeamView(actor, view, locked)) {
+      if (view === null || !canMemberCreateThreadInTeamView(actor, view, locked, team.teamType)) {
         return yield* new TeamOperationError({
           code: "forbidden",
           message: "You do not have permission to sync a thread into this view.",
@@ -10320,7 +10988,7 @@ const make = Effect.gen(function* () {
       });
     }
     const attribution = attributionOption.value;
-    if (attribution.isLocalSynced === true) {
+    if (team.teamType === "personal" || attribution.isLocalSynced === true) {
       if (attribution.creatorMemberId !== actor.id) {
         return yield* new TeamOperationError({
           code: "forbidden",
@@ -10339,6 +11007,7 @@ const make = Effect.gen(function* () {
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
       resolveTeamThreadPostBlockReason({
+        teamType: team.teamType,
         member: actor,
         attribution,
         view,
@@ -10407,6 +11076,7 @@ const make = Effect.gen(function* () {
     const view = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
     if (
       !canMemberLeaveTeamThreadNote({
+        teamType: team.teamType,
         member: actor,
         attribution,
         view,
@@ -10513,6 +11183,17 @@ const make = Effect.gen(function* () {
       });
     }
     yield* assertActorCanResolveNotesOnThread(team, actor, existing.value.threadId);
+    if (
+      team.teamType === "personal" &&
+      input.payload.status === "accepted" &&
+      !input.payload.expectedContentHash
+    ) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message:
+          "Personal Team notes require explicit owner review and confirmation of the note content.",
+      });
+    }
     const updated = yield* noteStateLock.withPermits(1)(
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -10570,6 +11251,17 @@ const make = Effect.gen(function* () {
       });
     }
     yield* assertActorCanResolveNotesOnThread(team, actor, existing.value.threadId);
+    if (
+      team.teamType === "personal" &&
+      (input.payload.status ?? "accepted") === "accepted" &&
+      !input.payload.expectedOriginalContentHash
+    ) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message:
+          "Personal Team notes require explicit owner review and confirmation of the note content.",
+      });
+    }
     const editedBody = input.payload.editedBody.trim();
     if (editedBody.length === 0) {
       return yield* new TeamOperationError({
@@ -11066,6 +11758,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamUpsertProviderInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams share knowledge only. Shared providers and execution environments are unavailable; run agents locally using your own account.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
       return yield* new TeamOperationError({
@@ -11103,21 +11801,6 @@ const make = Effect.gen(function* () {
         message: "Upstream base URL must be a valid http:// or https:// URL.",
       });
     }
-    const oauthTokenEndpoint =
-      input.payload.oauthTokenEndpoint !== undefined && input.payload.oauthTokenEndpoint !== null
-        ? input.payload.oauthTokenEndpoint.trim()
-        : null;
-    if (
-      oauthTokenEndpoint !== null &&
-      oauthTokenEndpoint.length > 0 &&
-      !isValidHttpUrl(oauthTokenEndpoint)
-    ) {
-      return yield* new TeamOperationError({
-        code: "invalid_input",
-        message: "OAuth token endpoint must be a valid http:// or https:// URL.",
-      });
-    }
-
     const existingOpt = yield* assetsRepo
       .getProviderByInstanceId(team.id, input.payload.providerInstanceId)
       .pipe(Effect.mapError(toInternalError));
@@ -11125,175 +11808,55 @@ const make = Effect.gen(function* () {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const id = existing?.id ?? TeamProviderId.make(yield* random.uuidV4().pipe(Effect.orDie));
 
-    const rawConfigLinkedId =
-      input.payload.config && "linkedServerInstanceId" in input.payload.config
-        ? input.payload.config.linkedServerInstanceId
-        : undefined;
     if (
-      rawConfigLinkedId !== undefined &&
-      rawConfigLinkedId !== null &&
-      (typeof rawConfigLinkedId !== "string" || isTeamProviderInstanceId(rawConfigLinkedId.trim()))
+      deliveryStrategy !== "proxy" ||
+      !["codex", "claudeAgent", "opencode", "pi"].includes(input.payload.driver)
     ) {
-      return yield* new TeamOperationError({
-        code: "invalid_input",
-        message: "Cannot link a team provider to a virtual team: provider instance.",
-      });
-    }
-
-    const sourceServerProviderInstanceId = input.payload.sourceServerProviderInstanceId;
-    if (
-      sourceServerProviderInstanceId !== undefined &&
-      sourceServerProviderInstanceId !== null &&
-      isTeamProviderInstanceId(sourceServerProviderInstanceId)
-    ) {
-      return yield* new TeamOperationError({
-        code: "invalid_input",
-        message: "Cannot link a team provider to a virtual team: provider instance.",
-      });
-    }
-
-    if (
-      input.payload.clearSecret === true &&
-      sourceServerProviderInstanceId !== undefined &&
-      sourceServerProviderInstanceId !== null
-    ) {
-      return yield* new TeamOperationError({
-        code: "invalid_input",
-        message: "Cannot link a server provider while clearing stored credentials.",
-      });
-    }
-
-    const baseConfig: Record<string, unknown> = {
-      ...(input.payload.config ?? existing?.config),
-    };
-    if (input.payload.clearSecret === true || deliveryStrategy !== "token-lease") {
-      delete baseConfig.linkedServerInstanceId;
-    } else if (sourceServerProviderInstanceId !== undefined) {
-      if (sourceServerProviderInstanceId === null) {
-        delete baseConfig.linkedServerInstanceId;
-      } else {
-        baseConfig.linkedServerInstanceId = sourceServerProviderInstanceId;
-      }
-    }
-
-    const effectiveLinkedServerInstanceId =
-      typeof baseConfig.linkedServerInstanceId === "string" &&
-      baseConfig.linkedServerInstanceId.trim().length > 0
-        ? baseConfig.linkedServerInstanceId.trim()
-        : null;
-    if (
-      effectiveLinkedServerInstanceId !== null &&
-      isTeamProviderInstanceId(effectiveLinkedServerInstanceId)
-    ) {
-      return yield* new TeamOperationError({
-        code: "invalid_input",
-        message: "Cannot link a team provider to a virtual team: provider instance.",
-      });
-    }
-
-    const hasIncomingManualOAuthSecret =
-      input.payload.oauthAccessToken !== undefined ||
-      input.payload.oauthRefreshToken !== undefined ||
-      input.payload.oauthTokenEndpoint !== undefined ||
-      input.payload.oauthClientId !== undefined ||
-      input.payload.oauthClientSecret !== undefined ||
-      input.payload.oauthExpiresAt !== undefined ||
-      input.payload.oauthEmail !== undefined ||
-      input.payload.oauthAuthMethod !== undefined;
-
-    if (effectiveLinkedServerInstanceId !== null && hasIncomingManualOAuthSecret) {
       return yield* new TeamOperationError({
         code: "invalid_input",
         message:
-          "Linked server providers cannot be combined with manual OAuth credentials or custom token endpoints.",
+          "Team providers require an authorized API-key proxy integration. Personal consumer OAuth accounts are not allowed.",
       });
     }
-
-    if (effectiveLinkedServerInstanceId !== null && Option.isSome(serverConfigOption)) {
-      const resolvedSettings = Option.isSome(serverSettingsOption)
-        ? yield* serverSettingsOption.value.getSettings.pipe(
-            Effect.mapError(
-              (cause) =>
-                new TeamOperationError({
-                  code: "internal",
-                  message: `Could not read server provider settings: ${String(cause)}`,
-                }),
-            ),
-          )
-        : undefined;
-      const profileDir = resolveLinkedServerProviderProfileDir({
-        stateDir: serverConfigOption.value.stateDir,
-        driver: input.payload.driver,
-        linkedServerInstanceId: effectiveLinkedServerInstanceId,
-        ...(resolvedSettings !== undefined ? { serverSettings: resolvedSettings } : {}),
+    if (Object.keys(input.payload.config ?? {}).length > 0) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "Team provider authentication and endpoints must use the authorized API fields.",
       });
-      if (profileDir === null) {
-        return yield* new TeamOperationError({
-          code: "invalid_input",
-          message: `Server provider instance "${effectiveLinkedServerInstanceId}" does not exist for driver "${input.payload.driver}".`,
-        });
-      }
     }
-
-    const hasIncomingSecret = input.payload.apiKey !== undefined || hasIncomingManualOAuthSecret;
-
-    // Keep linked server profile credentials strictly separate from manual ServerSecretStore
-    // secrets so linked refresh tokens are never persisted or sent to custom endpoints.
-    let secretKey: string | null = existing?.secretKey ?? null;
-    if (input.payload.clearSecret === true || effectiveLinkedServerInstanceId !== null) {
-      if (secretKey !== null && Option.isSome(secretStoreOption)) {
-        yield* removeTeamProviderSecret(secretStoreOption.value, secretKey).pipe(Effect.ignore);
-        clearTeamProviderRefreshLock(secretKey);
-      }
-      secretKey = null;
-    }
-    if (hasIncomingSecret && effectiveLinkedServerInstanceId === null) {
-      if (Option.isNone(secretStoreOption)) {
-        return yield* new TeamOperationError({
-          code: "internal",
-          message: "Secret store is unavailable; cannot persist provider credentials.",
-        });
-      }
-      const key = secretKey ?? teamProviderSecretKey(team.id, input.payload.providerInstanceId);
-      const previousSecret =
-        secretKey !== null
-          ? yield* readTeamProviderSecret(secretStoreOption.value, secretKey).pipe(
-              Effect.orElseSucceed(() => null),
-            )
-          : null;
-      const nextSecret: StoredTeamProviderSecret = {
-        ...previousSecret,
-        ...(input.payload.apiKey !== undefined ? { apiKey: input.payload.apiKey } : {}),
-        ...(input.payload.oauthAccessToken !== undefined
-          ? { oauthAccessToken: input.payload.oauthAccessToken }
-          : {}),
-        ...(input.payload.oauthRefreshToken !== undefined
-          ? { oauthRefreshToken: input.payload.oauthRefreshToken }
-          : {}),
-        ...(input.payload.oauthExpiresAt !== undefined && input.payload.oauthExpiresAt !== null
-          ? { oauthExpiresAt: input.payload.oauthExpiresAt }
-          : {}),
-        ...(oauthTokenEndpoint !== null && oauthTokenEndpoint.length > 0
-          ? { oauthTokenEndpoint }
-          : {}),
-        ...(input.payload.oauthClientId !== undefined && input.payload.oauthClientId !== null
-          ? { oauthClientId: input.payload.oauthClientId }
-          : {}),
-        ...(input.payload.oauthClientSecret !== undefined
-          ? { oauthClientSecret: input.payload.oauthClientSecret }
-          : {}),
-        ...(input.payload.oauthEmail !== undefined && input.payload.oauthEmail !== null
-          ? { oauthEmail: input.payload.oauthEmail }
-          : {}),
-        ...(input.payload.oauthAuthMethod !== undefined && input.payload.oauthAuthMethod !== null
-          ? { oauthAuthMethod: input.payload.oauthAuthMethod }
-          : {}),
-      };
-      yield* writeTeamProviderSecret(secretStoreOption.value, key, nextSecret).pipe(
+    const baseConfig = {};
+    let secretKey = existing?.secretKey ?? null;
+    if (
+      input.payload.clearSecret === true &&
+      secretKey !== null &&
+      Option.isSome(secretStoreOption)
+    ) {
+      yield* removeTeamProviderSecret(secretStoreOption.value, secretKey).pipe(
         Effect.mapError(toInternalError),
       );
-      secretKey = key;
+      secretKey = null;
     }
+    if (input.payload.apiKey !== undefined) {
+      if (!input.payload.apiKey.trim())
+        return yield* new TeamOperationError({
+          code: "invalid_input",
+          message: "An authorized, non-empty API key is required.",
+        });
+      if (Option.isNone(secretStoreOption))
+        return yield* new TeamOperationError({
+          code: "internal",
+          message: "Provider secret store is unavailable.",
+        });
+      secretKey = teamProviderSecretKey(team.id, input.payload.providerInstanceId);
+      yield* writeTeamProviderSecret(secretStoreOption.value, secretKey, {
+        apiKey: input.payload.apiKey.trim(),
+      }).pipe(Effect.mapError(toInternalError));
+    }
+    if (!secretKey && input.payload.clearSecret !== true)
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "An authorized API key is required for a team provider.",
+      });
 
     const stored = yield* assetsRepo
       .upsertProvider({
@@ -11317,7 +11880,7 @@ const make = Effect.gen(function* () {
             : (existing?.apiKeyPrefix ?? null),
         secretKey,
         config: baseConfig,
-        enabled: input.payload.enabled ?? existing?.enabled ?? true,
+        enabled: secretKey !== null && (input.payload.enabled ?? existing?.enabled ?? true),
         updatedByMemberId: actor.id,
         now: nowIso,
       })
@@ -11334,6 +11897,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamDeleteProviderInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams share knowledge only. Shared providers and execution environments are unavailable; run agents locally using your own account.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
       return yield* new TeamOperationError({
@@ -11354,7 +11923,6 @@ const make = Effect.gen(function* () {
       yield* removeTeamProviderSecret(secretStoreOption.value, removedOpt.value.secretKey).pipe(
         Effect.ignore,
       );
-      clearTeamProviderRefreshLock(removedOpt.value.secretKey);
     }
     yield* publish({
       version: 1,
@@ -11371,6 +11939,12 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
   ) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams share knowledge only. Shared providers and execution environments are unavailable; run agents locally using your own account.",
+      });
     const actor = yield* requireActiveMember(sessionId);
     if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
       return yield* new TeamOperationError({
@@ -11389,6 +11963,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamUpsertSkillInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamSkills(actor.role)) {
       return yield* new TeamOperationError({
@@ -11447,6 +12027,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamDeleteSkillInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamSkills(actor.role)) {
       return yield* new TeamOperationError({
@@ -11492,6 +12078,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamUpsertPrepromptInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamPreprompts(actor.role)) {
       return yield* new TeamOperationError({
@@ -11543,6 +12135,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamDeletePrepromptInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamPreprompts(actor.role)) {
       return yield* new TeamOperationError({
@@ -11598,7 +12196,7 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const nowIso = DateTime.formatIso(now);
     const expiresAt = DateTime.formatIso(DateTime.addDuration(now, RENEWABLE_SESSION_WINDOW));
-    // Mint a dedicated opaque token accepted ONLY by /api/team/{provider-proxy,provider-lease,assets},
+    // Mint a dedicated opaque token accepted ONLY by /api/team/{provider-proxy,assets},
     // never registered in SessionStore (so spawned agents reading env vars cannot access WS/HTTP APIs).
     const token = `t3teamsync_${NodeCrypto.randomBytes(32).toString("base64url")}`;
     yield* assetsRepo
@@ -11620,9 +12218,7 @@ const make = Effect.gen(function* () {
 
   const assertLocalBindingHostAllowed = Effect.fn("TeamService.assertLocalBindingHostAllowed")(
     function* () {
-      const workspaceOpt = yield* repository
-        .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none<TeamWorkspace>()));
+      const workspaceOpt = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
       if (Option.isSome(workspaceOpt)) {
         return yield* new TeamOperationError({
           code: "forbidden",
@@ -11634,10 +12230,19 @@ const make = Effect.gen(function* () {
 
   const assertCanManageServerProviders = Effect.fn("TeamService.assertCanManageServerProviders")(
     function* (sessionId: AuthSessionId) {
+      yield* assertActorCanExecuteLocally(sessionActor(sessionId));
       const workspaceOpt = yield* repository
         .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none<TeamWorkspace>()));
+        .pipe(
+          Effect.mapError(() =>
+            teamAdminAuthError(
+              "Only team owners and admins can configure or authenticate providers on a Team Server.",
+              "team:provider:write",
+            ),
+          ),
+        );
       if (Option.isNone(workspaceOpt)) return;
+      if (workspaceOpt.value.teamType === "personal") return;
       const memberOpt = yield* repository
         .getMemberForSession(sessionId)
         .pipe(Effect.orElseSucceed(() => Option.none<TeamMember>()));
@@ -11722,7 +12327,9 @@ const make = Effect.gen(function* () {
         message: "Your team membership is no longer active.",
       });
     }
-    const roleAllowedScopes = new Set(scopesForTeamRole(memberOption.value.role));
+    const roleAllowedScopes = new Set(
+      yield* scopesForTeamMember(memberOption.value.id, memberOption.value.role),
+    );
     for (const scope of input.scopes) {
       if (!roleAllowedScopes.has(scope)) {
         return yield* new TeamOperationError({
@@ -11803,7 +12410,7 @@ const make = Effect.gen(function* () {
           message: "Pairing link service is unavailable on this server.",
         });
       }
-      const roleScopes = scopesForTeamRole(actor.role);
+      const roleScopes = yield* scopesForTeamMember(actor.id, actor.role);
       const callerScopeSet = new Set(input.callerScopes);
       const maxAllowedScopes = roleScopes.filter((scope) => callerScopeSet.has(scope));
       if (maxAllowedScopes.length === 0) {
@@ -12192,7 +12799,14 @@ const make = Effect.gen(function* () {
             diagnostic: "The team member who created this pairing link is no longer active.",
           });
         }
-        const roleScopes = new Set(scopesForTeamRole(memberOption.value.role));
+        const roleScopes = new Set(
+          yield* scopesForTeamMember(memberOption.value.id, memberOption.value.role).pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentAuth.ServerAuthBootstrapCredentialValidationError({ cause }),
+            ),
+          ),
+        );
         const effectiveScopes = grantedScopes.filter((scope) => roleScopes.has(scope));
         return {
           teamId: meta.teamId,
@@ -12391,6 +13005,12 @@ const make = Effect.gen(function* () {
         message: "This session does not belong to the active team.",
       });
     }
+    if (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Only the immutable Personal Team server creator can connect a GitHub account on this host. Connect your account in your own local environment.",
+      });
     const authMethod = input.payload.authMethod ?? "pat";
     const { githubRepo, secrets, httpClient } = yield* requireGitHubDeps();
     const credentialGeneration = TeamGitHubOAuth.getMemberOAuthGeneration(
@@ -12558,6 +13178,11 @@ const make = Effect.gen(function* () {
     readonly payload: TeamSetAutomationGitHubInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Personal Teams do not have a shared automation account.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamAutomationGitHub(actor.role)) {
       return yield* new TeamOperationError({
@@ -12640,6 +13265,12 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamAutomationGitHub(actor.role)) {
       return yield* new TeamOperationError({
@@ -12669,6 +13300,19 @@ const make = Effect.gen(function* () {
     return { cleared: Option.isSome(removedSecretKeyOpt) };
   });
 
+  const requireGitHubAppWorkspace = Effect.fn("TeamService.requireGitHubAppWorkspace")(
+    function* () {
+      const team = yield* requireWorkspace();
+      if (team.teamType === "personal")
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message:
+            "Personal Teams use individual GitHub accounts. Shared GitHub App and OAuth sign-in are unavailable.",
+        });
+      return team;
+    },
+  );
+
   const assertOAuthFlowStillAuthorized = Effect.fn("TeamService.assertOAuthFlowStillAuthorized")(
     function* (input: {
       readonly teamId: TeamId;
@@ -12694,7 +13338,7 @@ const make = Effect.gen(function* () {
           message: "GitHub sign-in was cancelled or superseded before completion.",
         });
       }
-      const team = yield* requireWorkspace();
+      const team = yield* requireGitHubAppWorkspace();
       if (team.id !== input.teamId) {
         return yield* new TeamOperationError({
           code: "github_oauth_state_invalid",
@@ -12890,6 +13534,12 @@ const make = Effect.gen(function* () {
     readonly payload: TeamSetGitHubAppConfigInput;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamGitHubAppConfig(actor.role)) {
       return yield* new TeamOperationError({
@@ -12989,6 +13639,12 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
   }) {
     const team = yield* requireWorkspace();
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message:
+          "Personal Teams use individual GitHub accounts. Shared GitHub App and automation settings are unavailable.",
+      });
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id || !canManageTeamGitHubAppConfig(actor.role)) {
       return yield* new TeamOperationError({
@@ -13020,7 +13676,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamStartGitHubOAuthInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13123,6 +13779,7 @@ const make = Effect.gen(function* () {
       readonly errorDescription?: string | null;
       readonly callbackSessionId: AuthSessionId | null;
     }) {
+      yield* requireGitHubAppWorkspace();
       const pending = yield* TeamGitHubOAuth.consumePendingBrowserOAuthState(
         githubOAuthFlowStore,
         input.state,
@@ -13188,7 +13845,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamCompleteGitHubOAuthInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13214,7 +13871,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamStartGitHubDeviceFlowInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13248,7 +13905,7 @@ const make = Effect.gen(function* () {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamPollGitHubDeviceFlowInput;
   }) {
-    const team = yield* requireWorkspace();
+    const team = yield* requireGitHubAppWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
@@ -13487,6 +14144,14 @@ const make = Effect.gen(function* () {
     listThreadAttributions,
     canReadThread,
     assertCanReadThread,
+    assertPersonalTeamRpcAllowed,
+    isPersonalTeamColleague,
+    bindMcpClientSession,
+    assertPersonalTeamHttpAllowed,
+    assertPersonalTeamScopeAllowed,
+    isThreadTextOnly,
+    getThreadTextOnlyIds,
+    assertCanReadThreadExecution,
     canReadAttachment,
     assertCanReadAttachment,
     filterReadableThreadIds,
@@ -13564,9 +14229,11 @@ const make = Effect.gen(function* () {
     resolveMemberIdForSession,
     resolveTurnPrincipal,
     resolveTurnAuthorMemberId,
+    assertActorCanExecuteLocally,
     assertActorIsActiveMember,
     canActorReadThread,
     assertActorCanReadThread,
+    filterReadableProjectIds,
     filterReadableThreadIdsForActor,
     canActorPostInThread,
     assertActorCanPostInThread,

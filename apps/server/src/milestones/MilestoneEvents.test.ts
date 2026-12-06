@@ -1,6 +1,8 @@
 import { NodeHttpServer } from "@effect/platform-node";
 import { expect, it } from "@effect/vitest";
 import {
+  TeamId,
+  TeamViewId,
   EnvironmentId,
   type MilestoneEvent,
   MilestoneId,
@@ -29,6 +31,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import { TeamRepository } from "../team/TeamRepository.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -128,7 +131,10 @@ type JsonRpcResponse = {
   readonly error?: { readonly code: number; readonly data?: unknown };
 };
 
-const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEnabled: boolean }) {
+const serveWith = Effect.fnUntraced(function* (settings: {
+  readonly workflowsEnabled: boolean;
+  readonly personal?: boolean;
+}) {
   const revoked = yield* Deferred.make<void>();
   const deliveries = yield* Queue.unbounded<Delivery>();
   const replies = new Set<Delivery["reply"]>();
@@ -165,6 +171,22 @@ const serveWith = Effect.fnUntraced(function* (settings: { readonly workflowsEna
         ),
       ),
       Layer.provide(ServerSettings.layerTest(settings)),
+      Layer.provide(
+        settings.personal
+          ? Layer.mock(TeamRepository)({
+              getWorkspace: () =>
+                Effect.succeedSome({
+                  creatorMemberId: null,
+                  id: TeamId.make("personal"),
+                  teamType: "personal",
+                  name: "Context",
+                  defaultViewId: TeamViewId.make("default"),
+                  createdAt: "2026-01-01T00:00:00Z",
+                  updatedAt: "2026-01-01T00:00:00Z",
+                }),
+            })
+          : Layer.empty,
+      ),
       Layer.provide(
         Layer.mock(SessionStore.SessionStore)({
           cookieName: "t3-session",
@@ -789,5 +811,18 @@ it.effect("ends a webhook subscription with terminated when the client's session
     expect(terminated.headers["webhook-id"]).toMatch(/^msg_terminated_/);
     expect(terminated.body).toMatchObject({ type: "terminated", error: { code: -32024 } });
     yield* answer(terminated, 200);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("Personal Team MCP events expose no execution milestones or webhook deliveries", () =>
+  Effect.gen(function* () {
+    const { call, poll, subscribeParams } = yield* serveWith({
+      workflowsEnabled: true,
+      personal: true,
+    });
+    const hub = yield* MilestoneHub.MilestoneHub;
+    yield* hub.publish(settled("private-run"));
+    expect((yield* poll({})).ids).toEqual([]);
+    expect((yield* call("events/subscribe", subscribeParams())).error).toBeDefined();
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
