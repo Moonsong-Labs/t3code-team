@@ -10616,6 +10616,35 @@ const make = Effect.gen(function* () {
           null;
       }
     }
+    if (team.teamType === "personal") {
+      const previous = yield* repository
+        .getProjectAssignment(input.payload.projectId)
+        .pipe(Effect.mapError(toInternalError));
+      if (Option.isNone(previous) || previous.value.teamId !== team.id) {
+        // Refresh retained host Views while the project is private, before the assignment can expose them.
+        const threadIds = yield* repository
+          .listProjectThreadIds(input.payload.projectId)
+          .pipe(Effect.mapError(toInternalError));
+        for (const threadId of threadIds) {
+          const attribution = yield* repository
+            .getThreadAttribution(threadId)
+            .pipe(Effect.mapError(toInternalError));
+          if (
+            Option.isSome(attribution) &&
+            attribution.value.teamId === team.id &&
+            attribution.value.creatorMemberId === actor.id &&
+            attribution.value.isLocalSynced !== true
+          )
+            yield* repository
+              .updateThreadView({
+                teamId: team.id,
+                threadId,
+                viewId: defaultViewId ?? team.defaultViewId,
+              })
+              .pipe(Effect.mapError(toInternalError));
+        }
+      }
+    }
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const saved = yield* repository
       .upsertProjectAssignment({

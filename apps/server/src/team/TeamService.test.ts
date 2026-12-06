@@ -1162,6 +1162,54 @@ describe("TeamService", () => {
       expect(yield* service.canReadThread(owner.sessionId, threadId)).toBe(true);
       expect(yield* service.canReadThread(colleague.sessionId, threadId)).toBe(false);
       expect((yield* service.getState(colleague.sessionId)).threadAttributions).toEqual([]);
+      yield* service.assignProject({
+        sessionId: owner.sessionId,
+        payload: { projectId, defaultViewId: initialized.team.defaultViewId },
+      });
+      expect(Option.getOrThrow(yield* repo.getThreadAttribution(threadId)).viewId).toBe(
+        restricted.id,
+      );
+      yield* service.setThreadView({
+        sessionId: owner.sessionId,
+        payload: { threadId, viewId: initialized.team.defaultViewId },
+      });
+      yield* service.setThreadLocked({
+        sessionId: owner.sessionId,
+        payload: { threadId, locked: true },
+      });
+      const before = Option.getOrThrow(yield* repo.getThreadAttribution(threadId));
+      const mirrorId = ThreadId.make("peer-reassignment-mirror");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json) VALUES (${mirrorId}, ${projectId}, 'Peer mirror', 'codex', 'full-access', 'default', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL, NULL, '{}')`;
+      yield* repo.recordThreadAttribution({
+        threadId: mirrorId,
+        teamId: initialized.team.id,
+        creatorMemberId: joined.member.id,
+        viewId: initialized.team.defaultViewId,
+        isLocalSynced: true,
+        executionEnvironmentId: EnvironmentId.make("peer-device"),
+        createdAt: initialized.team.createdAt,
+      });
+      const peerBefore = Option.getOrThrow(yield* repo.getThreadAttribution(mirrorId));
+      expect(yield* service.canReadThread(colleague.sessionId, threadId)).toBe(true);
+      yield* service.unassignProject({ sessionId: owner.sessionId, payload: { projectId } });
+      expect(yield* service.canReadThread(colleague.sessionId, threadId)).toBe(false);
+      yield* service.assertCanPostInThread(owner.sessionId, threadId);
+      yield* sql`UPDATE orchestration_v2_projection_threads SET title = 'Private continuation' WHERE thread_id = ${threadId}`;
+      yield* service.assignProject({
+        sessionId: owner.sessionId,
+        payload: { projectId, defaultViewId: restricted.id },
+      });
+      expect(Option.getOrThrow(yield* repo.getThreadAttribution(threadId))).toEqual({
+        ...before,
+        viewId: restricted.id,
+      });
+      expect(yield* service.canReadThread(colleague.sessionId, threadId)).toBe(false);
+      expect(
+        (yield* service.getState(colleague.sessionId)).threadAttributions.some(
+          (row) => row.threadId === threadId,
+        ),
+      ).toBe(false);
+      expect(Option.getOrThrow(yield* repo.getThreadAttribution(mirrorId))).toEqual(peerBefore);
     }).pipe(Effect.provide(makeTestLayer(false))),
   );
 

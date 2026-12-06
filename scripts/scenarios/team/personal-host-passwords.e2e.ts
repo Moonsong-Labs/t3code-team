@@ -586,4 +586,48 @@ test("Personal creator projects stay private through direct password joins, rese
       after.result.value.kind === "snapshot" &&
       after.result.value.snapshot.projects,
   ).toEqual([]);
+  const restricted = await callBearerRpc(origin, ownerToken, (client) =>
+    client["team.createView"]({
+      name: "Creator-only reshare",
+      readRule: { roles: [], memberIds: [ownerState.result.team!.creatorMemberId!] },
+      postRule: { roles: [], memberIds: [] },
+    }),
+  );
+  if (!restricted.ok) throw new Error(restricted.error);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("private-continuation-title"),
+          threadId: sharedThreadId,
+          title: "Private continuation before restricted reshare",
+        }),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["team.assignProject"]({
+          projectId: sharedProject.id,
+          defaultViewId: restricted.result.id,
+        }),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await callBearerRpc(origin, newToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId: sharedThreadId }),
+      )
+    ).ok,
+  ).toBe(false);
+  const restrictedState = await callBearerRpc(origin, newToken, (client) =>
+    client["team.getState"]({}),
+  );
+  expect(
+    restrictedState.ok &&
+      restrictedState.result.threadAttributions.some((row) => row.threadId === sharedThreadId),
+  ).toBe(false);
 });
