@@ -4452,21 +4452,25 @@ export default function ChatView(props: ChatViewProps) {
                                     : {
                                         trailing: (
                                           <div className="flex items-center gap-1.5">
-                                            <TeamDraftAccessControls
-                                              viewingOnLocalExecutionEnvironment={
-                                                environmentId ===
-                                                  primaryEnvironment?.environmentId &&
-                                                activeProjectTeamAssignment?.teamEnvironmentId !==
-                                                  environmentId
-                                              }
-                                              environmentId={
-                                                environmentId === primaryEnvironment?.environmentId
-                                                  ? (activeProjectTeamAssignment?.teamEnvironmentId ??
-                                                    environmentId)
-                                                  : environmentId
-                                              }
-                                              draftKey={routeThreadKey}
-                                            />
+                                            {teamThreadContext.teamState.team !== null ||
+                                            activeProjectTeamAssignment !== null ? (
+                                              <TeamDraftAccessControls
+                                                viewingOnLocalExecutionEnvironment={
+                                                  environmentId ===
+                                                    primaryEnvironment?.environmentId &&
+                                                  activeProjectTeamAssignment?.teamEnvironmentId !==
+                                                    environmentId
+                                                }
+                                                environmentId={
+                                                  environmentId ===
+                                                  primaryEnvironment?.environmentId
+                                                    ? (activeProjectTeamAssignment?.teamEnvironmentId ??
+                                                      environmentId)
+                                                    : environmentId
+                                                }
+                                                draftKey={routeThreadKey}
+                                              />
+                                            ) : null}
                                             <ComposerContextPermissions
                                               environmentId={environmentId}
                                               runtimeMode={runtimeMode}

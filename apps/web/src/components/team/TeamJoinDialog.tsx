@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { T, useGT } from "gt-react";
@@ -16,6 +17,7 @@ import { useWorkspaceTeams } from "./TeamWorkspaceBar";
 import { closeTeamJoinDialog, teamJoinDialogRequestAtom } from "./teamJoinDialogState";
 
 export function TeamJoinDialogHost() {
+  const navigate = useNavigate();
   const request = useAtomValue(teamJoinDialogRequestAtom);
   const gt = useGT();
   const usage = useClientSettings();
@@ -52,6 +54,8 @@ export function TeamJoinDialogHost() {
             onCancel={closeTeamJoinDialog}
             onJoined={(result) => {
               closeTeamJoinDialog();
+              if (result.team.teamType === "personal" && window.location.pathname === "/team/join")
+                void navigate({ to: "/", replace: true });
               toastManager.add({
                 type: "success",
                 title: gt("Joined {teamName}", { teamName: result.team.name }),

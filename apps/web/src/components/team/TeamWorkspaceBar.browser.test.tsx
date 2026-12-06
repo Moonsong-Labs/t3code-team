@@ -111,6 +111,11 @@ const teamState: TeamEnvironmentState = {
     ],
   ]),
 };
+vi.mock("~/state/environments", async (original) => ({
+  ...(await original<typeof import("~/state/environments")>()),
+  usePrimaryEnvironmentId: () => local,
+}));
+
 let teams: ReadonlyMap<EnvironmentId, TeamEnvironmentState> = new Map();
 vi.mock("~/state/team", async (original) => ({
   ...(await original<typeof import("~/state/team")>()),
@@ -151,6 +156,48 @@ function resetSettings() {
 }
 
 describe("TeamWorkspaceBar", () => {
+  it("keeps me selectable for the Personal creator on direct web access and separates assignments", async () => {
+    using _settings = resetSettings();
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, personalWorkspaceEnabled: false });
+    const member = {
+      id: memberId,
+      teamId,
+      pseudo: "creator" as import("@t3tools/contracts").TeamPseudo,
+      role: "owner" as const,
+      status: "active" as const,
+      ...timestamp,
+    };
+    const personalState = {
+      ...teamState,
+      team: { ...teamState.team!, teamType: "personal" as const, creatorMemberId: memberId },
+      currentMember: member,
+      members: [member],
+      projectAssignmentByProjectId: new Map([
+        [
+          teamProject.id,
+          {
+            projectId: teamProject.id,
+            teamId,
+            defaultViewId: viewId,
+            repoIdentityKey: null,
+            assignedByMemberId: memberId,
+            ...timestamp,
+          },
+        ],
+      ]),
+    };
+    teams = new Map([[local, personalState]]);
+    await using screen = await render(fixture(threads[0]));
+    await expect.element(screen.getByTestId("workspace-personal")).toBeVisible();
+    expect(screen.getByTestId("projects").query()?.textContent).toBe("personal");
+    await screen.getByTestId("workspace-team").click();
+    expect(screen.getByTestId("projects").query()?.textContent).toBe(
+      "team-project, remote-project",
+    );
+    await screen.getByTestId("workspace-personal").click();
+    expect(screen.getByTestId("threads").query()?.textContent).toBe("thread:personal");
+  });
+
   it("keeps personal items hidden while company workspace snapshots reconnect", async () => {
     using _settings = resetSettings();
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, personalWorkspaceEnabled: false });

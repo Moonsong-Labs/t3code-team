@@ -171,7 +171,12 @@ export function TeamWorkspaceIconSettings({
   const gt = useGT();
   const mayUpdate = useAtomValue(teamEnvironment.updateIcon.permissionAtom(environmentId));
   const update = useAtomCommand(teamEnvironment.updateIcon);
-  const editable = mayUpdate && member?.status === "active" && isTeamAdminRole(member.role);
+  const editable =
+    mayUpdate &&
+    member?.status === "active" &&
+    (team.teamType === "personal"
+      ? member.id === team.creatorMemberId
+      : isTeamAdminRole(member.role));
   return (
     <WorkspaceIconRow
       id="teams-workspace-icon"

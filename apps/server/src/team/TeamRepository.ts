@@ -175,6 +175,7 @@ const isTeamNoteStateConflictError = Schema.is(TeamNoteStateConflictError);
 
 export interface StoredTeamInviteRecord extends TeamInvite {
   readonly tokenHash: string;
+  readonly passwordHash?: string | null;
 }
 
 export interface TeamRelayRecipientBinding {
@@ -229,6 +230,7 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 });
 
 interface WorkspaceRow {
+  readonly public_server_url: string | null;
   readonly team_type: TeamWorkspace["teamType"];
   readonly creator_member_id: string | null;
   readonly icon_json: string | null;
@@ -240,6 +242,7 @@ interface WorkspaceRow {
 }
 
 interface MemberRow {
+  readonly password_hash?: string | null;
   readonly id: string;
   readonly team_id: string;
   readonly pseudo: string;
@@ -251,6 +254,7 @@ interface MemberRow {
 }
 
 interface InviteRow {
+  readonly password_hash: string | null;
   readonly id: string;
   readonly team_id: string;
   readonly token_hash: string;
@@ -337,6 +341,7 @@ interface ViewRow {
   readonly name: string;
   readonly description: string | null;
   readonly is_default: number;
+  readonly read_all: number;
   readonly read_roles_json: string;
   readonly read_member_ids_json: string;
   readonly post_roles_json: string;
@@ -386,6 +391,7 @@ const decodeWorkspaceIcon = Schema.decodeUnknownOption(WorkspaceIconJson);
 const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
+  publicServerUrl: row.public_server_url,
   teamType: row.team_type,
   creatorMemberId: row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
   id: TeamId.make(row.id),
@@ -397,6 +403,7 @@ const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
 });
 
 const mapMemberRow = (row: MemberRow): TeamMember => ({
+  hasPassword: row.password_hash != null,
   id: TeamMemberId.make(row.id),
   teamId: TeamId.make(row.team_id),
   pseudo: row.pseudo as TeamPseudo,
@@ -412,6 +419,8 @@ const mapInviteRow = (row: InviteRow): StoredTeamInviteRecord => ({
   id: TeamInviteId.make(row.id),
   teamId: TeamId.make(row.team_id),
   tokenHash: row.token_hash,
+  passwordHash: row.password_hash,
+  requiresPassword: row.password_hash != null,
   role: row.role,
   prefilledPseudo: row.prefilled_pseudo as TeamPseudo | null,
   maxUses: row.max_uses,
@@ -454,6 +463,7 @@ const mapViewRow = (row: ViewRow): TeamView => ({
   description: row.description,
   isDefault: row.is_default === 1,
   readRule: {
+    ...(row.read_all === 1 ? { all: true } : {}),
     roles: [...parseRoleArray(row.read_roles_json)],
     memberIds: [...parseMemberIdArray(row.read_member_ids_json)],
   },
@@ -635,6 +645,17 @@ export class TeamRepository extends Context.Service<
       Option.Option<{ readonly memberId: TeamMemberId; readonly expiresAt: string }>,
       TeamRepositoryError
     >;
+    readonly getMemberPassword: (
+      memberId: TeamMemberId,
+    ) => Effect.Effect<string | null, TeamRepositoryError>;
+    readonly setMemberPassword: (
+      memberId: TeamMemberId,
+      passwordHash: string,
+    ) => Effect.Effect<void, TeamRepositoryError>;
+    readonly setPublicServerUrl: (
+      teamId: TeamId,
+      url: string | null,
+    ) => Effect.Effect<void, TeamRepositoryError>;
     readonly getWorkspace: () => Effect.Effect<Option.Option<TeamWorkspace>, TeamRepositoryError>;
     readonly initializeWorkspace: (input: {
       readonly team: TeamWorkspace;
@@ -771,6 +792,7 @@ export class TeamRepository extends Context.Service<
       readonly revokedAt: string;
     }) => Effect.Effect<boolean, TeamRepositoryError>;
     readonly consumeInviteAndCreateMember: (input: {
+      readonly passwordHash?: string | null;
       readonly inviteId: TeamInviteId;
       readonly member: TeamMember;
       readonly nowIso: string;
@@ -894,6 +916,9 @@ export class TeamRepository extends Context.Service<
     readonly listThreadCreatedAtInProjection: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyMap<ThreadId, string>, TeamRepositoryError>;
+    readonly listProjectThreadIds: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<ThreadId>, TeamRepositoryError>;
     readonly getThreadProjectIdInProjection: (
       threadId: ThreadId,
     ) => Effect.Effect<Option.Option<ProjectId>, TeamRepositoryError>;
@@ -1194,6 +1219,12 @@ export class TeamRepository extends Context.Service<
       taskId: ScheduledTaskId,
       expectedCreatedAt?: string,
     ) => Effect.Effect<boolean, TeamRepositoryError>;
+    readonly getPersonalScheduledTaskTarget: (
+      taskId: ScheduledTaskId,
+    ) => Effect.Effect<
+      { readonly projectId: ProjectId; readonly threadId: ThreadId | null } | null,
+      TeamRepositoryError
+    >;
     readonly getScheduledTaskMeta: (
       taskId: ScheduledTaskId,
     ) => Effect.Effect<Option.Option<TeamScheduledTaskMeta>, TeamRepositoryError>;
@@ -1280,11 +1311,32 @@ const make = Effect.gen(function* () {
       `,
       );
     }),
+    getMemberPassword: Effect.fn("TeamRepository.getMemberPassword")(function* (memberId) {
+      const rows = yield* runSql(
+        "getMemberPassword",
+        sql<{
+          password_hash: string | null;
+        }>`SELECT password_hash FROM team_members WHERE id = ${memberId}`,
+      );
+      return rows[0]?.password_hash ?? null;
+    }),
+    setMemberPassword: Effect.fn("TeamRepository.setMemberPassword")(function* (memberId, hash) {
+      yield* runSql(
+        "setMemberPassword",
+        sql`UPDATE team_members SET password_hash = ${hash} WHERE id = ${memberId}`,
+      );
+    }),
+    setPublicServerUrl: Effect.fn("TeamRepository.setPublicServerUrl")(function* (teamId, url) {
+      yield* runSql(
+        "setPublicServerUrl",
+        sql`UPDATE team_workspaces SET public_server_url = ${url} WHERE id = ${teamId}`,
+      );
+    }),
     getWorkspace: Effect.fn("TeamRepository.getWorkspace")(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json
+          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json, public_server_url
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1
@@ -1319,7 +1371,7 @@ const make = Effect.gen(function* () {
             yield* sql`
               INSERT INTO team_views (
                 id, team_id, name, description, is_default,
-                read_roles_json, read_member_ids_json,
+                read_all, read_roles_json, read_member_ids_json,
                 post_roles_json, post_member_ids_json,
                 created_at, updated_at
               )
@@ -1329,7 +1381,8 @@ const make = Effect.gen(function* () {
                 'Default',
                 NULL,
                 1,
-                ${encodeStringArrayJson(ALL_TEAM_ROLES)},
+                ${input.team.teamType === "personal" ? 1 : 0},
+                ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
                 ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
@@ -1384,6 +1437,7 @@ const make = Effect.gen(function* () {
             m.pseudo,
             m.role,
             m.status,
+            m.password_hash,
             p.upstream_client_thread_visibility,
             m.created_at,
             m.updated_at
@@ -1406,6 +1460,7 @@ const make = Effect.gen(function* () {
             m.pseudo,
             m.role,
             m.status,
+            m.password_hash,
             p.upstream_client_thread_visibility,
             m.created_at,
             m.updated_at
@@ -1428,6 +1483,7 @@ const make = Effect.gen(function* () {
             m.pseudo,
             m.role,
             m.status,
+            m.password_hash,
             p.upstream_client_thread_visibility,
             m.created_at,
             m.updated_at
@@ -1497,6 +1553,7 @@ const make = Effect.gen(function* () {
             m.pseudo,
             m.role,
             m.status,
+            m.password_hash,
             p.upstream_client_thread_visibility,
             m.created_at,
             m.updated_at
@@ -1510,11 +1567,19 @@ const make = Effect.gen(function* () {
     }),
 
     updateMemberRole: Effect.fn("TeamRepository.updateMemberRole")(function* (input) {
+      const workspace = yield* runSql(
+        "updateMemberRole.workspace",
+        sql<{
+          readonly team_type: string;
+        }>`SELECT team_type FROM team_workspaces WHERE id = ${input.teamId}`,
+      );
+      if (workspace[0]?.team_type === "personal")
+        return yield* new TeamMemberForbiddenError({ reason: "Personal Teams do not have roles." });
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
             const actorRows = yield* sql<MemberRow>`
-              SELECT id, team_id, pseudo, role, status, created_at, updated_at
+              SELECT id, team_id, pseudo, role, status, password_hash, created_at, updated_at
               FROM team_members
               WHERE id = ${input.actorMemberId} AND team_id = ${input.teamId}
               LIMIT 1
@@ -1526,7 +1591,7 @@ const make = Effect.gen(function* () {
               });
             }
             const currentRows = yield* sql<MemberRow>`
-              SELECT id, team_id, pseudo, role, status, created_at, updated_at
+              SELECT id, team_id, pseudo, role, status, password_hash, created_at, updated_at
               FROM team_members
               WHERE id = ${input.memberId} AND team_id = ${input.teamId}
               LIMIT 1
@@ -1592,6 +1657,7 @@ const make = Effect.gen(function* () {
                 m.pseudo,
                 m.role,
                 m.status,
+            m.password_hash,
                 p.upstream_client_thread_visibility,
                 m.created_at,
                 m.updated_at
@@ -1622,19 +1688,29 @@ const make = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             const actorRows = yield* sql<MemberRow>`
-              SELECT id, team_id, pseudo, role, status, created_at, updated_at
+              SELECT id, team_id, pseudo, role, status, password_hash, created_at, updated_at
               FROM team_members
               WHERE id = ${input.actorMemberId} AND team_id = ${input.teamId}
               LIMIT 1
             `;
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             const actor = actorRows[0];
-            if (!actor || actor.status !== "active" || !canManageTeamMembers(actor.role)) {
+            if (
+              !actor ||
+              actor.status !== "active" ||
+              (workspace[0]?.team_type === "personal"
+                ? actor.id !== workspace[0].creator_member_id
+                : !canManageTeamMembers(actor.role))
+            ) {
               return yield* new TeamMemberForbiddenError({
                 reason: "Only active modo, admin, and owner members can suspend or remove members.",
               });
             }
             const currentRows = yield* sql<MemberRow>`
-              SELECT id, team_id, pseudo, role, status, created_at, updated_at
+              SELECT id, team_id, pseudo, role, status, password_hash, created_at, updated_at
               FROM team_members
               WHERE id = ${input.memberId} AND team_id = ${input.teamId}
               LIMIT 1
@@ -1643,7 +1719,10 @@ const make = Effect.gen(function* () {
             if (!current) {
               return Option.none();
             }
-            if (!canModifyTeamMember(actor.role, current.role)) {
+            if (
+              workspace[0]?.team_type !== "personal" &&
+              !canModifyTeamMember(actor.role, current.role)
+            ) {
               return yield* new TeamMemberForbiddenError({
                 reason: `You cannot modify a member whose role "${current.role}" is higher than your own "${actor.role}".`,
               });
@@ -1653,10 +1732,6 @@ const make = Effect.gen(function* () {
                 reason: "Removed members cannot be reactivated; send a new invite instead.",
               });
             }
-            const workspace = yield* sql<{
-              readonly creator_member_id: string | null;
-              readonly team_type: string;
-            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             if (
               workspace[0]?.team_type === "personal" &&
               workspace[0].creator_member_id === current.id &&
@@ -1664,6 +1739,7 @@ const make = Effect.gen(function* () {
             )
               return yield* new TeamLastOwnerProtectedError({});
             if (
+              workspace[0]?.team_type !== "personal" &&
               current.role === "owner" &&
               current.status === "active" &&
               input.status !== "active"
@@ -1693,7 +1769,7 @@ const make = Effect.gen(function* () {
               yield* sql`DELETE FROM team_member_thread_pins WHERE member_id = ${input.memberId}`;
               const views = yield* sql<ViewRow>`
                 SELECT id, team_id, name, description, is_default,
-                       read_roles_json, read_member_ids_json,
+                       read_all, read_roles_json, read_member_ids_json,
                        post_roles_json, post_member_ids_json,
                        created_at, updated_at
                 FROM team_views
@@ -1763,6 +1839,7 @@ const make = Effect.gen(function* () {
                 m.pseudo,
                 m.role,
                 m.status,
+            m.password_hash,
                 p.upstream_client_thread_visibility,
                 m.created_at,
                 m.updated_at
@@ -1814,6 +1891,7 @@ const make = Effect.gen(function* () {
                 m.pseudo,
                 m.role,
                 m.status,
+            m.password_hash,
                 p.upstream_client_thread_visibility,
                 m.created_at,
                 m.updated_at
@@ -1832,11 +1910,10 @@ const make = Effect.gen(function* () {
             }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             if (
               workspace[0]?.team_type === "personal" &&
-              workspace[0].creator_member_id === current.id &&
-              true
+              workspace[0].creator_member_id === current.id
             )
               return yield* new TeamLastOwnerProtectedError({});
-            if (current.role === "owner") {
+            if (workspace[0]?.team_type !== "personal" && current.role === "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count
                 FROM team_members
@@ -1867,7 +1944,7 @@ const make = Effect.gen(function* () {
             `;
             const views = yield* sql<ViewRow>`
               SELECT id, team_id, name, description, is_default,
-                     read_roles_json, read_member_ids_json,
+                     read_all, read_roles_json, read_member_ids_json,
                      post_roles_json, post_member_ids_json,
                      created_at, updated_at
               FROM team_views
@@ -1935,6 +2012,7 @@ const make = Effect.gen(function* () {
                 m.pseudo,
                 m.role,
                 m.status,
+            m.password_hash,
                 p.upstream_client_thread_visibility,
                 m.created_at,
                 m.updated_at
@@ -2129,7 +2207,7 @@ const make = Effect.gen(function* () {
         "listViews",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2145,7 +2223,7 @@ const make = Effect.gen(function* () {
         "getViewById",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2160,7 +2238,7 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO team_views (
           id, team_id, name, description, is_default,
-          read_roles_json, read_member_ids_json,
+          read_all, read_roles_json, read_member_ids_json,
           post_roles_json, post_member_ids_json,
           created_at, updated_at
         )
@@ -2170,6 +2248,7 @@ const make = Effect.gen(function* () {
           ${view.name},
           ${view.description},
           ${view.isDefault ? 1 : 0},
+          ${view.readRule.all === true ? 1 : 0},
           ${encodeStringArrayJson(view.readRule.roles)},
           ${encodeStringArrayJson(view.readRule.memberIds)},
           ${encodeStringArrayJson(view.postRule.roles)},
@@ -2191,7 +2270,7 @@ const make = Effect.gen(function* () {
         "updateView.select",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2228,6 +2307,7 @@ const make = Effect.gen(function* () {
         SET
           name = ${nextName},
           description = ${nextDescription},
+          read_all = ${input.readRule === undefined ? current.read_all : input.readRule.all === true ? 1 : 0},
           read_roles_json = ${nextReadRolesJson},
           read_member_ids_json = ${nextReadMemberIdsJson},
           post_roles_json = ${nextPostRolesJson},
@@ -2235,7 +2315,7 @@ const make = Effect.gen(function* () {
           updated_at = ${input.updatedAt}
         WHERE id = ${input.viewId} AND team_id = ${input.teamId}
         RETURNING id, team_id, name, description, is_default,
-                  read_roles_json, read_member_ids_json,
+                  read_all, read_roles_json, read_member_ids_json,
                   post_roles_json, post_member_ids_json,
                   created_at, updated_at
       `.pipe(
@@ -2297,13 +2377,14 @@ const make = Effect.gen(function* () {
         "createInvite",
         sql`
           INSERT INTO team_invites (
-            id, team_id, token_hash, role, prefilled_pseudo, max_uses, uses,
+            id, team_id, token_hash, password_hash, role, prefilled_pseudo, max_uses, uses,
             expires_at, created_by_member_id, revoked_at, created_at
           )
           VALUES (
             ${invite.id},
             ${invite.teamId},
             ${invite.tokenHash},
+            ${invite.passwordHash ?? null},
             ${invite.role},
             ${invite.prefilledPseudo},
             ${invite.maxUses},
@@ -2321,7 +2402,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "listInvites",
         sql<InviteRow>`
-          SELECT id, team_id, token_hash, role, prefilled_pseudo, max_uses, uses,
+          SELECT id, team_id, token_hash, password_hash, role, prefilled_pseudo, max_uses, uses,
                  expires_at, created_by_member_id, revoked_at, created_at
           FROM team_invites
           WHERE team_id = ${teamId}
@@ -2329,7 +2410,7 @@ const make = Effect.gen(function* () {
         `,
       );
       return rows.map((row) => {
-        const { tokenHash: _hash, ...invite } = mapInviteRow(row);
+        const { tokenHash: _hash, passwordHash: _passwordHash, ...invite } = mapInviteRow(row);
         return invite;
       });
     }),
@@ -2338,7 +2419,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getInviteById",
         sql<InviteRow>`
-          SELECT id, team_id, token_hash, role, prefilled_pseudo, max_uses, uses,
+          SELECT id, team_id, token_hash, password_hash, role, prefilled_pseudo, max_uses, uses,
                  expires_at, created_by_member_id, revoked_at, created_at
           FROM team_invites
           WHERE id = ${inviteId}
@@ -2352,7 +2433,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getInviteByTokenHash",
         sql<InviteRow>`
-          SELECT id, team_id, token_hash, role, prefilled_pseudo, max_uses, uses,
+          SELECT id, team_id, token_hash, password_hash, role, prefilled_pseudo, max_uses, uses,
                  expires_at, created_by_member_id, revoked_at, created_at
           FROM team_invites
           WHERE token_hash = ${tokenHash}
@@ -2391,13 +2472,14 @@ const make = Effect.gen(function* () {
               `;
               if (updated.length === 0) return false;
               yield* sql`
-                INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at)
+                INSERT INTO team_members (id, team_id, pseudo, role, status, password_hash, created_at, updated_at)
                 VALUES (
                   ${input.member.id},
                   ${input.member.teamId},
                   ${input.member.pseudo},
                   ${input.member.role},
                   ${input.member.status},
+                  ${input.passwordHash ?? null},
                   ${input.member.createdAt},
                   ${input.member.updatedAt}
                 )
@@ -3034,6 +3116,15 @@ const make = Effect.gen(function* () {
       },
     ),
 
+    listProjectThreadIds: Effect.fn("TeamRepository.listProjectThreadIds")(function* (projectId) {
+      const rows = yield* runSql(
+        "listProjectThreadIds",
+        sql<{
+          thread_id: string;
+        }>`SELECT thread_id FROM orchestration_v2_projection_threads WHERE project_id = ${projectId} AND deleted_at IS NULL`,
+      );
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    }),
     getThreadProjectIdInProjection: Effect.fn("TeamRepository.getThreadProjectIdInProjection")(
       function* (threadId) {
         const rows = yield* runSql(
@@ -3081,8 +3172,16 @@ const make = Effect.gen(function* () {
           "findThreadIdByAttachmentSegment.exact",
           sql<{ readonly thread_id: string }>`
             SELECT thread_id
-            FROM team_thread_meta
-            WHERE team_id = ${input.teamId} AND thread_id = ${input.segment}
+            FROM (
+              SELECT thread_id FROM team_thread_meta WHERE team_id = ${input.teamId}
+              UNION
+              SELECT thread_id FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND EXISTS (
+                SELECT 1 FROM team_workspaces
+                WHERE id = ${input.teamId} AND team_type = 'personal'
+              )
+            )
+            WHERE thread_id = ${input.segment}
             LIMIT 1
           `,
         );
@@ -3093,9 +3192,13 @@ const make = Effect.gen(function* () {
         const allRows = yield* runSql(
           "findThreadIdByAttachmentSegment.fallback",
           sql<{ readonly thread_id: string }>`
-            SELECT thread_id
-            FROM team_thread_meta
-            WHERE team_id = ${input.teamId}
+            SELECT thread_id FROM team_thread_meta WHERE team_id = ${input.teamId}
+            UNION
+            SELECT thread_id FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL AND EXISTS (
+              SELECT 1 FROM team_workspaces
+              WHERE id = ${input.teamId} AND team_type = 'personal'
+            )
           `,
         );
         const matched = allRows.find(
@@ -4347,6 +4450,7 @@ const make = Effect.gen(function* () {
             m.pseudo,
             m.role,
             m.status,
+            m.password_hash,
             p.upstream_client_thread_visibility,
             m.created_at,
             m.updated_at
@@ -4501,6 +4605,23 @@ const make = Effect.gen(function* () {
       `,
         );
         return rows.length > 0;
+      },
+    ),
+    getPersonalScheduledTaskTarget: Effect.fn("TeamRepository.getPersonalScheduledTaskTarget")(
+      function* (taskId) {
+        const rows = yield* runSql(
+          "getPersonalScheduledTaskTarget",
+          sql<{
+            project_id: string;
+            thread_id: string | null;
+          }>`SELECT project_id, thread_id FROM scheduled_tasks WHERE task_id = ${taskId} AND NOT EXISTS (SELECT 1 FROM team_scheduled_task_meta WHERE task_id = ${taskId})`,
+        );
+        return rows[0]
+          ? {
+              projectId: ProjectId.make(rows[0].project_id),
+              threadId: rows[0].thread_id === null ? null : ThreadId.make(rows[0].thread_id),
+            }
+          : null;
       },
     ),
     getScheduledTaskMeta: Effect.fn("TeamRepository.getScheduledTaskMeta")(function* (taskId) {

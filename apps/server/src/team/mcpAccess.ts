@@ -1,3 +1,4 @@
+import { canMemberReadTeamView } from "@t3tools/contracts";
 import {
   AuthSessionId,
   OrchestratorMcpFailure,
@@ -50,6 +51,8 @@ const PERSONAL_TEAM_AUTOMATION_TOOLS: ReadonlySet<string> = new Set([
   "t3_thread_transfer",
   "schedule_task",
   "run_scheduled_task_now",
+  "list_scheduled_tasks",
+  "delete_scheduled_task",
 ]);
 
 const assertPersonalTeamCreatorExecutionAllowed = Effect.gen(function* () {
@@ -66,7 +69,81 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
   "TeamMcpAccess.assertPersonalTeamToolAllowed",
 )(function* (name: string, params?: object) {
   if (!(yield* isPersonalTeamHub) || PERSONAL_TEAM_CONTEXT_TOOLS.has(name)) return;
-  if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller))
+    return yield* forbiddenFailure("Cannot verify Personal Team server creator.");
+  const { teamService, actor, callerThreadId } = caller.value;
+  let hasTarget = false;
+  let hasPersonalTarget = false;
+  let personalTargets = true;
+  if (params !== undefined) {
+    if ("projectId" in params && typeof params.projectId === "string") {
+      hasTarget = true;
+      personalTargets = yield* teamService.isActorPersonalProject(
+        actor,
+        params.projectId as ProjectId,
+      );
+      hasPersonalTarget = personalTargets;
+    }
+    for (const key of ["threadId", "targetThreadId"] as const) {
+      if (key in params) {
+        const id = (params as Readonly<Record<string, unknown>>)[key];
+        if (typeof id !== "string") continue;
+        const threadId = id as ThreadId;
+        hasTarget = true;
+        if (yield* teamService.isActorThreadTextOnly(actor, threadId))
+          return yield* forbiddenFailure(
+            "Shared Personal Team threads expose only read-only textual context.",
+          );
+        if (yield* teamService.isActorPersonalThread(actor, threadId)) hasPersonalTarget = true;
+        else personalTargets = false;
+      }
+    }
+  }
+  let personalTask = false;
+  if (params !== undefined) {
+    const taskId =
+      (name === "schedule_task" || name === "delete_scheduled_task") && "scheduledTaskId" in params
+        ? params.scheduledTaskId
+        : name === "run_scheduled_task_now" && "taskId" in params
+          ? params.taskId
+          : undefined;
+    if (typeof taskId === "string") {
+      yield* teamService
+        .assertActorCanMutateScheduledTask(actor, taskId as ScheduledTaskId, undefined, {
+          isRunNow: name === "run_scheduled_task_now",
+          ...(name === "delete_scheduled_task" ? { action: "delete" as const } : {}),
+        })
+        .pipe(Effect.mapError(toMcpForbidden));
+      personalTask = true;
+    }
+  }
+  const callerIsPersonal =
+    callerThreadId === undefined ||
+    (yield* teamService.isActorPersonalThread(actor, callerThreadId));
+  if (!callerIsPersonal && (hasPersonalTarget || personalTask))
+    return yield* forbiddenFailure(
+      "Shared Personal Team agents cannot access creator-private resources.",
+    );
+  if (name === "list_scheduled_tasks" && callerThreadId === undefined) {
+    yield* assertPersonalTeamCreatorExecutionAllowed;
+    personalTask = true;
+  }
+  if (
+    callerIsPersonal &&
+    (hasTarget ? personalTargets : personalTask || callerThreadId !== undefined)
+  )
+    return;
+  if (
+    PERSONAL_TEAM_AUTOMATION_TOOLS.has(name) ||
+    (hasTarget &&
+      [
+        "t3_thread_launch",
+        "create_threads",
+        "t3_thread_send",
+        "t3_thread_send_attachments",
+      ].includes(name))
+  )
     return yield* forbiddenFailure(
       "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
     );
@@ -85,6 +162,50 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
       "Personal Team agents cannot send instructions to another agent. Leave a pending note for individual human approval.",
     );
   yield* assertPersonalTeamCreatorExecutionAllowed;
+});
+
+export const isPersonalTeamCreator = Effect.gen(function* () {
+  const caller = yield* resolveTeamMcpCaller();
+  const repository = yield* Effect.serviceOption(TeamRepository);
+  if (Option.isNone(caller) || caller.value.memberId === null || Option.isNone(repository))
+    return false;
+  const team = yield* repository.value
+    .getWorkspace()
+    .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify Personal Team identity.")));
+  const member = yield* repository.value
+    .getMemberById(caller.value.memberId)
+    .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify Personal Team identity.")));
+  return (
+    Option.isSome(team) &&
+    team.value.teamType === "personal" &&
+    Option.isSome(member) &&
+    member.value.status === "active" &&
+    member.value.teamId === team.value.id &&
+    member.value.id === team.value.creatorMemberId
+  );
+});
+
+export const textOnlyThreadIds = Effect.fn("TeamMcpAccess.textOnlyThreadIds")(function* (
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  if (!(yield* isPersonalTeamHub)) return new Set<ThreadId>();
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller)) return new Set(threadIds);
+  return yield* caller.value.teamService.getThreadTextOnlyIdsForActor(
+    caller.value.actor,
+    threadIds,
+  );
+});
+
+export const isThreadTextOnly = Effect.fn("TeamMcpAccess.isThreadTextOnly")(function* (
+  threadId: ThreadId,
+) {
+  if (!(yield* isPersonalTeamHub)) return false;
+  const caller = yield* resolveTeamMcpCaller();
+  return (
+    Option.isNone(caller) ||
+    (yield* caller.value.teamService.isActorThreadTextOnly(caller.value.actor, threadId))
+  );
 });
 
 export const assertPersonalTeamWriteAllowed = assertPersonalTeamCreatorExecutionAllowed;
@@ -320,6 +441,16 @@ const assertPersonalSharedThreadReadable = Effect.fn(
   "TeamMcpAccess.assertPersonalSharedThreadReadable",
 )(function* (threadId: ThreadId, caller: ResolvedTeamMcpCaller) {
   if (!(yield* isPersonalTeamHub)) return;
+  if (yield* caller.teamService.isActorPersonalThread(caller.actor, threadId)) {
+    if (
+      caller.callerThreadId !== undefined &&
+      !(yield* caller.teamService.isActorPersonalThread(caller.actor, caller.callerThreadId))
+    )
+      return yield* forbiddenFailure(
+        "Shared Personal Team agents cannot read creator-private threads.",
+      );
+    return;
+  }
   if (caller.memberId === null)
     return yield* forbiddenFailure(
       "Personal Team context reads require an individual member account.",
@@ -339,11 +470,7 @@ const assertPersonalSharedThreadReadable = Effect.fn(
   const view = yield* repository
     .getViewById(attribution.value.viewId)
     .pipe(Effect.mapError(() => forbiddenFailure("Could not verify shared View permissions.")));
-  if (
-    Option.isNone(view) ||
-    (!view.value.readRule.roles.includes(member.value.role) &&
-      !view.value.readRule.memberIds.includes(member.value.id))
-  )
+  if (Option.isNone(view) || !canMemberReadTeamView(member.value, view.value, "personal"))
     return yield* forbiddenFailure("This Personal Team history is outside your readable Views.");
 });
 
@@ -458,9 +585,46 @@ export const getMinimalAutomationProjectId = Effect.fn(
   return Option.none<ProjectId>();
 });
 
+export const filterReadableProjectIds = Effect.fn("TeamMcpAccess.filterReadableProjectIds")(
+  function* (projectIds: ReadonlyArray<ProjectId>) {
+    if (!(yield* isPersonalTeamHub)) return new Set(projectIds);
+    const caller = yield* resolveTeamMcpCaller();
+    if (Option.isNone(caller)) return new Set<ProjectId>();
+    const { teamService, actor, callerThreadId } = caller.value;
+    const readable = yield* teamService.filterReadableProjectIdsForActor(actor, projectIds);
+    if (
+      callerThreadId === undefined ||
+      (yield* teamService.isActorPersonalThread(actor, callerThreadId))
+    )
+      return readable;
+    const repositoryOption = yield* Effect.serviceOption(TeamRepository);
+    if (Option.isNone(repositoryOption))
+      return yield* forbiddenFailure("Cannot verify project sharing.");
+    const repository = repositoryOption.value;
+    const workspace = yield* repository
+      .getWorkspace()
+      .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify project sharing.")));
+    if (Option.isNone(workspace)) return new Set<ProjectId>();
+    const assigned = new Set(
+      (yield* repository
+        .listProjectAssignments(workspace.value.id)
+        .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify project sharing.")))).map(
+        (row) => row.projectId,
+      ),
+    );
+    return new Set(projectIds.filter((id) => readable.has(id) && assigned.has(id)));
+  },
+);
+
 export const assertCanAccessProject = Effect.fn("TeamMcpAccess.assertCanAccessProject")(function* (
   projectId: ProjectId,
 ) {
+  if (yield* isPersonalTeamHub) {
+    if (!(yield* filterReadableProjectIds([projectId])).has(projectId))
+      return yield* forbiddenFailure(
+        "This project is outside your readable Personal Team context.",
+      );
+  }
   const scopedProjectId = yield* getMinimalAutomationProjectId();
   if (Option.isSome(scopedProjectId) && scopedProjectId.value !== projectId) {
     return yield* forbiddenFailure(
@@ -642,6 +806,18 @@ export const assertIsAdmin = Effect.fn("TeamMcpAccess.assertIsAdmin")(function* 
 ) {
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) return;
+  if (
+    requiredPermission === "team:environment:settings" &&
+    (yield* isPersonalTeamHub) &&
+    caller.value.callerThreadId !== undefined &&
+    !(yield* caller.value.teamService.isActorPersonalThread(
+      caller.value.actor,
+      caller.value.callerThreadId,
+    ))
+  )
+    return yield* forbiddenFailure(
+      "Personal Team environment changes require a creator-private calling context.",
+    );
   yield* caller.value.teamService
     .assertActorIsAdmin(caller.value.actor, message, requiredPermission)
     .pipe(Effect.mapError(toMcpForbidden));
@@ -670,6 +846,16 @@ export const authorizeChildThreadCreation = Effect.fn("TeamMcpAccess.authorizeCh
     }
     const { teamService, actor, memberId, teamAutomation, callerThreadId } = caller.value;
     const parentThreadId = input?.sourceThreadId ?? callerThreadId;
+    if (
+      (yield* isPersonalTeamHub) &&
+      ((parentThreadId !== undefined &&
+        !(yield* teamService.isActorPersonalThread(actor, parentThreadId))) ||
+        (input?.projectId !== undefined &&
+          !(yield* teamService.isActorPersonalProject(actor, input.projectId))))
+    )
+      return yield* forbiddenFailure(
+        "Personal agents cannot launch threads into shared team projects.",
+      );
     let inheritedViewId = input?.viewId;
     if (inheritedViewId === undefined && parentThreadId !== undefined) {
       yield* teamService

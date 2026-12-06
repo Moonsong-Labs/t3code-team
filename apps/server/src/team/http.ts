@@ -1,11 +1,13 @@
 import {
   EnvironmentHttpApi,
+  TeamHttpRateLimitedError,
   TeamHttpBadRequestError,
   TeamHttpConflictError,
   TeamHttpInternalError,
   TeamHttpNotFoundError,
   type TeamOperationError,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { appendSessionCookie } from "../auth/http.ts";
@@ -30,6 +32,8 @@ const appendCredentialResponseHeaders = HttpEffect.appendPreResponseHandler((_re
 
 const mapTeamHttpError = (error: TeamOperationError) => {
   switch (error.code) {
+    case "rate_limited":
+      return new TeamHttpRateLimitedError({ code: error.code, message: error.message });
     case "pseudo_taken":
     case "already_configured":
     case "invite_exhausted":
@@ -74,6 +78,87 @@ export const layer = HttpApiBuilder.group(
     const sessions = yield* SessionStore.SessionStore;
 
     return handlers
+      .handle(
+        "passwordLogin",
+        Effect.fn("environment.team.passwordLogin")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (args.payload.establishBrowserSession && args.headers.dpop)
+            return yield* new TeamHttpBadRequestError({
+              code: "invalid_input",
+              message: "Browser sessions cannot use DPoP.",
+            });
+          const proof = args.headers.dpop
+            ? yield* checkRequestDpopProof({ request }).pipe(
+                Effect.mapError(
+                  () =>
+                    new TeamHttpBadRequestError({
+                      code: "invite_invalid",
+                      message: "Invalid DPoP proof header.",
+                    }),
+                ),
+              )
+            : undefined;
+          if (proof) {
+            yield* proof.consume.pipe(
+              Effect.mapError((error) =>
+                error._tag === "ServerAuthInvalidCredentialError"
+                  ? new TeamHttpBadRequestError({
+                      code: "invite_invalid",
+                      message: "DPoP proof has already been used.",
+                    })
+                  : new TeamHttpInternalError({
+                      code: "internal",
+                      message: "An internal team service error occurred.",
+                    }),
+              ),
+            );
+          }
+          yield* appendCredentialResponseHeaders;
+          const result = yield* teamService
+            .passwordLogin({
+              ...(args.payload.establishBrowserSession ? { establishBrowserSession: true } : {}),
+              password: args.payload.password,
+              ...(Option.isSome(request.remoteAddress)
+                ? { attemptAddress: request.remoteAddress.value }
+                : {}),
+              pseudo: args.payload.pseudo,
+              client: deriveAuthClientMetadata({
+                request,
+                presented: {
+                  ...(args.payload.clientLabel ? { label: args.payload.clientLabel } : {}),
+                  ...(args.payload.clientDeviceType
+                    ? { deviceType: args.payload.clientDeviceType }
+                    : {}),
+                  ...(args.payload.clientOs ? { os: args.payload.clientOs } : {}),
+                },
+              }),
+              ...(proof ? { proofKeyThumbprint: proof.thumbprint } : {}),
+            })
+            .pipe(Effect.mapError(mapTeamHttpError));
+          if (args.payload.establishBrowserSession) {
+            yield* appendSessionCookie(
+              request,
+              sessions.cookieName,
+              result.accessToken,
+              DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
+            ).pipe(
+              Effect.mapError(
+                () =>
+                  new TeamHttpInternalError({
+                    code: "internal",
+                    message: "Could not set browser session cookie.",
+                  }),
+              ),
+            );
+          }
+          if (args.payload.establishBrowserSession) {
+            const { accessToken: _accessToken, ...browserResult } = result;
+            return browserResult;
+          }
+          return result;
+        }),
+      )
       .handle(
         "previewReconnect",
         Effect.fn("environment.team.previewReconnect")(function* (args) {
@@ -204,6 +289,10 @@ export const layer = HttpApiBuilder.group(
             .redeemInvite({
               ...(args.payload.establishBrowserSession ? { establishBrowserSession: true } : {}),
               token: args.payload.token,
+              ...(args.payload.password !== undefined ? { password: args.payload.password } : {}),
+              ...(Option.isSome(request.remoteAddress)
+                ? { attemptAddress: request.remoteAddress.value }
+                : {}),
               pseudo: args.payload.pseudo,
               client: deriveAuthClientMetadata({
                 request,

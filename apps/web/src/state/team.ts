@@ -6,6 +6,7 @@ import {
   canCurrentMemberToggleThreadLock,
   createTeamEnvironmentAtoms,
   EMPTY_TEAM_ENVIRONMENT_STATE,
+  isCreatorPersonalProject,
   isFollowingTeamThread,
   isTeamColleagueThread,
   isTeamThreadLocked,
@@ -211,6 +212,12 @@ const teamThreadLocationAtom = Atom.family((threadKey: string) =>
     const threadId = threadKey.slice(separatorIndex + 1) as ThreadId;
     const result = get(teamEnvironment.state(environmentId));
     if (result._tag === "Success" && result.value.team !== null) {
+      if (
+        result.value.team.teamType === "personal" &&
+        !result.value.attributionByThreadId.has(threadId)
+      ) {
+        return null;
+      }
       return { teamState: result.value, teamEnvironmentId: environmentId, threadId };
     }
     const correlated = resolveCorrelatedLocalSyncedTeamThread({
@@ -253,6 +260,14 @@ export function readTeamThreadLocation(
   registry: AtomRegistry.AtomRegistry = appAtomRegistry,
 ) {
   return registry.get(teamThreadLocationAtom(`${environmentId}\0${threadId}`));
+}
+
+export function readIsPersonalTeamPeerThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): boolean {
+  const location = readTeamThreadLocation(environmentId, threadId);
+  return location?.teamState.team?.teamType === "personal" && isTeamColleagueThread(location);
 }
 
 export function useTeamThreadLocation(
@@ -337,8 +352,8 @@ const teamThreadAccessStateAtom = Atom.family((threadKey: string) =>
       teamEnvironmentId,
       view: resolveTeamThreadView({ teamState, threadId }),
       locked: isTeamThreadLocked({ teamState, threadId }),
-      canChangeView: canCurrentMemberChangeThreadView(teamState),
-      canToggleLock: canCurrentMemberToggleThreadLock(teamState),
+      canChangeView: canCurrentMemberChangeThreadView(teamState, threadId),
+      canToggleLock: canCurrentMemberToggleThreadLock(teamState, threadId),
       accessibleViews: listAccessibleTeamViews(teamState),
     };
   }).pipe(Atom.withLabel(`team:thread-access-state:${threadKey}`)),
@@ -639,7 +654,11 @@ export function readTeamThreadNotesForSend(input: {
   readonly acceptedNotes: ReadonlyArray<TeamThreadNote>;
 } {
   const direct = readTeamEnvironmentStateFromRegistry(appAtomRegistry, input.environmentId);
-  if (direct !== null && direct.team !== null) {
+  if (
+    direct !== null &&
+    direct.team !== null &&
+    !(input.project && isCreatorPersonalProject(direct, input.project.id))
+  ) {
     return {
       teamEnvironmentId: input.environmentId,
       isViewingOnLocalExecutionEnvironment: false,

@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { TeamType, TeamInitializeInput, TeamProviderDeliveryStrategy } from "./schemas.ts";
+import {
+  TeamType,
+  TeamInitializeInput,
+  TeamProviderDeliveryStrategy,
+  TeamCreateInviteInput,
+  TeamSetMemberPasswordInput,
+} from "./schemas.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   assignableTeamRoles,
@@ -1225,7 +1231,10 @@ const isDeliveryStrategy = Schema.is(TeamProviderDeliveryStrategy);
 describe("team compliance boundaries", () => {
   it("keeps colleagues' Personal Team threads read-only for every role while allowing pending notes", () => {
     const roles = ["owner", "admin", "modo", "regular"] as const;
-    const view = { readRule: { roles, memberIds: [] }, postRule: { roles, memberIds: [] } };
+    const view = {
+      readRule: { all: true, roles, memberIds: [] },
+      postRule: { roles, memberIds: [] },
+    };
     const creatorMemberId = TeamMemberId.make("recipient");
     const attribution = { ownerKind: "member" as const, creatorMemberId, locked: false };
     for (const role of roles) {
@@ -1276,5 +1285,16 @@ describe("team compliance boundaries", () => {
       expect(requiresTeamNoteApprovalConfirmation(role, "personal")).toBe(true);
       expect(requiresTeamNoteApprovalConfirmation(role, "professional")).toBe(role === "regular");
     }
+  });
+});
+
+const decodeInvitePasswordInput = Schema.decodeUnknownSync(TeamCreateInviteInput);
+const decodeResetPasswordInput = Schema.decodeUnknownSync(TeamSetMemberPasswordInput);
+
+describe("Personal password input bytes", () => {
+  it("preserves surrounding whitespace when creating invites and resetting passwords", () => {
+    const password = "  custom member password  ";
+    expect(decodeInvitePasswordInput({ role: "regular", password }).password).toBe(password);
+    expect(decodeResetPasswordInput({ memberId: "member", password }).password).toBe(password);
   });
 });

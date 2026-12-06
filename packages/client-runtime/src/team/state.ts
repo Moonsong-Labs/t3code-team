@@ -786,6 +786,14 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:member-reconnect",
       tag: TEAM_WS_METHODS.teamCreateMemberReconnectLink,
     }),
+    setMemberPassword: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:set-member-password",
+      tag: TEAM_WS_METHODS.teamSetMemberPassword,
+    }),
+    setPublicServerUrl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:set-public-server-url",
+      tag: TEAM_WS_METHODS.teamSetPublicServerUrl,
+    }),
     createInvite: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:create-invite",
       tag: TEAM_WS_METHODS.teamCreateInvite,
@@ -1031,6 +1039,8 @@ export interface TeamInvitePreviewInput {
 }
 
 export interface TeamInviteJoinInput {
+  readonly password?: string;
+  readonly signInWithPassword?: boolean;
   readonly serverUrl: string;
   readonly token: string;
   readonly pseudo: string;
@@ -1065,6 +1075,8 @@ export const previewTeamInviteEffect = Effect.fn("clientRuntime.team.previewInvi
       prefilledPseudo: result.memberPseudo,
       teamId: undefined,
       reconnect: true as const,
+      teamType: "professional" as const,
+      requiresPassword: false,
     };
   }
   return yield* client.team.previewInvite({ payload: { token: input.token.trim() } });
@@ -1084,19 +1096,29 @@ export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.re
 
     if (input.establishBrowserSession) {
       const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
-      const redeemed = yield* input.token.trim().startsWith("t3team_reconnect_")
-        ? client.team.redeemReconnect({
-            headers: {},
-            payload: { token: input.token.trim(), establishBrowserSession: true },
-          })
-        : client.team.redeemInvite({
+      const redeemed = yield* input.signInWithPassword
+        ? client.team.passwordLogin({
             headers: {},
             payload: {
-              token: input.token.trim(),
               pseudo: input.pseudo.trim(),
+              password: input.password ?? "",
               establishBrowserSession: true,
             },
-          });
+          })
+        : input.token.trim().startsWith("t3team_reconnect_")
+          ? client.team.redeemReconnect({
+              headers: {},
+              payload: { token: input.token.trim(), establishBrowserSession: true },
+            })
+          : client.team.redeemInvite({
+              headers: {},
+              payload: {
+                token: input.token.trim(),
+                pseudo: input.pseudo.trim(),
+                ...(input.password !== undefined ? { password: input.password } : {}),
+                establishBrowserSession: true,
+              },
+            });
       const session = yield* client.auth.session({ headers: {} });
       if (!session.authenticated)
         return yield* new ConnectionBlockedError({
@@ -1149,30 +1171,38 @@ export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.re
               method: "POST",
               url: environmentEndpointUrl(
                 httpBaseUrl,
-                input.token.trim().startsWith("t3team_reconnect_")
-                  ? "/api/team/reconnect/redeem"
-                  : "/api/team/invites/redeem",
+                input.signInWithPassword
+                  ? "/api/team/auth/password-login"
+                  : input.token.trim().startsWith("t3team_reconnect_")
+                    ? "/api/team/reconnect/redeem"
+                    : "/api/team/invites/redeem",
               ),
             })
             .pipe(Effect.option)
         : Option.none<string>();
 
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
-    const redeem = input.token.trim().startsWith("t3team_reconnect_")
-      ? client.team.redeemReconnect
-      : client.team.redeemInvite;
-    const redeemed = yield* redeem({
+    const request = {
       headers: Option.isSome(dpopProof) ? { dpop: dpopProof.value } : {},
       payload: {
         token: input.token.trim(),
         pseudo: input.pseudo.trim(),
+        ...(input.password !== undefined ? { password: input.password } : {}),
         ...(presentation.metadata.label ? { clientLabel: presentation.metadata.label } : {}),
         ...(presentation.metadata.deviceType
           ? { clientDeviceType: presentation.metadata.deviceType }
           : {}),
         ...(presentation.metadata.os ? { clientOs: presentation.metadata.os } : {}),
       },
-    });
+    };
+    const redeemed = yield* input.signInWithPassword
+      ? client.team.passwordLogin({
+          ...request,
+          payload: { ...request.payload, password: input.password ?? "" },
+        })
+      : input.token.trim().startsWith("t3team_reconnect_")
+        ? client.team.redeemReconnect(request)
+        : client.team.redeemInvite(request);
 
     if (!redeemed.accessToken)
       return yield* new ConnectionBlockedError({

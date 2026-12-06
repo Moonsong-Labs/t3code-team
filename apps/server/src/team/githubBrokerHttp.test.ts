@@ -180,13 +180,16 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "owner" },
+          payload: { role: "regular", password: "personal-member-password" },
         });
         const joined = yield* team.redeemInvite({
           token: invite.token,
+          password: "personal-member-password",
           pseudo: "colleague",
           client: { deviceType: "desktop", label: "Colleague" },
         });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE team_members SET role = 'owner' WHERE id = ${joined.member.id}`;
         const colleague = yield* sessions.verify(joined.accessToken);
         const token = (yield* team.issueLocalSyncToken(colleague.sessionId)).token;
         let revocations = 0;

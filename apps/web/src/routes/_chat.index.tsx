@@ -1,6 +1,9 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { isTeamHubOnlyServerConfig } from "@t3tools/client-runtime/team";
+import {
+  canCurrentMemberExecuteOnTeamHost,
+  isTeamHubOnlyServerConfig,
+} from "@t3tools/client-runtime/team";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -22,6 +25,7 @@ import {
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments } from "../state/environments";
+import { setShowColleaguesThreads, useTeamStatesByEnvironment } from "../state/team";
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -38,6 +42,7 @@ function ChatIndexRouteView() {
 function IndexDraftLanding() {
   const projects = useProjects();
   const { environments } = useEnvironments();
+  const teamStates = useTeamStatesByEnvironment();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const handleNewThread = useNewThreadHandler();
@@ -52,10 +57,20 @@ function IndexDraftLanding() {
       .filter((environment) => isTeamHubOnlyServerConfig(environment.serverConfig))
       .map((environment) => environment.environmentId),
   );
+  const personalReadOnlyIds = new Set(
+    [...teamStates].flatMap(([environmentId, state]) =>
+      state.team?.teamType === "personal" && !canCurrentMemberExecuteOnTeamHost(state)
+        ? [environmentId]
+        : [],
+    ),
+  );
   const mostRecentProject =
     sortScopedProjectsForSidebar(
       projects.filter(
-        (project) => project.archivedAt == null && !hubOnlyIds.has(project.environmentId),
+        (project) =>
+          project.archivedAt == null &&
+          !hubOnlyIds.has(project.environmentId) &&
+          !personalReadOnlyIds.has(project.environmentId),
       ),
       threads,
       "updated_at",
@@ -96,8 +111,48 @@ function IndexDraftLanding() {
       />
     ) : null;
   }
+  if (bootstrapped && personalReadOnlyIds.size > 0) {
+    return <PersonalTeamLanding />;
+  }
   // A pending environment cannot prove the workspace is empty.
   return bootstrapped ? <NoProjectsHero /> : null;
+}
+
+function PersonalTeamLanding() {
+  const gt = useGT();
+  const contentArea = workspaceAreaProps("home", 1, gt("Home"));
+  return (
+    <SidebarInset
+      {...contentArea}
+      role="main"
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      data-testid="personal-team-landing"
+    >
+      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <Empty className="flex-1">
+        <EmptyHeader className="max-w-md">
+          <EmptyTitle>
+            <T>Choose a thread</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            <T>
+              Read shared threads from the sidebar, or fork one to your own environment to continue
+              working.
+            </T>
+          </EmptyDescription>
+          <div className="mt-5 flex justify-center">
+            <Button
+              size="sm"
+              data-testid="personal-team-browse-shared"
+              onClick={() => setShowColleaguesThreads(true)}
+            >
+              <T>Show all team threads</T>
+            </Button>
+          </div>
+        </EmptyHeader>
+      </Empty>
+    </SidebarInset>
+  );
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

@@ -61,6 +61,103 @@ const makeTeamHttpFixture = () => {
 };
 
 describe("TeamHttp", () => {
+  it.live(
+    "Personal password HTTP sessions support direct bearer, cookies, DPoP, and 429 lockout",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const secretStore = yield* ServerSecretStore.ServerSecretStore;
+        const random = yield* SecureRandom.SecureRandom;
+        const owner = yield* sessions.issue({ subject: "personal-http-owner" });
+        yield* service.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "personal", name: "Personal HTTP", ownerPseudo: "creator" },
+        });
+        const invite = yield* service.createInvite({
+          sessionId: owner.sessionId,
+          payload: { role: "regular", password: "personal-http-password" },
+        });
+        const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+          Context.add(ServerSecretStore.ServerSecretStore, secretStore),
+        );
+        const httpLayer = HttpApiBuilder.layer(TeamTestApi).pipe(
+          Layer.provide(TeamHttp.layer),
+          Layer.provide(Layer.succeed(TeamService.TeamService, service)),
+          Layer.provide(Layer.succeed(SessionStore.SessionStore, sessions)),
+          Layer.provideMerge(
+            HttpPlatform.layer.pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              Layer.provideMerge(Etag.layerWeak),
+            ),
+          ),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        );
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => HttpRouter.toWebHandler(httpLayer, { disableLogger: true })),
+          (web) =>
+            Effect.gen(function* () {
+              const handle = (
+                path: string,
+                data: unknown,
+                headers?: Readonly<Record<string, string>>,
+              ) => Effect.promise(() => web.handler(postJson(path, data, headers), requestContext));
+              expect(
+                (yield* handle("/api/team/invites/redeem", {
+                  token: invite.token,
+                  pseudo: "bob",
+                  password: "wrong-password",
+                })).status,
+              ).toBe(400);
+              const redeemed = yield* handle("/api/team/invites/redeem", {
+                token: invite.token,
+                pseudo: "bob",
+                password: "personal-http-password",
+              });
+              expect(redeemed.status).toBe(200);
+              const bearer = yield* Effect.promise(() => redeemed.json());
+              expect(bearer).toMatchObject({
+                tokenType: "Bearer",
+                member: { pseudo: "bob", hasPassword: true },
+              });
+              expect(JSON.stringify(bearer)).not.toContain("personal-http-password");
+              const url = "http://127.0.0.1/api/team/auth/password-login";
+              const key = makeDpopKey();
+              const proof = key.sign({
+                method: "POST",
+                url,
+                token: "",
+                iat: Math.floor((yield* DateTime.now).epochMilliseconds / 1000),
+              });
+              const dpop = yield* handle(
+                "/api/team/auth/password-login",
+                { pseudo: "bob", password: "personal-http-password" },
+                { dpop: proof },
+              );
+              expect(dpop.status).toBe(200);
+              expect(yield* Effect.promise(() => dpop.json())).toMatchObject({ tokenType: "DPoP" });
+              const cookie = yield* handle("/api/team/auth/password-login", {
+                pseudo: "bob",
+                password: "personal-http-password",
+                establishBrowserSession: true,
+              });
+              expect(cookie.status).toBe(200);
+              expect(cookie.headers.get("set-cookie")).toContain("HttpOnly");
+              expect(cookie.headers.get("cache-control")).toBe("no-store");
+              expect(yield* Effect.promise(() => cookie.json())).not.toHaveProperty("accessToken");
+              let status = 0;
+              for (let attempt = 0; attempt < 11; attempt++)
+                status = (yield* handle("/api/team/auth/password-login", {
+                  pseudo: "unknown-member",
+                  password: "wrong-password",
+                })).status;
+              expect(status).toBe(429);
+            }),
+          (web) => Effect.promise(() => web.dispose()),
+        );
+      }).pipe(Effect.scoped, Effect.provide(makeTeamHttpFixture())),
+  );
+
   it.live("previews invites, enforces DPoP replay protection, and maps error statuses", () =>
     Effect.gen(function* () {
       const random = yield* SecureRandom.SecureRandom;

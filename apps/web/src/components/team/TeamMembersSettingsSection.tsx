@@ -1,3 +1,4 @@
+import { MemberPasswordReset } from "./MemberPasswordReset";
 import { MemberSignInLink } from "./MemberSignInLink";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -34,7 +35,9 @@ export function TeamMembersSettingsSection({
   environmentId,
   currentMember,
   members,
+  team,
 }: {
+  readonly team?: import("@t3tools/contracts").TeamWorkspace;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -58,10 +61,13 @@ export function TeamMembersSettingsSection({
   const activeOwnerCount = members.filter(
     (member) => member.status === "active" && member.role === "owner",
   ).length;
+  const personal = team?.teamType === "personal";
   const actorCanManage =
     currentMember !== null &&
     currentMember.status === "active" &&
-    canManageTeamMembers(currentMember.role);
+    (personal
+      ? currentMember.id === team.creatorMemberId
+      : canManageTeamMembers(currentMember.role));
   const actorAssignableRoles = currentMember ? assignableTeamRoles(currentMember.role) : [];
 
   const handleRoleChange = async (member: TeamMember, nextRole: TeamRole) => {
@@ -142,12 +148,18 @@ export function TeamMembersSettingsSection({
         {members.map((member) => {
           const isSelf = currentMember?.id === member.id;
           const isLastActiveOwner =
-            member.status === "active" && member.role === "owner" && activeOwnerCount <= 1;
+            !personal &&
+            member.status === "active" &&
+            member.role === "owner" &&
+            activeOwnerCount <= 1;
           const actorCanEditTarget =
             actorCanManage &&
             currentMember !== null &&
-            canModifyTeamMember(currentMember.role, member.role);
+            (personal
+              ? member.id !== team.creatorMemberId
+              : canModifyTeamMember(currentMember.role, member.role));
           const canEditRole =
+            !personal &&
             actorCanEditTarget &&
             canUpdateRoleScope &&
             member.status === "active" &&
@@ -179,12 +191,20 @@ export function TeamMembersSettingsSection({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <MemberSignInLink
-                  key={`${environmentId}:${member.id}`}
-                  environmentId={environmentId}
-                  actor={currentMember}
-                  member={member}
-                />
+                {team?.teamType === "personal" ? (
+                  currentMember?.id === team.creatorMemberId &&
+                  member.id !== team.creatorMemberId &&
+                  member.status === "active" ? (
+                    <MemberPasswordReset environmentId={environmentId} memberId={member.id} />
+                  ) : null
+                ) : (
+                  <MemberSignInLink
+                    key={`${environmentId}:${member.id}`}
+                    environmentId={environmentId}
+                    actor={currentMember}
+                    member={member}
+                  />
+                )}
                 {canEditRole ? (
                   <Select
                     value={member.role}
@@ -200,7 +220,13 @@ export function TeamMembersSettingsSection({
                       data-testid={`team-member-role-select-${member.pseudo}`}
                       aria-label={gt("Role for {pseudo}", { pseudo: member.pseudo })}
                     >
-                      <SelectValue>{formatTeamRoleLabel(member.role, gt)}</SelectValue>
+                      <SelectValue>
+                        {personal
+                          ? member.id === team.creatorMemberId
+                            ? gt("Creator")
+                            : gt("Member")
+                          : formatTeamRoleLabel(member.role, gt)}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectPopup align="end">
                       {actorAssignableRoles.map((role) => (
@@ -216,7 +242,11 @@ export function TeamMembersSettingsSection({
                   </Select>
                 ) : (
                   <Badge variant="secondary" size="sm">
-                    {formatTeamRoleLabel(member.role, gt)}
+                    {personal
+                      ? member.id === team.creatorMemberId
+                        ? gt("Creator")
+                        : gt("Member")
+                      : formatTeamRoleLabel(member.role, gt)}
                   </Badge>
                 )}
 

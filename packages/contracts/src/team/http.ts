@@ -4,6 +4,7 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
 import {
+  TeamPasswordLoginRequest,
   TeamReconnectRequest,
   TeamReconnectPreview,
   TeamInvitePreviewRequest,
@@ -69,7 +70,21 @@ export class TeamHttpInternalError extends Schema.TaggedError<TeamHttpInternalEr
   }
 }
 
+export class TeamHttpRateLimitedError extends Schema.TaggedError<TeamHttpRateLimitedError>()(
+  "TeamHttpRateLimitedError",
+  { code: TeamOperationErrorCode, message: Schema.String },
+  { httpApiStatus: 429 },
+) {
+  [HttpServerRespondable.symbol]() {
+    return HttpServerResponse.schemaJson(TeamHttpRateLimitedError)(this, {
+      status: 429,
+      headers: { "retry-after": "900" },
+    });
+  }
+}
+
 const TeamHttpErrors = [
+  TeamHttpRateLimitedError,
   TeamHttpBadRequestError,
   TeamHttpConflictError,
   TeamHttpNotFoundError,
@@ -77,6 +92,14 @@ const TeamHttpErrors = [
 ] as const;
 
 export class EnvironmentTeamHttpApi extends HttpApiGroup.make("team")
+  .add(
+    HttpApiEndpoint.post("passwordLogin", "/api/team/auth/password-login", {
+      headers: OptionalDpopHeaders,
+      payload: TeamPasswordLoginRequest,
+      success: TeamRedeemInviteResponse,
+      error: TeamHttpErrors,
+    }),
+  )
   .add(
     HttpApiEndpoint.post("previewReconnect", "/api/team/reconnect/preview", {
       payload: TeamReconnectRequest,

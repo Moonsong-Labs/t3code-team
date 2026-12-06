@@ -1,7 +1,24 @@
-import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  ScheduledTaskId,
+  TeamId,
+  TeamMemberId,
+  TeamViewId,
+  type TeamPseudo,
+  type ScheduledTask,
+} from "@t3tools/contracts";
+import { EMPTY_TEAM_ENVIRONMENT_STATE } from "@t3tools/client-runtime/team";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({
+  allowed: true,
+  toggle: vi.fn(),
+  run: vi.fn(),
+  query: vi.fn(),
+  personal: null as "creator" | "colleague" | null,
+  assigned: false,
+}));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -25,11 +42,56 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
+  useEnvironmentQuery: (() => {
+    state.query();
+    return { data: { tasks: [task] }, error: null };
+  }) as never,
 }));
 vi.mock(import("../../state/team"), async (importOriginal) => ({
   ...(await importOriginal()),
   useTeamStatesByEnvironment: () => new Map(),
+  useTeamEnvironmentState: () =>
+    state.personal === null
+      ? EMPTY_TEAM_ENVIRONMENT_STATE
+      : {
+          ...EMPTY_TEAM_ENVIRONMENT_STATE,
+          singleAccountMode: true,
+          team: {
+            id: TeamId.make("team"),
+            name: "Personal host",
+            teamType: "personal" as const,
+            creatorMemberId: TeamMemberId.make("creator"),
+            defaultViewId: TeamViewId.make("default"),
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+          currentMember: {
+            id: TeamMemberId.make(state.personal),
+            teamId: TeamId.make("team"),
+            pseudo: state.personal as TeamPseudo,
+            role: "owner" as const,
+            status: "active" as const,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+          attributionByThreadId: state.assigned
+            ? new Map([
+                [
+                  threadId,
+                  {
+                    threadId,
+                    teamId: TeamId.make("team"),
+                    creatorMemberId: TeamMemberId.make("creator"),
+                    creatorPseudo: "creator" as TeamPseudo,
+                    viewId: TeamViewId.make("default"),
+                    locked: false,
+                    lockedByMemberId: null,
+                    createdAt: "2026-01-01T00:00:00Z",
+                  },
+                ],
+              ])
+            : new Map(),
+        },
 }));
 
 import { act, render as renderUi } from "../../../test/render";
@@ -47,6 +109,9 @@ const task = {
 
 async function setup() {
   state.allowed = true;
+  state.personal = null;
+  state.assigned = false;
+  state.query.mockClear();
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
 
@@ -89,3 +154,19 @@ it("rejects a retained toggle after task permission is revoked", async () => {
   await act(async () => byLabel("Pause Daily review").click());
   expect(state.toggle).toHaveBeenCalledOnce();
 });
+
+it.each([
+  { member: "colleague" as const, assigned: true, queries: false },
+  { member: "creator" as const, assigned: true, queries: false },
+  { member: "creator" as const, assigned: false, queries: true },
+])(
+  "queries Personal host automations only for private creator threads ($member, assigned=$assigned)",
+  async ({ member, assigned, queries }) => {
+    await using fixture = await setup();
+    state.personal = member;
+    state.assigned = assigned;
+    await fixture.renderPanel();
+    if (queries) expect(state.query).toHaveBeenCalled();
+    else expect(state.query).not.toHaveBeenCalled();
+  },
+);

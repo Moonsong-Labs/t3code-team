@@ -11,8 +11,11 @@ export {
   type TeamInvitePreviewInput,
 } from "./state.ts";
 export {
+  isCreatorPersonalProject,
+  resolveProjectWorkspaceTeamId,
   canCurrentMemberExecuteOnTeamHost,
   canCurrentMemberChangeThreadView,
+  canCurrentMemberManageTeamProjects,
   canCurrentMemberConfigurePrivilegedTeamScheduledTask,
   canCurrentMemberCreateTeamScheduledTask,
   canCurrentMemberInterruptThread,

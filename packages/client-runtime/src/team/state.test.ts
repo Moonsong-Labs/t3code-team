@@ -33,6 +33,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   applyTeamStreamEvent,
   canCurrentMemberChangeThreadView,
+  canCurrentMemberManageTeamProjects,
   canCurrentMemberConfigurePrivilegedTeamScheduledTask,
   canCurrentMemberCreateTeamScheduledTask,
   canCurrentMemberInterruptThread,
@@ -133,6 +134,50 @@ const bob: TeamMember = {
 };
 
 describe("team client-runtime state and presentation", () => {
+  it("gives Personal project administration to the active creator independently of stored roles", () => {
+    const personal = {
+      ...EMPTY_TEAM_ENVIRONMENT_STATE,
+      team: { ...team, teamType: "personal" as const, creatorMemberId: aliceId },
+      currentMember: { ...alice, role: "regular" as const },
+    };
+    expect(canCurrentMemberManageTeamProjects(personal)).toBe(true);
+    expect(
+      canCurrentMemberManageTeamProjects({ ...personal, currentMember: { ...bob, role: "owner" } }),
+    ).toBe(false);
+    expect(
+      canCurrentMemberManageTeamProjects({
+        ...personal,
+        currentMember: { ...alice, status: "suspended" },
+      }),
+    ).toBe(false);
+    expect(canCurrentMemberManageTeamProjects({ ...personal, team, currentMember: alice })).toBe(
+      true,
+    );
+    expect(canCurrentMemberManageTeamProjects({ ...personal, team, currentMember: bob })).toBe(
+      false,
+    );
+  });
+
+  it("keeps upstream turn controls for unattributed private Personal host threads", () => {
+    expect(
+      resolveTeamThreadTurnControls({
+        teamState: {
+          ...EMPTY_TEAM_ENVIRONMENT_STATE,
+          team: { ...team, teamType: "personal", creatorMemberId: aliceId },
+          currentMember: alice,
+        },
+        threadId: aliceThreadId,
+      }),
+    ).toEqual({
+      isTeamThread: false,
+      canSteerActiveTurn: true,
+      canPromoteQueuedRun: true,
+      canInterrupt: true,
+      canRespondToRuntimeRequest: true,
+      isExplicitAdminInterrupt: false,
+    });
+  });
+
   it("short-circuits filtering and formatting in personal mode", () => {
     const personalStates = new Map([[envId, EMPTY_TEAM_ENVIRONMENT_STATE]]);
     expect(hasActiveTeamEnvironment(personalStates)).toBe(false);
@@ -2294,6 +2339,10 @@ describe("team client-runtime state and presentation", () => {
     ).toBeNull();
     const personalHubState = {
       ...hubState,
+      views: hubState.views.map((view) => ({
+        ...view,
+        readRule: { all: true, roles: [], memberIds: [] },
+      })),
       team: { ...hubState.team!, teamType: "personal" as const },
     };
     expect(listCreatableTeamViews(personalHubState)).toEqual([]);

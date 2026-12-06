@@ -1,3 +1,4 @@
+import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -105,15 +106,17 @@ describe("Team WS access enforcement helpers", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "owner" },
+          payload: { role: "regular", password: "personal-test-password" },
         });
         const joined = yield* team.redeemInvite({
+          password: "personal-test-password",
           token: invite.token,
           pseudo: "colleague",
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
         const threadId = ThreadId.make("creator-shared");
+        yield* seedAssignedPersonalThread(threadId);
         yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId });
         for (const command of [
           {

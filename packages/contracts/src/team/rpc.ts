@@ -9,6 +9,8 @@ import {
   EnvironmentAuthorizationError,
 } from "../auth.ts";
 import {
+  TeamSetMemberPasswordInput,
+  TeamSetPublicServerUrlInput,
   TeamAssignProjectInput,
   TeamAttachEnvironmentInput,
   TeamAutomationGitHubIdentity,
@@ -129,6 +131,8 @@ export const TEAM_WS_METHODS = {
   teamUpdateMemberRole: "team.updateMemberRole",
   teamUpdateMemberStatus: "team.updateMemberStatus",
   teamCreateMemberReconnectLink: "team.createMemberReconnectLink",
+  teamSetMemberPassword: "team.setMemberPassword",
+  teamSetPublicServerUrl: "team.setPublicServerUrl",
   teamCreateInvite: "team.createInvite",
   teamRevokeInvite: "team.revokeInvite",
   teamCreateView: "team.createView",
@@ -202,6 +206,8 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamUpdateMemberRole]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamUpdateMemberStatus]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamCreateMemberReconnectLink]: AuthAccessWriteScope,
+  [TEAM_WS_METHODS.teamSetMemberPassword]: AuthAccessWriteScope,
+  [TEAM_WS_METHODS.teamSetPublicServerUrl]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamCreateInvite]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamRevokeInvite]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamCreateView]: AuthOrchestrationOperateScope,
@@ -683,6 +689,16 @@ export const TeamWsRpcGroup = RpcGroup.make(
   Rpc.make(TEAM_WS_METHODS.teamCreateMemberReconnectLink, {
     payload: TeamCreateMemberReconnectLinkInput,
     success: TeamCreateMemberReconnectLinkResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamSetMemberPassword, {
+    payload: TeamSetMemberPasswordInput,
+    success: TeamMember,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamSetPublicServerUrl, {
+    payload: TeamSetPublicServerUrlInput,
+    success: TeamWorkspace,
     error: TeamRpcError,
   }),
   WsTeamCreateInviteRpc,

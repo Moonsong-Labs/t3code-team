@@ -5,8 +5,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import {
-  resolveOwningTeamEnvironment,
-  resolveProjectTeamAssignment,
+  canCurrentMemberExecuteOnTeamHost,
+  resolveProjectWorkspaceTeamId,
   resolveThreadTeamId,
 } from "@t3tools/client-runtime/team";
 import type { EnvironmentId, ProjectId, RepositoryIdentity, ThreadId } from "@t3tools/contracts";
@@ -57,6 +57,15 @@ type Thread = {
   readonly projectId: ProjectId;
 };
 
+function usePersonalWorkspaceEnabled(states: ReturnType<typeof useTeamStatesByEnvironment>) {
+  const directTeamWeb = useDirectTeamWeb();
+  const enabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
+  const creator = [...states.values()].some(
+    (state) => state.team?.teamType === "personal" && canCurrentMemberExecuteOnTeamHost(state),
+  );
+  return (enabled || creator) && !directTeamWeb;
+}
+
 export function useSidebarWorkspace(
   projects: ReadonlyMap<string, Project>,
   routeThread: Thread | undefined,
@@ -64,14 +73,9 @@ export function useSidebarWorkspace(
   const states = useTeamStatesByEnvironment();
   const teams = useWorkspaceTeams();
   const selected = useAtomValue(workspaceAtom);
-  const directTeamWeb = useDirectTeamWeb();
-  const personalEnabled =
-    useClientSettings((settings) => settings.personalWorkspaceEnabled) && !directTeamWeb;
+  const personalEnabled = usePersonalWorkspaceEnabled(states);
   const projectTeam = (project: Project) =>
-    resolveOwningTeamEnvironment({ environmentId: project.environmentId, teamStates: states })
-      ?.teamState.team?.id ??
-    resolveProjectTeamAssignment({ project, teamStates: states })?.team.id ??
-    null;
+    resolveProjectWorkspaceTeamId({ project, teamStates: states });
   const threadTeam = (thread: Thread) =>
     resolveThreadTeamId({
       environmentId: thread.environmentId,
@@ -120,9 +124,8 @@ export function TeamWorkspaceBar({
   const gt = useGT();
   const teams = useWorkspaceTeams();
   const personalIcon = useClientSettings((settings) => settings.personalWorkspaceIcon);
-  const directTeamWeb = useDirectTeamWeb();
-  const personalEnabled =
-    useClientSettings((settings) => settings.personalWorkspaceEnabled) && !directTeamWeb;
+  const states = useTeamStatesByEnvironment();
+  const personalEnabled = usePersonalWorkspaceEnabled(states);
   const tabs = [
     ...(personalEnabled ? [{ id: null, name: "me", icon: personalIcon }] : []),
     ...teams,

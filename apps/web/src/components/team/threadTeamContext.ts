@@ -1,4 +1,5 @@
 import {
+  isCreatorPersonalProject,
   canCurrentMemberLeaveThreadNote,
   canCurrentMemberResolveThreadNotes,
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -37,7 +38,12 @@ export function resolveThreadTeamContext(input: {
 }): ResolvedThreadTeamContext {
   const teamStates = input.teamStates;
   const owning = resolveOwningTeamEnvironment(input);
-  const directState = owning?.teamState ?? null;
+  const directState =
+    input.project &&
+    owning?.teamEnvironmentId === input.environmentId &&
+    isCreatorPersonalProject(owning?.teamState, input.project.id)
+      ? null
+      : (owning?.teamState ?? null);
   if (owning !== null && directState !== null && directState.team !== null) {
     const envAccess = resolveTeamThreadEnvironmentAccessForClient({
       teamState: directState,

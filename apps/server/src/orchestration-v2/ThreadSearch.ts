@@ -388,6 +388,9 @@ export class ThreadSearch extends Context.Service<
       input: OrchestrationSearchThreadsInput & {
         readonly projectId?: ProjectId | undefined;
         readonly includeBranch?: boolean;
+        readonly filterBranchThreadIds?: (
+          ids: ReadonlyArray<ThreadId>,
+        ) => Effect.Effect<ReadonlySet<ThreadId>>;
         readonly filterReadableThreadIds?: (
           ids: ReadonlyArray<ThreadId>,
         ) => Effect.Effect<ReadonlySet<ThreadId>>;
@@ -406,6 +409,9 @@ export class ThreadSearch extends Context.Service<
       readonly environmentLabel?: string | undefined;
       readonly messageThreadIds: ReadonlyArray<ThreadId>;
       readonly includeBranch?: boolean;
+      readonly filterBranchThreadIds?: (
+        ids: ReadonlyArray<ThreadId>,
+      ) => Effect.Effect<ReadonlySet<ThreadId>>;
       readonly filterReadableThreadIds?: (
         ids: ReadonlyArray<ThreadId>,
       ) => Effect.Effect<ReadonlySet<ThreadId>>;
@@ -684,15 +690,21 @@ export const make = Effect.gen(function* () {
         ? allCandidates
         : allCandidates.filter((row) => readable.has(row.thread.id));
     if (candidates.length === 0) return { matches: [] };
+    const branchReadable =
+      input.filterBranchThreadIds === undefined
+        ? undefined
+        : yield* input.filterBranchThreadIds(candidates.map((row) => row.thread.id));
+    const includeBranchFor = (id: ThreadId) =>
+      input.includeBranch !== false && (branchReadable === undefined || branchReadable.has(id));
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,
         {
           id: row.thread.id,
           title: row.thread.title,
-          branch: input.includeBranch === false ? null : row.thread.branch,
+          branch: includeBranchFor(row.thread.id) ? row.thread.branch : null,
           projectTitle: row.projectTitle,
-          pullRequests: input.includeBranch === false ? [] : threadSearchPullRequests(row.thread),
+          pullRequests: includeBranchFor(row.thread.id) ? threadSearchPullRequests(row.thread) : [],
           // Like the clients: what the user last wrote, else when the thread began.
           activityAt: Date.parse(
             row.latestUserMessageAt ?? DateTime.formatIso(row.thread.createdAt),
@@ -747,6 +759,7 @@ export const make = Effect.gen(function* () {
     environmentLabel,
     messageThreadIds,
     includeBranch,
+    filterBranchThreadIds,
     filterReadableThreadIds,
   }) {
     const normalizedQuery = foldSearchQuery(query);
@@ -758,20 +771,25 @@ export const make = Effect.gen(function* () {
       const readable = yield* filterReadableThreadIds(candidates.map((row) => row.id));
       candidates = candidates.filter((row) => readable.has(row.id));
     }
+    const branchReadable =
+      filterBranchThreadIds === undefined
+        ? undefined
+        : yield* filterBranchThreadIds(candidates.map((row) => row.id));
+    const includeBranchFor = (id: ThreadId) =>
+      includeBranch !== false && (branchReadable === undefined || branchReadable.has(id));
     const subjectOf = (row: typeof OlderSettledTitleRow.Type): ThreadSearchSubject => ({
       id: row.id,
       title: row.title,
-      branch: includeBranch === false ? null : row.branch,
+      branch: includeBranchFor(row.id) ? row.branch : null,
       projectTitle: row.projectTitle,
       environmentLabel: environmentLabel ?? null,
-      pullRequests:
-        includeBranch === false
-          ? []
-          : threadSearchPullRequests({
-              pullRequests: row.pullRequests ?? undefined,
-              linkedPullRequest: row.linkedPullRequest,
-              branchPullRequest: row.branchPullRequest,
-            }),
+      pullRequests: !includeBranchFor(row.id)
+        ? []
+        : threadSearchPullRequests({
+            pullRequests: row.pullRequests ?? undefined,
+            linkedPullRequest: row.linkedPullRequest,
+            branchPullRequest: row.branchPullRequest,
+          }),
       // Like the clients: what the user last wrote, else when the thread began.
       activityAt: Date.parse(row.latestUserMessageAt ?? row.createdAt),
       opens: Option.getOrNull(decodeThreadOpens(row.opens)),

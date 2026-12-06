@@ -8,6 +8,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStora
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
+import { teamEnvironment } from "../state/team";
 import { environmentSession } from "../state/session";
 import { toastManager } from "./ui/toast";
 
@@ -20,6 +21,13 @@ interface LegacyPermissionEnvironment {
 const legacyPermissionEnvironmentsAtom = Atom.make((get) =>
   get(environmentSummaries.identitiesAtom).filter(({ environmentId }) => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
+    const team = get(teamEnvironment.state(environmentId));
+    // Personal colleagues intentionally receive only the collaboration scope subset.
+    if (
+      team._tag === "Initial" ||
+      (team._tag === "Success" && team.value.team?.teamType === "personal")
+    )
+      return false;
     return (
       session._tag === "Success" && !session.waiting && sessionHasLegacyPermissions(session.value)
     );

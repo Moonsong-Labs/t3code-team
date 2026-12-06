@@ -6,6 +6,51 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { runTeamMigrations, TEAM_MIGRATIONS } from "./migrations.ts";
 
 describe("team sidecar migrations", () => {
+  it.effect.each(["personal", "professional"] as const)(
+    "migrates %s View rules without broadening access",
+    (teamType) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE team_schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`;
+        for (const migration of TEAM_MIGRATIONS.filter((migration) => migration.id < 22)) {
+          yield* migration.up(sql);
+          yield* sql`INSERT INTO team_schema_migrations VALUES (${migration.id}, ${migration.name}, '2026-01-01')`;
+        }
+        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, creator_member_id, created_at, updated_at) VALUES ('team', 1, 'Team', 'default', ${teamType}, 'creator', '2026-01-01', '2026-01-01')`;
+        for (const [id, role] of [
+          ["creator", "owner"],
+          ["staff", "admin"],
+          ["explicit", "regular"],
+        ])
+          yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES (${id}, 'team', ${id}, ${role}, 'active', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('removed', 'team', 'removed', 'admin', 'removed', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_views (id, team_id, name, is_default, read_roles_json, read_member_ids_json, post_roles_json, post_member_ids_json, created_at, updated_at) VALUES ('default', 'team', 'Default', 1, '["owner","admin","modo","regular"]', '[]', '[]', '[]', '2026-01-01', '2026-01-01'), ('restricted', 'team', 'Restricted', 0, '["admin"]', '["explicit"]', '[]', '[]', '2026-01-01', '2026-01-01')`;
+        yield* runTeamMigrations();
+        const rows = yield* sql<{
+          id: string;
+          read_all: number;
+          read_roles_json: string;
+          read_member_ids_json: string;
+        }>`SELECT id, read_all, read_roles_json, read_member_ids_json FROM team_views ORDER BY id`;
+        expect(rows[0]?.read_all).toBe(teamType === "personal" ? 1 : 0);
+        expect(rows[1]?.read_all).toBe(0);
+        expect(JSON.parse(rows[1]!.read_roles_json)).toEqual(
+          teamType === "personal" ? [] : ["admin"],
+        );
+        expect(JSON.parse(rows[1]!.read_member_ids_json).sort()).toEqual(
+          teamType === "personal" ? ["explicit", "staff"] : ["explicit"],
+        );
+        expect(
+          (yield* sql<{ role: string }>`SELECT role FROM team_members ORDER BY id`).map(
+            (row) => row.role,
+          ),
+        ).toEqual(
+          teamType === "personal"
+            ? ["regular", "regular", "regular", "regular"]
+            : ["owner", "regular", "admin", "admin"],
+        );
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
   it.effect(
     "retires legacy subscription registrations and usage before new schemas decode them",
     () =>

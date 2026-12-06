@@ -45,7 +45,11 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { formatTeamThreadTitle } from "@t3tools/client-runtime/team";
-import { readTeamThreadPostPermission, useTeamThreadCreatorPseudo } from "../../state/team";
+import {
+  readTeamThreadPostPermission,
+  useTeamThreadPostPermission,
+  useTeamThreadCreatorPseudo,
+} from "../../state/team";
 import { TeamPseudoPrefix } from "../team/TeamPseudoPrefix";
 import { TeamThreadAccessControls } from "../team/TeamThreadAccessControls";
 import { TeamThreadFollowButton } from "../team/TeamThreadFollowButton";
@@ -99,10 +103,10 @@ export const ChatHeader = memo(function ChatHeader({
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const creatorPseudo = useTeamThreadCreatorPseudo(activeThreadEnvironmentId, activeThreadId);
   const displayThreadTitle = formatTeamThreadTitle(activeThreadTitle, creatorPseudo);
-  const canOperateThread = useEnvironmentScope(
-    activeThreadEnvironmentId,
-    AuthOrchestrationOperateScope,
-  );
+  const postPermission = useTeamThreadPostPermission(activeThreadEnvironmentId, activeThreadId);
+  const canOperateThread =
+    useEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope) &&
+    postPermission.canPost;
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,

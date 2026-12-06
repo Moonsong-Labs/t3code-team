@@ -1,3 +1,4 @@
+import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -114,10 +115,14 @@ const withThreadCaller = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => effect.pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope));
 
-const withClientCaller = <A, E, R>(sessionId: AuthSessionId, effect: Effect.Effect<A, E, R>) =>
+const withClientCaller = <A, E, R>(
+  sessionId: AuthSessionId,
+  effect: Effect.Effect<A, E, R>,
+  environmentId = EnvironmentId.make("env-test"),
+) =>
   effect.pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, {
-      environmentId: EnvironmentId.make("env-test"),
+      environmentId,
       capabilities: new Set<McpInvocationContext.McpCapability>(),
       issuedAt: 1_700_000_000_000,
       requestNamespace: "test-client",
@@ -144,9 +149,10 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         });
         const invitation = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "admin" },
+          payload: { role: "regular", password: "personal-test-password" },
         });
         const joined = yield* team.redeemInvite({
+          password: "personal-test-password",
           token: invitation.token,
           pseudo: "bob",
           client: testClient,
@@ -157,21 +163,59 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           payload: {
             name: "Private",
             readRule: { roles: [], memberIds: [init.owner.id] },
-            postRule: { roles: ["owner", "admin"], memberIds: [] },
+            postRule: { roles: [], memberIds: [] },
           },
         });
         expect(privateView.postRule).toEqual({ roles: [], memberIds: [] });
         const sharedThread = ThreadId.make("personal-shared");
         const privateThread = ThreadId.make("personal-private");
+        yield* seedAssignedPersonalThread(sharedThread);
+        yield* seedAssignedPersonalThread(privateThread);
         yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId: sharedThread });
         yield* team.recordThreadCreated({
           sessionId: owner.sessionId,
           threadId: privateThread,
           viewId: privateView.id,
         });
+        const personalThread = ThreadId.make("personal-unassigned");
+        const unassignedProject = yield* seedAssignedPersonalThread(personalThread);
+        yield* team.unassignProject({
+          sessionId: owner.sessionId,
+          payload: { projectId: unassignedProject },
+        });
+        yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId: personalThread });
+        yield* withClientCaller(owner.sessionId, TeamMcpAccess.assertCanReadThread(personalThread));
+        const privateProjectFailure = yield* Effect.result(
+          withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.assertCanAccessProject(unassignedProject),
+          ),
+        );
+        const missingProjectFailure = yield* Effect.result(
+          withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.assertCanAccessProject(ProjectId.make("missing-personal-project")),
+          ),
+        );
+        expect(privateProjectFailure).toEqual(missingProjectFailure);
+        expect(privateProjectFailure).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "capability_denied" },
+        });
+        expect([
+          ...(yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread, personalThread]),
+          )),
+        ]).toEqual([sharedThread, privateThread, personalThread]);
+        expect(
+          (yield* Effect.result(
+            withClientCaller(admin.sessionId, TeamMcpAccess.assertCanReadThread(personalThread)),
+          ))._tag,
+        ).toBe("Failure");
         const readable = yield* withClientCaller(
           admin.sessionId,
-          TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread]),
+          TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread, personalThread]),
         );
         expect([...readable]).toEqual([sharedThread]);
         expect(
@@ -230,10 +274,16 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             ))._tag,
           ).toBe("Failure");
         }
-        yield* team.updateMemberRole({
-          sessionId: owner.sessionId,
-          payload: { memberId: joined.member.id, role: "owner" },
-        });
+        expect(
+          (yield* Effect.result(
+            team.updateMemberRole({
+              sessionId: owner.sessionId,
+              payload: { memberId: joined.member.id, role: "owner" },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE team_members SET role = 'owner' WHERE id = ${joined.member.id}`;
         expect(
           (yield* Effect.result(
             withClientCaller(
@@ -283,6 +333,306 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         });
         expect(approved.status).toBe("accepted");
         expect(approved.editedBody).toBe("Owner-reviewed suggestion.");
+        const personalProject = yield* seedAssignedPersonalThread(ThreadId.make("creator-private"));
+        yield* team.unassignProject({
+          sessionId: owner.sessionId,
+          payload: { projectId: personalProject },
+        });
+        const personalToken = yield* registry.issue({
+          threadId: ThreadId.make("creator-private"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          actingMemberId: init.owner.id,
+        });
+        const personalCaller = yield* registry.resolve(
+          personalToken.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        expect(personalCaller).not.toBeNull();
+        yield* withThreadCaller(
+          personalCaller!,
+          TeamMcpAccess.assertCanReadThread(ThreadId.make("creator-private")),
+        );
+        yield* withThreadCaller(personalCaller!, TeamMcpAccess.assertCanAccessCallerThread("read"));
+        for (const name of ["delegate_task", "schedule_task", "t3_thread_launch", "terminal_read"])
+          yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.assertPersonalTeamToolAllowed(name),
+          );
+        expect(
+          yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.isThreadTextOnly(ThreadId.make("creator-private")),
+          ),
+        ).toBe(false);
+        expect(
+          yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.isThreadTextOnly(ThreadId.make("creator-private")),
+          ),
+        ).toBe(false);
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+            projectId: personalProject,
+          }),
+        );
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              owner.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                projectId: ProjectId.make(`project:${sharedThread}`),
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        const peerMirror = ThreadId.make("peer-text-only-mirror");
+        yield* seedAssignedPersonalThread(peerMirror);
+        const repo = yield* TeamRepository.TeamRepository;
+        yield* repo.recordThreadAttribution({
+          threadId: peerMirror,
+          teamId: init.team.id,
+          creatorMemberId: joined.member.id,
+          viewId: init.team.defaultViewId,
+          isLocalSynced: true,
+          executionEnvironmentId: EnvironmentId.make("peer-laptop"),
+          createdAt: init.team.createdAt,
+        });
+        expect(
+          yield* withThreadCaller(personalCaller!, TeamMcpAccess.isThreadTextOnly(peerMirror)),
+        ).toBe(true);
+        expect([
+          ...(yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.textOnlyThreadIds([peerMirror, ThreadId.make("creator-private")]),
+          )),
+        ]).toEqual([peerMirror]);
+        const privateId = ThreadId.make("creator-private");
+        const sharedProject = ProjectId.make(`project:${sharedThread}`);
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(caller!, TeamMcpAccess.assertCanReadThread(privateId)),
+          ))._tag,
+        ).toBe("Failure");
+        expect([
+          ...(yield* withThreadCaller(
+            caller!,
+            TeamMcpAccess.filterReadableThreadIds([sharedThread, privateId]),
+          )),
+        ]).toEqual([sharedThread]);
+        yield* withThreadCaller(personalCaller!, TeamMcpAccess.assertCanReadThread(privateId));
+        yield* withClientCaller(owner.sessionId, TeamMcpAccess.assertCanReadThread(privateId));
+        expect([
+          ...(yield* withThreadCaller(
+            caller!,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject]);
+        expect([
+          ...(yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject, personalProject]);
+        expect([
+          ...(yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject, personalProject]);
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(caller!, TeamMcpAccess.assertCanAccessProject(personalProject)),
+          ))._tag,
+        ).toBe("Failure");
+        const deniedTargets = [
+          ["t3_thread_launch", { projectId: sharedProject }],
+          ["t3_thread_send", { threadId: sharedThread }],
+          ["t3_thread_send_attachments", { threadId: sharedThread }],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: privateId, targetThreadId: sharedThread },
+          ],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: sharedThread, targetThreadId: privateId },
+          ],
+          ["schedule_task", { projectId: personalProject, threadId: sharedThread }],
+          ...[
+            "t3_thread_configure",
+            "t3_thread_wait",
+            "t3_queue",
+            "t3_pending_request",
+            "t3_thread_transfer",
+            "t3_worktree_list",
+          ].map((name) => [name, { threadId: peerMirror }] as const),
+        ] as const;
+        for (const [name, params] of deniedTargets) {
+          for (const mode of ["thread", "oauth"] as const) {
+            const check = TeamMcpAccess.assertPersonalTeamToolAllowed(name, params);
+            expect(
+              (yield* Effect.result(
+                mode === "thread"
+                  ? withThreadCaller(personalCaller!, check)
+                  : withClientCaller(owner.sessionId, check),
+              ))._tag,
+              `${mode} ${name} must validate all targets`,
+            ).toBe("Failure");
+          }
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              personalCaller!,
+              TeamMcpAccess.authorizeChildThreadCreation({
+                sourceThreadId: privateId,
+                projectId: sharedProject,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* withThreadCaller(
+          personalCaller!,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_transfer", {
+            action: "merge_back",
+            threadId: privateId,
+            targetThreadId: personalThread,
+          }),
+        );
+        const taskId = ScheduledTaskId.make("oauth-private-task");
+        yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES (${taskId}, 'Private schedule', 'Check', 1, '{}', ${personalProject}, ${privateId}, '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0)`;
+        for (const [name, params] of [
+          ["t3_thread_launch", { projectId: personalProject }],
+          ["t3_project_update", { projectId: personalProject }],
+          ["t3_project_read", { projectId: personalProject }],
+          ["list_scheduled_tasks", { projectId: personalProject }],
+          ["list_scheduled_tasks", {}],
+          ["delete_scheduled_task", { scheduledTaskId: taskId }],
+          ["t3_thread_send", { threadId: privateId }],
+          ["t3_thread_send_attachments", { threadId: privateId }],
+          ["t3_thread_transfer", { action: "fork", threadId: privateId }],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: privateId, targetThreadId: personalThread },
+          ],
+          ["schedule_task", { projectId: personalProject }],
+          ["schedule_task", { scheduledTaskId: taskId, enabled: false }],
+          ["run_scheduled_task_now", { taskId }],
+          ...["t3_thread_interrupt", "t3_thread_update", "t3_queue", "t3_thread_configure"].map(
+            (name) => [name, { threadId: privateId }] as const,
+          ),
+        ] as const) {
+          expect(
+            (yield* Effect.result(
+              withThreadCaller(caller!, TeamMcpAccess.assertPersonalTeamToolAllowed(name, params)),
+            ))._tag,
+            `shared caller cannot use ${name} on private resources`,
+          ).toBe("Failure");
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              caller!,
+              TeamMcpAccess.authorizeChildThreadCreation({
+                sourceThreadId: sharedThread,
+                projectId: personalProject,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        for (const mode of ["thread", "oauth"] as const) {
+          const asPrivate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            mode === "thread"
+              ? withThreadCaller(personalCaller!, effect)
+              : withClientCaller(owner.sessionId, effect);
+          yield* asPrivate(
+            TeamMcpAccess.assertPersonalTeamToolAllowed("delete_scheduled_task", {
+              scheduledTaskId: taskId,
+            }),
+          );
+          yield* asPrivate(TeamMcpAccess.assertPersonalTeamToolAllowed("list_scheduled_tasks", {}));
+          yield* asPrivate(TeamMcpAccess.assertIsAdmin(undefined, "team:environment:settings"));
+          expect(
+            (yield* Effect.result(
+              asPrivate(TeamMcpAccess.assertIsAdmin(undefined, "team:environment:write")),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              caller!,
+              TeamMcpAccess.assertIsAdmin(undefined, "team:environment:settings"),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("list_scheduled_tasks", {}),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        const hostEnvironment = yield* (yield* ServerEnvironment.ServerEnvironment)
+          .getEnvironmentId;
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              owner.sessionId,
+              TeamMcpAccess.authorizeChildThreadCreation({ projectId: sharedProject }),
+              hostEnvironment,
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.authorizeChildThreadCreation({ projectId: personalProject }),
+          hostEnvironment,
+        );
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+            scheduledTaskId: taskId,
+            enabled: false,
+          }),
+        );
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("run_scheduled_task_now", {
+            taskId,
+          }),
+        );
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                scheduledTaskId: taskId,
+                enabled: false,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* sql`UPDATE scheduled_tasks SET project_id = ${sharedProject}, thread_id = ${sharedThread} WHERE task_id = ${taskId}`;
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              personalCaller!,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                scheduledTaskId: taskId,
+                projectId: personalProject,
+                enabled: false,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+
+        expect([
+          ...(yield* withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.filterReadableThreadIds([ThreadId.make("creator-private")]),
+          )),
+        ]).toEqual([]);
       }).pipe(Effect.provide(makeTeamLayer())),
   );
 

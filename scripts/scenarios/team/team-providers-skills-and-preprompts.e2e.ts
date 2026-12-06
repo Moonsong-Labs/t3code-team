@@ -90,9 +90,15 @@ async function createInviteLink(input: {
 }): Promise<string> {
   const { inviter, roleLabel, pseudo } = input;
   await openTeamInviteForm(inviter.page);
-  await inviter.page.getByTestId("team-invite-role-select").click();
-  await inviter.page.getByRole("option", { name: roleLabel }).click();
+  if (await inviter.page.getByTestId("team-invite-role-select").isVisible()) {
+    await inviter.page.getByTestId("team-invite-role-select").click();
+    await inviter.page.getByRole("option", { name: roleLabel }).click();
+  }
   await inviter.page.getByTestId("team-invite-pseudo-input").fill(pseudo);
+  if (await inviter.page.getByLabel("Member password", { exact: true }).isVisible())
+    await inviter.page
+      .getByLabel("Member password", { exact: true })
+      .fill("scenario-member-password");
   await inviter.page.getByTestId("team-invite-create").click();
   await inviter.page
     .getByTestId("team-invite-generated")
@@ -109,13 +115,18 @@ async function redeemBearerToken(input: {
   readonly request: TeamMemberHandle["page"]["request"];
   readonly teamServerOrigin: string;
   readonly joinLink: string;
+  readonly password?: string;
   readonly pseudo: string;
 }): Promise<string> {
   const parsed = parseTeamJoinLink(input.joinLink);
   expect(parsed).not.toBeNull();
   const res = await input.request.post(`${input.teamServerOrigin}/api/team/invites/redeem`, {
     headers: { "content-type": "application/json" },
-    data: { token: parsed!.token, pseudo: input.pseudo },
+    data: {
+      token: parsed!.token,
+      pseudo: input.pseudo,
+      ...(input.password ? { password: input.password } : {}),
+    },
   });
   expect(res.status()).toBe(200);
   const body = (await res.json()) as { readonly accessToken: string };
@@ -176,6 +187,7 @@ for (const teamType of ["personal", "professional"] as const) {
       request: alice.page.request,
       teamServerOrigin: topology.teamServer.origin,
       joinLink,
+      ...(teamType === "personal" ? { password: "scenario-member-password" } : {}),
       pseudo: "admin_api",
     });
     const state = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
@@ -245,7 +257,7 @@ for (const teamType of ["personal", "professional"] as const) {
       const promoted = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
       );
-      expect(promoted.ok).toBe(true);
+      expect(promoted.ok).toBe(false);
       const projects = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
           Stream.runHead,
@@ -507,7 +519,7 @@ for (const teamType of ["personal", "professional"] as const) {
         creatorToken,
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "regular" }),
       );
-      expect(demotedReader.ok).toBe(true);
+      expect(demotedReader.ok).toBe(false);
       const countVisibility = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client["team.updateMyMobileVisibility"]({
           upstreamClientThreadVisibility: "all_accessible",
@@ -560,7 +572,7 @@ for (const teamType of ["personal", "professional"] as const) {
         creatorToken,
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
       );
-      expect(promotedReader.ok).toBe(true);
+      expect(promotedReader.ok).toBe(false);
       const promotedCounts = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads](settlementQuery),
       );
@@ -688,6 +700,13 @@ for (const teamType of ["personal", "professional"] as const) {
       expect(live.ok).toBe(true);
       expect(JSON.stringify(live)).not.toMatch(/private-metadata|unassigned-metadata/);
       expect(JSON.stringify(live)).toContain("shared-live-marker");
+      const sharedNote = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.createThreadNote"]({
+          threadId: ownThreadId,
+          body: "Please consider this shared context.",
+        }),
+      );
+      expect(sharedNote.ok && sharedNote.result.status).toBe("pending");
       const revokeReady = Promise.withResolvers<void>();
       const revokedProjects = callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({ requestCompletionMarker: true }).pipe(
@@ -785,7 +804,7 @@ for (const teamType of ["personal", "professional"] as const) {
           body: "Please consider this context.",
         }),
       );
-      expect(note.ok && note.result.status).toBe("pending");
+      expect(note.ok).toBe(false);
     }
   });
 }

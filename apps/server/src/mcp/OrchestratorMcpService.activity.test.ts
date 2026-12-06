@@ -1688,7 +1688,11 @@ it("Personal shared history omits execution state and preserves message paginati
   const hiddenSourceId = ThreadId.make("PRIVATE_SOURCE_THREAD");
   const hiddenSenderId = ThreadId.make("PRIVATE_SENDER_THREAD");
   const memberId = TeamMemberId.make("creator");
-  const scope = { ...makeScope(), thread: { ...makeScope().thread!, actingMemberId: memberId } };
+  const privateCallerId = ThreadId.make("creator-private-caller");
+  const scope = {
+    ...makeScope(),
+    thread: { ...makeScope().thread!, threadId: privateCallerId, actingMemberId: memberId },
+  };
   const shell = {
     ...liveThreadShell(parentThreadId, { activeRunId }),
     linkedPullRequest: {
@@ -1794,12 +1798,25 @@ it("Personal shared history omits execution state and preserves message paginati
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          getThreadRecords: () => Effect.succeed(projection),
+          getThreadRecords: (id) =>
+            Effect.succeed({ ...projection, thread: { ...projection.thread, id } }),
           getProjectThreadRecords: () => Effect.succeed(projection),
           getThreadShell: () => Effect.succeed(shell),
           getRunCount: () => Effect.succeed(1),
-          listProjectThreads: () => Effect.succeed([shell]),
-          getShellSnapshot: () => Effect.succeed({ threads: [shell] } as never),
+          listProjectThreads: () =>
+            Effect.succeed([
+              shell,
+              { ...shell, id: privateCallerId, linkedPullRequest: null, pullRequests: [] },
+            ]),
+          getShellSnapshot: (input) =>
+            Effect.succeed({
+              threads: [
+                shell,
+                { ...shell, id: privateCallerId, linkedPullRequest: null, pullRequests: [] },
+              ].filter(
+                (entry) => input?.threadIds === undefined || input.threadIds.includes(entry.id),
+              ),
+            } as never),
           getTimelinePage: (_threadId, options) => {
             expect(options.view).toBe("messages");
             if (realPageStore !== undefined)
@@ -1825,7 +1842,7 @@ it("Personal shared history omits execution state and preserves message paginati
               id: memberId,
               teamId: TeamId.make("personal"),
               pseudo: "alice",
-              role: "owner",
+              role: "regular",
               status: "active",
               createdAt: "2026-01-01",
               updatedAt: "2026-01-01",
@@ -1848,14 +1865,14 @@ it("Personal shared history omits execution state and preserves message paginati
               name: "Shared",
               description: null,
               isDefault: true,
-              readRule: { roles: ["owner"], memberIds: [] },
+              readRule: { all: true, roles: [], memberIds: [] },
               postRule: { roles: [], memberIds: [] },
               createdAt: "2026-01-01",
               updatedAt: "2026-01-01",
             }),
           getWorkspace: () =>
             Effect.succeedSome({
-              creatorMemberId: null,
+              creatorMemberId: memberId,
               id: TeamId.make("personal"),
               teamType: "personal",
               name: "Context",
@@ -1865,6 +1882,10 @@ it("Personal shared history omits execution state and preserves message paginati
             }),
         }),
         Layer.mock(TeamService.TeamService)({
+          isActorPersonalThread: (_actor, id) => Effect.succeed(id === privateCallerId),
+          isActorThreadTextOnly: (_actor, id) => Effect.succeed(id !== privateCallerId),
+          getThreadTextOnlyIdsForActor: (_actor, ids) =>
+            Effect.succeed(new Set(ids.filter((id) => id !== privateCallerId))),
           isTeamConfigured: () => Effect.succeed(true),
           assertActorIsActiveMember: () => Effect.void,
           assertActorCanReadThread: () => Effect.void,
@@ -1929,6 +1950,30 @@ it("Personal shared history omits execution state and preserves message paginati
     expect(Reflect.get(listed.threads[0]!, "activeRunId")).toBeUndefined();
     expect(JSON.stringify(listed)).not.toContain("PRIVATE_PR_METADATA");
     expect(listed.threads[0]?.linkedPullRequest).toBeNull();
+    expect(
+      listed.threads.find((entry) => entry.threadId === privateCallerId)?.providerInstanceId,
+    ).toBeDefined();
+    const executionFiltered = yield* service.listThreads(scope, {
+      allProjects: true,
+      settled: false,
+    });
+    expect(executionFiltered.threads.map((entry) => entry.threadId)).toEqual([privateCallerId]);
+    const sharedScope = { ...scope, thread: { ...scope.thread, threadId: parentThreadId } };
+    yield* Effect.gen(function* () {
+      const sharedService = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const deniedPrivate = yield* sharedService
+        .readThread(sharedScope, { threadId: privateCallerId })
+        .pipe(Effect.result);
+      expect(deniedPrivate).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "capability_denied" },
+      });
+      const sharedListing = yield* sharedService.listThreads(sharedScope, { allProjects: true });
+      expect(sharedListing.threads.map((entry) => entry.threadId)).toEqual([parentThreadId]);
+    }).pipe(
+      Effect.provide(Layer.fresh(layer)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, sharedScope),
+    );
     yield* store.apply({
       id: EventId.make("shared-pagination-thread"),
       type: "thread.created",

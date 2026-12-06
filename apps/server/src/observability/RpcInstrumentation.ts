@@ -284,6 +284,8 @@ const RPC_AGGREGATES = {
   [TEAM_WS_METHODS.teamUpdateIcon]: "team",
   [TEAM_WS_METHODS.teamUpdateMyPseudo]: "team",
   [TEAM_WS_METHODS.teamCreateMemberReconnectLink]: "team",
+  [TEAM_WS_METHODS.teamSetMemberPassword]: "team",
+  [TEAM_WS_METHODS.teamSetPublicServerUrl]: "team",
   [TEAM_WS_METHODS.teamCreateInvite]: "team",
   [TEAM_WS_METHODS.teamRevokeInvite]: "team",
   [TEAM_WS_METHODS.teamListThreadAttributions]: "team",

@@ -262,6 +262,7 @@ export const TeamType = Schema.Literals(["personal", "professional"]);
 export type TeamType = typeof TeamType.Type;
 
 export const TeamWorkspace = Schema.Struct({
+  publicServerUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   creatorMemberId: Schema.NullOr(TeamMemberId),
   teamType: TeamType,
   id: TeamId,
@@ -274,6 +275,7 @@ export const TeamWorkspace = Schema.Struct({
 export type TeamWorkspace = typeof TeamWorkspace.Type;
 
 export const TeamMember = Schema.Struct({
+  hasPassword: Schema.optionalKey(Schema.Boolean),
   id: TeamMemberId,
   teamId: TeamId,
   pseudo: TeamPseudo,
@@ -286,6 +288,7 @@ export const TeamMember = Schema.Struct({
 export type TeamMember = typeof TeamMember.Type;
 
 export const TeamInvite = Schema.Struct({
+  requiresPassword: Schema.Boolean,
   id: TeamInviteId,
   teamId: TeamId,
   role: TeamRole,
@@ -315,6 +318,7 @@ export const TeamSessionBinding = Schema.Struct({
 export type TeamSessionBinding = typeof TeamSessionBinding.Type;
 
 export const TeamAccessRule = Schema.Struct({
+  all: Schema.optionalKey(Schema.Boolean),
   roles: Schema.Array(TeamRole),
   memberIds: Schema.Array(TeamMemberId),
 });
@@ -688,6 +692,8 @@ export function canMemberReadTeamView(
   if (!member || member.status !== "active") return false;
   if (teamType === "professional" && isTeamAdminRole(member.role)) return true;
   if (!view) return false;
+  if (teamType === "personal")
+    return view.readRule.all === true || view.readRule.memberIds.includes(member.id);
   return matchesTeamAccessRule(view.readRule, member);
 }
 
@@ -699,7 +705,7 @@ export function canMemberCreateThreadInTeamView(
   teamType: TeamType = "professional",
 ): boolean {
   if (!member || member.status !== "active") return false;
-  if (locked && !canToggleTeamThreadLock(member.role)) return false;
+  if (teamType !== "personal" && locked && !canToggleTeamThreadLock(member.role)) return false;
   return canMemberReadTeamView(member, view, teamType);
 }
 
@@ -723,9 +729,8 @@ export function resolveTeamThreadPostBlockReason(input: {
   if (!canMemberReadTeamThread({ member, view, teamType: input.teamType }) || !member) {
     return "no_access";
   }
-  if (input.teamType === "personal" && attribution.creatorMemberId !== member.id) {
-    return "view_read_only";
-  }
+  if (input.teamType === "personal")
+    return attribution.creatorMemberId === member.id ? "ok" : "view_read_only";
   if (attribution.locked) {
     return isTeamAdminRole(member.role) ? "ok" : "locked";
   }
@@ -777,7 +782,8 @@ export function canMemberSteerActiveTeamTurn(input: {
   if (isTeamOwnedThreadAttribution(attribution)) return false;
   if (activeTurnAuthorKind === "team_automation") return false;
   if (attribution.creatorMemberId !== member.id) return false;
-  if (attribution.locked && !isTeamAdminRole(member.role)) return false;
+  if (input.teamType !== "personal" && attribution.locked && !isTeamAdminRole(member.role))
+    return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
     return false;
   return true;
@@ -805,11 +811,12 @@ export function canMemberInterruptTeamTurn(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
@@ -846,11 +853,12 @@ export function canMemberRespondToTeamRuntimeRequest(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
@@ -882,11 +890,12 @@ export function canMemberManageTeamQueuedRun(input: {
   readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
   readonly queuedRunAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, queuedRunAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
@@ -1791,7 +1800,19 @@ export const TeamSetThreadLockedInput = Schema.Struct({
 });
 export type TeamSetThreadLockedInput = typeof TeamSetThreadLockedInput.Type;
 
+export const TeamSetMemberPasswordInput = Schema.Struct({
+  memberId: TeamMemberId,
+  password: Schema.String,
+});
+export type TeamSetMemberPasswordInput = typeof TeamSetMemberPasswordInput.Type;
+
+export const TeamSetPublicServerUrlInput = Schema.Struct({
+  publicServerUrl: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type TeamSetPublicServerUrlInput = typeof TeamSetPublicServerUrlInput.Type;
+
 export const TeamCreateInviteInput = Schema.Struct({
+  password: Schema.optionalKey(Schema.String),
   role: TeamRole,
   prefilledPseudo: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   maxUses: Schema.optionalKey(PositiveInt),
@@ -1820,6 +1841,8 @@ export const TeamInvitePreviewRequest = Schema.Struct({
 export type TeamInvitePreviewRequest = typeof TeamInvitePreviewRequest.Type;
 
 export const TeamInvitePreviewResult = Schema.Struct({
+  requiresPassword: Schema.Boolean,
+  teamType: TeamType,
   teamId: TeamId,
   teamName: TrimmedNonEmptyString,
   role: TeamRole,
@@ -1844,7 +1867,18 @@ export const TeamReconnectPreview = Schema.Struct({
   expiresAt: IsoDateTime,
 });
 
+export const TeamPasswordLoginRequest = Schema.Struct({
+  pseudo: TrimmedNonEmptyString,
+  password: Schema.String,
+  establishBrowserSession: Schema.optionalKey(Schema.Boolean),
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  clientDeviceType: Schema.optionalKey(AuthClientMetadataDeviceType),
+  clientOs: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type TeamPasswordLoginRequest = typeof TeamPasswordLoginRequest.Type;
+
 export const TeamRedeemInviteRequest = Schema.Struct({
+  password: Schema.optionalKey(Schema.String),
   establishBrowserSession: Schema.optionalKey(Schema.Boolean),
   token: TrimmedNonEmptyString,
   pseudo: TrimmedNonEmptyString,
@@ -2218,6 +2252,7 @@ export const TeamRevokeMobilePairingLinkResult = Schema.Struct({
 export type TeamRevokeMobilePairingLinkResult = typeof TeamRevokeMobilePairingLinkResult.Type;
 
 export const TeamOperationErrorCode = Schema.Literals([
+  "rate_limited",
   "not_configured",
   "already_configured",
   "forbidden",

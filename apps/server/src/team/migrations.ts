@@ -932,6 +932,41 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
         BEGIN SELECT RAISE(ABORT, 'Team creator is immutable'); END`;
     }),
   },
+  {
+    id: 21,
+    name: "personal_team_member_passwords",
+    up: Effect.fnUntraced(function* (sql) {
+      yield* sql`ALTER TABLE team_invites ADD COLUMN password_hash TEXT`;
+      yield* sql`ALTER TABLE team_members ADD COLUMN password_hash TEXT`;
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN public_server_url TEXT`;
+    }),
+  },
+  {
+    id: 22,
+    name: "PersonalTeamsWithoutRoles",
+    up: Effect.fn("TeamMigrations.PersonalTeamsWithoutRoles")(function* (sql: SqlClient.SqlClient) {
+      yield* sql`ALTER TABLE team_views ADD COLUMN read_all INTEGER NOT NULL DEFAULT 0`;
+      yield* sql`
+        UPDATE team_views AS v
+        SET read_all = CASE WHEN is_default = 1 OR (
+              SELECT COUNT(DISTINCT value) FROM json_each(v.read_roles_json)
+              WHERE value IN ('owner', 'admin', 'modo', 'regular')
+            ) = 4 THEN 1 ELSE 0 END,
+            read_member_ids_json = (
+              SELECT json_group_array(id) FROM (
+                SELECT value AS id FROM json_each(v.read_member_ids_json)
+                UNION
+                SELECT m.id FROM team_members m WHERE m.team_id = v.team_id AND m.status != 'removed'
+                  AND m.role IN (SELECT value FROM json_each(v.read_roles_json))
+              )
+            ),
+            read_roles_json = '[]', post_roles_json = '[]', post_member_ids_json = '[]'
+        WHERE team_id IN (SELECT id FROM team_workspaces WHERE team_type = 'personal')
+      `;
+      yield* sql`UPDATE team_members SET role = 'regular' WHERE team_id IN (SELECT id FROM team_workspaces WHERE team_type = 'personal')`;
+      yield* sql`UPDATE team_invites SET role = 'regular' WHERE team_id IN (SELECT id FROM team_workspaces WHERE team_type = 'personal')`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();
