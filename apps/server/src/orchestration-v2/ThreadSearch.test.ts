@@ -1617,6 +1617,22 @@ it.effect("filters shared context before ranking limits and never matches privat
     yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json, '$.linkedPullRequest', json('{"projectId":"project:privacy","repository":"secretprtitle/repo","number":42,"url":"https://github.com/private/repo/pull/42"}')) WHERE thread_id = ${visible}`;
     const filterReadableThreadIds = () => Effect.succeed(new Set([visible]));
     assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretbranch",
+        filterReadableThreadIds,
+        filterBranchThreadIds: () => Effect.succeed(new Set<ThreadId>()),
+      })).matches,
+      [],
+    );
+    assert.deepEqual(
+      (yield* search.searchThreads({
+        query: "secretbranch",
+        filterReadableThreadIds,
+        filterBranchThreadIds: () => Effect.succeed(new Set([visible])),
+      })).matches.map((hit) => hit.threadId),
+      [visible],
+    );
+    assert.deepEqual(
       (yield* search.search({ query: "needle", limit: 1, filterReadableThreadIds })).matches.map(
         (match) => match.threadId,
       ),

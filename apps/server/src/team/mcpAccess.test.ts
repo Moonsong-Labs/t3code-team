@@ -354,11 +354,54 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             TeamMcpAccess.assertPersonalTeamToolAllowed(name),
           );
         expect(
-          yield* withThreadCaller(personalCaller!, TeamMcpAccess.isPersonalTeamSharedContext),
+          yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.isThreadTextOnly(ThreadId.make("creator-private")),
+          ),
         ).toBe(false);
         expect(
-          yield* withClientCaller(admin.sessionId, TeamMcpAccess.isPersonalTeamSharedContext),
+          yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.isThreadTextOnly(ThreadId.make("creator-private")),
+          ),
+        ).toBe(false);
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+            projectId: personalProject,
+          }),
+        );
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              owner.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                projectId: ProjectId.make(`project:${sharedThread}`),
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        const peerMirror = ThreadId.make("peer-text-only-mirror");
+        yield* seedAssignedPersonalThread(peerMirror);
+        const repo = yield* TeamRepository.TeamRepository;
+        yield* repo.recordThreadAttribution({
+          threadId: peerMirror,
+          teamId: init.team.id,
+          creatorMemberId: joined.member.id,
+          viewId: init.team.defaultViewId,
+          isLocalSynced: true,
+          executionEnvironmentId: EnvironmentId.make("peer-laptop"),
+          createdAt: init.team.createdAt,
+        });
+        expect(
+          yield* withThreadCaller(personalCaller!, TeamMcpAccess.isThreadTextOnly(peerMirror)),
         ).toBe(true);
+        expect([
+          ...(yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.textOnlyThreadIds([peerMirror, ThreadId.make("creator-private")]),
+          )),
+        ]).toEqual([peerMirror]);
         expect([
           ...(yield* withClientCaller(
             admin.sessionId,

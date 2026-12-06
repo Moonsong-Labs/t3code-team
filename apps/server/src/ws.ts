@@ -2695,7 +2695,16 @@ export const layerWsRpc = (
           ThreadSearch.searchThreadsWithOlderSettledRows({
             request: input,
             search: Effect.fn("ws.orchestration.searchReadableMessages")(function* (request) {
-              const personal = yield* teamService.isPersonalTeamColleague(currentSessionId);
+              const personal =
+                teamRepository === undefined
+                  ? yield* teamService.isPersonalTeamColleague(currentSessionId)
+                  : yield* teamRepository.getWorkspace().pipe(
+                      Effect.map(
+                        (workspace) =>
+                          Option.isSome(workspace) && workspace.value.teamType === "personal",
+                      ),
+                      Effect.orElseSucceed(() => true),
+                    );
               return yield* threadSearch.search({
                 ...request,
                 ...(personal
@@ -2708,14 +2717,30 @@ export const layerWsRpc = (
             }),
             searchOlderSettled: Effect.fn("ws.orchestration.searchOlderSettled")(
               function* (request) {
-                const personal = yield* teamService.isPersonalTeamColleague(currentSessionId);
+                const personal =
+                  teamRepository === undefined
+                    ? yield* teamService.isPersonalTeamColleague(currentSessionId)
+                    : yield* teamRepository.getWorkspace().pipe(
+                        Effect.map(
+                          (workspace) =>
+                            Option.isSome(workspace) && workspace.value.teamType === "personal",
+                        ),
+                        Effect.orElseSucceed(() => true),
+                      );
                 return yield* threadSearch.searchOlderSettled({
                   ...request,
-                  includeBranch: !personal,
                   ...(personal
                     ? {
                         filterReadableThreadIds: (ids: ReadonlyArray<ThreadId>) =>
                           teamService.filterReadableThreadIds(currentSessionId, ids),
+                        filterBranchThreadIds: (ids: ReadonlyArray<ThreadId>) =>
+                          teamService
+                            .getThreadTextOnlyIds(currentSessionId, ids)
+                            .pipe(
+                              Effect.map(
+                                (redacted) => new Set(ids.filter((id) => !redacted.has(id))),
+                              ),
+                            ),
                       }
                     : {}),
                 });

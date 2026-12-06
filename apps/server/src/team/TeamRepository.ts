@@ -1219,9 +1219,12 @@ export class TeamRepository extends Context.Service<
       taskId: ScheduledTaskId,
       expectedCreatedAt?: string,
     ) => Effect.Effect<boolean, TeamRepositoryError>;
-    readonly getPersonalScheduledTaskProject: (
+    readonly getPersonalScheduledTaskTarget: (
       taskId: ScheduledTaskId,
-    ) => Effect.Effect<ProjectId | null, TeamRepositoryError>;
+    ) => Effect.Effect<
+      { readonly projectId: ProjectId; readonly threadId: ThreadId | null } | null,
+      TeamRepositoryError
+    >;
     readonly getScheduledTaskMeta: (
       taskId: ScheduledTaskId,
     ) => Effect.Effect<Option.Option<TeamScheduledTaskMeta>, TeamRepositoryError>;
@@ -4604,15 +4607,21 @@ const make = Effect.gen(function* () {
         return rows.length > 0;
       },
     ),
-    getPersonalScheduledTaskProject: Effect.fn("TeamRepository.getPersonalScheduledTaskProject")(
+    getPersonalScheduledTaskTarget: Effect.fn("TeamRepository.getPersonalScheduledTaskTarget")(
       function* (taskId) {
         const rows = yield* runSql(
-          "getPersonalScheduledTaskProject",
+          "getPersonalScheduledTaskTarget",
           sql<{
             project_id: string;
-          }>`SELECT project_id FROM scheduled_tasks WHERE task_id = ${taskId} AND NOT EXISTS (SELECT 1 FROM team_scheduled_task_meta WHERE task_id = ${taskId})`,
+            thread_id: string | null;
+          }>`SELECT project_id, thread_id FROM scheduled_tasks WHERE task_id = ${taskId} AND NOT EXISTS (SELECT 1 FROM team_scheduled_task_meta WHERE task_id = ${taskId})`,
         );
-        return rows[0] ? ProjectId.make(rows[0].project_id) : null;
+        return rows[0]
+          ? {
+              projectId: ProjectId.make(rows[0].project_id),
+              threadId: rows[0].thread_id === null ? null : ThreadId.make(rows[0].thread_id),
+            }
+          : null;
       },
     ),
     getScheduledTaskMeta: Effect.fn("TeamRepository.getScheduledTaskMeta")(function* (taskId) {

@@ -79,6 +79,41 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
     ))
   )
     return;
+  if (Option.isSome(caller) && params !== undefined) {
+    if (
+      "projectId" in params &&
+      typeof params.projectId === "string" &&
+      (yield* caller.value.teamService.isActorPersonalProject(
+        caller.value.actor,
+        params.projectId as ProjectId,
+      ))
+    )
+      return;
+    if (
+      "threadId" in params &&
+      typeof params.threadId === "string" &&
+      (yield* caller.value.teamService.isActorPersonalThread(
+        caller.value.actor,
+        params.threadId as ThreadId,
+      ))
+    )
+      return;
+    if (
+      name === "run_scheduled_task_now" &&
+      "taskId" in params &&
+      typeof params.taskId === "string"
+    ) {
+      yield* caller.value.teamService
+        .assertActorCanMutateScheduledTask(
+          caller.value.actor,
+          params.taskId as ScheduledTaskId,
+          undefined,
+          { isRunNow: true },
+        )
+        .pipe(Effect.mapError(toMcpForbidden));
+      return;
+    }
+  }
   if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
     return yield* forbiddenFailure(
       "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
@@ -100,16 +135,47 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
   yield* assertPersonalTeamCreatorExecutionAllowed;
 });
 
-export const isPersonalTeamSharedContext = Effect.gen(function* () {
+export const isPersonalTeamCreator = Effect.gen(function* () {
+  const caller = yield* resolveTeamMcpCaller();
+  const repository = yield* Effect.serviceOption(TeamRepository);
+  if (Option.isNone(caller) || caller.value.memberId === null || Option.isNone(repository))
+    return false;
+  const team = yield* repository.value
+    .getWorkspace()
+    .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify Personal Team identity.")));
+  const member = yield* repository.value
+    .getMemberById(caller.value.memberId)
+    .pipe(Effect.mapError(() => forbiddenFailure("Cannot verify Personal Team identity.")));
+  return (
+    Option.isSome(team) &&
+    team.value.teamType === "personal" &&
+    Option.isSome(member) &&
+    member.value.status === "active" &&
+    member.value.teamId === team.value.id &&
+    member.value.id === team.value.creatorMemberId
+  );
+});
+
+export const textOnlyThreadIds = Effect.fn("TeamMcpAccess.textOnlyThreadIds")(function* (
+  threadIds: ReadonlyArray<ThreadId>,
+) {
+  if (!(yield* isPersonalTeamHub)) return new Set<ThreadId>();
+  const caller = yield* resolveTeamMcpCaller();
+  if (Option.isNone(caller)) return new Set(threadIds);
+  return yield* caller.value.teamService.getThreadTextOnlyIdsForActor(
+    caller.value.actor,
+    threadIds,
+  );
+});
+
+export const isThreadTextOnly = Effect.fn("TeamMcpAccess.isThreadTextOnly")(function* (
+  threadId: ThreadId,
+) {
   if (!(yield* isPersonalTeamHub)) return false;
   const caller = yield* resolveTeamMcpCaller();
   return (
     Option.isNone(caller) ||
-    caller.value.callerThreadId === undefined ||
-    !(yield* caller.value.teamService.isActorPersonalThread(
-      caller.value.actor,
-      caller.value.callerThreadId,
-    ))
+    (yield* caller.value.teamService.isActorThreadTextOnly(caller.value.actor, threadId))
   );
 });
 

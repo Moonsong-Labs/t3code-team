@@ -3856,7 +3856,8 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       if (
-        (yield* TeamMcpAccess.isPersonalTeamSharedContext) &&
+        (yield* TeamMcpAccess.isPersonalTeamHub) &&
+        !(yield* TeamMcpAccess.isPersonalTeamCreator) &&
         (input.statuses?.length || input.settled !== undefined)
       )
         return yield* failure(
@@ -3893,6 +3894,11 @@ const make = Effect.gen(function* () {
       const projectThreads = rawProjectThreads
         .filter((thread) => readableThreadIds.has(thread.id))
         .map(overlaySnooze);
+      const textOnlyIds = yield* TeamMcpAccess.textOnlyThreadIds(
+        projectThreads.map((thread) => thread.id),
+      );
+      const filtersExecutionState =
+        (input.statuses?.length ?? 0) > 0 || input.settled !== undefined;
       const nowMs = yield* Clock.currentTimeMillis;
       // An empty list is no filter: clients that fill every optional field send `[]`.
       const statuses =
@@ -3914,6 +3920,7 @@ const make = Effect.gen(function* () {
             )
           : null;
       const candidates = projectThreads
+        .filter((thread) => !filtersExecutionState || !textOnlyIds.has(thread.id))
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
         .filter(
           (thread) =>
@@ -3962,13 +3969,12 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
-      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamSharedContext;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
         threads: page.map((shell) => {
           const item = listItemFromShell(scope, shell, nowMs);
-          return personalTeamHub
+          return textOnlyIds.has(shell.id)
             ? {
                 ...item,
                 ...personalThreadStateRedactions,
@@ -3995,7 +4001,7 @@ const make = Effect.gen(function* () {
       const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
         makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
       );
-      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamSharedContext;
+      const personalTeamHub = yield* TeamMcpAccess.isThreadTextOnly(input.threadId);
       const view = personalTeamHub ? "messages" : (input.view ?? "messages");
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;

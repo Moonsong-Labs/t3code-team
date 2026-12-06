@@ -439,6 +439,9 @@ describe("TeamService", () => {
             cloudUserId: "creator-cloud",
           }),
         ).toBe(false);
+        expect(
+          (yield* service.listNotificationRecipientsForThread({ threadId })).recipientMemberIds,
+        ).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
@@ -489,6 +492,173 @@ describe("TeamService", () => {
         ))._tag,
       ).toBe("Failure");
     }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect("project unassignment waits for an authorized note write", () =>
+    Effect.gen(function* () {
+      const original = yield* TeamService.TeamService;
+      const repo = yield* TeamRepository.TeamRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "race-owner" });
+      const init = yield* original.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Race", ownerPseudo: "creator" },
+      });
+      const invite = yield* original.createInvite({
+        sessionId: creator.sessionId,
+        payload: { role: "regular", password: "race-password" },
+      });
+      const joined = yield* original.redeemInvite({
+        token: invite.token,
+        pseudo: "peer",
+        password: "race-password",
+        client: testClient,
+      });
+      const peer = yield* sessions.verify(joined.accessToken);
+      const threadId = ThreadId.make("race-thread");
+      const projectId = yield* seedAssignedPersonalThread(threadId);
+      yield* original.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+      const member = Option.getOrThrow(yield* repo.getMemberById(joined.member.id));
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const deleting = yield* Ref.make(false);
+      const wrapped = {
+        ...repo,
+        getWorkspace: () => Effect.succeedSome(init.team),
+        getMemberForSession: (id: AuthSessionId) =>
+          Effect.succeedSome(id === creator.sessionId ? init.owner : member),
+        createThreadNote: (input: Parameters<typeof repo.createThreadNote>[0]) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+            return yield* repo.createThreadNote(input);
+          }),
+        deleteProjectAssignment: (input: Parameters<typeof repo.deleteProjectAssignment>[0]) =>
+          Ref.set(deleting, true).pipe(Effect.andThen(repo.deleteProjectAssignment(input))),
+      };
+      const built = yield* Layer.build(
+        Layer.fresh(TeamService.layer).pipe(
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(Layer.succeed(TeamRepository.TeamRepository, wrapped)),
+          Layer.provide(Layer.succeed(SessionStore.SessionStore, sessions)),
+        ),
+      );
+      const service = Context.get(built, TeamService.TeamService);
+      const note = yield* service
+        .createThreadNote({
+          sessionId: peer.sessionId,
+          payload: { threadId, body: "Authorized before revocation" },
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(entered);
+      const unassign = yield* service
+        .unassignProject({ sessionId: creator.sessionId, payload: { projectId } })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      expect(yield* Ref.get(deleting)).toBe(false);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(note);
+      yield* Fiber.join(unassign);
+      expect(yield* Ref.get(deleting)).toBe(true);
+      expect(
+        yield* service
+          .createThreadNote({
+            sessionId: peer.sessionId,
+            payload: { threadId, body: "After revocation" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "forbidden" });
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect(
+    "Personal scheduling rejects retained peer and synced targets while own queued promotion works",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "schedule-owner" });
+        const init = yield* service.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Tasks", ownerPseudo: "creator" },
+        });
+        const invite = yield* service.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role: "regular", password: "task-password" },
+        });
+        const peer = yield* service.redeemInvite({
+          token: invite.token,
+          pseudo: "peer",
+          password: "task-password",
+          client: testClient,
+        });
+        const own = ThreadId.make("own-promotion");
+        yield* seedAssignedPersonalThread(own);
+        yield* service.recordThreadCreated({ sessionId: creator.sessionId, threadId: own });
+        for (const locked of [false, true]) {
+          yield* service.setThreadLocked({
+            sessionId: creator.sessionId,
+            payload: { threadId: own, locked },
+          });
+          yield* service.assertActorCanPromoteQueuedRun(
+            { kind: "session", sessionId: creator.sessionId },
+            own,
+          );
+        }
+        for (const memberId of [peer.member.id, init.owner.id]) {
+          const threadId = ThreadId.make(`synced-target-${memberId}`);
+          const projectId = yield* seedAssignedPersonalThread(threadId);
+          yield* repo.recordThreadAttribution({
+            threadId,
+            teamId: init.team.id,
+            creatorMemberId: memberId,
+            viewId: init.team.defaultViewId,
+            isLocalSynced: true,
+            executionEnvironmentId: EnvironmentId.make("other-local"),
+            createdAt: init.team.createdAt,
+          });
+          yield* service.unassignProject({ sessionId: creator.sessionId, payload: { projectId } });
+          const taskId = ScheduledTaskId.make(`invalid-schedule-${memberId}`);
+          yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES (${taskId}, 'Unsafe legacy task', 'Check', 1, '{}', ${projectId}, ${threadId}, '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0)`;
+          expect(
+            (yield* Effect.result(
+              service.authorizeScheduledTaskUpsert({
+                sessionId: creator.sessionId,
+                input: {
+                  title: "Unsafe target",
+                  prompt: "Check",
+                  enabled: true,
+                  projectId,
+                  threadId,
+                  threadMode: "continue",
+                  schedule: { type: "interval", everyMs: 86400000 },
+                  workspaceStrategy: { type: "root" },
+                  modelSelection: {
+                    instanceId: ProviderInstanceId.make("devReplay"),
+                    model: "default",
+                  },
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                },
+                existingTask: null,
+              }),
+            ))._tag,
+          ).toBe("Failure");
+          for (const bound of [threadId, null]) {
+            expect(
+              (yield* Effect.result(
+                service.authorizeMemberScheduledRun({ taskId, threadId: bound }),
+              ))._tag,
+            ).toBe("Failure");
+            expect(
+              (yield* Effect.result(
+                service.assertCanMutateScheduledTask(creator.sessionId, taskId, bound),
+              ))._tag,
+            ).toBe("Failure");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
   it.effect("unassignment revokes every Personal note mutation despite retained attribution", () =>
@@ -689,6 +859,20 @@ describe("TeamService", () => {
           payload: { memberId: joined.member.id, password: "rotated-password" },
         });
         expect((yield* Effect.result(sessions.verify(joined.accessToken)))._tag).toBe("Failure");
+        const staleMcp = yield* sessions.issue({
+          subject: "pre-reset-mcp",
+          scopes: [AuthOrchestrationReadScope],
+        });
+        expect(
+          yield* service
+            .bindMcpClientSession({
+              approvingSessionId: memberSession.sessionId,
+              clientSessionId: staleMcp.sessionId,
+              scopes: [AuthOrchestrationReadScope],
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "forbidden" });
+        expect(Option.isNone(yield* repo.getMemberForSession(staleMcp.sessionId))).toBe(true);
         expect((yield* Effect.result(sessions.verify(device.accessToken)))._tag).toBe("Failure");
         expect(
           yield* service
