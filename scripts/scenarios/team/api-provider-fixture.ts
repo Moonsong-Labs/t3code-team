@@ -8,6 +8,7 @@ import {
   makeTeamProviderInstanceId,
   parseTeamJoinLink,
 } from "@t3tools/contracts";
+import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -157,11 +158,20 @@ export async function configureTeamApiProbe(input: {
     await owner.page.getByTestId("team-invite-role-select").click();
     await owner.page.getByRole("option", { name: "Admin", exact: true }).click();
     await owner.page.getByTestId("team-invite-pseudo-input").fill("fixture-admin");
+    const inviteLink = owner.page.getByTestId("team-invite-weblink");
+    const previousLink = (await inviteLink.count()) === 0 ? null : await inviteLink.inputValue();
     await owner.page.getByTestId("team-invite-create").click();
     await owner.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
-    const invite = parseTeamJoinLink(
-      await owner.page.getByTestId("team-invite-weblink").inputValue(),
-    );
+    await expect
+      .poll(async () => {
+        const current = await inviteLink.inputValue();
+        return (
+          current !== previousLink &&
+          parseTeamJoinLink(current)?.prefilledPseudo === "fixture-admin"
+        );
+      })
+      .toBe(true);
+    const invite = parseTeamJoinLink(await inviteLink.inputValue());
     if (!invite) throw new Error("Missing fixture invite");
     const response = await owner.page.request.post(
       `${topology.teamServer.origin}/api/team/invites/redeem`,
@@ -169,7 +179,7 @@ export async function configureTeamApiProbe(input: {
         data: { token: invite.token, pseudo: "fixture-admin" },
       },
     );
-    if (!response.ok()) throw new Error("Fixture invite redemption failed");
+    if (!response.ok()) throw new Error(`Fixture invite redemption failed (${response.status()})`);
     token = ((await response.json()) as { readonly accessToken: string }).accessToken;
   }
   const llm = topology.fakeTeamLlm;
