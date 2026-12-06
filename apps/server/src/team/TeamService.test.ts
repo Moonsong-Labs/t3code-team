@@ -1101,6 +1101,62 @@ describe("TeamService", () => {
       }).pipe(Effect.provide(makeTestLayer(false))),
   );
 
+  it.effect("member OAuth launch preserves private attribution until restricted assignment", () =>
+    Effect.gen(function* () {
+      const service = yield* TeamService.TeamService;
+      const repo = yield* TeamRepository.TeamRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const owner = yield* sessions.issue({ subject: "oauth-private-launch" });
+      const initialized = yield* service.initializeTeam({
+        sessionId: owner.sessionId,
+        payload: { teamType: "personal", name: "Private OAuth", ownerPseudo: "creator" },
+      });
+      const projectId = ProjectId.make("oauth-private-project");
+      const threadId = ThreadId.make("oauth-before-projection");
+      expect(
+        yield* service.prepareThreadAttributionForMember({
+          memberId: initialized.owner.id,
+          threadId,
+          projectId,
+        }),
+      ).toBe(false);
+      expect(Option.isNone(yield* repo.getThreadAttribution(threadId))).toBe(true);
+      yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json) VALUES (${threadId}, ${projectId}, 'Private OAuth launch', 'codex', 'full-access', 'default', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL, NULL, '{}')`;
+      yield* service.recordThreadCreatedByMember({ memberId: initialized.owner.id, threadId });
+      expect(Option.isNone(yield* repo.getThreadAttribution(threadId))).toBe(true);
+      const invitation = yield* service.createInvite({
+        sessionId: owner.sessionId,
+        payload: { role: "regular", password: "colleague-password" },
+      });
+      const joined = yield* service.redeemInvite({
+        token: invitation.token,
+        pseudo: "colleague",
+        password: "colleague-password",
+        client: testClient,
+      });
+      const colleague = yield* sessions.verify(joined.accessToken);
+      const restricted = yield* service.createView({
+        sessionId: owner.sessionId,
+        payload: {
+          name: "Creator only",
+          readRule: { roles: [], memberIds: [initialized.owner.id] },
+          postRule: { roles: [], memberIds: [] },
+        },
+      });
+      yield* service.assignProject({
+        sessionId: owner.sessionId,
+        payload: { projectId, defaultViewId: restricted.id },
+      });
+      expect(Option.getOrThrow(yield* repo.getThreadAttribution(threadId)).viewId).toBe(
+        restricted.id,
+      );
+      expect(yield* service.canReadThread(owner.sessionId, threadId)).toBe(true);
+      expect(yield* service.canReadThread(colleague.sessionId, threadId)).toBe(false);
+      expect((yield* service.getState(colleague.sessionId)).threadAttributions).toEqual([]);
+    }).pipe(Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect(
     "earliest inactive owner backfill never transfers Personal host execution to a later owner",
     () =>

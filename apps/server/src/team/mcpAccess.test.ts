@@ -460,6 +460,40 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         );
         const taskId = ScheduledTaskId.make("oauth-private-task");
         yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES (${taskId}, 'Private schedule', 'Check', 1, '{}', ${personalProject}, ${privateId}, '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0)`;
+        for (const [name, params] of [
+          ["t3_thread_launch", { projectId: personalProject }],
+          ["t3_thread_send", { threadId: privateId }],
+          ["t3_thread_send_attachments", { threadId: privateId }],
+          ["t3_thread_transfer", { action: "fork", threadId: privateId }],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: privateId, targetThreadId: personalThread },
+          ],
+          ["schedule_task", { projectId: personalProject }],
+          ["schedule_task", { scheduledTaskId: taskId, enabled: false }],
+          ["run_scheduled_task_now", { taskId }],
+          ...["t3_thread_interrupt", "t3_thread_update", "t3_queue", "t3_thread_configure"].map(
+            (name) => [name, { threadId: privateId }] as const,
+          ),
+        ] as const) {
+          expect(
+            (yield* Effect.result(
+              withThreadCaller(caller!, TeamMcpAccess.assertPersonalTeamToolAllowed(name, params)),
+            ))._tag,
+            `shared caller cannot use ${name} on private resources`,
+          ).toBe("Failure");
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              caller!,
+              TeamMcpAccess.authorizeChildThreadCreation({
+                sourceThreadId: sharedThread,
+                projectId: personalProject,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
         yield* withClientCaller(
           owner.sessionId,
           TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {

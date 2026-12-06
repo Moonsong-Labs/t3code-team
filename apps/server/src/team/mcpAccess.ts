@@ -112,12 +112,12 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
       personalTask = true;
     }
   }
+  const callerIsPersonal =
+    callerThreadId === undefined ||
+    (yield* teamService.isActorPersonalThread(actor, callerThreadId));
   if (
-    hasTarget
-      ? personalTargets
-      : personalTask ||
-        (callerThreadId !== undefined &&
-          (yield* teamService.isActorPersonalThread(actor, callerThreadId)))
+    callerIsPersonal &&
+    (hasTarget ? personalTargets : personalTask || callerThreadId !== undefined)
   )
     return;
   if (
@@ -789,9 +789,9 @@ export const authorizeChildThreadCreation = Effect.fn("TeamMcpAccess.authorizeCh
     if (
       (yield* isPersonalTeamHub) &&
       parentThreadId !== undefined &&
-      input?.projectId !== undefined &&
-      (yield* teamService.isActorPersonalThread(actor, parentThreadId)) &&
-      !(yield* teamService.isActorPersonalProject(actor, input.projectId))
+      (!(yield* teamService.isActorPersonalThread(actor, parentThreadId)) ||
+        (input?.projectId !== undefined &&
+          !(yield* teamService.isActorPersonalProject(actor, input.projectId))))
     )
       return yield* forbiddenFailure(
         "Personal agents cannot launch threads into shared team projects.",

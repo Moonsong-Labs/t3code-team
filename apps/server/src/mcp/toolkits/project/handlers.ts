@@ -586,6 +586,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                     .prepareThreadAttributionForMember({
                       memberId: teamChildAuth.value.memberId,
                       threadId,
+                      projectId,
                       ...(teamChildAuth.value.inheritedViewId === undefined
                         ? {}
                         : { viewId: teamChildAuth.value.inheritedViewId }),

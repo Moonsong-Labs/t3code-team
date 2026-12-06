@@ -1029,6 +1029,7 @@ export class TeamService extends Context.Service<
     readonly prepareThreadAttributionForMember: (input: {
       readonly memberId: TeamMemberId;
       readonly threadId: ThreadId;
+      readonly projectId?: ProjectId;
       readonly viewId?: TeamViewId;
       readonly locked?: boolean;
     }) => Effect.Effect<boolean, EnvironmentAuthorizationError>;
@@ -9216,6 +9217,7 @@ const make = Effect.gen(function* () {
   )(function* (input: {
     readonly memberId: TeamMemberId;
     readonly threadId: ThreadId;
+    readonly projectId?: ProjectId;
     readonly viewId?: TeamViewId;
     readonly locked?: boolean;
   }) {
@@ -9232,9 +9234,9 @@ const make = Effect.gen(function* () {
       ) {
         return yield* teamPostAuthError("This caller is not bound to an active team member.");
       }
-      const privateProjectId = Option.getOrUndefined(
-        yield* repository.getThreadProjectIdInProjection(input.threadId),
-      );
+      const privateProjectId =
+        input.projectId ??
+        Option.getOrUndefined(yield* repository.getThreadProjectIdInProjection(input.threadId));
       if (
         memberOption.value.id === workspaceOption.value.creatorMemberId &&
         (yield* isUnassignedPersonalProject(workspaceOption.value, privateProjectId))
