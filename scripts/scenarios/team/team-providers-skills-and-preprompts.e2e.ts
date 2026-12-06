@@ -700,6 +700,13 @@ for (const teamType of ["personal", "professional"] as const) {
       expect(live.ok).toBe(true);
       expect(JSON.stringify(live)).not.toMatch(/private-metadata|unassigned-metadata/);
       expect(JSON.stringify(live)).toContain("shared-live-marker");
+      const sharedNote = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
+        client["team.createThreadNote"]({
+          threadId: ownThreadId,
+          body: "Please consider this shared context.",
+        }),
+      );
+      expect(sharedNote.ok && sharedNote.result.status).toBe("pending");
       const revokeReady = Promise.withResolvers<void>();
       const revokedProjects = callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({ requestCompletionMarker: true }).pipe(
@@ -797,7 +804,7 @@ for (const teamType of ["personal", "professional"] as const) {
           body: "Please consider this context.",
         }),
       );
-      expect(note.ok && note.result.status).toBe("pending");
+      expect(note.ok).toBe(false);
     }
   });
 }

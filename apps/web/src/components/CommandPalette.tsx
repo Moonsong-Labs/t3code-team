@@ -90,13 +90,13 @@ import {
 } from "lucide-react";
 import {
   extractProjectRepoIdentityKey,
+  canCurrentMemberManageTeamProjects,
   isTeamHubOnlyServerConfig,
   resolveOwningTeamEnvironment,
 } from "@t3tools/client-runtime/team";
 import { useTeamCommandPaletteActions } from "./team/useTeamCommandPaletteActions";
 import { waitForCloneAndAssignProject } from "./team/waitForCloneAndAssignProject";
 import { teamEnvironment, useTeamStatesByEnvironment } from "../state/team";
-import { canManageTeamProjects } from "@t3tools/contracts";
 import { UsersIcon } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -620,7 +620,7 @@ function OpenCommandPaletteDialog(props: {
     newProjectTeamState.team !== null &&
     newProjectTeamState.currentMember !== null &&
     newProjectTeamState.currentMember.status === "active" &&
-    canManageTeamProjects(newProjectTeamState.currentMember.role) &&
+    canCurrentMemberManageTeamProjects(newProjectTeamState) &&
     canAssignNewProjectScope;
   const browseExecutionEnvironmentId =
     addProjectCloneFlow?.environmentId ?? addProjectEnvironmentId;
@@ -641,7 +641,7 @@ function OpenCommandPaletteDialog(props: {
     browseTeamState?.team != null &&
     browseTeamState.currentMember !== null &&
     browseTeamState.currentMember.status === "active" &&
-    canManageTeamProjects(browseTeamState.currentMember.role) &&
+    canCurrentMemberManageTeamProjects(browseTeamState) &&
     canAssignBrowseProjectScope;
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -2696,9 +2696,12 @@ function OpenCommandPaletteDialog(props: {
             value: "new-project:assign-to-team",
             searchTerms: [],
             title: gt("Assign to team {teamName}", { teamName: newProjectTeamState.team.name }),
-            description: gt(
-              "Enable shared team environments and local-to-team thread syncing for this project",
-            ),
+            description:
+              newProjectTeamState.team.teamType === "personal"
+                ? gt("Share this project's conversation context through Personal Team Views.")
+                : gt(
+                    "Enable shared team environments and local-to-team thread syncing for this project",
+                  ),
             icon: <UsersIcon className={ITEM_ICON_CLASS} />,
             titleTrailingContent: (
               <span className="ms-auto flex items-center">

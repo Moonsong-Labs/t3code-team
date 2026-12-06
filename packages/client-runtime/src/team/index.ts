@@ -15,6 +15,7 @@ export {
   resolveProjectWorkspaceTeamId,
   canCurrentMemberExecuteOnTeamHost,
   canCurrentMemberChangeThreadView,
+  canCurrentMemberManageTeamProjects,
   canCurrentMemberConfigurePrivilegedTeamScheduledTask,
   canCurrentMemberCreateTeamScheduledTask,
   canCurrentMemberInterruptThread,

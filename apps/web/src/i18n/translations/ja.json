@@ -1907,6 +1907,7 @@
   "c6dcd4c1fe2dd224": "既存のプロジェクトを追加",
   "9d656a9e7b4c146c": "フォルダーを開くか、リポジトリをクローン",
   "a832992ffc0ea083": "Assign to team {teamName}",
+  "51069fc013a6f33f": "このプロジェクトの会話のコンテキストをパーソナルチームのビューで共有します。",
   "c92b2e5a6c188eb9": "Enable shared team environments and local-to-team thread syncing for this project",
   "7af67e84de71c3d6": "プライベートリポジトリを作成",
   "a38e643c4e6e3b57": "{host} にプライベートリポジトリを作成",

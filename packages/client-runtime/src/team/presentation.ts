@@ -1,5 +1,6 @@
 import {
   canChangeThreadTeamView,
+  canManageTeamProjects,
   canManagePrivilegedTeamScheduledTasks,
   canMemberAccessTeamEnvironment,
   canMemberCreateThreadInTeamView,
@@ -381,6 +382,21 @@ export function listCreatableTeamViews(
   const member = teamState.currentMember;
   return teamState.views.filter((view) =>
     canMemberCreateThreadInTeamView(member, view, false, teamState.team!.teamType),
+  );
+}
+
+export function canCurrentMemberManageTeamProjects(
+  teamState: TeamEnvironmentState | null | undefined,
+): boolean {
+  const team = teamState?.team;
+  const member = teamState?.currentMember;
+  return (
+    team != null &&
+    member != null &&
+    member.status === "active" &&
+    (team.teamType === "personal"
+      ? member.id === team.creatorMemberId
+      : canManageTeamProjects(member.role))
   );
 }
 

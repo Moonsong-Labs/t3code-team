@@ -1802,7 +1802,7 @@ export type TeamSetThreadLockedInput = typeof TeamSetThreadLockedInput.Type;
 
 export const TeamSetMemberPasswordInput = Schema.Struct({
   memberId: TeamMemberId,
-  password: TrimmedNonEmptyString,
+  password: Schema.String,
 });
 export type TeamSetMemberPasswordInput = typeof TeamSetMemberPasswordInput.Type;
 
@@ -1812,7 +1812,7 @@ export const TeamSetPublicServerUrlInput = Schema.Struct({
 export type TeamSetPublicServerUrlInput = typeof TeamSetPublicServerUrlInput.Type;
 
 export const TeamCreateInviteInput = Schema.Struct({
-  password: Schema.optionalKey(TrimmedNonEmptyString),
+  password: Schema.optionalKey(Schema.String),
   role: TeamRole,
   prefilledPseudo: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   maxUses: Schema.optionalKey(PositiveInt),

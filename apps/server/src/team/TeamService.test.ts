@@ -55,7 +55,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 
-import { createPendingAttachmentId } from "../attachmentStore.ts";
+import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
@@ -339,6 +339,257 @@ describe("TeamService", () => {
   );
 
   it.effect(
+    "Personal notifications honor Everyone, explicit members, and private creator relay",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "notifications" });
+        const initialized = yield* service.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Notify", ownerPseudo: "creator" },
+        });
+        const invite = yield* service.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role: "regular", password: "notification-password" },
+        });
+        const joined = yield* service.redeemInvite({
+          token: invite.token,
+          pseudo: "peer",
+          password: "notification-password",
+          client: testClient,
+        });
+        const peer = yield* sessions.verify(joined.accessToken);
+        const threadId = ThreadId.make("notify-everyone");
+        const sharedProjectId = yield* seedAssignedPersonalThread(threadId);
+        yield* service.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+        yield* service.followThread({ sessionId: peer.sessionId, payload: { threadId } });
+        expect(
+          yield* service.shouldNotifyMemberForThread({ memberId: joined.member.id, threadId }),
+        ).toBe(true);
+        expect(
+          new Set(
+            (yield* service.listNotificationRecipientsForThread({ threadId })).recipientMemberIds,
+          ),
+        ).toEqual(new Set([initialized.owner.id, joined.member.id]));
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
+        const restricted = yield* service.createView({
+          sessionId: creator.sessionId,
+          payload: {
+            name: "Creator",
+            readRule: { roles: [], memberIds: [initialized.owner.id] },
+            postRule: { roles: [], memberIds: [] },
+          },
+        });
+        yield* service.setThreadView({
+          sessionId: creator.sessionId,
+          payload: { threadId, viewId: restricted.id },
+        });
+        expect(
+          yield* service.shouldNotifyMemberForThread({ memberId: joined.member.id, threadId }),
+        ).toBe(false);
+        expect(
+          (yield* service.listNotificationRecipientsForThread({ threadId })).recipientMemberIds,
+        ).toEqual([initialized.owner.id]);
+        yield* service.bindRelayRecipientForSession({
+          sessionId: peer.sessionId,
+          cloudUserId: "peer-cloud",
+        });
+        expect(
+          yield* service.shouldPublishRelayNotificationForThread({
+            threadId,
+            cloudUserId: "peer-cloud",
+          }),
+        ).toBe(false);
+        const privateId = ThreadId.make("notify-new-private");
+        const projectId = yield* seedAssignedPersonalThread(privateId);
+        yield* service.unassignProject({ sessionId: creator.sessionId, payload: { projectId } });
+        expect(Option.isNone(yield* repo.getThreadAttribution(privateId))).toBe(true);
+        yield* service.bindRelayRecipientForSession({
+          sessionId: creator.sessionId,
+          cloudUserId: "creator-cloud",
+        });
+        expect(
+          yield* service.shouldPublishRelayNotificationForThread({
+            threadId: privateId,
+            cloudUserId: "creator-cloud",
+          }),
+        ).toBe(true);
+        expect(
+          yield* service.shouldPublishRelayNotificationForThread({
+            threadId: privateId,
+            cloudUserId: "wrong-cloud",
+          }),
+        ).toBe(false);
+        yield* service.unassignProject({
+          sessionId: creator.sessionId,
+          payload: { projectId: sharedProjectId },
+        });
+        yield* service.snoozeThread({
+          sessionId: creator.sessionId,
+          payload: {
+            threadId,
+            snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+          },
+        });
+        expect(
+          yield* service.shouldPublishRelayNotificationForThread({
+            threadId,
+            cloudUserId: "creator-cloud",
+          }),
+        ).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect("password sign-in selects the active member when a removed pseudo is reused", () =>
+    Effect.gen(function* () {
+      const service = yield* TeamService.TeamService;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "reuse" });
+      yield* service.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Reuse", ownerPseudo: "creator" },
+      });
+      const firstInvite = yield* service.createInvite({
+        sessionId: creator.sessionId,
+        payload: { role: "regular", password: "first-password" },
+      });
+      const first = yield* service.redeemInvite({
+        token: firstInvite.token,
+        pseudo: "peer",
+        password: "first-password",
+        client: testClient,
+      });
+      yield* service.updateMemberStatus({
+        sessionId: creator.sessionId,
+        payload: { memberId: first.member.id, status: "removed" },
+      });
+      const nextInvite = yield* service.createInvite({
+        sessionId: creator.sessionId,
+        payload: { role: "regular", password: "second-password" },
+      });
+      const next = yield* service.redeemInvite({
+        token: nextInvite.token,
+        pseudo: "peer",
+        password: "second-password",
+        client: testClient,
+      });
+      expect(next.member.id).not.toBe(first.member.id);
+      expect(
+        (yield* service.passwordLogin({
+          pseudo: "PEER",
+          password: "second-password",
+          client: testClient,
+        })).member.id,
+      ).toBe(next.member.id);
+      expect(
+        (yield* Effect.result(
+          service.passwordLogin({ pseudo: "peer", password: "first-password", client: testClient }),
+        ))._tag,
+      ).toBe("Failure");
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect("unassignment revokes every Personal note mutation despite retained attribution", () =>
+    Effect.gen(function* () {
+      const service = yield* TeamService.TeamService;
+      const repo = yield* TeamRepository.TeamRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "note-host" });
+      const initialized = yield* service.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Notes", ownerPseudo: "creator" },
+      });
+      const invite = yield* service.createInvite({
+        sessionId: creator.sessionId,
+        payload: { role: "regular", password: "note-member-password" },
+      });
+      const joined = yield* service.redeemInvite({
+        token: invite.token,
+        pseudo: "peer",
+        password: "note-member-password",
+        client: testClient,
+      });
+      const peer = yield* sessions.verify(joined.accessToken);
+      for (const ownerId of [initialized.owner.id, joined.member.id]) {
+        const threadId = ThreadId.make(`note-private-${ownerId}`);
+        const projectId = yield* seedAssignedPersonalThread(threadId);
+        yield* repo.recordThreadAttribution({
+          threadId,
+          teamId: initialized.team.id,
+          creatorMemberId: ownerId,
+          viewId: initialized.team.defaultViewId,
+          isLocalSynced: ownerId === joined.member.id,
+          createdAt: initialized.team.createdAt,
+        });
+        const note = yield* service.createThreadNote({
+          sessionId: peer.sessionId,
+          payload: { threadId, body: "Shared suggestion" },
+        });
+        yield* service.unassignProject({ sessionId: creator.sessionId, payload: { projectId } });
+        expect(Option.isSome(yield* repo.getThreadAttribution(threadId))).toBe(true);
+        const forbidden: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+          service.createThreadNote({
+            sessionId: peer.sessionId,
+            payload: { threadId, body: "Private injection" },
+          }),
+          service.deleteThreadNote({ sessionId: peer.sessionId, payload: { noteId: note.id } }),
+          service.resolveThreadNote({
+            sessionId: peer.sessionId,
+            payload: { noteId: note.id, status: "rejected" },
+          }),
+          service.editThreadNote({
+            sessionId: peer.sessionId,
+            payload: { noteId: note.id, editedBody: "Private edit", status: "pending" },
+          }),
+          service.reserveAcceptedNotes({
+            sessionId: peer.sessionId,
+            payload: { threadId, acceptedNotes: [] },
+          }),
+          service.setThreadLocked({
+            sessionId: peer.sessionId,
+            payload: { threadId, locked: true },
+          }),
+        ];
+        for (const operation of forbidden)
+          expect(yield* Effect.result(operation)).toMatchObject({
+            _tag: "Failure",
+            failure: { code: "forbidden" },
+          });
+        expect(Option.getOrThrow(yield* repo.getThreadNoteById(note.id)).status).toBe("pending");
+        if (ownerId === initialized.owner.id) {
+          expect(
+            (yield* service.listThreadNotes({
+              sessionId: creator.sessionId,
+              payload: { threadId },
+            })).map((entry) => entry.id),
+          ).toEqual([note.id]);
+        } else {
+          expect(yield* service.canReadThread(creator.sessionId, threadId)).toBe(false);
+          expect(
+            (yield* Effect.result(service.assertCanPostInThread(creator.sessionId, threadId)))._tag,
+          ).toBe("Failure");
+          expect(
+            (yield* Effect.result(
+              service.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId),
+            ))._tag,
+          ).toBe("Failure");
+          expect(
+            yield* service.isActorPersonalThread(
+              { kind: "member", memberId: initialized.owner.id },
+              threadId,
+            ),
+          ).toBe(false);
+          expect([
+            ...(yield* service.filterReadableThreadIds(creator.sessionId, [threadId])),
+          ]).toEqual([]);
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
+  it.effect(
     "Personal passwords are required, private, single-use, rotatable, and rate limited",
     () =>
       Effect.gen(function* () {
@@ -554,7 +805,7 @@ describe("TeamService", () => {
           payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
         });
         const projectId = ProjectId.make("private-project");
-        const threadId = ThreadId.make("private-thread");
+        const threadId = ThreadId.make("private:thread");
         yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json) VALUES (${threadId}, ${projectId}, 'Private', 'codex', 'full-access', 'default', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', NULL, NULL, '{}')`;
         expect(
           yield* service.prepareThreadAttribution({
@@ -566,6 +817,11 @@ describe("TeamService", () => {
         yield* service.recordThreadCreated({ sessionId: owner.sessionId, threadId, projectId });
         expect(Option.isNone(yield* repo.getThreadAttribution(threadId))).toBe(true);
         expect(yield* service.canReadThread(owner.sessionId, threadId)).toBe(true);
+        const attachmentId = createAttachmentId(threadId, "png")!;
+        expect(yield* service.canReadAttachment(owner.sessionId, attachmentId)).toBe(true);
+        expect(
+          yield* service.canReadAttachment(owner.sessionId, createAttachmentId("missing", "png")!),
+        ).toBe(false);
         yield* service.assertCanPostInThread(owner.sessionId, threadId);
         yield* service.assertCanReadThreadExecution(owner.sessionId, threadId);
         yield* service.assertCanExecuteOnThreadEnvironment(owner.sessionId, threadId);
@@ -605,6 +861,7 @@ describe("TeamService", () => {
           ).toMatchObject({ code: "forbidden" });
           yield* setLegacyPersonalRole(colleague.member.id, role);
           expect(yield* service.canReadThread(member.sessionId, threadId)).toBe(false);
+          expect(yield* service.canReadAttachment(member.sessionId, attachmentId)).toBe(false);
           expect([
             ...(yield* service.filterReadableThreadIds(member.sessionId, [threadId])),
           ]).toEqual([]);
@@ -644,6 +901,12 @@ describe("TeamService", () => {
           (yield* Effect.result(service.authorizeMemberScheduledRun({ taskId, threadId })))._tag,
         ).toBe("Failure");
         yield* service.unassignProject({ sessionId: owner.sessionId, payload: { projectId } });
+        for (const guessed of [threadId, ThreadId.make("missing-private-thread")])
+          expect(
+            yield* service
+              .followThread({ sessionId: member.sessionId, payload: { threadId: guessed } })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "forbidden" });
         expect(yield* service.canReadThread(member.sessionId, threadId)).toBe(false);
         expect((yield* service.getState(member.sessionId)).threadAttributions).toEqual([]);
         expect((yield* service.getState(owner.sessionId)).threadAttributions).toEqual([]);

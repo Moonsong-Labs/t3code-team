@@ -173,9 +173,45 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           threadId: privateThread,
           viewId: privateView.id,
         });
+        const personalThread = ThreadId.make("personal-unassigned");
+        const unassignedProject = yield* seedAssignedPersonalThread(personalThread);
+        yield* team.unassignProject({
+          sessionId: owner.sessionId,
+          payload: { projectId: unassignedProject },
+        });
+        yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId: personalThread });
+        yield* withClientCaller(owner.sessionId, TeamMcpAccess.assertCanReadThread(personalThread));
+        const privateProjectFailure = yield* Effect.result(
+          withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.assertCanAccessProject(unassignedProject),
+          ),
+        );
+        const missingProjectFailure = yield* Effect.result(
+          withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.assertCanAccessProject(ProjectId.make("missing-personal-project")),
+          ),
+        );
+        expect(privateProjectFailure).toEqual(missingProjectFailure);
+        expect(privateProjectFailure).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "capability_denied" },
+        });
+        expect([
+          ...(yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread, personalThread]),
+          )),
+        ]).toEqual([sharedThread, privateThread, personalThread]);
+        expect(
+          (yield* Effect.result(
+            withClientCaller(admin.sessionId, TeamMcpAccess.assertCanReadThread(personalThread)),
+          ))._tag,
+        ).toBe("Failure");
         const readable = yield* withClientCaller(
           admin.sessionId,
-          TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread]),
+          TeamMcpAccess.filterReadableThreadIds([sharedThread, privateThread, personalThread]),
         );
         expect([...readable]).toEqual([sharedThread]);
         expect(
@@ -307,6 +343,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           personalToken.config.authorizationHeader.replace(/^Bearer\s+/, ""),
         );
         expect(personalCaller).not.toBeNull();
+        yield* withThreadCaller(
+          personalCaller!,
+          TeamMcpAccess.assertCanReadThread(ThreadId.make("creator-private")),
+        );
+        yield* withThreadCaller(personalCaller!, TeamMcpAccess.assertCanAccessCallerThread("read"));
         for (const name of ["delegate_task", "schedule_task", "t3_thread_launch", "terminal_read"])
           yield* withThreadCaller(
             personalCaller!,

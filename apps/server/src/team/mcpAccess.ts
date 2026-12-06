@@ -346,6 +346,7 @@ const assertPersonalSharedThreadReadable = Effect.fn(
   "TeamMcpAccess.assertPersonalSharedThreadReadable",
 )(function* (threadId: ThreadId, caller: ResolvedTeamMcpCaller) {
   if (!(yield* isPersonalTeamHub)) return;
+  if (yield* caller.teamService.isActorPersonalThread(caller.actor, threadId)) return;
   if (caller.memberId === null)
     return yield* forbiddenFailure(
       "Personal Team context reads require an individual member account.",
@@ -483,6 +484,18 @@ export const getMinimalAutomationProjectId = Effect.fn(
 export const assertCanAccessProject = Effect.fn("TeamMcpAccess.assertCanAccessProject")(function* (
   projectId: ProjectId,
 ) {
+  if (yield* isPersonalTeamHub) {
+    const caller = yield* resolveTeamMcpCaller();
+    if (
+      Option.isNone(caller) ||
+      !(yield* caller.value.teamService.filterReadableProjectIdsForActor(caller.value.actor, [
+        projectId,
+      ])).has(projectId)
+    )
+      return yield* forbiddenFailure(
+        "This project is outside your readable Personal Team context.",
+      );
+  }
   const scopedProjectId = yield* getMinimalAutomationProjectId();
   if (Option.isSome(scopedProjectId) && scopedProjectId.value !== projectId) {
     return yield* forbiddenFailure(

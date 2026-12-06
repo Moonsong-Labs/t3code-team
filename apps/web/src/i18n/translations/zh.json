@@ -1908,6 +1908,7 @@
   "c6dcd4c1fe2dd224": "添加现有项目",
   "9d656a9e7b4c146c": "打开文件夹或克隆仓库",
   "a832992ffc0ea083": "Assign to team {teamName}",
+  "51069fc013a6f33f": "通过个人团队视图共享此项目的对话上下文。",
   "c92b2e5a6c188eb9": "Enable shared team environments and local-to-team thread syncing for this project",
   "7af67e84de71c3d6": "创建私有仓库",
   "a38e643c4e6e3b57": "在 {host} 上创建私有仓库",

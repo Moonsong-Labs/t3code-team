@@ -6,11 +6,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   extractProjectRepoIdentityKey,
+  canCurrentMemberManageTeamProjects,
   listAccessibleTeamViews,
   resolveOwningTeamEnvironment,
   resolveProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
-import { canManageTeamProjects, type EnvironmentId, type TeamViewId } from "@t3tools/contracts";
+import { type EnvironmentId, type TeamViewId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { UsersIcon } from "lucide-react";
 import { useState } from "react";
@@ -98,7 +99,7 @@ export function TeamProjectSettingsSection({
     targetTeamEnvId !== null &&
     targetTeamState?.currentMember != null &&
     targetTeamState.currentMember.status === "active" &&
-    canManageTeamProjects(targetTeamState.currentMember.role) &&
+    canCurrentMemberManageTeamProjects(targetTeamState) &&
     canAssignScope &&
     canUnassignScope;
 
@@ -196,7 +197,9 @@ export function TeamProjectSettingsSection({
                   repoKey,
                 })
               : gt("Shared with {teamName}.", { teamName: currentAssignment.team.name })
-            : gt("Assign this project to a team to enable shared environments and local sync.")
+            : targetTeamState?.team?.teamType === "personal"
+              ? gt("Share this project's conversation context through Personal Team Views.")
+              : gt("Assign this project to a team to enable shared environments and local sync.")
         }
         control={
           canManage ? (

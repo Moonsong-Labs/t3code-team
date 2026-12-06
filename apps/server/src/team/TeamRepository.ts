@@ -3169,8 +3169,16 @@ const make = Effect.gen(function* () {
           "findThreadIdByAttachmentSegment.exact",
           sql<{ readonly thread_id: string }>`
             SELECT thread_id
-            FROM team_thread_meta
-            WHERE team_id = ${input.teamId} AND thread_id = ${input.segment}
+            FROM (
+              SELECT thread_id FROM team_thread_meta WHERE team_id = ${input.teamId}
+              UNION
+              SELECT thread_id FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL AND EXISTS (
+                SELECT 1 FROM team_workspaces
+                WHERE id = ${input.teamId} AND team_type = 'personal'
+              )
+            )
+            WHERE thread_id = ${input.segment}
             LIMIT 1
           `,
         );
@@ -3181,9 +3189,13 @@ const make = Effect.gen(function* () {
         const allRows = yield* runSql(
           "findThreadIdByAttachmentSegment.fallback",
           sql<{ readonly thread_id: string }>`
-            SELECT thread_id
-            FROM team_thread_meta
-            WHERE team_id = ${input.teamId}
+            SELECT thread_id FROM team_thread_meta WHERE team_id = ${input.teamId}
+            UNION
+            SELECT thread_id FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL AND EXISTS (
+              SELECT 1 FROM team_workspaces
+              WHERE id = ${input.teamId} AND team_type = 'personal'
+            )
           `,
         );
         const matched = allRows.find(

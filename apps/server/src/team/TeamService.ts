@@ -677,6 +677,10 @@ export class TeamService extends Context.Service<
       actor: TeamActor,
       threadId: ThreadId,
     ) => Effect.Effect<boolean>;
+    readonly filterReadableProjectIdsForActor: (
+      actor: TeamActor,
+      projectIds: ReadonlyArray<ProjectId>,
+    ) => Effect.Effect<ReadonlySet<ProjectId>>;
     readonly filterReadableProjectIds: (
       sessionId: AuthSessionId,
       projectIds: ReadonlyArray<ProjectId>,
@@ -2601,21 +2605,29 @@ const make = Effect.gen(function* () {
   const isActorPersonalThread = Effect.fn("TeamService.isActorPersonalThread")(
     function* (actor: TeamActor, threadId: ThreadId) {
       const project = yield* repository.getThreadProjectIdInProjection(threadId);
-      return Option.isSome(project) && (yield* isActorPersonalProject(actor, project.value));
+      if (Option.isNone(project) || !(yield* isActorPersonalProject(actor, project.value)))
+        return false;
+      const attribution = yield* repository.getThreadAttribution(threadId);
+      const member = yield* resolveMemberForActor(actor);
+      return (
+        Option.isNone(attribution) ||
+        (Option.isSome(member) &&
+          attribution.value.creatorMemberId === member.value.id &&
+          attribution.value.isLocalSynced !== true)
+      );
     },
     Effect.orElseSucceed(() => false),
   );
 
-  const filterReadableProjectIds = Effect.fn("TeamService.filterReadableProjectIds")(function* (
-    sessionId: AuthSessionId,
-    projectIds: ReadonlyArray<ProjectId>,
-  ) {
+  const filterReadableProjectIdsForActor = Effect.fn(
+    "TeamService.filterReadableProjectIdsForActor",
+  )(function* (actor: TeamActor, projectIds: ReadonlyArray<ProjectId>) {
     return yield* Effect.gen(function* () {
       const workspace = yield* repository.getWorkspace();
       if (Option.isNone(workspace) || workspace.value.teamType !== "personal")
         return new Set(projectIds);
       const team = workspace.value;
-      const member = yield* repository.getMemberForSession(sessionId);
+      const member = yield* resolveMemberForActor(actor);
       if (
         Option.isNone(member) ||
         member.value.status !== "active" ||
@@ -2645,6 +2657,11 @@ const make = Effect.gen(function* () {
       );
     }).pipe(Effect.orElseSucceed(() => new Set<ProjectId>()));
   });
+
+  const filterReadableProjectIds = (
+    sessionId: AuthSessionId,
+    projectIds: ReadonlyArray<ProjectId>,
+  ) => filterReadableProjectIdsForActor(sessionActor(sessionId), projectIds);
 
   const assertPersonalTeamRpcAllowed = Effect.fn("TeamService.assertPersonalTeamRpcAllowed")(
     function* (sessionId: AuthSessionId, method: string) {
@@ -4084,6 +4101,14 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
+    if (
+      team.teamType === "personal" &&
+      !(yield* canReadThread(input.sessionId, input.payload.threadId))
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to view this thread.",
+      });
     if (team.teamType === "personal") {
       const attribution = yield* repository
         .getThreadAttribution(input.payload.threadId)
@@ -4688,7 +4713,9 @@ const make = Effect.gen(function* () {
     const attemptKeys = yield* checkPasswordAttempt(input.attemptAddress, input.pseudo);
     const members = yield* repository.listMembers(team.id).pipe(Effect.mapError(toInternalError));
     const found = members.find(
-      (member) => member.pseudo.toLowerCase() === input.pseudo.trim().toLowerCase(),
+      (member) =>
+        member.status !== "removed" &&
+        member.pseudo.toLowerCase() === input.pseudo.trim().toLowerCase(),
     );
     const hash = found
       ? yield* repository.getMemberPassword(found.id).pipe(Effect.mapError(toInternalError))
@@ -5206,7 +5233,11 @@ const make = Effect.gen(function* () {
       const projectId = yield* repository.getThreadProjectIdInProjection(threadId);
       if (Option.isNone(projectId)) return { kind: "wrong_team" as const };
       if (yield* isUnassignedPersonalProject(team, Option.getOrUndefined(projectId))) {
-        return member?.status === "active" && member.id === team.creatorMemberId
+        return member?.status === "active" &&
+          member.id === team.creatorMemberId &&
+          (Option.isNone(attributionOption) ||
+            (attributionOption.value.creatorMemberId === member.id &&
+              attributionOption.value.isLocalSynced !== true))
           ? { kind: "personal" as const }
           : { kind: "wrong_team" as const };
       }
@@ -5428,6 +5459,7 @@ const make = Effect.gen(function* () {
         return new Set<ThreadId>();
       if (yield* isPersonalTeamColleague(sessionId)) return new Set(threadIds);
       const attributions = yield* repository.listThreadAttributions(workspace.value.id);
+      const attributed = new Set(attributions.map((row) => row.threadId));
       const projects = yield* repository.listThreadProjectIdsInProjection(threadIds);
       const assignments = new Set(
         (yield* repository.listProjectAssignments(workspace.value.id)).map((row) => row.projectId),
@@ -5443,7 +5475,10 @@ const make = Effect.gen(function* () {
       return new Set(
         threadIds.filter(
           (id) =>
-            !own.has(id) && (projects.get(id) === undefined || assignments.has(projects.get(id)!)),
+            !own.has(id) &&
+            (attributed.has(id) ||
+              projects.get(id) === undefined ||
+              assignments.has(projects.get(id)!)),
         ),
       );
     }).pipe(Effect.orElseSucceed(() => new Set(threadIds)));
@@ -5466,9 +5501,15 @@ const make = Effect.gen(function* () {
         member.value.id !== team.creatorMemberId
       )
         return true;
+      const attribution = yield* repository.getThreadAttribution(threadId);
+      if (
+        Option.isSome(attribution) &&
+        (attribution.value.creatorMemberId !== member.value.id ||
+          attribution.value.isLocalSynced === true)
+      )
+        return true;
       const projectId = yield* repository.getThreadProjectIdInProjection(threadId);
       if (yield* isUnassignedPersonalProject(team, Option.getOrUndefined(projectId))) return false;
-      const attribution = yield* repository.getThreadAttribution(threadId);
       return (
         Option.isNone(attribution) ||
         attribution.value.creatorMemberId !== team.creatorMemberId ||
@@ -5616,7 +5657,13 @@ const make = Effect.gen(function* () {
             const projectId = projectIdByThreadId.get(threadId);
             if (projectId === undefined) continue;
             if (!assignedProjects.has(projectId)) {
-              if (member.id === team.creatorMemberId) allowed.add(threadId);
+              const attribution = attributionByThreadId.get(threadId);
+              if (
+                member.id === team.creatorMemberId &&
+                (attribution === undefined ||
+                  (attribution.creatorMemberId === member.id && attribution.isLocalSynced !== true))
+              )
+                allowed.add(threadId);
               continue;
             }
           }
@@ -6415,7 +6462,16 @@ const make = Effect.gen(function* () {
             Option.isSome(candidateOption) &&
             candidateOption.value.teamId === workspace.id &&
             candidateOption.value.status === "active" &&
-            canMemberReadTeamThread({ member: candidateOption.value, view: threadView })
+            canMemberReadTeamThread({
+              member: candidateOption.value,
+              view: threadView,
+              teamType: workspace.teamType,
+            }) &&
+            (workspace.teamType !== "personal" ||
+              (yield* canActorReadThread(
+                { kind: "member", memberId: candidateId },
+                input.threadId,
+              )))
           ) {
             authorizedRecipients.push(candidateOption.value.id);
           }
@@ -8288,6 +8344,14 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
+    if (
+      team.teamType === "personal" &&
+      !(yield* canReadThread(input.sessionId, input.payload.threadId))
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to view this thread.",
+      });
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -8498,7 +8562,13 @@ const make = Effect.gen(function* () {
         return false;
       }
       const threadView = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
-      if (!canMemberReadTeamThread({ member: memberOption.value, view: threadView })) {
+      if (
+        !canMemberReadTeamThread({
+          member: memberOption.value,
+          view: threadView,
+          teamType: workspaceOption.value.teamType,
+        })
+      ) {
         return false;
       }
 
@@ -8563,9 +8633,13 @@ const make = Effect.gen(function* () {
         return {
           isTeamThread: true,
           recipientMemberIds:
-            workspaceOption.value.creatorMemberId === null
-              ? []
-              : [workspaceOption.value.creatorMemberId],
+            workspaceOption.value.creatorMemberId !== null &&
+            (yield* isActorPersonalThread(
+              { kind: "member", memberId: workspaceOption.value.creatorMemberId },
+              input.threadId,
+            ))
+              ? [workspaceOption.value.creatorMemberId]
+              : [],
         };
     }
     const attributionOption = yield* repository.getThreadAttribution(input.threadId).pipe(
@@ -8621,7 +8695,11 @@ const make = Effect.gen(function* () {
       .filter(
         (member) =>
           member.status === "active" &&
-          canMemberReadTeamThread({ member, view: threadView }) &&
+          canMemberReadTeamThread({
+            member,
+            view: threadView,
+            teamType: workspaceOption.value.teamType,
+          }) &&
           shouldNotifyTeamMemberForThread({
             hasTeam: true,
             memberId: member.id,
@@ -8748,6 +8826,26 @@ const make = Effect.gen(function* () {
         )))
     )
       return false;
+    if (
+      workspaceOption.value.teamType === "personal" &&
+      Option.isSome(relayBindingOption) &&
+      (yield* isActorPersonalThread(
+        { kind: "member", memberId: relayBindingOption.value.memberId },
+        input.threadId,
+      ))
+    ) {
+      if (
+        relayBindingOption.value.teamId !== workspaceOption.value.id ||
+        (input.cloudUserId !== undefined &&
+          relayBindingOption.value.cloudUserId !== input.cloudUserId)
+      )
+        return false;
+      const snoozedMembers = yield* listSnoozedMembers(input.threadId).pipe(Effect.option);
+      return (
+        Option.isSome(snoozedMembers) &&
+        !snoozedMembers.value.has(relayBindingOption.value.memberId)
+      );
+    }
     if (Option.isNone(attributionOption)) {
       // Do not fail open for post-team threads whose attribution write may still be in flight.
       const resolvedCreatedAt =
@@ -8820,7 +8918,13 @@ const make = Effect.gen(function* () {
       return false;
     }
     const threadView = Option.getOrNull(viewOption) ?? Option.getOrNull(defaultViewOption);
-    if (!canMemberReadTeamThread({ member: memberOption.value, view: threadView })) {
+    if (
+      !canMemberReadTeamThread({
+        member: memberOption.value,
+        view: threadView,
+        teamType: workspaceOption.value.teamType,
+      })
+    ) {
       return false;
     }
 
@@ -11701,9 +11805,23 @@ const make = Effect.gen(function* () {
     return { attribution: attributionOption.value } satisfies TeamSyncLocalThreadResult;
   }, withMembershipMutationGate);
 
+  const assertPersonalNoteThreadReadable = Effect.fn(
+    "TeamService.assertPersonalNoteThreadReadable",
+  )(function* (team: TeamWorkspace, actor: TeamMember, threadId: ThreadId) {
+    if (
+      team.teamType === "personal" &&
+      !(yield* canActorReadThread({ kind: "member", memberId: actor.id }, threadId))
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to access notes on this thread.",
+      });
+  });
+
   const assertActorCanResolveNotesOnThread = Effect.fn(
     "TeamService.assertActorCanResolveNotesOnThread",
   )(function* (team: TeamWorkspace, actor: TeamMember, threadId: ThreadId) {
+    yield* assertPersonalNoteThreadReadable(team, actor, threadId);
     const attributionOption = yield* repository
       .getThreadAttribution(threadId)
       .pipe(Effect.mapError(toInternalError));
@@ -11775,6 +11893,7 @@ const make = Effect.gen(function* () {
         message: "This session does not belong to the active team.",
       });
     }
+    yield* assertPersonalNoteThreadReadable(team, actor, input.payload.threadId);
     const body = input.payload.body.trim();
     if (body.length === 0) {
       return yield* new TeamOperationError({
@@ -11848,7 +11967,7 @@ const make = Effect.gen(function* () {
       threadId: input.payload.threadId,
     }).pipe(Effect.asVoid);
     return created.value;
-  });
+  }, withMembershipMutationGate);
 
   const deleteThreadNote = Effect.fn("TeamService.deleteThreadNote")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -11868,6 +11987,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(existing) || existing.value.teamId !== team.id) {
       return { deleted: false } satisfies TeamDeleteThreadNoteResult;
     }
+    yield* assertPersonalNoteThreadReadable(team, actor, existing.value.threadId);
     const deleted = yield* repository
       .deletePendingThreadNoteByAuthor({
         teamId: team.id,
@@ -11891,7 +12011,7 @@ const make = Effect.gen(function* () {
       });
     }
     return { deleted } satisfies TeamDeleteThreadNoteResult;
-  });
+  }, withMembershipMutationGate);
 
   const resolveThreadNote = Effect.fn("TeamService.resolveThreadNote")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -11959,7 +12079,7 @@ const make = Effect.gen(function* () {
     }
     yield* publish({ version: 1, type: "threadNoteUpserted", payload: updated.value });
     return updated.value;
-  });
+  }, withMembershipMutationGate);
 
   const editThreadNote = Effect.fn("TeamService.editThreadNote")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -12036,7 +12156,7 @@ const make = Effect.gen(function* () {
     }
     yield* publish({ version: 1, type: "threadNoteUpserted", payload: updated.value });
     return updated.value;
-  });
+  }, withMembershipMutationGate);
 
   const reserveAcceptedNotesLocked = Effect.fn("TeamService.reserveAcceptedNotesLocked")(
     function* (input: {
@@ -14965,6 +15085,7 @@ const make = Effect.gen(function* () {
     isActorPersonalProject,
     isActorPersonalThread,
     filterReadableProjectIds,
+    filterReadableProjectIdsForActor,
     filterReadableThreadIdsForActor,
     canActorPostInThread,
     assertActorCanPostInThread,

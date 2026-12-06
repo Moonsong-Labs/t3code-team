@@ -1908,6 +1908,7 @@
   "c6dcd4c1fe2dd224": "Añadir proyecto existente",
   "9d656a9e7b4c146c": "Abre una carpeta o clona un repositorio",
   "a832992ffc0ea083": "Assign to team {teamName}",
+  "51069fc013a6f33f": "Comparte el contexto de las conversaciones de este proyecto mediante las vistas del equipo personal.",
   "c92b2e5a6c188eb9": "Enable shared team environments and local-to-team thread syncing for this project",
   "7af67e84de71c3d6": "Crear repositorio privado",
   "a38e643c4e6e3b57": "Crear repositorio privado en {host}",

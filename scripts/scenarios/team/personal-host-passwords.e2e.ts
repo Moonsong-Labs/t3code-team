@@ -136,13 +136,28 @@ test("Personal creator projects stay private through direct password joins, rese
   const sharedProject = projects.result.value.snapshot.projects.find(
     (project) => project.title === "Assigned knowledge",
   )!;
-  expect(
-    (
-      await callBearerRpc(origin, ownerToken, (client) =>
-        client["team.assignProject"]({ projectId: sharedProject.id }),
-      )
-    ).ok,
-  ).toBe(true);
+  await alice.open("/");
+  await alice.page.getByTestId("workspace-personal").click();
+  await alice.open("/settings/projects");
+  await alice.page
+    .getByRole("button", { name: /^Assigned knowledge/i })
+    .first()
+    .click();
+  await alice.page.getByTestId("project-team-select").waitFor({ state: "visible" });
+  await alice.page.screenshot({
+    path: ".e2e/personal-team-creator-assignment-before.png",
+    fullPage: true,
+  });
+  await alice.page.getByTestId("project-team-select").click();
+  await alice.page.getByRole("option", { name: "Personal knowledge", exact: true }).click();
+  await alice.page
+    .getByText("Project assigned to team", { exact: true })
+    .waitFor({ state: "visible" });
+  await alice.page.screenshot({
+    path: ".e2e/personal-team-creator-assignment-after.png",
+    fullPage: true,
+  });
+  await alice.open("/settings/teams");
   const threadId = ThreadId.make("creator-private-thread");
   const launch = {
     commandId: CommandId.make("creator-private-launch"),
@@ -224,7 +239,9 @@ test("Personal creator projects stay private through direct password joins, rese
   expect(await alice.page.getByTestId("team-invite-role-select").count()).toBe(0);
   await alice.page.screenshot({ path: ".e2e/personal-team-owner-settings.png", fullPage: true });
   await alice.page.getByTestId("team-invite-pseudo-input").fill("bob");
-  await alice.page.getByLabel("Member password", { exact: true }).fill("bob-dedicated-password");
+  await alice.page
+    .getByLabel("Member password", { exact: true })
+    .fill("  bob-dedicated-password  ");
   await alice.page.getByTestId("team-invite-create").click();
   await alice.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
   const link = new URL(await alice.page.getByTestId("team-invite-weblink").inputValue());
@@ -238,7 +255,7 @@ test("Personal creator projects stay private through direct password joins, rese
   await bob.open(
     `/team/join?server=${encodeURIComponent(origin)}#token=${encodeURIComponent(token)}`,
   );
-  await bob.page.getByLabel("Password", { exact: true }).fill("bob-dedicated-password");
+  await bob.page.getByLabel("Password", { exact: true }).fill("  bob-dedicated-password  ");
   await bob.page.getByTestId("team-join-submit").click();
   await selectTeamWorkspace(bob.page);
   await expect.poll(() => new URL(bob.page.url()).pathname).not.toBe("/team/join");
@@ -257,7 +274,7 @@ test("Personal creator projects stay private through direct password joins, rese
     bob.page.request.post(`${origin}/api/team/auth/password-login`, {
       data: { pseudo: "bob", password },
     });
-  const signedIn = await login("bob-dedicated-password");
+  const signedIn = await login("  bob-dedicated-password  ");
   expect(signedIn.status()).toBe(200);
   const member = (await signedIn.json()) as {
     accessToken: string;
@@ -501,6 +518,12 @@ test("Personal creator projects stay private through direct password joins, rese
     memberToken: member.accessToken,
   });
   expect((await mcp("t3_thread_read", { threadId })).isError).toBe(true);
+  const creatorMcp = await createMemberContextClient({
+    request: alice.page.request,
+    origin,
+    memberToken: ownerToken,
+  });
+  expect((await creatorMcp("t3_thread_read", { threadId })).isError).toBe(false);
   expect((await mcp("t3_thread_list", { allProjects: true })).text).not.toContain(
     "Private host execution",
   );
@@ -509,7 +532,7 @@ test("Personal creator projects stay private through direct password joins, rese
       await callBearerRpc(origin, ownerToken, (client) =>
         client["team.setMemberPassword"]({
           memberId: member.member.id,
-          password: "bob-replacement-password",
+          password: "  bob-replacement-password  ",
         }),
       )
     ).ok,
@@ -518,8 +541,8 @@ test("Personal creator projects stay private through direct password joins, rese
     headers: { authorization: `Bearer ${member.accessToken}` },
   });
   expect(revoked.status()).toBe(401);
-  expect((await login("bob-dedicated-password")).status()).toBe(400);
-  const reconnected = await login("bob-replacement-password");
+  expect((await login("  bob-dedicated-password  ")).status()).toBe(400);
+  const reconnected = await login("  bob-replacement-password  ");
   expect(reconnected.status()).toBe(200);
   const newToken = ((await reconnected.json()) as { accessToken: string }).accessToken;
   expect((await callBearerRpc(origin, newToken, (client) => client["team.getState"]({}))).ok).toBe(
@@ -532,6 +555,16 @@ test("Personal creator projects stay private through direct password joins, rese
       )
     ).ok,
   ).toBe(true);
+  expect(
+    (
+      await callBearerRpc(origin, newToken, (client) =>
+        client["team.createThreadNote"]({
+          threadId: sharedThreadId,
+          body: "Must not enter an unassigned project",
+        }),
+      )
+    ).ok,
+  ).toBe(false);
   const after = await callBearerRpc(origin, newToken, (client) =>
     client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(Stream.runHead),
   );

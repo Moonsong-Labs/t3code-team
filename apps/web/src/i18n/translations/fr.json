@@ -1908,6 +1908,7 @@
   "c6dcd4c1fe2dd224": "Ajouter un projet existant",
   "9d656a9e7b4c146c": "Ouvrir un dossier ou cloner un dépôt",
   "a832992ffc0ea083": "Assign to team {teamName}",
+  "51069fc013a6f33f": "Partagez le contexte des conversations de ce projet via les vues de l’équipe personnelle.",
   "c92b2e5a6c188eb9": "Enable shared team environments and local-to-team thread syncing for this project",
   "7af67e84de71c3d6": "Créer un dépôt privé",
   "a38e643c4e6e3b57": "Créer un dépôt privé sur {host}",
