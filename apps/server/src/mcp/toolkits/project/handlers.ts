@@ -782,7 +782,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const readable = yield* TeamMcpAccess.filterReadableProjectIds(
+        page.projects.map((project) => project.id),
+      );
+      return {
+        ...page,
+        projects: page.projects
+          .filter((project) => readable.has(project.id))
+          .map(yield* withSavedProjectSettings),
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

@@ -115,10 +115,14 @@ const withThreadCaller = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => effect.pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, threadScope));
 
-const withClientCaller = <A, E, R>(sessionId: AuthSessionId, effect: Effect.Effect<A, E, R>) =>
+const withClientCaller = <A, E, R>(
+  sessionId: AuthSessionId,
+  effect: Effect.Effect<A, E, R>,
+  environmentId = EnvironmentId.make("env-test"),
+) =>
   effect.pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, {
-      environmentId: EnvironmentId.make("env-test"),
+      environmentId,
       capabilities: new Set<McpInvocationContext.McpCapability>(),
       issuedAt: 1_700_000_000_000,
       requestNamespace: "test-client",
@@ -404,6 +408,29 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         ]).toEqual([peerMirror]);
         const privateId = ThreadId.make("creator-private");
         const sharedProject = ProjectId.make(`project:${sharedThread}`);
+        expect([
+          ...(yield* withThreadCaller(
+            caller!,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject]);
+        expect([
+          ...(yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject, personalProject]);
+        expect([
+          ...(yield* withClientCaller(
+            owner.sessionId,
+            TeamMcpAccess.filterReadableProjectIds([sharedProject, personalProject]),
+          )),
+        ]).toEqual([sharedProject, personalProject]);
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(caller!, TeamMcpAccess.assertCanAccessProject(personalProject)),
+          ))._tag,
+        ).toBe("Failure");
         const deniedTargets = [
           ["t3_thread_launch", { projectId: sharedProject }],
           ["t3_thread_send", { threadId: sharedThread }],
@@ -462,6 +489,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES (${taskId}, 'Private schedule', 'Check', 1, '{}', ${personalProject}, ${privateId}, '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0)`;
         for (const [name, params] of [
           ["t3_thread_launch", { projectId: personalProject }],
+          ["t3_project_update", { projectId: personalProject }],
+          ["t3_project_read", { projectId: personalProject }],
+          ["list_scheduled_tasks", { projectId: personalProject }],
+          ["list_scheduled_tasks", {}],
+          ["delete_scheduled_task", { scheduledTaskId: taskId }],
           ["t3_thread_send", { threadId: privateId }],
           ["t3_thread_send_attachments", { threadId: privateId }],
           ["t3_thread_transfer", { action: "fork", threadId: privateId }],
@@ -494,6 +526,56 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             ),
           ))._tag,
         ).toBe("Failure");
+        for (const mode of ["thread", "oauth"] as const) {
+          const asPrivate = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            mode === "thread"
+              ? withThreadCaller(personalCaller!, effect)
+              : withClientCaller(owner.sessionId, effect);
+          yield* asPrivate(
+            TeamMcpAccess.assertPersonalTeamToolAllowed("delete_scheduled_task", {
+              scheduledTaskId: taskId,
+            }),
+          );
+          yield* asPrivate(TeamMcpAccess.assertPersonalTeamToolAllowed("list_scheduled_tasks", {}));
+          yield* asPrivate(TeamMcpAccess.assertIsAdmin(undefined, "team:environment:settings"));
+          expect(
+            (yield* Effect.result(
+              asPrivate(TeamMcpAccess.assertIsAdmin(undefined, "team:environment:write")),
+            ))._tag,
+          ).toBe("Failure");
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              caller!,
+              TeamMcpAccess.assertIsAdmin(undefined, "team:environment:settings"),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("list_scheduled_tasks", {}),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        const hostEnvironment = yield* (yield* ServerEnvironment.ServerEnvironment)
+          .getEnvironmentId;
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              owner.sessionId,
+              TeamMcpAccess.authorizeChildThreadCreation({ projectId: sharedProject }),
+              hostEnvironment,
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.authorizeChildThreadCreation({ projectId: personalProject }),
+          hostEnvironment,
+        );
         yield* withClientCaller(
           owner.sessionId,
           TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {

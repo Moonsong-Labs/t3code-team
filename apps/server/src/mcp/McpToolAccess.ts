@@ -373,7 +373,7 @@ export const writesEnvironment = <P, A, E, R>(
      */
     readonly linkedCallers?: "allowed";
     /** Team role requirement for this environment action (default: owner/admin). */
-    readonly teamAccess?: "admin" | "scheduled_tasks";
+    readonly teamAccess?: "admin" | "scheduled_tasks" | "environment_links";
   },
 ) => {
   const assertTeamAccess = () =>
@@ -381,7 +381,9 @@ export const writesEnvironment = <P, A, E, R>(
       ? TeamMcpAccess.assertCanUseScheduledTasks()
       : TeamMcpAccess.assertIsAdmin(
           "Only owner and admin members can change team projects or environment settings.",
-          "team:environment:write",
+          options?.teamAccess === "environment_links"
+            ? "team:environment:write"
+            : "team:environment:settings",
         );
   const check = orchestratingCaller.pipe(
     Effect.tap(assertTeamAccess),
