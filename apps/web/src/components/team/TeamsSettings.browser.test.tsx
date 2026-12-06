@@ -105,6 +105,8 @@ const teamStateB = makeTeamState("b", "Team Beta", "alice", "owner");
 const teamStateC = makeTeamState("c", "Team Gamma", "bob", "regular");
 
 const mockState = vi.hoisted(() => ({
+  setPublicServerUrlHandler: vi.fn(),
+  setMemberPasswordHandler: vi.fn(),
   createInviteHandler:
     vi.fn<
       (args: {
@@ -203,6 +205,8 @@ vi.mock(import("../../state/team"), async (original) => ({
     leave: { tag: "leave", permissionAtom: () => alwaysAllowedAtom },
     deleteTeam: { tag: "deleteTeam", permissionAtom: () => alwaysAllowedAtom },
     removeLocalBinding: { tag: "removeLocalBinding", permissionAtom: () => alwaysAllowedAtom },
+    setMemberPassword: { tag: "setMemberPassword", permissionAtom: () => alwaysAllowedAtom },
+    setPublicServerUrl: { tag: "setPublicServerUrl", permissionAtom: () => alwaysAllowedAtom },
     createInvite: { tag: "createInvite", permissionAtom: () => alwaysAllowedAtom },
     revokeInvite: { tag: "revokeInvite", permissionAtom: () => alwaysAllowedAtom },
     updateMemberRole: { tag: "updateMemberRole", permissionAtom: () => alwaysAllowedAtom },
@@ -277,6 +281,8 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
           : undefined;
       if (tag === "createView")
         return AsyncResult.success({ ...teamStateA.views[0]!, name: "Shared knowledge" });
+      if (tag === "setPublicServerUrl") return mockState.setPublicServerUrlHandler(args);
+      if (tag === "setMemberPassword") return mockState.setMemberPasswordHandler(args);
       if (tag === "createInvite") {
         return mockState.createInviteHandler(args);
       }
@@ -336,6 +342,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
 const makeInviteResult = (token: string): TeamInviteCreatedResult => ({
   token,
   invite: {
+    requiresPassword: false,
     id: TeamInviteId.make(`invite-${token}`),
     teamId: teamStateA.team!.id,
     role: "regular",
@@ -350,6 +357,67 @@ const makeInviteResult = (token: string): TeamInviteCreatedResult => ({
 });
 
 describe("TeamsSettings", () => {
+  it("generates dedicated Personal passwords, public invite URLs, and member resets", async () => {
+    const previous = teamStateA.team;
+    const previousMembers = teamStateA.members;
+    const creator = teamStateA.currentMember!;
+    const team = {
+      ...previous!,
+      teamType: "personal" as const,
+      creatorMemberId: creator.id,
+      publicServerUrl: "https://public.example.com",
+    };
+    (teamStateA as { team: typeof team }).team = team;
+    const colleague = {
+      ...creator,
+      id: TeamMemberId.make("password-colleague"),
+      pseudo: "bob" as TeamPseudo,
+      role: "regular" as const,
+    };
+    (teamStateA as { members: typeof previousMembers }).members = [creator, colleague];
+    mockState.createInviteHandler
+      .mockReset()
+      .mockResolvedValue(AsyncResult.success(makeInviteResult("dedicated-invite")));
+    mockState.setPublicServerUrlHandler.mockReset().mockResolvedValue(AsyncResult.success(team));
+    mockState.setMemberPasswordHandler
+      .mockReset()
+      .mockResolvedValue(AsyncResult.success(colleague));
+    try {
+      await using screen = await render(<TeamsSettings />);
+      await screen.getByLabelText("Public server URL (HTTPS)").fill("https://public.example.com");
+      await screen.getByRole("button", { name: "Save", exact: true }).last().click();
+      expect(mockState.setPublicServerUrlHandler).toHaveBeenCalledWith({
+        environmentId: envA,
+        input: { publicServerUrl: "https://public.example.com" },
+      });
+      await screen.getByTestId("team-invite-open-form").click();
+      await screen.getByRole("button", { name: "Generate password", exact: true }).click();
+      const password = (screen.getByLabelText("Member password").query() as HTMLInputElement).value;
+      expect(password).toHaveLength(20);
+      await expect.element(screen.getByTestId("team-invite-max-uses-input")).toBeDisabled();
+      await screen.getByTestId("team-invite-create").click();
+      expect(mockState.createInviteHandler).toHaveBeenCalledWith(
+        expect.objectContaining({ input: expect.objectContaining({ password, maxUses: 1 }) }),
+      );
+      await expect
+        .element(screen.getByTestId("team-invite-deeplink"))
+        .toHaveValue(expect.stringContaining("public.example.com"));
+      expect(
+        (screen.getByTestId("team-invite-deeplink").query() as HTMLInputElement).value,
+      ).not.toContain(password);
+      await screen.getByRole("button", { name: "Reset password", exact: true }).click();
+      await screen.getByLabelText("Member password").first().fill("replacement-password");
+      await screen.getByRole("button", { name: "Reset password", exact: true }).click();
+      expect(mockState.setMemberPasswordHandler).toHaveBeenCalledWith({
+        environmentId: envA,
+        input: { memberId: colleague.id, password: "replacement-password" },
+      });
+    } finally {
+      (teamStateA as { team: typeof previous }).team = previous;
+      (teamStateA as { members: typeof previousMembers }).members = previousMembers;
+    }
+  });
+
   it("shows Personal Team settings and hides shared provider controls", async () => {
     const previous = teamStateA.team;
     (teamStateA as { team: typeof previous }).team = { ...previous!, teamType: "personal" };

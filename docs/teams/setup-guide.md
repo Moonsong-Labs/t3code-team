@@ -28,6 +28,82 @@ This guide walks a team **owner** (or **admin**) through setting up a T3 Code Te
 
 ---
 
+## Hosting a Personal Team (Direct WebSocket & Reverse Proxy HTTPS/TLS)
+
+A Personal Team creator can use the same `t3server` for their own **unassigned personal
+projects**, with normal provider selection, threads, terminals, MCP tools, and personal scheduled
+tasks. These projects, conversations, and schedules remain private and invisible to every
+colleague, including colleagues promoted to admin or owner. The `me` workspace contains these
+projects; the team circle contains explicitly assigned projects. Assigning a project shares its
+conversations according to its View; unassigning it immediately removes colleagues' access.
+Team-owned schedules and schedules targeting assigned projects are unavailable on Personal Teams.
+`--team-hub-only` also disables the creator's local execution and personal schedules.
+
+**Personal Team colleagues connect over HTTPS and direct WebSocket (`wss://`), not SSH. Never
+grant colleagues SSH access to your personal server.** They can read shared conversation text,
+fork it to their own machine, and leave notes for individual human approval. Their accounts and
+subscriptions stay on their own machines.
+
+**It is the T3 Server hoster's responsibility to place an HTTPS/TLS reverse proxy in front of
+`t3server`.** Bind the backend to `127.0.0.1:3773`, expose the proxy on HTTPS, and forward both
+HTTP and WebSocket traffic (including `/ws`). Do not expose the unencrypted backend port publicly.
+Point your domain's DNS at the proxy. Use Caddy, Nginx, Traefik, or an equivalent TLS proxy.
+
+Caddy automatically obtains and renews a certificate for a publicly reachable domain:
+
+```caddyfile
+t3.example.com {
+    reverse_proxy 127.0.0.1:3773
+}
+```
+
+Nginx, with certificates provisioned and renewed by your certificate manager:
+
+```nginx
+# Inside the http {} context:
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
+}
+server {
+    listen 80;
+    server_name t3.example.com;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name t3.example.com;
+    ssl_certificate /etc/letsencrypt/live/t3.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/t3.example.com/privkey.pem;
+    location / {
+        proxy_pass http://127.0.0.1:3773;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 3600s;
+    }
+}
+```
+
+When managing the server through localhost or a LAN address, set **Settings → Teams → Public
+server URL (HTTPS)** to `https://t3.example.com`. New desktop and web invite links then use that
+public address. Both clients connect directly without creating an SSH tunnel.
+
+The creator must set a **different member password for every single-use invite**, either manually
+(8–256 characters) or with **Generate password**. Send the invite link and password separately;
+passwords are never embedded in URLs and the server stores only salted scrypt hashes. The member
+opens the link in T3 Code Team or the web app, enters their pseudo and password, and joins.
+Existing members use **Sign in with password** with the server URL, pseudo, and password on a new
+device or after being signed out. The creator can reset a non-creator member's password in
+**Settings → Teams → Members**; this immediately revokes that member's sessions on all devices.
+Too many sign-in attempts temporarily block further attempts.
+
+Legacy Personal Team invites without a password cannot be redeemed: revoke and recreate them.
+For legacy members without a password, use **Reset password** before they sign in again.
+Professional Teams use SSH access and have no member passwords, password login, or password reset.
+
 ## 1. Choose a Deployment Topology & HTTPS Setup
 
 ### Deployment options
@@ -166,14 +242,14 @@ Open **Settings → Teams → Access & Environments → Views**:
 - Create additional Views (e.g. `Admins`, `Security`, `Read-only Broadcast`) with independent **Read** and **Post** rules by role and/or specific member IDs.
 - Remember: thread creators can always post in their own _unlocked_ threads; locking a thread (`owner`/`admin`) restricts posting to `owner` and `admin` only.
 
-### Environments
+### Professional Team environments
 
 Open **Settings → Teams → Access & Environments → Environments**:
 
 - In `--team-hub-only` mode, attach your loopback `t3runner` (see [hub-runner-deployment.md §3](./hub-runner-deployment.md#3-attach-t3runner-to-t3hub-over-loopback)).
 - Attach any additional remote `t3server` hosts (e.g. GPU box, staging host) and configure per-environment ACLs (default: all roles; optionally restrict to specific roles/members).
 
-### Inviting Members & Roles
+### Professional Team invites & roles
 
 Open **Settings → Teams → Overview & Members → Invites**:
 
@@ -191,7 +267,7 @@ These execution and infrastructure permissions apply to Professional Teams. In a
 
 ---
 
-## 6. Configure Team Skills, Pre-Prompts & Scheduled Tasks
+## 6. Configure Professional Team Skills, Pre-Prompts & Scheduled Tasks
 
 - **Team Skills & Pre-prompts** (**Settings → Teams → Skills & Pre-prompts**, manageable by `owner`/`admin`/`modo`):
   - **Professional Teams only:** Add pure-Markdown skills (`SKILL.md` + optional Markdown/text references—no executable scripts) scoped to `*` (all providers) or a specific driver (`codex`, `claudeAgent`, `opencode`, or `pi`). They auto-sync to teammates' isolated `team:<teamId>:*` profiles without modifying personal `~/.gemini` / `~/.codex` / `~/.claude`, giving team skills precedence on slug collision.
@@ -233,7 +309,7 @@ No custom mobile build is needed—teammates install the official upstream T3 Co
 | Member's offline scheduled task fails with `"GitHub reconnect required"`    | The member's GitHub App refresh token (6 months) or PAT expired, or was revoked on GitHub. Have the member click **Reconnect with GitHub** in **Settings → Teams → Providers & GitHub**. |
 | Teammate cannot see an attached runner or a View                            | Check **Settings → Teams → Access & Environments** and verify the member's role or `memberId` is included in both the environment's `accessRule` and the View's `readRule`.              |
 
-## Web-only teammates over an SSH tunnel
+## Professional Teams: Web-only teammates over an SSH tunnel
 
 No desktop app or local T3 environment is required. Keep a tunnel to the team server running:
 

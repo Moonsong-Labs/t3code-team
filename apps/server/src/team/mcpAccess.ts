@@ -66,6 +66,18 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
   "TeamMcpAccess.assertPersonalTeamToolAllowed",
 )(function* (name: string, params?: object) {
   if (!(yield* isPersonalTeamHub) || PERSONAL_TEAM_CONTEXT_TOOLS.has(name)) return;
+  const caller = yield* resolveTeamMcpCaller();
+  const invocationContext = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  if (
+    Option.isSome(caller) &&
+    Option.isSome(invocationContext) &&
+    invocationContext.value.thread !== undefined &&
+    (yield* caller.value.teamService.isActorPersonalThread(
+      caller.value.actor,
+      invocationContext.value.thread.threadId,
+    ))
+  )
+    return;
   if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
     return yield* forbiddenFailure(
       "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
@@ -85,6 +97,19 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
       "Personal Team agents cannot send instructions to another agent. Leave a pending note for individual human approval.",
     );
   yield* assertPersonalTeamCreatorExecutionAllowed;
+});
+
+export const isPersonalTeamSharedContext = Effect.gen(function* () {
+  if (!(yield* isPersonalTeamHub)) return false;
+  const caller = yield* resolveTeamMcpCaller();
+  return (
+    Option.isNone(caller) ||
+    caller.value.callerThreadId === undefined ||
+    !(yield* caller.value.teamService.isActorPersonalThread(
+      caller.value.actor,
+      caller.value.callerThreadId,
+    ))
+  );
 });
 
 export const assertPersonalTeamWriteAllowed = assertPersonalTeamCreatorExecutionAllowed;

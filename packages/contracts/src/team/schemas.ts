@@ -262,6 +262,7 @@ export const TeamType = Schema.Literals(["personal", "professional"]);
 export type TeamType = typeof TeamType.Type;
 
 export const TeamWorkspace = Schema.Struct({
+  publicServerUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   creatorMemberId: Schema.NullOr(TeamMemberId),
   teamType: TeamType,
   id: TeamId,
@@ -274,6 +275,7 @@ export const TeamWorkspace = Schema.Struct({
 export type TeamWorkspace = typeof TeamWorkspace.Type;
 
 export const TeamMember = Schema.Struct({
+  hasPassword: Schema.optionalKey(Schema.Boolean),
   id: TeamMemberId,
   teamId: TeamId,
   pseudo: TeamPseudo,
@@ -286,6 +288,7 @@ export const TeamMember = Schema.Struct({
 export type TeamMember = typeof TeamMember.Type;
 
 export const TeamInvite = Schema.Struct({
+  requiresPassword: Schema.Boolean,
   id: TeamInviteId,
   teamId: TeamId,
   role: TeamRole,
@@ -1791,7 +1794,19 @@ export const TeamSetThreadLockedInput = Schema.Struct({
 });
 export type TeamSetThreadLockedInput = typeof TeamSetThreadLockedInput.Type;
 
+export const TeamSetMemberPasswordInput = Schema.Struct({
+  memberId: TeamMemberId,
+  password: TrimmedNonEmptyString,
+});
+export type TeamSetMemberPasswordInput = typeof TeamSetMemberPasswordInput.Type;
+
+export const TeamSetPublicServerUrlInput = Schema.Struct({
+  publicServerUrl: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type TeamSetPublicServerUrlInput = typeof TeamSetPublicServerUrlInput.Type;
+
 export const TeamCreateInviteInput = Schema.Struct({
+  password: Schema.optionalKey(TrimmedNonEmptyString),
   role: TeamRole,
   prefilledPseudo: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   maxUses: Schema.optionalKey(PositiveInt),
@@ -1820,6 +1835,8 @@ export const TeamInvitePreviewRequest = Schema.Struct({
 export type TeamInvitePreviewRequest = typeof TeamInvitePreviewRequest.Type;
 
 export const TeamInvitePreviewResult = Schema.Struct({
+  requiresPassword: Schema.Boolean,
+  teamType: TeamType,
   teamId: TeamId,
   teamName: TrimmedNonEmptyString,
   role: TeamRole,
@@ -1844,7 +1861,18 @@ export const TeamReconnectPreview = Schema.Struct({
   expiresAt: IsoDateTime,
 });
 
+export const TeamPasswordLoginRequest = Schema.Struct({
+  pseudo: TrimmedNonEmptyString,
+  password: Schema.String,
+  establishBrowserSession: Schema.optionalKey(Schema.Boolean),
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  clientDeviceType: Schema.optionalKey(AuthClientMetadataDeviceType),
+  clientOs: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type TeamPasswordLoginRequest = typeof TeamPasswordLoginRequest.Type;
+
 export const TeamRedeemInviteRequest = Schema.Struct({
+  password: Schema.optionalKey(Schema.String),
   establishBrowserSession: Schema.optionalKey(Schema.Boolean),
   token: TrimmedNonEmptyString,
   pseudo: TrimmedNonEmptyString,
@@ -2218,6 +2246,7 @@ export const TeamRevokeMobilePairingLinkResult = Schema.Struct({
 export type TeamRevokeMobilePairingLinkResult = typeof TeamRevokeMobilePairingLinkResult.Type;
 
 export const TeamOperationErrorCode = Schema.Literals([
+  "rate_limited",
   "not_configured",
   "already_configured",
   "forbidden",

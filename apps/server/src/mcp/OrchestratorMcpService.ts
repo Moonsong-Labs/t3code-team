@@ -3856,7 +3856,7 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       if (
-        (yield* TeamMcpAccess.isPersonalTeamHub) &&
+        (yield* TeamMcpAccess.isPersonalTeamSharedContext) &&
         (input.statuses?.length || input.settled !== undefined)
       )
         return yield* failure(
@@ -3961,7 +3961,7 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
-      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamSharedContext;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
@@ -3994,7 +3994,7 @@ const make = Effect.gen(function* () {
       const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
         makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
       );
-      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamHub;
+      const personalTeamHub = yield* TeamMcpAccess.isPersonalTeamSharedContext;
       const view = personalTeamHub ? "messages" : (input.view ?? "messages");
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;

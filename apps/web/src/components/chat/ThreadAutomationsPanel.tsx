@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -88,6 +89,13 @@ export function ThreadAutomationsPanel(props: {
   const localState = useTeamEnvironmentState(props.environmentId);
   const owner = scheduledTaskEnvironment(props.environmentId, useTeamStatesByEnvironment());
   const teamState = owner.teamState ?? localState;
+  if (
+    teamState.team?.teamType === "personal" &&
+    (!canCurrentMemberExecuteOnTeamHost(teamState) ||
+      teamState.attributionByThreadId.has(props.threadId))
+  ) {
+    return null;
+  }
   if (
     teamState.team !== null &&
     (teamState.currentMember === null || teamState.currentMember.status !== "active")

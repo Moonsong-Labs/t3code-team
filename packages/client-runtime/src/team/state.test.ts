@@ -133,6 +133,26 @@ const bob: TeamMember = {
 };
 
 describe("team client-runtime state and presentation", () => {
+  it("keeps upstream turn controls for unattributed private Personal host threads", () => {
+    expect(
+      resolveTeamThreadTurnControls({
+        teamState: {
+          ...EMPTY_TEAM_ENVIRONMENT_STATE,
+          team: { ...team, teamType: "personal", creatorMemberId: aliceId },
+          currentMember: alice,
+        },
+        threadId: aliceThreadId,
+      }),
+    ).toEqual({
+      isTeamThread: false,
+      canSteerActiveTurn: true,
+      canPromoteQueuedRun: true,
+      canInterrupt: true,
+      canRespondToRuntimeRequest: true,
+      isExplicitAdminInterrupt: false,
+    });
+  });
+
   it("short-circuits filtering and formatting in personal mode", () => {
     const personalStates = new Map([[envId, EMPTY_TEAM_ENVIRONMENT_STATE]]);
     expect(hasActiveTeamEnvironment(personalStates)).toBe(false);

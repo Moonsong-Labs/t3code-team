@@ -171,7 +171,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .searchThreads({
           ...input,
           projectId: input.projectId ?? caller?.projectId,
-          includeBranch: !(yield* TeamMcpAccess.isPersonalTeamHub),
+          includeBranch: !(yield* TeamMcpAccess.isPersonalTeamSharedContext),
           filterReadableThreadIds: (ids) =>
             TeamMcpAccess.filterReadableThreadIds(ids).pipe(
               Effect.orElseSucceed(() => new Set<ThreadId>()),

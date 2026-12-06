@@ -138,6 +138,12 @@ export function makeTeamWsRpcHandlers(
         payload,
         callerScopes: deps?.callerScopes ?? [],
       }),
+    [TEAM_WS_METHODS.teamSetMemberPassword]: (
+      payload: Parameters<typeof teamService.setMemberPassword>[0]["payload"],
+    ) => teamService.setMemberPassword({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamSetPublicServerUrl]: (
+      payload: Parameters<typeof teamService.setPublicServerUrl>[0]["payload"],
+    ) => teamService.setPublicServerUrl({ sessionId, payload }),
     [TEAM_WS_METHODS.teamCreateInvite]: (
       payload: Parameters<typeof teamService.createInvite>[0]["payload"],
     ) => teamService.createInvite({ sessionId, payload }),

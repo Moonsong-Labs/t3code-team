@@ -1865,6 +1865,7 @@ it("Personal shared history omits execution state and preserves message paginati
             }),
         }),
         Layer.mock(TeamService.TeamService)({
+          isActorPersonalThread: () => Effect.succeed(false),
           isTeamConfigured: () => Effect.succeed(true),
           assertActorIsActiveMember: () => Effect.void,
           assertActorCanReadThread: () => Effect.void,

@@ -1,3 +1,4 @@
+import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -144,9 +145,10 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         });
         const invitation = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "admin" },
+          payload: { role: "admin", password: "personal-test-password" },
         });
         const joined = yield* team.redeemInvite({
+          password: "personal-test-password",
           token: invitation.token,
           pseudo: "bob",
           client: testClient,
@@ -163,6 +165,8 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         expect(privateView.postRule).toEqual({ roles: [], memberIds: [] });
         const sharedThread = ThreadId.make("personal-shared");
         const privateThread = ThreadId.make("personal-private");
+        yield* seedAssignedPersonalThread(sharedThread);
+        yield* seedAssignedPersonalThread(privateThread);
         yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId: sharedThread });
         yield* team.recordThreadCreated({
           sessionId: owner.sessionId,
@@ -283,6 +287,37 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         });
         expect(approved.status).toBe("accepted");
         expect(approved.editedBody).toBe("Owner-reviewed suggestion.");
+        const personalProject = yield* seedAssignedPersonalThread(ThreadId.make("creator-private"));
+        yield* team.unassignProject({
+          sessionId: owner.sessionId,
+          payload: { projectId: personalProject },
+        });
+        const personalToken = yield* registry.issue({
+          threadId: ThreadId.make("creator-private"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          actingMemberId: init.owner.id,
+        });
+        const personalCaller = yield* registry.resolve(
+          personalToken.config.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        expect(personalCaller).not.toBeNull();
+        for (const name of ["delegate_task", "schedule_task", "t3_thread_launch", "terminal_read"])
+          yield* withThreadCaller(
+            personalCaller!,
+            TeamMcpAccess.assertPersonalTeamToolAllowed(name),
+          );
+        expect(
+          yield* withThreadCaller(personalCaller!, TeamMcpAccess.isPersonalTeamSharedContext),
+        ).toBe(false);
+        expect(
+          yield* withClientCaller(admin.sessionId, TeamMcpAccess.isPersonalTeamSharedContext),
+        ).toBe(true);
+        expect([
+          ...(yield* withClientCaller(
+            admin.sessionId,
+            TeamMcpAccess.filterReadableThreadIds([ThreadId.make("creator-private")]),
+          )),
+        ]).toEqual([]);
       }).pipe(Effect.provide(makeTeamLayer())),
   );
 

@@ -980,7 +980,7 @@ function ScheduledTaskRow({
   const gt = useGT();
   const teamStates = useTeamStatesByEnvironment();
   const { rpcEnvironmentId, teamState } = scheduledTaskEnvironment(environmentId, teamStates);
-  const isTeamEnv = teamState?.team != null;
+  const isTeamEnv = teamState?.team?.teamType === "professional";
   const taskMeta = resolveTeamScheduledTaskMeta(teamState, task.id);
   const taskView =
     isTeamEnv && teamState
@@ -1759,11 +1759,15 @@ function ScheduledTaskEditorForm({
   const allProjects = useProjects();
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
-      (project) => project.environmentId === id && matchesScheduledTaskScope(scope, id, project.id),
+      (project) =>
+        project.environmentId === id &&
+        matchesScheduledTaskScope(scope, id, project.id) &&
+        (teamStates.get(id)?.team?.teamType !== "personal" ||
+          !teamStates.get(id)?.projectAssignmentByProjectId.has(project.id)),
     );
   const scopedProjects = projectsOn(environmentId);
   const settings = useEnvironmentSettings(environmentId);
-  const isTeamEnv = teamState?.team != null;
+  const isTeamEnv = teamState?.team?.teamType === "professional";
   const accessibleTeamViews = listAccessibleTeamViews(teamState);
   const defaultTeamView = resolveTeamDefaultView(teamState);
   const isPrivilegedTeamRole = canCurrentMemberConfigurePrivilegedTeamScheduledTask(teamState);

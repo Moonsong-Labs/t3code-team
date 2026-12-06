@@ -932,6 +932,15 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
         BEGIN SELECT RAISE(ABORT, 'Team creator is immutable'); END`;
     }),
   },
+  {
+    id: 21,
+    name: "personal_team_member_passwords",
+    up: Effect.fnUntraced(function* (sql) {
+      yield* sql`ALTER TABLE team_invites ADD COLUMN password_hash TEXT`;
+      yield* sql`ALTER TABLE team_members ADD COLUMN password_hash TEXT`;
+      yield* sql`ALTER TABLE team_workspaces ADD COLUMN public_server_url TEXT`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

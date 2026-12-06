@@ -59,6 +59,8 @@ export function TeamJoinForm({
     initialServerUrl || (!isElectron ? window.location.origin : ""),
   );
   const [token, setToken] = useState(initialToken);
+  const [password, setPassword] = useState("");
+  const [passwordMode, setPasswordMode] = useState(false);
   const [pseudo, setPseudo] = useState(initialPseudo ?? "");
   const [preview, setPreview] = useState<Omit<TeamInvitePreviewResult, "teamId"> | null>(null);
   const [previewing, setPreviewing] = useState(hasInitialInvite);
@@ -93,7 +95,8 @@ export function TeamJoinForm({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads invite preview metadata when opening a team join link
   useEffect(() => {
-    if (!hasInitialInvite && !token.startsWith("t3team_reconnect_")) return;
+    if (passwordMode || (!hasInitialInvite && !token.trim())) return;
+
     let cancelled = false;
     void fetchPreview(serverUrl, token).then((result) => {
       if (!cancelled) applyPreviewResult(result);
@@ -101,7 +104,7 @@ export function TeamJoinForm({
     return () => {
       cancelled = true;
     };
-  }, [hasInitialInvite, serverUrl, token]);
+  }, [hasInitialInvite, serverUrl, token, passwordMode]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -113,7 +116,7 @@ export function TeamJoinForm({
       setErrorMessage(gt("Enter a team server URL."));
       return;
     }
-    if (trimmedToken.length === 0) {
+    if (!passwordMode && trimmedToken.length === 0) {
       setErrorMessage(gt("Enter a team invite token."));
       return;
     }
@@ -133,6 +136,8 @@ export function TeamJoinForm({
       serverUrl: trimmedServer,
       token: trimmedToken,
       pseudo: normalizedPseudo,
+      ...(passwordMode || preview?.requiresPassword ? { password } : {}),
+      signInWithPassword: passwordMode,
       establishBrowserSession: sameOrigin,
     });
     setSubmitting(false);
@@ -151,14 +156,41 @@ export function TeamJoinForm({
 
   return (
     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
-      {previewing ? (
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant={passwordMode ? "outline" : "secondary"}
+          onClick={() => {
+            setPasswordMode(false);
+            setErrorMessage(null);
+          }}
+        >
+          <T>Join with invite</T>
+        </Button>
+        {preview?.teamType !== "professional" && (
+          <Button
+            type="button"
+            size="sm"
+            variant={passwordMode ? "secondary" : "outline"}
+            onClick={() => {
+              setPasswordMode(true);
+              setPreviewing(false);
+              setErrorMessage(null);
+            }}
+          >
+            <T>Sign in with password</T>
+          </Button>
+        )}
+      </div>
+      {!passwordMode && previewing ? (
         <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <Spinner />
           <span>
             <T>Checking team invite…</T>
           </span>
         </div>
-      ) : preview ? (
+      ) : !passwordMode && preview ? (
         <div
           className="space-y-1.5 rounded-lg border border-border/70 bg-muted/30 px-3.5 py-3"
           data-testid="team-join-preview"
@@ -193,7 +225,7 @@ export function TeamJoinForm({
         </div>
       ) : null}
 
-      {initialToken.trim().length === 0 ? (
+      {!passwordMode && initialToken.trim().length === 0 ? (
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-foreground" htmlFor="team-join-token">
             <T>Invite token</T>
@@ -214,7 +246,7 @@ export function TeamJoinForm({
         </div>
       ) : null}
 
-      {!token.startsWith("t3team_reconnect_") ? (
+      {passwordMode || !token.startsWith("t3team_reconnect_") ? (
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-foreground" htmlFor="team-join-pseudo">
             <T>Your pseudo</T>
@@ -225,18 +257,37 @@ export function TeamJoinForm({
             value={pseudo}
             onChange={(event) => setPseudo(event.currentTarget.value)}
             placeholder={gt("e.g. alice")}
-            autoComplete="off"
+            autoComplete={passwordMode ? "username" : "off"}
             disabled={submitting}
           />
-          <p className="text-xs text-muted-foreground">
-            <T>
-              Threads you start on this team server appear with your pseudo prefix (for example,
-              alice: Fix login bug).
-            </T>
-          </p>
+          {preview?.teamType !== "personal" && (
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Threads you start on this team server appear with your pseudo prefix (for example,
+                alice: Fix login bug).
+              </T>
+            </p>
+          )}
         </div>
       ) : null}
 
+      {(passwordMode || preview?.requiresPassword) && (
+        <div className="space-y-1.5">
+          <label htmlFor="team-join-password" className="block text-xs font-medium">
+            <T>Password</T>
+          </label>
+          <Input
+            id="team-join-password"
+            type="password"
+            autoComplete="current-password"
+            required
+            maxLength={256}
+            value={password}
+            onChange={(event) => setPassword(event.currentTarget.value)}
+            disabled={submitting}
+          />
+        </div>
+      )}
       {errorMessage ? (
         <p className="text-xs text-destructive" role="alert" data-testid="team-join-error">
           {errorMessage}
@@ -252,7 +303,8 @@ export function TeamJoinForm({
         <Button
           type="submit"
           disabled={
-            submitting || (token.startsWith("t3team_reconnect_") && !preview?.prefilledPseudo)
+            submitting ||
+            (!passwordMode && token.startsWith("t3team_reconnect_") && !preview?.prefilledPseudo)
           }
           data-testid="team-join-submit"
         >
@@ -270,6 +322,8 @@ export function TeamJoinForm({
             ) : (
               gt("Sign in")
             )
+          ) : passwordMode ? (
+            <T>Sign in</T>
           ) : (
             <T>Join team</T>
           )}

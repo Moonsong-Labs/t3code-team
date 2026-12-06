@@ -150,6 +150,8 @@ export function resolveTeamThreadNotificationDecision(input: {
   }
   const attribution = teamState.attributionByThreadId.get(threadId);
   if (!attribution) {
+    if (teamState.team.teamType === "personal")
+      return canCurrentMemberExecuteOnTeamHost(teamState) ? "allow" : "suppress";
     if (threadCreatedAt !== undefined && threadCreatedAt !== null) {
       const threadCreatedMs = Date.parse(threadCreatedAt);
       const teamCreatedMs = Date.parse(teamState.team.createdAt);
@@ -665,7 +667,11 @@ export function resolveTeamThreadTurnControls(input: {
   readonly activeUserMessageId?: string | null | undefined;
 }): TeamThreadTurnControls {
   const { teamState, threadId, activeRunId, activeUserMessageId } = input;
-  if (!teamState || teamState.team === null) {
+  if (
+    !teamState ||
+    teamState.team === null ||
+    (teamState.team.teamType === "personal" && !teamState.attributionByThreadId.has(threadId))
+  ) {
     return TEAM_THREAD_TURN_CONTROLS_DEFAULT;
   }
   const interrupt = canCurrentMemberInterruptThread({
@@ -713,6 +719,37 @@ export function extractProjectRepoIdentityKey(
   return repositoryIdentity.origin?.canonicalKey ?? repositoryIdentity.canonicalKey;
 }
 
+export function isCreatorPersonalProject(
+  teamState: TeamEnvironmentState | null | undefined,
+  projectId: ProjectId,
+): boolean {
+  return (
+    teamState?.team?.teamType === "personal" &&
+    teamState.currentMember?.id === teamState.team.creatorMemberId &&
+    !teamState.projectAssignmentByProjectId.has(projectId)
+  );
+}
+
+export function resolveProjectWorkspaceTeamId(input: {
+  readonly project: {
+    readonly id: ProjectId;
+    readonly environmentId: EnvironmentId;
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+  };
+  readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+}): TeamId | null {
+  const direct = input.teamStates.get(input.project.environmentId);
+  if (isCreatorPersonalProject(direct, input.project.id)) return null;
+  return (
+    resolveOwningTeamEnvironment({
+      environmentId: input.project.environmentId,
+      teamStates: input.teamStates,
+    })?.teamState.team?.id ??
+    resolveProjectTeamAssignment(input)?.team.id ??
+    null
+  );
+}
+
 /**
  * Resolves whether a project (on a Team Server or a correlated local checkout) belongs to a team.
  * Correlates clones across environments using T3 Code's canonical `RepositoryIdentity`.
@@ -729,7 +766,8 @@ export function resolveProjectTeamAssignment(input: {
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
 }): ResolvedProjectTeamAssignment | null {
   const { project, teamStates } = input;
-  if (!project) return null;
+  if (!project || isCreatorPersonalProject(teamStates.get(project.environmentId), project.id))
+    return null;
   const owning = resolveOwningTeamEnvironment({ environmentId: project.environmentId, teamStates });
   const direct = owning?.teamState.projectAssignmentByProjectId.get(project.id);
   if (owning && direct && owning.teamState.team) {
@@ -1077,7 +1115,7 @@ export function canCurrentMemberCreateTeamScheduledTask(
   environmentId?: EnvironmentId | null,
 ): boolean {
   if (!teamState || teamState.team === null) return true;
-  if (teamState.team.teamType === "personal") return false;
+  if (teamState.team.teamType === "personal") return canCurrentMemberExecuteOnTeamHost(teamState);
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") {
     return false;
@@ -1105,7 +1143,7 @@ export function canCurrentMemberMutateTeamScheduledTask(input: {
 }): boolean {
   const { teamState, taskId, environmentId, boundThreadId } = input;
   if (!teamState || teamState.team === null) return true;
-  if (teamState.team.teamType === "personal") return false;
+  if (teamState.team.teamType === "personal") return canCurrentMemberExecuteOnTeamHost(teamState);
   const member = teamState.currentMember;
   if (member === null || member.status !== "active") return false;
   const meta = teamState.scheduledTaskMetaByTaskId.get(taskId) ?? null;
@@ -1232,7 +1270,14 @@ export function resolveThreadTeamId(input: {
     | undefined;
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
 }): TeamId | null {
-  const direct = resolveOwningTeamEnvironment(input)?.teamState;
+  const owning = resolveOwningTeamEnvironment(input);
+  const direct = owning?.teamState;
+  if (
+    input.project &&
+    owning?.teamEnvironmentId === input.environmentId &&
+    isCreatorPersonalProject(direct, input.project.id)
+  )
+    return null;
   if (direct?.team != null) {
     return direct.attributionByThreadId.get(input.threadId)?.teamId ?? direct.team.id;
   }

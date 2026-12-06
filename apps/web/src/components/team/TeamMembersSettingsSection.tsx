@@ -1,3 +1,4 @@
+import { MemberPasswordReset } from "./MemberPasswordReset";
 import { MemberSignInLink } from "./MemberSignInLink";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -34,7 +35,9 @@ export function TeamMembersSettingsSection({
   environmentId,
   currentMember,
   members,
+  team,
 }: {
+  readonly team?: import("@t3tools/contracts").TeamWorkspace;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;
@@ -179,12 +182,20 @@ export function TeamMembersSettingsSection({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <MemberSignInLink
-                  key={`${environmentId}:${member.id}`}
-                  environmentId={environmentId}
-                  actor={currentMember}
-                  member={member}
-                />
+                {team?.teamType === "personal" ? (
+                  currentMember?.id === team.creatorMemberId &&
+                  member.id !== team.creatorMemberId &&
+                  member.status === "active" ? (
+                    <MemberPasswordReset environmentId={environmentId} memberId={member.id} />
+                  ) : null
+                ) : (
+                  <MemberSignInLink
+                    key={`${environmentId}:${member.id}`}
+                    environmentId={environmentId}
+                    actor={currentMember}
+                    member={member}
+                  />
+                )}
                 {canEditRole ? (
                   <Select
                     value={member.role}

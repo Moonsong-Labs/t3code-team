@@ -2695,7 +2695,7 @@ export const layerWsRpc = (
           ThreadSearch.searchThreadsWithOlderSettledRows({
             request: input,
             search: Effect.fn("ws.orchestration.searchReadableMessages")(function* (request) {
-              const personal = yield* isPersonalTeamServer;
+              const personal = yield* teamService.isPersonalTeamColleague(currentSessionId);
               return yield* threadSearch.search({
                 ...request,
                 ...(personal
@@ -2708,7 +2708,7 @@ export const layerWsRpc = (
             }),
             searchOlderSettled: Effect.fn("ws.orchestration.searchOlderSettled")(
               function* (request) {
-                const personal = yield* isPersonalTeamServer;
+                const personal = yield* teamService.isPersonalTeamColleague(currentSessionId);
                 return yield* threadSearch.searchOlderSettled({
                   ...request,
                   includeBranch: !personal,

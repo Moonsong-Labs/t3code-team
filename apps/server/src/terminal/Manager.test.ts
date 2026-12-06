@@ -613,26 +613,38 @@ it.layer(
             updatedAt: "2026-01-01",
           }),
         getThreadAttribution: (threadId) =>
-          Effect.succeedSome({
-            threadId,
-            teamId,
-            creatorMemberId: threadId === "thread-1" ? creator : TeamMemberId.make("colleague"),
-            creatorPseudo: null,
-            viewId,
-            locked: false,
-            lockedByMemberId: null,
-            createdAt: "2026-01-01",
-          }),
+          threadId === "private" || threadId === "missing"
+            ? Effect.succeedNone
+            : Effect.succeedSome({
+                threadId,
+                teamId,
+                creatorMemberId: threadId === "thread-1" ? creator : TeamMemberId.make("colleague"),
+                creatorPseudo: null,
+                viewId,
+                locked: false,
+                lockedByMemberId: null,
+                createdAt: "2026-01-01",
+              }),
+        getThreadProjectIdInProjection: (threadId) =>
+          threadId === "private"
+            ? Effect.succeedSome(ProjectId.make("private-project"))
+            : Effect.succeedNone,
+        getProjectAssignment: () => Effect.succeedNone,
       });
       const { manager, ptyAdapter } = yield* createManager().pipe(Effect.provide(repository));
       const opened = yield* manager.open(openInput());
       assert.equal(opened.threadId, "thread-1");
       assert.equal(ptyAdapter.spawnInputs.length, 1);
+      assert.equal((yield* manager.open(openInput({ threadId: "private" }))).threadId, "private");
+      assert.equal(
+        (yield* Effect.result(manager.open(openInput({ threadId: "missing" }))))._tag,
+        "Failure",
+      );
       assert.equal(
         (yield* Effect.result(manager.open(openInput({ threadId: "colleague" }))))._tag,
         "Failure",
       );
-      assert.equal(ptyAdapter.spawnInputs.length, 1);
+      assert.equal(ptyAdapter.spawnInputs.length, 2);
     }),
   );
   it.effect.each([

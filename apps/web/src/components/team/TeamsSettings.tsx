@@ -80,6 +80,7 @@ import { formatTeamRoleLabel } from "./TeamJoinForm";
 import { openTeamJoinDialog } from "./teamJoinDialogState";
 import { TeamEnvironmentsSettingsSection } from "./TeamEnvironmentsSettingsSection";
 import { TeamGitHubSettingsSection } from "./TeamGitHubSettingsSection";
+import { MemberPasswordInput } from "./MemberPasswordInput";
 import { TeamMembersSettingsSection } from "./TeamMembersSettingsSection";
 import { TeamMobileCompatSection } from "./TeamMobileCompatSection";
 import { TeamNotificationSoundRow } from "./TeamNotificationSoundSettings";
@@ -167,6 +168,7 @@ function CopyableLinkRow({
 }
 
 interface GeneratedInviteBanner {
+  readonly password?: string;
   readonly environmentId: EnvironmentId;
   readonly serverBaseUrl: string;
   readonly result: TeamInviteCreatedResult;
@@ -259,6 +261,12 @@ export function TeamsSettings({
   const runUpdateMyPseudo = useAtomCommand(teamEnvironment.updateMyPseudo, {
     reportFailure: false,
   });
+  const runSetPublicServerUrl = useAtomCommand(teamEnvironment.setPublicServerUrl, {
+    reportFailure: false,
+  });
+  const canSetPublicServerUrl = useAtomValue(
+    teamEnvironment.setPublicServerUrl.permissionAtom(selectedEnvironmentId),
+  );
   const runCreateInvite = useAtomCommand(teamEnvironment.createInvite, { reportFailure: false });
   const runRevokeInvite = useAtomCommand(teamEnvironment.revokeInvite, { reportFailure: false });
   const runLeaveTeam = useAtomCommand(teamEnvironment.leave, { reportFailure: false });
@@ -280,6 +288,9 @@ export function TeamsSettings({
 
   const [showInviteForm, setShowInviteForm] = useState(false);
   const [inviteRole, setInviteRole] = useState<TeamRole>("regular");
+  const [invitePassword, setInvitePassword] = useState("");
+  const [publicUrlDraft, setPublicUrlDraft] = useState<string | null>(null);
+  const [savingPublicUrl, setSavingPublicUrl] = useState(false);
   const [invitePseudo, setInvitePseudo] = useState("");
   const [inviteMaxUsesInput, setInviteMaxUsesInput] = useState("1");
   const [inviteExpiryHours, setInviteExpiryHours] = useState(168);
@@ -409,9 +420,10 @@ export function TeamsSettings({
     event.preventDefault();
     if (selectedEnvironmentId === null) return;
     const targetEnvironmentId = selectedEnvironmentId;
-    const targetServerBaseUrl = serverBaseUrl;
+    const targetServerBaseUrl = teamState.team?.publicServerUrl ?? serverBaseUrl;
     const trimmedPseudo = invitePseudo.trim();
-    const parsedMaxUses = Number.parseInt(inviteMaxUsesInput, 10);
+    const parsedMaxUses =
+      teamState.team?.teamType === "personal" ? 1 : Number.parseInt(inviteMaxUsesInput, 10);
     if (!Number.isInteger(parsedMaxUses) || parsedMaxUses < 1 || parsedMaxUses > 1_000) {
       reportError(
         gt("Could not create invite"),
@@ -424,6 +436,7 @@ export function TeamsSettings({
       environmentId: targetEnvironmentId,
       input: {
         role: effectiveInviteRole,
+        ...(teamState.team?.teamType === "personal" ? { password: invitePassword } : {}),
         ...(trimmedPseudo.length > 0
           ? { prefilledPseudo: normalizeTeamPseudo(trimmedPseudo) }
           : {}),
@@ -436,8 +449,10 @@ export function TeamsSettings({
       setLatestInvite({
         environmentId: targetEnvironmentId,
         serverBaseUrl: targetServerBaseUrl,
+        ...(teamState.team?.teamType === "personal" ? { password: invitePassword } : {}),
         result: result.value,
       });
+      setInvitePassword("");
       setInvitePseudo("");
       setInviteMaxUsesInput("1");
       setInviteExpiryHours(168);
@@ -608,7 +623,7 @@ export function TeamsSettings({
 
   const latestWebLink = activeLatestInvite
     ? buildTeamJoinWebUrl({
-        appBaseUrl: resolveShareableWebAppBaseUrl(serverBaseUrl),
+        appBaseUrl: teamState.team?.publicServerUrl ?? resolveShareableWebAppBaseUrl(serverBaseUrl),
         serverUrl: activeLatestInvite.serverBaseUrl,
         token: activeLatestInvite.result.token,
         ...(activeLatestInvite.result.invite.prefilledPseudo
@@ -926,10 +941,14 @@ export function TeamsSettings({
                   <SettingsRow
                     id="teams-pseudo"
                     title={gt("Your pseudo")}
-                    description={gt(
-                      "Shown as a prefix on every thread you start on this team server (for example, {pseudo}: Fix login bug).",
-                      { pseudo: currentMember.pseudo },
-                    )}
+                    description={
+                      teamState.team?.teamType === "personal"
+                        ? undefined
+                        : gt(
+                            "Shown as a prefix on every thread you start on this team server (for example, {pseudo}: Fix login bug).",
+                            { pseudo: currentMember.pseudo },
+                          )
+                    }
                   >
                     <form
                       className="mt-2 flex items-center gap-2 pb-3"
@@ -979,16 +998,71 @@ export function TeamsSettings({
                 <TeamNotificationSoundRow team={teamState.team} />
               </SettingsSection>
 
+              {isPersonalTeamCreator && (
+                <SettingsSection id="team-public-url" title={gt("Public server URL (HTTPS)")}>
+                  <form
+                    className="space-y-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!selectedEnvironmentId) return;
+                      setSavingPublicUrl(true);
+                      void runSetPublicServerUrl({
+                        environmentId: selectedEnvironmentId,
+                        input: {
+                          publicServerUrl:
+                            (publicUrlDraft ?? teamState.team?.publicServerUrl ?? "").trim() ||
+                            null,
+                        },
+                      }).then((result) => {
+                        setSavingPublicUrl(false);
+                        if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+                          reportError(
+                            gt("Could not save public server URL"),
+                            squashAtomCommandFailure(result),
+                          );
+                      });
+                    }}
+                  >
+                    <label htmlFor="team-public-server-url" className="block text-xs">
+                      <T>Public server URL (HTTPS)</T>
+                    </label>
+                    <Input
+                      id="team-public-server-url"
+                      type="url"
+                      placeholder="https://t3.example.com"
+                      value={publicUrlDraft ?? teamState.team?.publicServerUrl ?? ""}
+                      onChange={(event) => setPublicUrlDraft(event.currentTarget.value)}
+                      disabled={savingPublicUrl}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      <T>
+                        Invite links use this address. You are responsible for an HTTPS/TLS reverse
+                        proxy forwarding HTTP and WebSocket traffic to your T3 server.
+                      </T>
+                    </p>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={savingPublicUrl || !canSetPublicServerUrl}
+                    >
+                      <T>Save</T>
+                    </Button>
+                  </form>
+                </SettingsSection>
+              )}
               {selectedEnvironmentId !== null ? (
                 <TeamMembersSettingsSection
                   key={`members:${selectedEnvironmentId}`}
                   environmentId={selectedEnvironmentId}
                   currentMember={currentMember}
                   members={teamState.members}
+                  team={teamState.team ?? undefined}
                 />
               ) : null}
 
-              {currentMember && canManageTeamInvites(currentMember.role) ? (
+              {currentMember &&
+              canManageTeamInvites(currentMember.role) &&
+              (teamState.team?.teamType !== "personal" || isPersonalTeamCreator) ? (
                 <SettingsSection
                   id="teams-invites"
                   title={gt("Invites")}
@@ -1020,6 +1094,13 @@ export function TeamsSettings({
                         className="mt-3 space-y-3 pb-3"
                         onSubmit={(event) => void handleCreateInvite(event)}
                       >
+                        {teamState.team?.teamType === "personal" && (
+                          <MemberPasswordInput
+                            value={invitePassword}
+                            onChange={setInvitePassword}
+                            disabled={creatingInvite || !canCreateInviteScope}
+                          />
+                        )}
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div className="space-y-1.5">
                             <label
@@ -1086,9 +1167,15 @@ export function TeamsSettings({
                               type="number"
                               min={1}
                               max={1000}
-                              value={inviteMaxUsesInput}
+                              value={
+                                teamState.team?.teamType === "personal" ? "1" : inviteMaxUsesInput
+                              }
                               onChange={(event) => setInviteMaxUsesInput(event.currentTarget.value)}
-                              disabled={creatingInvite || !canCreateInviteScope}
+                              disabled={
+                                teamState.team?.teamType === "personal" ||
+                                creatingInvite ||
+                                !canCreateInviteScope
+                              }
                             />
                           </div>
                           <div className="space-y-1.5">
@@ -1155,6 +1242,45 @@ export function TeamsSettings({
                           </Button>
                         </div>
 
+                        {activeLatestInvite?.password && (
+                          <div className="space-y-2 rounded-lg border p-3">
+                            <p className="text-xs">
+                              <T>
+                                Send this password separately. It is not embedded in the invite link
+                                and is only displayed here once.
+                              </T>
+                            </p>
+                            <code className="select-all break-all text-sm">
+                              {activeLatestInvite.password}
+                            </code>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                void navigator.clipboard.writeText(activeLatestInvite.password!)
+                              }
+                            >
+                              <T>Copy password</T>
+                            </Button>
+                          </div>
+                        )}
+                        {activeLatestInvite &&
+                          teamState.team?.teamType === "personal" &&
+                          (() => {
+                            const url = new URL(activeLatestInvite.serverBaseUrl);
+                            return (
+                              url.protocol === "http:" &&
+                              !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+                            );
+                          })() && (
+                            <p className="text-xs text-muted-foreground">
+                              <T>
+                                This invite uses HTTP. Place an HTTPS/TLS reverse proxy in front of
+                                your T3 server before sharing it outside your network.
+                              </T>
+                            </p>
+                          )}
                         {latestDeepLink || latestWebLink ? (
                           <div
                             className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3"

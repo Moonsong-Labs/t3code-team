@@ -3532,12 +3532,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const attribution = yield* repository.value.getThreadAttribution(
           ThreadId.make(requestedInput.threadId),
         );
-        return (
-          workspace.value.creatorMemberId !== null &&
-          Option.isSome(attribution) &&
-          attribution.value.creatorMemberId === workspace.value.creatorMemberId &&
-          attribution.value.isLocalSynced !== true
+        if (Option.isSome(attribution))
+          return (
+            workspace.value.creatorMemberId !== null &&
+            attribution.value.creatorMemberId === workspace.value.creatorMemberId &&
+            attribution.value.isLocalSynced !== true
+          );
+        const project = yield* repository.value.getThreadProjectIdInProjection(
+          ThreadId.make(requestedInput.threadId),
         );
+        if (Option.isNone(project) || workspace.value.creatorMemberId === null) return false;
+        const assignment = yield* repository.value.getProjectAssignment(project.value);
+        return Option.isNone(assignment) || assignment.value.teamId !== workspace.value.id;
       }).pipe(Effect.orElseSucceed(() => false));
       if (!permitted)
         return yield* teamHubOnlyTerminalError(

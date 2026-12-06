@@ -93,6 +93,10 @@ async function createInviteLink(input: {
   await inviter.page.getByTestId("team-invite-role-select").click();
   await inviter.page.getByRole("option", { name: roleLabel }).click();
   await inviter.page.getByTestId("team-invite-pseudo-input").fill(pseudo);
+  if (await inviter.page.getByLabel("Member password", { exact: true }).isVisible())
+    await inviter.page
+      .getByLabel("Member password", { exact: true })
+      .fill("scenario-member-password");
   await inviter.page.getByTestId("team-invite-create").click();
   await inviter.page
     .getByTestId("team-invite-generated")
@@ -109,13 +113,18 @@ async function redeemBearerToken(input: {
   readonly request: TeamMemberHandle["page"]["request"];
   readonly teamServerOrigin: string;
   readonly joinLink: string;
+  readonly password?: string;
   readonly pseudo: string;
 }): Promise<string> {
   const parsed = parseTeamJoinLink(input.joinLink);
   expect(parsed).not.toBeNull();
   const res = await input.request.post(`${input.teamServerOrigin}/api/team/invites/redeem`, {
     headers: { "content-type": "application/json" },
-    data: { token: parsed!.token, pseudo: input.pseudo },
+    data: {
+      token: parsed!.token,
+      pseudo: input.pseudo,
+      ...(input.password ? { password: input.password } : {}),
+    },
   });
   expect(res.status()).toBe(200);
   const body = (await res.json()) as { readonly accessToken: string };
@@ -176,6 +185,7 @@ for (const teamType of ["personal", "professional"] as const) {
       request: alice.page.request,
       teamServerOrigin: topology.teamServer.origin,
       joinLink,
+      ...(teamType === "personal" ? { password: "scenario-member-password" } : {}),
       pseudo: "admin_api",
     });
     const state = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
