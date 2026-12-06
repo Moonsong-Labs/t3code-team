@@ -441,7 +441,16 @@ const assertPersonalSharedThreadReadable = Effect.fn(
   "TeamMcpAccess.assertPersonalSharedThreadReadable",
 )(function* (threadId: ThreadId, caller: ResolvedTeamMcpCaller) {
   if (!(yield* isPersonalTeamHub)) return;
-  if (yield* caller.teamService.isActorPersonalThread(caller.actor, threadId)) return;
+  if (yield* caller.teamService.isActorPersonalThread(caller.actor, threadId)) {
+    if (
+      caller.callerThreadId !== undefined &&
+      !(yield* caller.teamService.isActorPersonalThread(caller.actor, caller.callerThreadId))
+    )
+      return yield* forbiddenFailure(
+        "Shared Personal Team agents cannot read creator-private threads.",
+      );
+    return;
+  }
   if (caller.memberId === null)
     return yield* forbiddenFailure(
       "Personal Team context reads require an individual member account.",

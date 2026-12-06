@@ -8535,7 +8535,10 @@ const make = Effect.gen(function* () {
     ) {
       return [];
     }
-    return yield* repository.listFollowedThreadIds(memberOption.value.id);
+    const followed = yield* repository.listFollowedThreadIds(memberOption.value.id);
+    if (workspaceOption.value.teamType !== "personal") return followed;
+    const readable = yield* filterReadableThreadIds(sessionId, followed);
+    return followed.filter((threadId) => readable.has(threadId));
   }, Effect.mapError(toInternalError));
 
   const shouldNotifyMemberForThread = Effect.fn("TeamService.shouldNotifyMemberForThread")(

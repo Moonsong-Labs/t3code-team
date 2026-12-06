@@ -408,6 +408,19 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         ]).toEqual([peerMirror]);
         const privateId = ThreadId.make("creator-private");
         const sharedProject = ProjectId.make(`project:${sharedThread}`);
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(caller!, TeamMcpAccess.assertCanReadThread(privateId)),
+          ))._tag,
+        ).toBe("Failure");
+        expect([
+          ...(yield* withThreadCaller(
+            caller!,
+            TeamMcpAccess.filterReadableThreadIds([sharedThread, privateId]),
+          )),
+        ]).toEqual([sharedThread]);
+        yield* withThreadCaller(personalCaller!, TeamMcpAccess.assertCanReadThread(privateId));
+        yield* withClientCaller(owner.sessionId, TeamMcpAccess.assertCanReadThread(privateId));
         expect([
           ...(yield* withThreadCaller(
             caller!,

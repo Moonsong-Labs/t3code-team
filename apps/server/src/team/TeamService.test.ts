@@ -365,6 +365,7 @@ describe("TeamService", () => {
         const sharedProjectId = yield* seedAssignedPersonalThread(threadId);
         yield* service.recordThreadCreated({ sessionId: creator.sessionId, threadId });
         yield* service.followThread({ sessionId: peer.sessionId, payload: { threadId } });
+        expect(yield* service.listFollowedThreads(peer.sessionId)).toEqual([threadId]);
         expect(
           yield* service.shouldNotifyMemberForThread({ memberId: joined.member.id, threadId }),
         ).toBe(true);
@@ -386,6 +387,7 @@ describe("TeamService", () => {
           sessionId: creator.sessionId,
           payload: { threadId, viewId: restricted.id },
         });
+        expect(yield* service.listFollowedThreads(peer.sessionId)).toEqual([]);
         expect(
           yield* service.shouldNotifyMemberForThread({ memberId: joined.member.id, threadId }),
         ).toBe(false);
@@ -422,10 +424,16 @@ describe("TeamService", () => {
             cloudUserId: "wrong-cloud",
           }),
         ).toBe(false);
+        yield* service.setThreadView({
+          sessionId: creator.sessionId,
+          payload: { threadId, viewId: initialized.team.defaultViewId },
+        });
+        expect(yield* service.listFollowedThreads(peer.sessionId)).toEqual([threadId]);
         yield* service.unassignProject({
           sessionId: creator.sessionId,
           payload: { projectId: sharedProjectId },
         });
+        expect(yield* service.listFollowedThreads(peer.sessionId)).toEqual([]);
         yield* service.snoozeThread({
           sessionId: creator.sessionId,
           payload: {

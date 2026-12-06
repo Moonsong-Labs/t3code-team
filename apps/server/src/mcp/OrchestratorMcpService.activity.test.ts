@@ -1958,6 +1958,22 @@ it("Personal shared history omits execution state and preserves message paginati
       settled: false,
     });
     expect(executionFiltered.threads.map((entry) => entry.threadId)).toEqual([privateCallerId]);
+    const sharedScope = { ...scope, thread: { ...scope.thread, threadId: parentThreadId } };
+    yield* Effect.gen(function* () {
+      const sharedService = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const deniedPrivate = yield* sharedService
+        .readThread(sharedScope, { threadId: privateCallerId })
+        .pipe(Effect.result);
+      expect(deniedPrivate).toMatchObject({
+        _tag: "Failure",
+        failure: { code: "capability_denied" },
+      });
+      const sharedListing = yield* sharedService.listThreads(sharedScope, { allProjects: true });
+      expect(sharedListing.threads.map((entry) => entry.threadId)).toEqual([parentThreadId]);
+    }).pipe(
+      Effect.provide(Layer.fresh(layer)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, sharedScope),
+    );
     yield* store.apply({
       id: EventId.make("shared-pagination-thread"),
       type: "thread.created",
