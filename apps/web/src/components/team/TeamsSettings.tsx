@@ -289,7 +289,14 @@ export function TeamsSettings({
   const [showInviteForm, setShowInviteForm] = useState(false);
   const [inviteRole, setInviteRole] = useState<TeamRole>("regular");
   const [invitePassword, setInvitePassword] = useState("");
-  const [publicUrlDraft, setPublicUrlDraft] = useState<string | null>(null);
+  const [publicUrlDraft, setPublicUrlDraft] = useState<{
+    environmentId: EnvironmentId;
+    value: string;
+  } | null>(null);
+  const publicUrlValue =
+    publicUrlDraft?.environmentId === selectedEnvironmentId
+      ? publicUrlDraft.value
+      : (teamState.team?.publicServerUrl ?? "");
   const [savingPublicUrl, setSavingPublicUrl] = useState(false);
   const [invitePseudo, setInvitePseudo] = useState("");
   const [inviteMaxUsesInput, setInviteMaxUsesInput] = useState("1");
@@ -1023,13 +1030,15 @@ export function TeamsSettings({
                       void runSetPublicServerUrl({
                         environmentId: selectedEnvironmentId,
                         input: {
-                          publicServerUrl:
-                            (publicUrlDraft ?? teamState.team?.publicServerUrl ?? "").trim() ||
-                            null,
+                          publicServerUrl: publicUrlValue.trim() || null,
                         },
                       }).then((result) => {
                         setSavingPublicUrl(false);
-                        if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
+                        if (result._tag === "Success")
+                          setPublicUrlDraft((draft) =>
+                            draft?.environmentId === selectedEnvironmentId ? null : draft,
+                          );
+                        else if (!isAtomCommandInterrupted(result))
                           reportError(
                             gt("Could not save public server URL"),
                             squashAtomCommandFailure(result),
@@ -1044,8 +1053,14 @@ export function TeamsSettings({
                       id="team-public-server-url"
                       type="url"
                       placeholder="https://t3.example.com"
-                      value={publicUrlDraft ?? teamState.team?.publicServerUrl ?? ""}
-                      onChange={(event) => setPublicUrlDraft(event.currentTarget.value)}
+                      value={publicUrlValue}
+                      onChange={(event) => {
+                        if (selectedEnvironmentId !== null)
+                          setPublicUrlDraft({
+                            environmentId: selectedEnvironmentId,
+                            value: event.currentTarget.value,
+                          });
+                      }}
                       disabled={savingPublicUrl}
                     />
                     <p className="text-xs text-muted-foreground">

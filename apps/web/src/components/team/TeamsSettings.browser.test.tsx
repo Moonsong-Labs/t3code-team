@@ -360,6 +360,13 @@ describe("TeamsSettings", () => {
   it("generates dedicated Personal passwords, public invite URLs, and member resets", async () => {
     const previous = teamStateA.team;
     const previousMembers = teamStateA.members;
+    const previousTeamB = teamStateB.team;
+    (teamStateB as { team: typeof previousTeamB }).team = {
+      ...previousTeamB!,
+      teamType: "personal",
+      creatorMemberId: teamStateB.currentMember!.id,
+      publicServerUrl: "https://public-b.example.com",
+    };
     const creator = teamStateA.currentMember!;
     const team = {
       ...previous!,
@@ -388,12 +395,31 @@ describe("TeamsSettings", () => {
       expect(screen.getByTestId("team-member-role-select-bob").query()).toBeNull();
       await expect.element(screen.getByText("Creator", { exact: true }).first()).toBeVisible();
       await expect.element(screen.getByText("Member", { exact: true }).first()).toBeVisible();
-      await screen.getByLabelText("Public server URL (HTTPS)").fill("https://public.example.com");
+      await screen.getByLabelText("Public server URL (HTTPS)").fill("https://public.example.com/");
       await screen.getByRole("button", { name: "Save", exact: true }).last().click();
       expect(mockState.setPublicServerUrlHandler).toHaveBeenCalledWith({
         environmentId: envA,
-        input: { publicServerUrl: "https://public.example.com" },
+        input: { publicServerUrl: "https://public.example.com/" },
       });
+      await expect
+        .element(screen.getByLabelText("Public server URL (HTTPS)"))
+        .toHaveValue("https://public.example.com");
+      await screen
+        .getByLabelText("Public server URL (HTTPS)")
+        .fill("https://unsaved-a.example.com");
+      await screen.getByTestId("team-server-select").click();
+      await screen.getByRole("option", { name: /Server B/ }).click();
+      await expect
+        .element(screen.getByLabelText("Public server URL (HTTPS)"))
+        .toHaveValue("https://public-b.example.com");
+      await screen
+        .getByLabelText("Public server URL (HTTPS)")
+        .fill("https://unsaved-b.example.com");
+      await screen.getByTestId("team-server-select").click();
+      await screen.getByRole("option", { name: /Server A/ }).click();
+      await expect
+        .element(screen.getByLabelText("Public server URL (HTTPS)"))
+        .toHaveValue("https://public.example.com");
       await screen.getByTestId("team-invite-open-form").click();
       await screen.getByRole("button", { name: "Generate password", exact: true }).click();
       const password = (screen.getByLabelText("Member password").query() as HTMLInputElement).value;
@@ -421,6 +447,7 @@ describe("TeamsSettings", () => {
     } finally {
       (teamStateA as { team: typeof previous }).team = previous;
       (teamStateA as { members: typeof previousMembers }).members = previousMembers;
+      (teamStateB as { team: typeof previousTeamB }).team = previousTeamB;
     }
   });
 

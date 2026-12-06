@@ -23,6 +23,7 @@ describe("team sidecar migrations", () => {
           ["explicit", "regular"],
         ])
           yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES (${id}, 'team', ${id}, ${role}, 'active', '2026-01-01', '2026-01-01')`;
+        yield* sql`INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at) VALUES ('removed', 'team', 'removed', 'admin', 'removed', '2026-01-01', '2026-01-01')`;
         yield* sql`INSERT INTO team_views (id, team_id, name, is_default, read_roles_json, read_member_ids_json, post_roles_json, post_member_ids_json, created_at, updated_at) VALUES ('default', 'team', 'Default', 1, '["owner","admin","modo","regular"]', '[]', '[]', '[]', '2026-01-01', '2026-01-01'), ('restricted', 'team', 'Restricted', 0, '["admin"]', '["explicit"]', '[]', '[]', '2026-01-01', '2026-01-01')`;
         yield* runTeamMigrations();
         const rows = yield* sql<{
@@ -45,8 +46,8 @@ describe("team sidecar migrations", () => {
           ),
         ).toEqual(
           teamType === "personal"
-            ? ["regular", "regular", "regular"]
-            : ["owner", "regular", "admin"],
+            ? ["regular", "regular", "regular", "regular"]
+            : ["owner", "regular", "admin", "admin"],
         );
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

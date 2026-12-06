@@ -956,7 +956,7 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
               SELECT json_group_array(id) FROM (
                 SELECT value AS id FROM json_each(v.read_member_ids_json)
                 UNION
-                SELECT m.id FROM team_members m WHERE m.team_id = v.team_id
+                SELECT m.id FROM team_members m WHERE m.team_id = v.team_id AND m.status != 'removed'
                   AND m.role IN (SELECT value FROM json_each(v.read_roles_json))
               )
             ),

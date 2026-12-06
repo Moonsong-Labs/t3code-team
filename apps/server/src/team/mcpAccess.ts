@@ -68,53 +68,68 @@ export const assertPersonalTeamToolAllowed = Effect.fn(
 )(function* (name: string, params?: object) {
   if (!(yield* isPersonalTeamHub) || PERSONAL_TEAM_CONTEXT_TOOLS.has(name)) return;
   const caller = yield* resolveTeamMcpCaller();
-  const invocationContext = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-  if (
-    Option.isSome(caller) &&
-    Option.isSome(invocationContext) &&
-    invocationContext.value.thread !== undefined &&
-    (yield* caller.value.teamService.isActorPersonalThread(
-      caller.value.actor,
-      invocationContext.value.thread.threadId,
-    ))
-  )
-    return;
-  if (Option.isSome(caller) && params !== undefined) {
-    if (
-      "projectId" in params &&
-      typeof params.projectId === "string" &&
-      (yield* caller.value.teamService.isActorPersonalProject(
-        caller.value.actor,
+  if (Option.isNone(caller))
+    return yield* forbiddenFailure("Cannot verify Personal Team server creator.");
+  const { teamService, actor, callerThreadId } = caller.value;
+  let hasTarget = false;
+  let personalTargets = true;
+  if (params !== undefined) {
+    if ("projectId" in params && typeof params.projectId === "string") {
+      hasTarget = true;
+      personalTargets = yield* teamService.isActorPersonalProject(
+        actor,
         params.projectId as ProjectId,
-      ))
-    )
-      return;
-    if (
-      "threadId" in params &&
-      typeof params.threadId === "string" &&
-      (yield* caller.value.teamService.isActorPersonalThread(
-        caller.value.actor,
-        params.threadId as ThreadId,
-      ))
-    )
-      return;
-    if (
-      name === "run_scheduled_task_now" &&
-      "taskId" in params &&
-      typeof params.taskId === "string"
-    ) {
-      yield* caller.value.teamService
-        .assertActorCanMutateScheduledTask(
-          caller.value.actor,
-          params.taskId as ScheduledTaskId,
-          undefined,
-          { isRunNow: true },
-        )
-        .pipe(Effect.mapError(toMcpForbidden));
-      return;
+      );
+    }
+    for (const key of ["threadId", "targetThreadId"] as const) {
+      if (key in params) {
+        const id = (params as Readonly<Record<string, unknown>>)[key];
+        if (typeof id !== "string") continue;
+        const threadId = id as ThreadId;
+        hasTarget = true;
+        if (yield* teamService.isActorThreadTextOnly(actor, threadId))
+          return yield* forbiddenFailure(
+            "Shared Personal Team threads expose only read-only textual context.",
+          );
+        if (!(yield* teamService.isActorPersonalThread(actor, threadId))) personalTargets = false;
+      }
     }
   }
-  if (PERSONAL_TEAM_AUTOMATION_TOOLS.has(name))
+  let personalTask = false;
+  if (params !== undefined) {
+    const taskId =
+      name === "schedule_task" && "scheduledTaskId" in params
+        ? params.scheduledTaskId
+        : name === "run_scheduled_task_now" && "taskId" in params
+          ? params.taskId
+          : undefined;
+    if (typeof taskId === "string") {
+      yield* teamService
+        .assertActorCanMutateScheduledTask(actor, taskId as ScheduledTaskId, undefined, {
+          isRunNow: name === "run_scheduled_task_now",
+        })
+        .pipe(Effect.mapError(toMcpForbidden));
+      personalTask = true;
+    }
+  }
+  if (
+    hasTarget
+      ? personalTargets
+      : personalTask ||
+        (callerThreadId !== undefined &&
+          (yield* teamService.isActorPersonalThread(actor, callerThreadId)))
+  )
+    return;
+  if (
+    PERSONAL_TEAM_AUTOMATION_TOOLS.has(name) ||
+    (hasTarget &&
+      [
+        "t3_thread_launch",
+        "create_threads",
+        "t3_thread_send",
+        "t3_thread_send_attachments",
+      ].includes(name))
+  )
     return yield* forbiddenFailure(
       "Personal Teams forbid automated cross-agent execution and shared schedules. Use human-approved notes.",
     );
@@ -771,6 +786,16 @@ export const authorizeChildThreadCreation = Effect.fn("TeamMcpAccess.authorizeCh
     }
     const { teamService, actor, memberId, teamAutomation, callerThreadId } = caller.value;
     const parentThreadId = input?.sourceThreadId ?? callerThreadId;
+    if (
+      (yield* isPersonalTeamHub) &&
+      parentThreadId !== undefined &&
+      input?.projectId !== undefined &&
+      (yield* teamService.isActorPersonalThread(actor, parentThreadId)) &&
+      !(yield* teamService.isActorPersonalProject(actor, input.projectId))
+    )
+      return yield* forbiddenFailure(
+        "Personal agents cannot launch threads into shared team projects.",
+      );
     let inheritedViewId = input?.viewId;
     if (inheritedViewId === undefined && parentThreadId !== undefined) {
       yield* teamService

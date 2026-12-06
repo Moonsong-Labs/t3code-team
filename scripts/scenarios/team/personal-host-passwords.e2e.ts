@@ -158,6 +158,13 @@ test("Personal creator projects stay private through direct password joins, rese
     fullPage: true,
   });
   await alice.open("/settings/teams");
+  const publicUrlInput = alice.page.getByLabel("Public server URL (HTTPS)");
+  await publicUrlInput.fill("https://public-team.example.com/");
+  await alice.page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await expect.poll(() => publicUrlInput.inputValue()).toBe("https://public-team.example.com");
+  await publicUrlInput.fill("");
+  await alice.page.getByRole("button", { name: "Save", exact: true }).last().click();
+  await expect.poll(() => publicUrlInput.inputValue()).toBe("");
   const threadId = ThreadId.make("creator-private-thread");
   const launch = {
     commandId: CommandId.make("creator-private-launch"),
@@ -418,6 +425,15 @@ test("Personal creator projects stay private through direct password joins, rese
       )
     ).ok,
   ).toBe(true);
+  const creatorMcp = await createMemberContextClient({
+    request: alice.page.request,
+    origin,
+    memberToken: ownerToken,
+  });
+  expect((await creatorMcp("t3_thread_configure", { threadId: peerThread })).isError).toBe(true);
+  expect((await creatorMcp("t3_queue", { action: "list", threadId: peerThread })).isError).toBe(
+    true,
+  );
   await alice.open(`/${topology.teamServer.environmentId}/${peerThread}`);
   await alice.page.getByTestId("team-thread-view-pill").waitFor({ state: "visible" });
   expect(await alice.page.getByTestId("team-thread-lock-button").count()).toBe(0);
@@ -518,11 +534,7 @@ test("Personal creator projects stay private through direct password joins, rese
     memberToken: member.accessToken,
   });
   expect((await mcp("t3_thread_read", { threadId })).isError).toBe(true);
-  const creatorMcp = await createMemberContextClient({
-    request: alice.page.request,
-    origin,
-    memberToken: ownerToken,
-  });
+
   expect((await creatorMcp("t3_thread_read", { threadId })).isError).toBe(false);
   expect((await mcp("t3_thread_list", { allProjects: true })).text).not.toContain(
     "Private host execution",

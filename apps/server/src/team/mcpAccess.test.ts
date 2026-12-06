@@ -402,6 +402,102 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             TeamMcpAccess.textOnlyThreadIds([peerMirror, ThreadId.make("creator-private")]),
           )),
         ]).toEqual([peerMirror]);
+        const privateId = ThreadId.make("creator-private");
+        const sharedProject = ProjectId.make(`project:${sharedThread}`);
+        const deniedTargets = [
+          ["t3_thread_launch", { projectId: sharedProject }],
+          ["t3_thread_send", { threadId: sharedThread }],
+          ["t3_thread_send_attachments", { threadId: sharedThread }],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: privateId, targetThreadId: sharedThread },
+          ],
+          [
+            "t3_thread_transfer",
+            { action: "merge_back", threadId: sharedThread, targetThreadId: privateId },
+          ],
+          ["schedule_task", { projectId: personalProject, threadId: sharedThread }],
+          ...[
+            "t3_thread_configure",
+            "t3_thread_wait",
+            "t3_queue",
+            "t3_pending_request",
+            "t3_thread_transfer",
+            "t3_worktree_list",
+          ].map((name) => [name, { threadId: peerMirror }] as const),
+        ] as const;
+        for (const [name, params] of deniedTargets) {
+          for (const mode of ["thread", "oauth"] as const) {
+            const check = TeamMcpAccess.assertPersonalTeamToolAllowed(name, params);
+            expect(
+              (yield* Effect.result(
+                mode === "thread"
+                  ? withThreadCaller(personalCaller!, check)
+                  : withClientCaller(owner.sessionId, check),
+              ))._tag,
+              `${mode} ${name} must validate all targets`,
+            ).toBe("Failure");
+          }
+        }
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              personalCaller!,
+              TeamMcpAccess.authorizeChildThreadCreation({
+                sourceThreadId: privateId,
+                projectId: sharedProject,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* withThreadCaller(
+          personalCaller!,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("t3_thread_transfer", {
+            action: "merge_back",
+            threadId: privateId,
+            targetThreadId: personalThread,
+          }),
+        );
+        const taskId = ScheduledTaskId.make("oauth-private-task");
+        yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id, thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status, run_count) VALUES (${taskId}, 'Private schedule', 'Check', 1, '{}', ${personalProject}, ${privateId}, '{}', '{}', 'full-access', 'default', 'user', 'web', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'never', 0)`;
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+            scheduledTaskId: taskId,
+            enabled: false,
+          }),
+        );
+        yield* withClientCaller(
+          owner.sessionId,
+          TeamMcpAccess.assertPersonalTeamToolAllowed("run_scheduled_task_now", {
+            taskId,
+          }),
+        );
+        expect(
+          (yield* Effect.result(
+            withClientCaller(
+              admin.sessionId,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                scheduledTaskId: taskId,
+                enabled: false,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+        yield* sql`UPDATE scheduled_tasks SET project_id = ${sharedProject}, thread_id = ${sharedThread} WHERE task_id = ${taskId}`;
+        expect(
+          (yield* Effect.result(
+            withThreadCaller(
+              personalCaller!,
+              TeamMcpAccess.assertPersonalTeamToolAllowed("schedule_task", {
+                scheduledTaskId: taskId,
+                projectId: personalProject,
+                enabled: false,
+              }),
+            ),
+          ))._tag,
+        ).toBe("Failure");
+
         expect([
           ...(yield* withClientCaller(
             admin.sessionId,
