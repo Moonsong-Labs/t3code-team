@@ -411,6 +411,7 @@ export type TeamGitHubCredentialChangeHook = (
 ) => Effect.Effect<void>;
 
 const normalizeAccessRule = (rule: TeamAccessRule): TeamAccessRule => ({
+  ...(rule.all !== undefined ? { all: rule.all } : {}),
   roles: [...new Set(rule.roles)],
   memberIds: [...new Set(rule.memberIds)],
 });
@@ -2017,8 +2018,9 @@ const make = Effect.gen(function* () {
     ] = yield* Effect.all([
       currentMember !== null &&
       currentMember.status === "active" &&
-      canManageTeamInvites(currentMember.role) &&
-      (team.teamType !== "personal" || currentMember.id === team.creatorMemberId)
+      (team.teamType === "personal"
+        ? currentMember.id === team.creatorMemberId
+        : canManageTeamInvites(currentMember.role))
         ? repository.listInvites(team.id).pipe(Effect.mapError(toInternalError))
         : Effect.succeed<ReadonlyArray<TeamInvite>>([]),
       currentMember !== null && currentMember.status === "active"
@@ -2227,9 +2229,9 @@ const make = Effect.gen(function* () {
                 // Only active modo+ sessions observe invite metadata.
                 return currentMember !== null &&
                   currentMember.status === "active" &&
-                  canManageTeamInvites(currentMember.role) &&
-                  (currentTeam?.teamType !== "personal" ||
-                    currentMember.id === currentTeam.creatorMemberId)
+                  (currentTeam?.teamType === "personal"
+                    ? currentMember.id === currentTeam.creatorMemberId
+                    : canManageTeamInvites(currentMember.role))
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
@@ -2435,7 +2437,7 @@ const make = Effect.gen(function* () {
       id: ownerId,
       teamId,
       pseudo: ownerPseudo,
-      role: "owner",
+      role: team.teamType === "personal" ? "regular" : "owner",
       status: "active",
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -2550,7 +2552,13 @@ const make = Effect.gen(function* () {
     role: TeamRole,
   ) {
     const workspace = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
-    const scopes = scopesForTeamRole(role);
+    const scopes = scopesForTeamRole(
+      Option.isSome(workspace) && workspace.value.teamType === "personal"
+        ? workspace.value.creatorMemberId === memberId
+          ? "owner"
+          : "regular"
+        : role,
+    );
     return Option.isSome(workspace) &&
       workspace.value.teamType === "personal" &&
       workspace.value.creatorMemberId !== memberId
@@ -2795,6 +2803,11 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
+    if (team.teamType === "personal")
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Personal Teams do not have roles.",
+      });
     if (actor.teamId !== team.id) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -2817,17 +2830,6 @@ const make = Effect.gen(function* () {
       });
     }
     const target = targetOption.value;
-    if (
-      team.teamType === "personal" &&
-      target.id === team.creatorMemberId &&
-      (("role" in input.payload && input.payload.role !== "owner") ||
-        ("status" in input.payload && input.payload.status !== "active"))
-    )
-      return yield* new TeamOperationError({
-        code: "forbidden",
-        message:
-          "The immutable Personal Team server creator cannot be demoted, suspended, or removed. Delete the team to leave the host.",
-      });
     if (target.status === "removed") {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -2956,7 +2958,11 @@ const make = Effect.gen(function* () {
         message: "This session does not belong to the active team.",
       });
     }
-    if (!canManageTeamMembers(actor.role)) {
+    if (
+      team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamMembers(actor.role)
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only modo, admin, and owner members can suspend or remove members.",
@@ -2983,7 +2989,7 @@ const make = Effect.gen(function* () {
         message:
           "The immutable Personal Team server creator cannot be demoted, suspended, or removed. Delete the team to leave the host.",
       });
-    if (!canModifyTeamMember(actor.role, target.role)) {
+    if (team.teamType !== "personal" && !canModifyTeamMember(actor.role, target.role)) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: `You cannot modify a member whose role "${target.role}" is higher than your own "${actor.role}".`,
@@ -3349,7 +3355,12 @@ const make = Effect.gen(function* () {
                 code: "forbidden",
                 message: "Only the immutable Personal Team server creator can delete this team.",
               });
-            if (actor.teamId !== activeTeam.id || actor.role !== "owner") {
+            if (
+              actor.teamId !== activeTeam.id ||
+              (activeTeam.teamType === "personal"
+                ? actor.id !== activeTeam.creatorMemberId
+                : actor.role !== "owner")
+            ) {
               return yield* new TeamOperationError({
                 code: "forbidden",
                 message: "Only a team owner can delete the team.",
@@ -3666,9 +3677,22 @@ const make = Effect.gen(function* () {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (
+      team.teamType === "personal" &&
+      ((input.payload.readRule?.roles.length ?? 0) > 0 ||
+        (input.payload.postRule?.roles.length ?? 0) > 0 ||
+        (input.payload.postRule?.memberIds.length ?? 0) > 0 ||
+        input.payload.postRule?.all === true)
+    )
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message:
+          "Personal Team Views use everyone or specific members for reading; shared posting is unavailable.",
+      });
+    if (
       actor.teamId !== team.id ||
-      !canManageTeamViews(actor.role) ||
-      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamViews(actor.role))
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -3706,8 +3730,9 @@ const make = Effect.gen(function* () {
         const activeActor = yield* requireActiveMember(input.sessionId);
         if (
           activeActor.teamId !== activeTeam.id ||
-          !canManageTeamViews(activeActor.role) ||
-          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+          (activeTeam.teamType === "personal"
+            ? activeActor.id !== activeTeam.creatorMemberId
+            : !canManageTeamViews(activeActor.role))
         ) {
           return yield* new TeamOperationError({
             code: "forbidden",
@@ -3760,9 +3785,22 @@ const make = Effect.gen(function* () {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
     if (
+      team.teamType === "personal" &&
+      ((input.payload.readRule?.roles.length ?? 0) > 0 ||
+        (input.payload.postRule?.roles.length ?? 0) > 0 ||
+        (input.payload.postRule?.memberIds.length ?? 0) > 0 ||
+        input.payload.postRule?.all === true)
+    )
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message:
+          "Personal Team Views use everyone or specific members for reading; shared posting is unavailable.",
+      });
+    if (
       actor.teamId !== team.id ||
-      !canManageTeamViews(actor.role) ||
-      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamViews(actor.role))
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -3784,11 +3822,14 @@ const make = Effect.gen(function* () {
     const existing = existingOption.value;
     if (existing.isDefault && input.payload.readRule !== undefined) {
       const normalizedRead = normalizeAccessRule(input.payload.readRule);
-      const allowsAllRoles = ALL_TEAM_ROLES.every((role) => normalizedRead.roles.includes(role));
+      const allowsAllRoles =
+        team.teamType === "personal"
+          ? normalizedRead.all === true
+          : ALL_TEAM_ROLES.every((role) => normalizedRead.roles.includes(role));
       if (!allowsAllRoles) {
         return yield* new TeamOperationError({
           code: "default_view_protected",
-          message: "The Default View must remain readable by all team roles.",
+          message: "The Default View must remain readable by everyone.",
         });
       }
     }
@@ -3827,8 +3868,9 @@ const make = Effect.gen(function* () {
         const activeActor = yield* requireActiveMember(input.sessionId);
         if (
           activeActor.teamId !== activeTeam.id ||
-          !canManageTeamViews(activeActor.role) ||
-          (activeTeam.teamType === "personal" && activeActor.id !== activeTeam.creatorMemberId)
+          (activeTeam.teamType === "personal"
+            ? activeActor.id !== activeTeam.creatorMemberId
+            : !canManageTeamViews(activeActor.role))
         ) {
           return yield* new TeamOperationError({
             code: "forbidden",
@@ -3883,8 +3925,9 @@ const make = Effect.gen(function* () {
     const actor = yield* requireActiveMember(input.sessionId);
     if (
       actor.teamId !== team.id ||
-      !canManageTeamViews(actor.role) ||
-      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamViews(actor.role))
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -3908,6 +3951,21 @@ const make = Effect.gen(function* () {
         code: "default_view_protected",
         message: "The built-in Default View cannot be deleted.",
       });
+    }
+    if (team.teamType === "personal") {
+      const threads = yield* repository
+        .listThreadAttributions(team.id)
+        .pipe(Effect.mapError(toInternalError));
+      if (
+        threads.some(
+          (thread) =>
+            thread.viewId === existingOption.value.id && thread.creatorMemberId !== actor.id,
+        )
+      )
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Members must move their own threads before this View can be deleted.",
+        });
     }
     const deleted = yield* repository
       .deleteViewAndReassignThreads({
@@ -4080,7 +4138,12 @@ const make = Effect.gen(function* () {
   }) {
     const team = yield* requireWorkspace();
     const actor = yield* requireActiveMember(input.sessionId);
-    if (actor.teamId !== team.id || !isTeamAdminOrOwner(actor)) {
+    if (
+      actor.teamId !== team.id ||
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !isTeamAdminOrOwner(actor))
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only team owners and admins can update the workspace icon.",
@@ -4316,6 +4379,12 @@ const make = Effect.gen(function* () {
         code: "forbidden",
         message: "Only the Personal Team creator can invite members.",
       });
+    if (team.teamType === "personal" && input.payload.role !== "regular")
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message:
+          "Personal Teams invite equal members; privileged roles are only available on Professional Teams.",
+      });
     if (team.teamType === "professional" && input.payload.password !== undefined)
       return yield* new TeamOperationError({
         code: "invalid_input",
@@ -4334,13 +4403,13 @@ const make = Effect.gen(function* () {
       team.teamType === "personal"
         ? yield* hashPassword(yield* validatePassword(input.payload.password))
         : null;
-    if (!canManageTeamInvites(actor.role)) {
+    if (team.teamType !== "personal" && !canManageTeamInvites(actor.role)) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only modo, admin, and owner members can create team invites.",
       });
     }
-    if (!canAssignTeamRole(actor.role, input.payload.role)) {
+    if (team.teamType !== "personal" && !canAssignTeamRole(actor.role, input.payload.role)) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: `You cannot create an invite with role "${input.payload.role}" above your own role "${actor.role}".`,
@@ -4397,7 +4466,7 @@ const make = Effect.gen(function* () {
         code: "forbidden",
         message: "Only the Personal Team creator can revoke invites.",
       });
-    if (!canManageTeamInvites(actor.role)) {
+    if (team.teamType !== "personal" && !canManageTeamInvites(actor.role)) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "Only modo, admin, and owner members can revoke team invites.",
@@ -4409,7 +4478,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(existing)) {
       return { revoked: false };
     }
-    if (TEAM_ROLE_RANK[existing.value.role] > TEAM_ROLE_RANK[actor.role]) {
+    if (
+      team.teamType !== "personal" &&
+      TEAM_ROLE_RANK[existing.value.role] > TEAM_ROLE_RANK[actor.role]
+    ) {
       return yield* new TeamOperationError({
         code: "forbidden",
         message: "You cannot revoke an invite for a role higher than your own.",
@@ -6426,7 +6498,12 @@ const make = Effect.gen(function* () {
       );
     }
     if (ctx.kind === "unattributed") {
-      if (!ctx.isLegacyPreTeam && !isTeamAdminOrOwner(ctx.member)) {
+      if (
+        !ctx.isLegacyPreTeam &&
+        (ctx.team.teamType === "personal"
+          ? ctx.member.id !== ctx.team.creatorMemberId
+          : !isTeamAdminOrOwner(ctx.member))
+      ) {
         return yield* teamAdminAuthError(
           "You do not have permission to create a guest share for this thread.",
           "team:guest_share:create",
@@ -6451,8 +6528,16 @@ const make = Effect.gen(function* () {
       );
     }
     const viewReadableByAllRoles =
-      ctx.view !== null && ALL_TEAM_ROLES.every((role) => ctx.view!.readRule.roles.includes(role));
-    if (!viewReadableByAllRoles && !isTeamAdminOrOwner(ctx.member)) {
+      ctx.view !== null &&
+      (ctx.team.teamType === "personal"
+        ? ctx.view.readRule.all === true
+        : ALL_TEAM_ROLES.every((role) => ctx.view!.readRule.roles.includes(role)));
+    if (
+      !viewReadableByAllRoles &&
+      (ctx.team.teamType === "personal"
+        ? ctx.member.id !== ctx.team.creatorMemberId
+        : !isTeamAdminOrOwner(ctx.member))
+    ) {
       return yield* teamAdminAuthError(
         "Only owner and admin members can share threads from restricted views.",
         "team:guest_share:create",
@@ -6492,7 +6577,11 @@ const make = Effect.gen(function* () {
       Option.isSome(memberOption) && memberOption.value.teamId === workspaceOption.value.id
         ? memberOption.value
         : null;
-    if (!isTeamAdminOrOwner(member)) {
+    if (
+      workspaceOption.value.teamType === "personal"
+        ? member?.status !== "active" || member.id !== workspaceOption.value.creatorMemberId
+        : !isTeamAdminOrOwner(member)
+    ) {
       return yield* teamAdminAuthError(message, requiredPermission);
     }
   });
@@ -7569,7 +7658,11 @@ const make = Effect.gen(function* () {
       }
       return;
     }
-    if (input.locked === true && !canToggleTeamThreadLock(member.role)) {
+    if (
+      team.teamType !== "personal" &&
+      input.locked === true &&
+      !canToggleTeamThreadLock(member.role)
+    ) {
       return yield* teamPostAuthError("Only owner and admin members can create locked threads.");
     }
     const viewOption = yield* repository.getViewById(targetViewId).pipe(
@@ -7739,6 +7832,7 @@ const make = Effect.gen(function* () {
           return yield* teamPostAuthError(
             "Personal Team shared threads can only be deleted by their owner.",
           );
+        if (ctx.team.teamType === "personal") return command;
         if (ctx.kind === "unattributed") {
           if (!ctx.isLegacyPreTeam && !isTeamAdminOrOwner(ctx.member)) {
             return yield* teamPostAuthError("You do not have permission to delete this thread.");
@@ -8867,7 +8961,10 @@ const make = Effect.gen(function* () {
       ))
     )
       return;
-    const locked = input.locked === true && canToggleTeamThreadLock(memberOption.value.role);
+    const locked =
+      input.locked === true &&
+      (workspaceOption.value.teamType === "personal" ||
+        canToggleTeamThreadLock(memberOption.value.role));
     const resolvedViewId = yield* resolveDefaultViewIdForProject(
       workspaceOption.value,
       input.projectId,
@@ -8931,7 +9028,10 @@ const make = Effect.gen(function* () {
           (yield* isUnassignedPersonalProject(workspaceOption.value, privateProjectId))
         )
           return false;
-        const locked = input.locked === true && canToggleTeamThreadLock(memberOption.value.role);
+        const locked =
+          input.locked === true &&
+          (workspaceOption.value.teamType === "personal" ||
+            canToggleTeamThreadLock(memberOption.value.role));
         const resolvedViewId = yield* resolveDefaultViewIdForProject(
           workspaceOption.value,
           input.projectId,
@@ -8998,7 +9098,10 @@ const make = Effect.gen(function* () {
         (yield* isUnassignedPersonalProject(workspaceOption.value, privateProjectId))
       )
         return false;
-      const locked = input.locked === true && canToggleTeamThreadLock(memberOption.value.role);
+      const locked =
+        input.locked === true &&
+        (workspaceOption.value.teamType === "personal" ||
+          canToggleTeamThreadLock(memberOption.value.role));
       const nowIso = DateTime.formatIso(yield* DateTime.now);
       const inserted = yield* repository.recordThreadAttribution({
         threadId: input.threadId,
@@ -9075,7 +9178,10 @@ const make = Effect.gen(function* () {
         ))
       )
         return;
-      const locked = input.locked === true && canToggleTeamThreadLock(memberOption.value.role);
+      const locked =
+        input.locked === true &&
+        (workspaceOption.value.teamType === "personal" ||
+          canToggleTeamThreadLock(memberOption.value.role));
       const nowIso = DateTime.formatIso(yield* DateTime.now);
       const attribution = yield* repository
         .recordThreadAttribution({
@@ -9197,7 +9303,10 @@ const make = Effect.gen(function* () {
         }
         const members = yield* repository.listMembers(team.id);
         const activeOwner = members.find(
-          (member) => member.role === "owner" && member.status === "active",
+          (member) =>
+            (team.teamType === "personal"
+              ? member.id === team.creatorMemberId
+              : member.role === "owner") && member.status === "active",
         );
         if (!activeOwner) {
           return false;
@@ -10175,7 +10284,10 @@ const make = Effect.gen(function* () {
           .listMembers(team.id)
           .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
         const activeOwner = members.find(
-          (member) => member.role === "owner" && member.status === "active",
+          (member) =>
+            (team.teamType === "personal"
+              ? member.id === team.creatorMemberId
+              : member.role === "owner") && member.status === "active",
         );
         if (!activeOwner) return;
         inheritedCreatorMemberId = activeOwner.id;
@@ -10321,8 +10433,9 @@ const make = Effect.gen(function* () {
     const actor = yield* requireActiveMember(input.sessionId);
     if (
       actor.teamId !== team.id ||
-      !canManageTeamProjects(actor.role) ||
-      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamProjects(actor.role))
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",
@@ -10399,8 +10512,9 @@ const make = Effect.gen(function* () {
     const actor = yield* requireActiveMember(input.sessionId);
     if (
       actor.teamId !== team.id ||
-      !canManageTeamProjects(actor.role) ||
-      (team.teamType === "personal" && actor.id !== team.creatorMemberId)
+      (team.teamType === "personal"
+        ? actor.id !== team.creatorMemberId
+        : !canManageTeamProjects(actor.role))
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",

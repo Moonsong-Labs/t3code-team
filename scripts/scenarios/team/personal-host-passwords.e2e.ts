@@ -6,6 +6,9 @@ import {
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
   CommandId,
+  EnvironmentId,
+  MessageId,
+  effectiveTeamThreadNoteHash,
   ThreadId,
   ProviderInstanceId,
   WsRpcGroup,
@@ -13,6 +16,7 @@ import {
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -217,6 +221,7 @@ test("Personal creator projects stay private through direct password joins, rese
   await alice.page.screenshot({ path: ".e2e/personal-team-private-thread.png", fullPage: true });
   await alice.open("/settings/teams");
   await openTeamInviteForm(alice.page);
+  expect(await alice.page.getByTestId("team-invite-role-select").count()).toBe(0);
   await alice.page.screenshot({ path: ".e2e/personal-team-owner-settings.png", fullPage: true });
   await alice.page.getByTestId("team-invite-pseudo-input").fill("bob");
   await alice.page.getByLabel("Member password", { exact: true }).fill("bob-dedicated-password");
@@ -258,6 +263,179 @@ test("Personal creator projects stay private through direct password joins, rese
     accessToken: string;
     member: { id: import("@t3tools/contracts").TeamMemberId };
   };
+  const ownerState = await callBearerRpc(origin, ownerToken, (client) =>
+    client["team.getState"]({}),
+  );
+  if (!ownerState.ok || !ownerState.result.team) throw new Error("Missing Personal Team");
+  expect(ownerState.result.currentMember?.role).toBe("regular");
+  for (const role of ["owner", "admin", "modo"] as const)
+    expect(
+      (
+        await callBearerRpc(origin, ownerToken, (client) =>
+          client["team.createInvite"]({ role, password: "never-issued-password" }),
+        )
+      ).ok,
+    ).toBe(false);
+  for (const credential of [ownerToken, member.accessToken])
+    expect(
+      (
+        await callBearerRpc(origin, credential, (client) =>
+          client["team.updateMemberRole"]({ memberId: member.member.id, role: "owner" }),
+        )
+      ).ok,
+    ).toBe(false);
+  const peerThread = ThreadId.make("peer-local-shared");
+  const now = DateTime.formatIso(await runPromise(DateTime.now));
+  const synced = await callBearerRpc(origin, member.accessToken, (client) =>
+    client["team.syncLocalThread"]({
+      threadId: peerThread,
+      projectId: sharedProject.id,
+      title: "Bob shared local work",
+      branch: null,
+      executionEnvironmentId: EnvironmentId.make("bob-private-device"),
+      executionEnvironmentLabel: "Bob's private environment",
+      modelSelection: launch.modelSelection,
+      runs: [],
+      messages: [],
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
+  if (!synced.ok) throw new Error(synced.error);
+  for (const type of ["thread.delete", "thread.archive"] as const)
+    expect(
+      (
+        await callBearerRpc(origin, ownerToken, (client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type,
+            commandId: CommandId.make(`deny-${type}`),
+            threadId: peerThread,
+          }),
+        )
+      ).ok,
+    ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("deny-peer-rename"),
+          threadId: peerThread,
+          title: "Changed",
+        }),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "message.dispatch",
+          commandId: CommandId.make("deny-peer-post"),
+          threadId: peerThread,
+          messageId: MessageId.make("deny-message"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Run on Bob's environment",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        }),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["team.setThreadLocked"]({ threadId: peerThread, locked: true }),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["team.setThreadView"]({
+          threadId: peerThread,
+          viewId: ownerState.result.team!.defaultViewId,
+        }),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["terminal.open"]({
+          ...terminal,
+          threadId: peerThread,
+          terminalId: "deny-peer-terminal",
+        }),
+      )
+    ).ok,
+  ).toBe(false);
+  const peerNote = await callBearerRpc(origin, ownerToken, (client) =>
+    client["team.createThreadNote"]({
+      threadId: peerThread,
+      body: "Please review this suggestion individually",
+    }),
+  );
+  if (!peerNote.ok) throw new Error(peerNote.error);
+  expect(peerNote.result.status).toBe("pending");
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["team.resolveThreadNote"]({
+          noteId: peerNote.result.id,
+          status: "accepted",
+          expectedContentHash: effectiveTeamThreadNoteHash(peerNote.result),
+        }),
+      )
+    ).ok,
+  ).toBe(false);
+  expect(
+    (
+      await callBearerRpc(origin, member.accessToken, (client) =>
+        client["team.resolveThreadNote"]({
+          noteId: peerNote.result.id,
+          status: "accepted",
+          expectedContentHash: effectiveTeamThreadNoteHash(peerNote.result),
+        }),
+      )
+    ).ok,
+  ).toBe(true);
+  await alice.open(`/${topology.teamServer.environmentId}/${peerThread}`);
+  await alice.page.getByTestId("team-thread-view-pill").waitFor({ state: "visible" });
+  expect(await alice.page.getByTestId("team-thread-lock-button").count()).toBe(0);
+  expect(await alice.page.getByRole("button", { name: /Change thread view/ }).count()).toBe(0);
+  await alice.page
+    .getByRole("button", { name: "Fork this thread", exact: true })
+    .waitFor({ state: "visible" });
+  await alice.page
+    .getByRole("button", { name: "Leave a note", exact: true })
+    .waitFor({ state: "visible" });
+  await alice.page.screenshot({
+    path: ".e2e/personal-team-creator-peer-isolation.png",
+    fullPage: true,
+  });
+  expect(
+    (
+      await callBearerRpc(origin, member.accessToken, (client) =>
+        client["team.setThreadView"]({
+          threadId: peerThread,
+          viewId: ownerState.result.team!.defaultViewId,
+        }),
+      )
+    ).ok,
+  ).toBe(true);
+  expect(
+    (
+      await callBearerRpc(origin, member.accessToken, (client) =>
+        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+          type: "thread.delete",
+          commandId: CommandId.make("peer-deletes-own-mirror"),
+          threadId: peerThread,
+        }),
+      )
+    ).ok,
+  ).toBe(true);
   const shell = await callBearerRpc(origin, member.accessToken, (client) =>
     client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(Stream.runHead),
   );

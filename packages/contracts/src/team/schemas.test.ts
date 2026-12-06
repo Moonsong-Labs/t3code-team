@@ -1225,7 +1225,10 @@ const isDeliveryStrategy = Schema.is(TeamProviderDeliveryStrategy);
 describe("team compliance boundaries", () => {
   it("keeps colleagues' Personal Team threads read-only for every role while allowing pending notes", () => {
     const roles = ["owner", "admin", "modo", "regular"] as const;
-    const view = { readRule: { roles, memberIds: [] }, postRule: { roles, memberIds: [] } };
+    const view = {
+      readRule: { all: true, roles, memberIds: [] },
+      postRule: { roles, memberIds: [] },
+    };
     const creatorMemberId = TeamMemberId.make("recipient");
     const attribution = { ownerKind: "member" as const, creatorMemberId, locked: false };
     for (const role of roles) {

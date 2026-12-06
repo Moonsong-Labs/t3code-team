@@ -101,6 +101,7 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
+  readonly readOnlyPersonalPeer?: boolean;
   /** Settle, snooze and their undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canTriageSnooze?: boolean;
@@ -391,9 +392,16 @@ export function buildThreadActionMenuItems(
       icon: "trash",
     },
   ];
+  const visibleItems = state.readOnlyPersonalPeer
+    ? items.filter((item) =>
+        ["find", "follow", "unfollow", "snooze", "unsnooze", "mark-unread", "copy"].includes(
+          item.id,
+        ),
+      )
+    : items;
   return state.canOperate
-    ? items
-    : items.map((item) =>
+    ? visibleItems
+    : visibleItems.map((item) =>
         threadActionRequiresOperate(item.id) &&
         !(state.canTriage === true && isThreadTriageAction(item.id)) &&
         !(state.canTriagePin === true && (item.id === "pin" || item.id === "unpin")) &&

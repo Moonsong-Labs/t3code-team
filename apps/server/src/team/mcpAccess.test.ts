@@ -145,7 +145,7 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         });
         const invitation = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "admin", password: "personal-test-password" },
+          payload: { role: "regular", password: "personal-test-password" },
         });
         const joined = yield* team.redeemInvite({
           password: "personal-test-password",
@@ -159,7 +159,7 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
           payload: {
             name: "Private",
             readRule: { roles: [], memberIds: [init.owner.id] },
-            postRule: { roles: ["owner", "admin"], memberIds: [] },
+            postRule: { roles: [], memberIds: [] },
           },
         });
         expect(privateView.postRule).toEqual({ roles: [], memberIds: [] });
@@ -234,10 +234,16 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
             ))._tag,
           ).toBe("Failure");
         }
-        yield* team.updateMemberRole({
-          sessionId: owner.sessionId,
-          payload: { memberId: joined.member.id, role: "owner" },
-        });
+        expect(
+          (yield* Effect.result(
+            team.updateMemberRole({
+              sessionId: owner.sessionId,
+              payload: { memberId: joined.member.id, role: "owner" },
+            }),
+          ))._tag,
+        ).toBe("Failure");
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE team_members SET role = 'owner' WHERE id = ${joined.member.id}`;
         expect(
           (yield* Effect.result(
             withClientCaller(

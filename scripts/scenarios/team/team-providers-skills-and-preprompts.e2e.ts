@@ -90,8 +90,10 @@ async function createInviteLink(input: {
 }): Promise<string> {
   const { inviter, roleLabel, pseudo } = input;
   await openTeamInviteForm(inviter.page);
-  await inviter.page.getByTestId("team-invite-role-select").click();
-  await inviter.page.getByRole("option", { name: roleLabel }).click();
+  if (await inviter.page.getByTestId("team-invite-role-select").isVisible()) {
+    await inviter.page.getByTestId("team-invite-role-select").click();
+    await inviter.page.getByRole("option", { name: roleLabel }).click();
+  }
   await inviter.page.getByTestId("team-invite-pseudo-input").fill(pseudo);
   if (await inviter.page.getByLabel("Member password", { exact: true }).isVisible())
     await inviter.page
@@ -255,7 +257,7 @@ for (const teamType of ["personal", "professional"] as const) {
       const promoted = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
       );
-      expect(promoted.ok).toBe(true);
+      expect(promoted.ok).toBe(false);
       const projects = await callBearerRpc(topology.teamServer.origin, creatorToken, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
           Stream.runHead,
@@ -517,7 +519,7 @@ for (const teamType of ["personal", "professional"] as const) {
         creatorToken,
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "regular" }),
       );
-      expect(demotedReader.ok).toBe(true);
+      expect(demotedReader.ok).toBe(false);
       const countVisibility = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client["team.updateMyMobileVisibility"]({
           upstreamClientThreadVisibility: "all_accessible",
@@ -570,7 +572,7 @@ for (const teamType of ["personal", "professional"] as const) {
         creatorToken,
         (client) => client["team.updateMemberRole"]({ memberId: colleagueId, role: "owner" }),
       );
-      expect(promotedReader.ok).toBe(true);
+      expect(promotedReader.ok).toBe(false);
       const promotedCounts = await callBearerRpc(topology.teamServer.origin, bearer, (client) =>
         client[ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads](settlementQuery),
       );

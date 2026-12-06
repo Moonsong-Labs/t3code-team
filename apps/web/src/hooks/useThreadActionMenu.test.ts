@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   teamSnoozeAllowed: undefined as boolean | undefined,
   teamPinAllowed: undefined as boolean | undefined,
+  personalPeer: false,
   effects: [] as string[],
   completed: deferred<void>(),
   show: vi.fn<
@@ -68,6 +69,7 @@ vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primar
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 vi.mock("../state/team", () => ({
   readTeamThreadLocation: () => null,
+  readIsPersonalTeamPeerThread: () => state.personalPeer,
   readTeamThreadFollowActionState: () => null,
   readTeamThreadAccessActionState: () => ({ teamView: null, teamLock: null }),
   readTeamThreadPostPermission: () => ({
@@ -194,12 +196,23 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.teamSnoozeAllowed = undefined;
   state.teamPinAllowed = undefined;
+  state.personalPeer = false;
   state.effects = [];
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
 
 describe("thread menu permissions", () => {
+  it("hides peer mutation entries for the Personal creator with full host permission", () => {
+    state.granted.add("secondary");
+    state.personalPeer = true;
+    createMenu().openMenu(position);
+    expect(
+      state.show.mock.calls[0]![0].some((item) =>
+        ["delete", "archive", "rename"].includes(item.id),
+      ),
+    ).toBe(false);
+  });
   it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
     "%s rechecks after the native menu closes",
     async (action) => {

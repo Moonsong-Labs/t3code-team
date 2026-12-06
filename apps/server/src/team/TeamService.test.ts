@@ -109,7 +109,235 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
   return Layer.mergeAll(teamService, teamRepo, assetsRepo, githubRepo, sessions, persistence);
 };
 
+const setLegacyPersonalRole = Effect.fn("test.setLegacyPersonalRole")(function* (
+  memberId: TeamMemberId,
+  role: import("@t3tools/contracts").TeamRole,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE team_members SET role = ${role} WHERE id = ${memberId}`;
+});
+
 describe("TeamService", () => {
+  it.effect("Personal Teams have equal members and no creator authority over peer threads", () =>
+    Effect.gen(function* () {
+      const service = yield* TeamService.TeamService;
+      const repo = yield* TeamRepository.TeamRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* service.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Peers", ownerPseudo: "creator" },
+      });
+      expect(initialized.owner.role).toBe("regular");
+      yield* service.assertActorIsAdmin({ kind: "session", sessionId: creator.sessionId });
+      for (const role of ["owner", "admin", "modo"] as const)
+        expect(
+          yield* service
+            .createInvite({
+              sessionId: creator.sessionId,
+              payload: { role, password: "peer-password" },
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "invalid_input" });
+      const invite = yield* service.createInvite({
+        sessionId: creator.sessionId,
+        payload: { role: "regular", password: "peer-password" },
+      });
+      const joined = yield* service.redeemInvite({
+        token: invite.token,
+        pseudo: "peer",
+        password: "peer-password",
+        client: testClient,
+      });
+      const peer = yield* sessions.verify(joined.accessToken);
+      for (const caller of [creator.sessionId, peer.sessionId])
+        for (const role of ALL_TEAM_ROLES)
+          expect(
+            yield* service
+              .updateMemberRole({
+                sessionId: caller,
+                payload: { memberId: joined.member.id, role },
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "forbidden" });
+      const view = yield* service.createView({
+        sessionId: creator.sessionId,
+        payload: {
+          name: "Everyone",
+          readRule: { all: true, roles: [], memberIds: [] },
+          postRule: { roles: [], memberIds: [] },
+        },
+      });
+      expect(view.readRule).toEqual({ all: true, roles: [], memberIds: [] });
+      expect(
+        yield* service
+          .createView({
+            sessionId: creator.sessionId,
+            payload: {
+              name: "Role rule",
+              readRule: { roles: ["regular"], memberIds: [] },
+              postRule: { roles: [], memberIds: [] },
+            },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "invalid_input" });
+      const threadId = ThreadId.make("peer-only-control");
+      yield* seedAssignedPersonalThread(threadId);
+      yield* repo.recordThreadAttribution({
+        threadId,
+        teamId: initialized.team.id,
+        creatorMemberId: joined.member.id,
+        viewId: view.id,
+        isLocalSynced: true,
+        executionEnvironmentId: EnvironmentId.make("peer-laptop"),
+        createdAt: initialized.team.createdAt,
+      });
+      expect(yield* service.canReadThread(creator.sessionId, threadId)).toBe(true);
+      expect(yield* service.isThreadTextOnly(creator.sessionId, threadId)).toBe(true);
+      yield* service.followThread({ sessionId: creator.sessionId, payload: { threadId } });
+      yield* service.snoozeThread({
+        sessionId: creator.sessionId,
+        payload: {
+          threadId,
+          snoozedUntil: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+        },
+      });
+      const note = yield* service.createThreadNote({
+        sessionId: creator.sessionId,
+        payload: { threadId, body: "Please review this suggestion" },
+      });
+      expect(note.status).toBe("pending");
+      const denied: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
+        service.setThreadLocked({
+          sessionId: creator.sessionId,
+          payload: { threadId, locked: true },
+        }),
+        service.setThreadView({
+          sessionId: creator.sessionId,
+          payload: { threadId, viewId: initialized.team.defaultViewId },
+        }),
+        service.deleteView({ sessionId: creator.sessionId, payload: { viewId: view.id } }),
+        service.resolveThreadNote({
+          sessionId: creator.sessionId,
+          payload: {
+            noteId: note.id,
+            status: "accepted",
+            expectedContentHash: effectiveTeamThreadNoteHash(note),
+          },
+        }),
+        service.resolveThreadNote({
+          sessionId: creator.sessionId,
+          payload: { noteId: note.id, status: "rejected" },
+        }),
+        service.editThreadNote({
+          sessionId: creator.sessionId,
+          payload: {
+            noteId: note.id,
+            editedBody: "Mutated",
+            expectedOriginalContentHash: note.originalContentHash,
+          },
+        }),
+      ];
+      for (const operation of denied)
+        expect((yield* Effect.result(operation))._tag).toBe("Failure");
+      for (const type of ["thread.delete", "thread.archive"] as const)
+        expect(
+          (yield* Effect.result(
+            service.assertCanDispatchCommand(creator.sessionId, {
+              type,
+              commandId: CommandId.make(type),
+              threadId,
+            }),
+          ))._tag,
+        ).toBe("Failure");
+      expect(
+        (yield* Effect.result(
+          service.assertCanDispatchCommand(creator.sessionId, {
+            type: "thread.metadata.update",
+            commandId: CommandId.make("rename-peer"),
+            threadId,
+            title: "Changed",
+          }),
+        ))._tag,
+      ).toBe("Failure");
+      for (const operation of [
+        service.assertCanPostInThread(creator.sessionId, threadId),
+        service.assertCanInterruptThread(creator.sessionId, threadId),
+        service.assertActorCanRespondToRuntimeRequest(
+          { kind: "session", sessionId: creator.sessionId },
+          threadId,
+        ),
+        service.assertActorCanManageQueuedRun(
+          { kind: "session", sessionId: creator.sessionId },
+          threadId,
+          "queued",
+        ),
+        service.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId),
+      ])
+        expect((yield* Effect.result(operation))._tag).toBe("Failure");
+      expect(
+        yield* service.resolveThreadNote({
+          sessionId: peer.sessionId,
+          payload: {
+            noteId: note.id,
+            status: "accepted",
+            expectedContentHash: effectiveTeamThreadNoteHash(note),
+          },
+        }),
+      ).toMatchObject({ status: "accepted", resolvedByMemberId: joined.member.id });
+      yield* service.setThreadView({
+        sessionId: peer.sessionId,
+        payload: { threadId, viewId: initialized.team.defaultViewId },
+      });
+      yield* service.setThreadLocked({
+        sessionId: peer.sessionId,
+        payload: { threadId, locked: true },
+      });
+      yield* service.assertCanDispatchCommand(peer.sessionId, {
+        type: "thread.delete",
+        commandId: CommandId.make("delete-own"),
+        threadId,
+      });
+      yield* setLegacyPersonalRole(joined.member.id, "owner");
+      expect(
+        (yield* Effect.result(
+          service.assertActorIsAdmin({ kind: "session", sessionId: peer.sessionId }),
+        ))._tag,
+      ).toBe("Failure");
+      expect(
+        yield* service
+          .updateMemberStatus({
+            sessionId: peer.sessionId,
+            payload: { memberId: initialized.owner.id, status: "suspended" },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "forbidden" });
+      expect(
+        yield* service
+          .updateIcon({ sessionId: peer.sessionId, payload: { icon: null } })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "forbidden" });
+      yield* service.updateIcon({ sessionId: creator.sessionId, payload: { icon: null } });
+      yield* service.updateMemberStatus({
+        sessionId: creator.sessionId,
+        payload: { memberId: joined.member.id, status: "suspended" },
+      });
+      yield* service.updateMemberStatus({
+        sessionId: creator.sessionId,
+        payload: { memberId: joined.member.id, status: "active" },
+      });
+      const reconnected = yield* service.passwordLogin({
+        pseudo: "peer",
+        password: "peer-password",
+        client: testClient,
+      });
+      const reconnectedSession = yield* sessions.verify(reconnected.accessToken);
+      expect(yield* service.leaveTeam({ sessionId: reconnectedSession.sessionId })).toMatchObject({
+        left: true,
+      });
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+  );
+
   it.effect(
     "Personal passwords are required, private, single-use, rotatable, and rate limited",
     () =>
@@ -133,7 +361,7 @@ describe("TeamService", () => {
         }
         const invite = yield* service.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "admin", password: "new-member-password" },
+          payload: { role: "regular", password: "new-member-password" },
         });
         expect(invite.invite.requiresPassword).toBe(true);
         expect(invite.invite.maxUses).toBe(1);
@@ -172,10 +400,15 @@ describe("TeamService", () => {
           proofKeyThumbprint: "password-device-key",
         });
         expect(device.tokenType).toBe("DPoP");
-        yield* service.updateMemberRole({
-          sessionId: owner.sessionId,
-          payload: { memberId: joined.member.id, role: "owner" },
-        });
+        expect(
+          yield* service
+            .updateMemberRole({
+              sessionId: owner.sessionId,
+              payload: { memberId: joined.member.id, role: "owner" },
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "forbidden" });
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
         expect(
           yield* service
             .createInvite({
@@ -362,10 +595,15 @@ describe("TeamService", () => {
         });
         const member = yield* sessions.verify(colleague.accessToken);
         for (const role of ALL_TEAM_ROLES) {
-          yield* service.updateMemberRole({
-            sessionId: owner.sessionId,
-            payload: { memberId: colleague.member.id, role },
-          });
+          expect(
+            yield* service
+              .updateMemberRole({
+                sessionId: owner.sessionId,
+                payload: { memberId: colleague.member.id, role: role },
+              })
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "forbidden" });
+          yield* setLegacyPersonalRole(colleague.member.id, role);
           expect(yield* service.canReadThread(member.sessionId, threadId)).toBe(false);
           expect([
             ...(yield* service.filterReadableThreadIds(member.sessionId, [threadId])),
@@ -538,7 +776,7 @@ describe("TeamService", () => {
         for (const role of ["admin", "owner"] as const) {
           const invite = yield* service.createInvite({
             sessionId: creator.sessionId,
-            payload: { password: "personal-test-password", role, prefilledPseudo: role },
+            payload: { password: "personal-test-password", role: "regular", prefilledPseudo: role },
           });
           const joined = yield* service.redeemInvite({
             password: "personal-test-password",
@@ -548,6 +786,7 @@ describe("TeamService", () => {
             proofKeyThumbprint: `jkt-${role}`,
           });
           const colleague = yield* sessions.verify(joined.accessToken);
+          yield* setLegacyPersonalRole(joined.member.id, role);
           expect(yield* service.canReadAttachment(colleague.sessionId, pending)).toBe(false);
         }
         yield* sql`UPDATE team_members SET status = 'suspended' WHERE id = ${initialized.owner.id}`;
@@ -621,7 +860,7 @@ describe("TeamService", () => {
         });
         const invite = yield* service.createInvite({
           sessionId: session.sessionId,
-          payload: { password: "personal-test-password", role: "admin", prefilledPseudo: "bob" },
+          payload: { password: "personal-test-password", role: "regular", prefilledPseudo: "bob" },
         });
         const joined = yield* service.redeemInvite({
           password: "personal-test-password",
@@ -721,10 +960,15 @@ describe("TeamService", () => {
           clientSessionId: mcpReader.sessionId,
           scopes: [AuthOrchestrationReadScope],
         });
-        yield* service.updateMemberRole({
-          sessionId: session.sessionId,
-          payload: { memberId: joined.member.id, role: "owner" },
-        });
+        expect(
+          yield* service
+            .updateMemberRole({
+              sessionId: session.sessionId,
+              payload: { memberId: joined.member.id, role: "owner" },
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "forbidden" });
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
         expect((yield* sessions.verify(mcpReader.token)).scopes).toEqual([
           AuthOrchestrationReadScope,
         ]);
@@ -888,7 +1132,7 @@ describe("TeamService", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: creator.sessionId,
-          payload: { password: "personal-test-password", role },
+          payload: { password: "personal-test-password", role: "regular" },
         });
         const joined = yield* team.redeemInvite({
           password: "personal-test-password",
@@ -897,6 +1141,7 @@ describe("TeamService", () => {
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
+        yield* setLegacyPersonalRole(joined.member.id, role);
         const privateView = yield* team.createView({
           sessionId: creator.sessionId,
           payload: {
@@ -1019,7 +1264,7 @@ describe("TeamService", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: creator.sessionId,
-          payload: { password: "personal-test-password", role },
+          payload: { password: "personal-test-password", role: "regular" },
         });
         const joined = yield* team.redeemInvite({
           password: "personal-test-password",
@@ -1028,11 +1273,12 @@ describe("TeamService", () => {
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
+        yield* setLegacyPersonalRole(joined.member.id, role);
         const view = yield* team.createView({
           sessionId: creator.sessionId,
           payload: {
             name: "Initially shared",
-            readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            readRule: { all: true, roles: [], memberIds: [] },
             postRule: { roles: [], memberIds: [] },
           },
         });
@@ -1051,14 +1297,14 @@ describe("TeamService", () => {
         const changes: ReadonlyArray<Effect.Effect<unknown, TeamOperationError>> = [
           team.updateView({
             sessionId: colleague.sessionId,
-            payload: { viewId: view.id, readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] } },
+            payload: { viewId: view.id, readRule: { all: true, roles: [], memberIds: [] } },
           }),
           team.deleteView({ sessionId: colleague.sessionId, payload: { viewId: view.id } }),
           team.createView({
             sessionId: colleague.sessionId,
             payload: {
               name: "Colleague view",
-              readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+              readRule: { all: true, roles: [], memberIds: [] },
               postRule: { roles: [], memberIds: [] },
             },
           }),
@@ -1164,7 +1410,7 @@ describe("TeamService", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: creator.sessionId,
-          payload: { password: "personal-test-password", role },
+          payload: { password: "personal-test-password", role: "regular" },
         });
         const joined = yield* team.redeemInvite({
           password: "personal-test-password",
@@ -1173,6 +1419,7 @@ describe("TeamService", () => {
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
+        yield* setLegacyPersonalRole(joined.member.id, role);
         const host = (yield* repo.listEnvironments(initialized.team.id)).find(
           (env) => env.isDefault,
         )!;

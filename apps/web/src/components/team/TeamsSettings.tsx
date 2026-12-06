@@ -307,6 +307,7 @@ export function TeamsSettings({
   const [deletingTeam, setDeletingTeam] = useState(false);
 
   const currentMember = teamState.currentMember;
+  const personal = teamState.team?.teamType === "personal";
   const isPersonalTeamCreator =
     teamState.team?.teamType === "personal" &&
     currentMember !== null &&
@@ -323,9 +324,11 @@ export function TeamsSettings({
 
   const activePseudoValue = myPseudoDraft ?? currentMember?.pseudo ?? "";
   const assignableRoles = currentMember ? assignableTeamRoles(currentMember.role) : [];
-  const effectiveInviteRole = assignableRoles.includes(inviteRole)
-    ? inviteRole
-    : (assignableRoles[assignableRoles.length - 1] ?? "regular");
+  const effectiveInviteRole = personal
+    ? "regular"
+    : assignableRoles.includes(inviteRole)
+      ? inviteRole
+      : (assignableRoles[assignableRoles.length - 1] ?? "regular");
 
   const reportError = (title: string, error: unknown) => {
     toastManager.add({
@@ -726,10 +729,17 @@ export function TeamsSettings({
         >
           <SettingsRow
             title={gt("Initialize team workspace")}
-            description={gt(
-              "Turn {server} into a shared team server. You will become the initial owner and can invite teammates with role-scoped links.",
-              { server: selectedEnvironment.label },
-            )}
+            description={
+              teamTypeInput === "personal"
+                ? gt(
+                    "Create a Personal Team on {server}. You will be its immutable creator, with equal members and no roles.",
+                    { server: selectedEnvironment.label },
+                  )
+                : gt(
+                    "Turn {server} into a shared team server. You will become the initial owner and can invite teammates with role-scoped links.",
+                    { server: selectedEnvironment.label },
+                  )
+            }
           >
             <form
               className="mt-3 space-y-3 pb-3"
@@ -923,7 +933,11 @@ export function TeamsSettings({
                   control={
                     currentMember ? (
                       <Badge variant="secondary">
-                        {formatTeamRoleLabel(currentMember.role, gt)}
+                        {personal
+                          ? isPersonalTeamCreator
+                            ? gt("Creator")
+                            : gt("Member")
+                          : formatTeamRoleLabel(currentMember.role, gt)}
                       </Badge>
                     ) : null
                   }
@@ -1061,8 +1075,7 @@ export function TeamsSettings({
               ) : null}
 
               {currentMember &&
-              canManageTeamInvites(currentMember.role) &&
-              (teamState.team?.teamType !== "personal" || isPersonalTeamCreator) ? (
+              (personal ? isPersonalTeamCreator : canManageTeamInvites(currentMember.role)) ? (
                 <SettingsSection
                   id="teams-invites"
                   title={gt("Invites")}
@@ -1085,10 +1098,14 @@ export function TeamsSettings({
                   {showInviteForm || activeLatestInvite ? (
                     <SettingsRow
                       title={gt("Create invite link")}
-                      description={gt(
-                        "Generate a deep link or web join link. You can grant roles up to your own role ({role}).",
-                        { role: formatTeamRoleLabel(currentMember.role, gt) },
-                      )}
+                      description={
+                        personal
+                          ? gt("Create a single-use invite for an equal Personal Team member.")
+                          : gt(
+                              "Generate a deep link or web join link. You can grant roles up to your own role ({role}).",
+                              { role: formatTeamRoleLabel(currentMember.role, gt) },
+                            )
+                      }
                     >
                       <form
                         className="mt-3 space-y-3 pb-3"
@@ -1102,39 +1119,41 @@ export function TeamsSettings({
                           />
                         )}
                         <div className="grid gap-3 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <label
-                              className="block text-xs font-medium text-foreground"
-                              htmlFor="team-invite-role"
-                            >
-                              <T>Role</T>
-                            </label>
-                            <Select
-                              value={effectiveInviteRole}
-                              onValueChange={(value) => {
-                                if (typeof value === "string") {
-                                  setInviteRole(value as TeamRole);
-                                }
-                              }}
-                            >
-                              <SelectTrigger
-                                id="team-invite-role"
-                                size="sm"
-                                data-testid="team-invite-role-select"
+                          {!personal && (
+                            <div className="space-y-1.5">
+                              <label
+                                className="block text-xs font-medium text-foreground"
+                                htmlFor="team-invite-role"
                               >
-                                <SelectValue>
-                                  {formatTeamRoleLabel(effectiveInviteRole, gt)}
-                                </SelectValue>
-                              </SelectTrigger>
-                              <SelectPopup>
-                                {assignableRoles.map((role) => (
-                                  <SelectItem key={role} value={role}>
-                                    {formatTeamRoleLabel(role, gt)}
-                                  </SelectItem>
-                                ))}
-                              </SelectPopup>
-                            </Select>
-                          </div>
+                                <T>Role</T>
+                              </label>
+                              <Select
+                                value={effectiveInviteRole}
+                                onValueChange={(value) => {
+                                  if (typeof value === "string") {
+                                    setInviteRole(value as TeamRole);
+                                  }
+                                }}
+                              >
+                                <SelectTrigger
+                                  id="team-invite-role"
+                                  size="sm"
+                                  data-testid="team-invite-role-select"
+                                >
+                                  <SelectValue>
+                                    {formatTeamRoleLabel(effectiveInviteRole, gt)}
+                                  </SelectValue>
+                                </SelectTrigger>
+                                <SelectPopup>
+                                  {assignableRoles.map((role) => (
+                                    <SelectItem key={role} value={role}>
+                                      {formatTeamRoleLabel(role, gt)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectPopup>
+                              </Select>
+                            </div>
+                          )}
                           <div className="space-y-1.5">
                             <label
                               className="block text-xs font-medium text-foreground"
@@ -1324,7 +1343,9 @@ export function TeamsSettings({
                           const isExpired = !Number.isNaN(expiresMs) && expiresMs <= nowMs;
                           const canRevokeThisInvite =
                             canRevokeInviteScope &&
-                            canAssignTeamRole(currentMember.role, invite.role);
+                            (personal
+                              ? isPersonalTeamCreator
+                              : canAssignTeamRole(currentMember.role, invite.role));
                           return (
                             <div
                               key={invite.id}
@@ -1332,9 +1353,11 @@ export function TeamsSettings({
                               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 px-3 py-2 text-xs"
                             >
                               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                                <Badge variant="secondary" size="sm">
-                                  {formatTeamRoleLabel(invite.role, gt)}
-                                </Badge>
+                                {!personal && (
+                                  <Badge variant="secondary" size="sm">
+                                    {formatTeamRoleLabel(invite.role, gt)}
+                                  </Badge>
+                                )}
                                 {invite.prefilledPseudo ? (
                                   <span className="font-medium text-foreground">
                                     {invite.prefilledPseudo}
@@ -1397,6 +1420,7 @@ export function TeamsSettings({
 
               {selectedEnvironmentId !== null ? (
                 <TeamMobileCompatSection
+                  teamType={teamState.team.teamType}
                   key={`mobile:${selectedEnvironmentId}`}
                   environmentId={selectedEnvironmentId}
                   serverBaseUrl={serverBaseUrl}
@@ -1446,9 +1470,7 @@ export function TeamsSettings({
                     }
                   />
 
-                  {currentMember.role === "owner" &&
-                  (teamState.team.teamType !== "personal" ||
-                    currentMember.id === teamState.team.creatorMemberId) ? (
+                  {(personal ? isPersonalTeamCreator : currentMember.role === "owner") ? (
                     <SettingsRow
                       title={gt("Delete team")}
                       description={gt(

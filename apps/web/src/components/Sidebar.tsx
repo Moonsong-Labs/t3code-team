@@ -277,6 +277,7 @@ import {
 import {
   readTeamThreadAccessActionState,
   readTeamThreadFollowActionState,
+  readIsPersonalTeamPeerThread,
   readTeamThreadPostPermission,
   useShowColleaguesThreads,
   useShowFollowedThreadsOnly,
@@ -2889,6 +2890,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
+              readOnlyPersonalPeer: readIsPersonalTeamPeerThread(
+                threadRef.environmentId,
+                threadRef.threadId,
+              ),
               canOperate:
                 readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
                 canTeamPost,

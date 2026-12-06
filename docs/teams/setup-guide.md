@@ -1,6 +1,6 @@
 # Team Owner Production Setup Guide
 
-The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members, including promoted owners, cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
+The immutable creator of a Personal Team may run their own threads and terminals on their own host server using their own local providers, unless `--team-hub-only` is explicitly enabled. Other members cannot create or execute threads on that host: they can read shared context, fork to their own local environment, submit pending notes, and sync their own locally executed threads. Shared providers, remote runners, shared schedules, and automated cross-member execution remain forbidden.
 
 Professional Teams support commercial and multi-agent workflows through authorized API-based providers only. The execution and deployment instructions below apply to Professional Teams. Personal consumer OAuth subscriptions cannot be registered as team providers. The team type is selected at creation and cannot be changed. See [AI Provider Compliance & Safety](../../COMPLIANCE.md).
 
@@ -8,7 +8,7 @@ Professional Teams support commercial and multi-agent workflows through authoriz
 
 ## Read Shared Context from a Local Agent
 
-Authorize MCP access while signed in as your own team member. Team MCP sign-ins are bound to that member and retain the approved permission ceiling when roles change; anonymous pairing codes cannot grant team context access.
+Authorize MCP access while signed in as your own team member. Team MCP sign-ins are bound to that member and retain the approved permission ceiling (including after role changes in Professional Teams); anonymous pairing codes cannot grant team context access.
 
 For a Personal Team, authorize a **read-only** linked-environment connection from your own local environment. It can use `t3_thread_list`, `t3_thread_search`, and `t3_thread_read` to consult textual conversation histories permitted by your Views. It cannot observe terminals or runtime traces, operate the host, or send instructions to another agent. The Personal Team hub cannot attach remote runners or forward into private peer environments.
 
@@ -24,16 +24,29 @@ Personal scheduled tasks must run in a local environment. The shared server refu
 
 **Split Hub/Runner** (`--team-hub-only`) keeps the dedicated privileged hub account and unprivileged runner account. Member GitHub credentials remain encrypted on the hub and support offline refresh for runner-hosted member scheduled tasks. Use this topology when OS-level isolation is required; see [Hub/Runner deployment](./hub-runner-deployment.md).
 
-This guide walks a team **owner** (or **admin**) through setting up a T3 Code Team Server cleanly for production: hosting & HTTPS, team creation, shared model providers, creating and registering a production **GitHub App**, configuring Views & environments, onboarding teammates, and connecting mobile clients.
+The Personal Team section below covers creator hosting. The remaining Professional Team sections walk an **owner** (or **admin**) through setting up a T3 Code Team Server cleanly for production: hosting & HTTPS, team creation, shared model providers, creating and registering a production **GitHub App**, configuring Views & environments, onboarding teammates, and connecting mobile clients.
 
 ---
 
 ## Hosting a Personal Team (Direct WebSocket & Reverse Proxy HTTPS/TLS)
 
+Personal Teams have **no roles**: only the immutable server **creator** and equal **members**.
+The creator alone administers invites, member passwords, suspension/removal, workspace settings,
+Views and host project assignment. The `owner`, `admin`, `modo` and `regular` hierarchy applies
+**only to Professional Teams**. Personal View read rules select **Everyone** or **Specific members**;
+there are no role-based read or posting rules.
+
+The creator has no control over another member's threads or local environment. When a View permits
+it, the creator may read/search shared text, fork it locally, follow or snooze it for themselves,
+and submit a pending Cross-Thread Note. They cannot post, steer, interrupt, manage queues, rename,
+archive, delete, lock or move a peer's thread, or resolve its notes. Only that thread's member can
+choose its View, unsync/delete it, or individually review and explicitly approve/edit/reject notes.
+Server administration never grants access to a member's machine or agent.
+
 A Personal Team creator can use the same `t3server` for their own **unassigned personal
 projects**, with normal provider selection, threads, terminals, MCP tools, and personal scheduled
 tasks. These projects, conversations, and schedules remain private and invisible to every
-colleague, including colleagues promoted to admin or owner. The `me` workspace contains these
+colleague, including members with legacy privileged role values. The `me` workspace contains these
 projects; the team circle contains explicitly assigned projects. Assigning a project shares its
 conversations according to its View; unassigning it immediately removes colleagues' access.
 Team-owned schedules and schedules targeting assigned projects are unavailable on Personal Teams.
@@ -234,6 +247,8 @@ Team-owned scheduled tasks (`scheduled: <title>`, created by `owner`/`admin`) **
 
 ## 5. Configure Views, Environments & Invite Teammates
 
+The role hierarchy in this section applies **only to Professional Teams**. Personal Teams use the creator/member model above.
+
 ### Views (visibility & posting rules)
 
 Open **Settings → Teams → Access & Environments → Views**:
@@ -256,7 +271,7 @@ Open **Settings → Teams → Overview & Members → Invites**:
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
 2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
 
-These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable regardless of role. Promoting a colleague to `owner` does not transfer host ownership.
+These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable. Personal Teams do not allow role changes or transfer of host ownership.
 
 | Role          | Typical use                    | Key permissions                                                                                                                                                                                                                                                         |
 | ------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

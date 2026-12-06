@@ -262,6 +262,14 @@ export function readTeamThreadLocation(
   return registry.get(teamThreadLocationAtom(`${environmentId}\0${threadId}`));
 }
 
+export function readIsPersonalTeamPeerThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): boolean {
+  const location = readTeamThreadLocation(environmentId, threadId);
+  return location?.teamState.team?.teamType === "personal" && isTeamColleagueThread(location);
+}
+
 export function useTeamThreadLocation(
   environmentId: EnvironmentId | null,
   threadId: ThreadId | null,
@@ -344,8 +352,8 @@ const teamThreadAccessStateAtom = Atom.family((threadKey: string) =>
       teamEnvironmentId,
       view: resolveTeamThreadView({ teamState, threadId }),
       locked: isTeamThreadLocked({ teamState, threadId }),
-      canChangeView: canCurrentMemberChangeThreadView(teamState),
-      canToggleLock: canCurrentMemberToggleThreadLock(teamState),
+      canChangeView: canCurrentMemberChangeThreadView(teamState, threadId),
+      canToggleLock: canCurrentMemberToggleThreadLock(teamState, threadId),
       accessibleViews: listAccessibleTeamViews(teamState),
     };
   }).pipe(Atom.withLabel(`team:thread-access-state:${threadKey}`)),

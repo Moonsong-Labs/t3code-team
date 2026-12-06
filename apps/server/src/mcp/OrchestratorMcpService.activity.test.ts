@@ -1848,7 +1848,7 @@ it("Personal shared history omits execution state and preserves message paginati
               name: "Shared",
               description: null,
               isDefault: true,
-              readRule: { roles: ["owner"], memberIds: [] },
+              readRule: { all: true, roles: [], memberIds: [] },
               postRule: { roles: [], memberIds: [] },
               createdAt: "2026-01-01",
               updatedAt: "2026-01-01",

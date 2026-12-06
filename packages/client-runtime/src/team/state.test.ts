@@ -2314,6 +2314,10 @@ describe("team client-runtime state and presentation", () => {
     ).toBeNull();
     const personalHubState = {
       ...hubState,
+      views: hubState.views.map((view) => ({
+        ...view,
+        readRule: { all: true, roles: [], memberIds: [] },
+      })),
       team: { ...hubState.team!, teamType: "personal" as const },
     };
     expect(listCreatableTeamViews(personalHubState)).toEqual([]);

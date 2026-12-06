@@ -28,6 +28,20 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("hides mutation actions for Personal peers even with full host operate permission", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      readOnlyPersonalPeer: true,
+      canTriageSnooze: true,
+      canFind: true,
+      teamFollow: { isFollowing: false },
+    });
+    expect(items.map((item) => item.id)).toContain("follow");
+    expect(items.map((item) => item.id)).toContain("snooze");
+    expect(items.map((item) => item.id)).not.toContain("rename");
+    expect(items.map((item) => item.id)).not.toContain("archive");
+    expect(items.map((item) => item.id)).not.toContain("delete");
+  });
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {

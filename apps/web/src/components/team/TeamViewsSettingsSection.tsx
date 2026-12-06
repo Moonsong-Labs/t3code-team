@@ -39,6 +39,7 @@ interface ViewEditorDraft {
   readonly isDefault: boolean;
   readonly name: string;
   readonly description: string;
+  readonly readAll: boolean;
   readonly readRoles: ReadonlyArray<TeamRole>;
   readonly readMemberIds: ReadonlyArray<TeamMemberId>;
   readonly postRoles: ReadonlyArray<TeamRole>;
@@ -52,6 +53,7 @@ function makeEmptyCreateDraft(): ViewEditorDraft {
     isDefault: false,
     name: "",
     description: "",
+    readAll: true,
     readRoles: [...ALL_TEAM_ROLES],
     readMemberIds: [],
     postRoles: [...ALL_TEAM_ROLES],
@@ -66,6 +68,7 @@ function makeEditDraft(view: TeamView, personal: boolean): ViewEditorDraft {
     isDefault: view.isDefault,
     name: view.name,
     description: view.description ?? "",
+    readAll: view.readRule.all === true,
     readRoles: [...view.readRule.roles],
     readMemberIds: [...view.readRule.memberIds],
     postRoles: personal ? [] : [...view.postRule.roles],
@@ -87,6 +90,8 @@ function formatRuleSummary(
   gt: ReturnType<typeof useGT>,
   personal: boolean,
 ): string {
+  if (personal && kind === "post") return gt("Thread creator only");
+  if (personal && rule.all === true) return gt("Everyone");
   const parts: string[] = [];
   if (rule.roles.length === ALL_TEAM_ROLES.length) {
     parts.push(gt("All roles"));
@@ -139,8 +144,9 @@ export function TeamViewsSettingsSection({
   const actorCanManage =
     currentMember !== null &&
     currentMember.status === "active" &&
-    canManageTeamViews(currentMember.role) &&
-    (teamType !== "personal" || currentMember.id === creatorMemberId);
+    (teamType === "personal"
+      ? currentMember.id === creatorMemberId
+      : canManageTeamViews(currentMember.role));
   const activeMembers = members.filter((member) => member.status === "active");
   const nonAdminActiveMembers = activeMembers.filter(
     (member) => teamType === "personal" || !isTeamAdminRole(member.role),
@@ -159,10 +165,13 @@ export function TeamViewsSettingsSection({
     }
     const trimmedDescription = draft.description.trim();
     const readRule: TeamAccessRule = {
-      roles: draft.isDefault ? [...ALL_TEAM_ROLES] : [...draft.readRoles],
-      memberIds: draft.isDefault
-        ? []
-        : draft.readMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),
+      ...(teamType === "personal" ? { all: draft.isDefault || draft.readAll } : {}),
+      roles:
+        teamType === "personal" ? [] : draft.isDefault ? [...ALL_TEAM_ROLES] : [...draft.readRoles],
+      memberIds:
+        draft.isDefault || (teamType === "personal" && draft.readAll)
+          ? []
+          : draft.readMemberIds.filter((id) => memberById.get(id)?.status !== "removed"),
     };
     const postRule: TeamAccessRule = {
       roles: teamType === "personal" ? [] : [...draft.postRoles],
@@ -348,47 +357,66 @@ export function TeamViewsSettingsSection({
                     <T>Who can read</T>
                   </p>
                   <div className="space-y-1.5">
-                    {ALL_TEAM_ROLES.map((role) => {
-                      const isAlwaysReadableRole =
-                        teamType === "professional" && (role === "owner" || role === "admin");
-                      const checked =
-                        draft.isDefault || isAlwaysReadableRole || draft.readRoles.includes(role);
-                      return (
-                        <label
-                          key={role}
-                          className="flex items-center gap-2 text-xs text-foreground"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            disabled={saving || draft.isDefault || isAlwaysReadableRole}
-                            data-testid={`team-view-read-role-${role}`}
-                            onCheckedChange={(nextChecked) => {
-                              const isChecked = nextChecked === true;
-                              setDraft((current) =>
-                                current
-                                  ? {
-                                      ...current,
-                                      readRoles: toggleItem(current.readRoles, role, isChecked),
-                                    }
-                                  : null,
-                              );
-                            }}
-                          />
-                          <span>{formatTeamRoleLabel(role, gt)}</span>
-                        </label>
-                      );
-                    })}
+                    {teamType === "personal" && (
+                      <label className="flex items-center gap-2 text-xs">
+                        <Checkbox
+                          data-testid="team-view-read-everyone"
+                          checked={draft.isDefault || draft.readAll}
+                          disabled={saving || draft.isDefault}
+                          onCheckedChange={(checked) =>
+                            setDraft((current) =>
+                              current ? { ...current, readAll: checked === true } : null,
+                            )
+                          }
+                        />
+                        <T>Everyone</T>
+                      </label>
+                    )}
+                    {teamType === "professional" &&
+                      ALL_TEAM_ROLES.map((role) => {
+                        const isAlwaysReadableRole =
+                          teamType === "professional" && (role === "owner" || role === "admin");
+                        const checked =
+                          draft.isDefault || isAlwaysReadableRole || draft.readRoles.includes(role);
+                        return (
+                          <label
+                            key={role}
+                            className="flex items-center gap-2 text-xs text-foreground"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={saving || draft.isDefault || isAlwaysReadableRole}
+                              data-testid={`team-view-read-role-${role}`}
+                              onCheckedChange={(nextChecked) => {
+                                const isChecked = nextChecked === true;
+                                setDraft((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        readRoles: toggleItem(current.readRoles, role, isChecked),
+                                      }
+                                    : null,
+                                );
+                              }}
+                            />
+                            <span>{formatTeamRoleLabel(role, gt)}</span>
+                          </label>
+                        );
+                      })}
                   </div>
                   <p className="text-2xs text-muted-foreground">
                     {teamType === "personal" ? (
                       <T>
-                        Personal Team read rules apply to every role, including owners and admins.
+                        Personal Team Views are readable by everyone or specific members. Shared
+                        threads remain read-only.
                       </T>
                     ) : (
                       <T>Owners and admins can always read all views.</T>
                     )}
                   </p>
-                  {!draft.isDefault && nonAdminActiveMembers.length > 0 ? (
+                  {!draft.isDefault &&
+                  (teamType !== "personal" || !draft.readAll) &&
+                  nonAdminActiveMembers.length > 0 ? (
                     <div className="border-t border-border/50 pt-2">
                       <p className="mb-1.5 text-2xs text-muted-foreground">
                         <T>Specific members</T>
@@ -430,83 +458,85 @@ export function TeamViewsSettingsSection({
                   ) : null}
                 </div>
 
-                <div className="space-y-2 rounded-lg border border-border/60 p-3">
-                  <p className="text-xs font-medium text-foreground">
-                    <T>Who can post in colleagues' threads</T>
-                  </p>
-                  <div className="space-y-1.5">
-                    {ALL_TEAM_ROLES.map((role) => {
-                      const checked = draft.postRoles.includes(role);
-                      return (
-                        <label
-                          key={role}
-                          className="flex items-center gap-2 text-xs text-foreground"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            disabled={saving || teamType === "personal"}
-                            data-testid={`team-view-post-role-${role}`}
-                            onCheckedChange={(nextChecked) => {
-                              const isChecked = nextChecked === true;
-                              setDraft((current) =>
-                                current
-                                  ? {
-                                      ...current,
-                                      postRoles: toggleItem(current.postRoles, role, isChecked),
-                                    }
-                                  : null,
-                              );
-                            }}
-                          />
-                          <span>{formatTeamRoleLabel(role, gt)}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <p className="text-2xs text-muted-foreground">
-                    <T>Thread creators can always post in their own unlocked threads.</T>
-                  </p>
-                  {activeMembers.length > 0 ? (
-                    <div className="border-t border-border/50 pt-2">
-                      <p className="mb-1.5 text-2xs text-muted-foreground">
-                        <T>Specific members</T>
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        {activeMembers.map((member) => {
-                          const checked = draft.postMemberIds.includes(member.id);
-                          return (
-                            <label
-                              key={member.id}
-                              className="flex items-center gap-1.5 text-xs text-foreground"
-                            >
-                              <Checkbox
-                                checked={checked}
-                                disabled={saving || teamType === "personal"}
-                                data-testid={`team-view-post-member-${member.pseudo}`}
-                                onCheckedChange={(nextChecked) => {
-                                  const isChecked = nextChecked === true;
-                                  setDraft((current) =>
-                                    current
-                                      ? {
-                                          ...current,
-                                          postMemberIds: toggleItem(
-                                            current.postMemberIds,
-                                            member.id,
-                                            isChecked,
-                                          ),
-                                        }
-                                      : null,
-                                  );
-                                }}
-                              />
-                              <span>{member.pseudo}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
+                {teamType === "professional" && (
+                  <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                    <p className="text-xs font-medium text-foreground">
+                      <T>Who can post in colleagues' threads</T>
+                    </p>
+                    <div className="space-y-1.5">
+                      {ALL_TEAM_ROLES.map((role) => {
+                        const checked = draft.postRoles.includes(role);
+                        return (
+                          <label
+                            key={role}
+                            className="flex items-center gap-2 text-xs text-foreground"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={saving}
+                              data-testid={`team-view-post-role-${role}`}
+                              onCheckedChange={(nextChecked) => {
+                                const isChecked = nextChecked === true;
+                                setDraft((current) =>
+                                  current
+                                    ? {
+                                        ...current,
+                                        postRoles: toggleItem(current.postRoles, role, isChecked),
+                                      }
+                                    : null,
+                                );
+                              }}
+                            />
+                            <span>{formatTeamRoleLabel(role, gt)}</span>
+                          </label>
+                        );
+                      })}
                     </div>
-                  ) : null}
-                </div>
+                    <p className="text-2xs text-muted-foreground">
+                      <T>Thread creators can always post in their own unlocked threads.</T>
+                    </p>
+                    {activeMembers.length > 0 ? (
+                      <div className="border-t border-border/50 pt-2">
+                        <p className="mb-1.5 text-2xs text-muted-foreground">
+                          <T>Specific members</T>
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {activeMembers.map((member) => {
+                            const checked = draft.postMemberIds.includes(member.id);
+                            return (
+                              <label
+                                key={member.id}
+                                className="flex items-center gap-1.5 text-xs text-foreground"
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  disabled={saving}
+                                  data-testid={`team-view-post-member-${member.pseudo}`}
+                                  onCheckedChange={(nextChecked) => {
+                                    const isChecked = nextChecked === true;
+                                    setDraft((current) =>
+                                      current
+                                        ? {
+                                            ...current,
+                                            postMemberIds: toggleItem(
+                                              current.postMemberIds,
+                                              member.id,
+                                              isChecked,
+                                            ),
+                                          }
+                                        : null,
+                                    );
+                                  }}
+                                />
+                                <span>{member.pseudo}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2">

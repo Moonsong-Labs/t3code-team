@@ -341,6 +341,7 @@ interface ViewRow {
   readonly name: string;
   readonly description: string | null;
   readonly is_default: number;
+  readonly read_all: number;
   readonly read_roles_json: string;
   readonly read_member_ids_json: string;
   readonly post_roles_json: string;
@@ -462,6 +463,7 @@ const mapViewRow = (row: ViewRow): TeamView => ({
   description: row.description,
   isDefault: row.is_default === 1,
   readRule: {
+    ...(row.read_all === 1 ? { all: true } : {}),
     roles: [...parseRoleArray(row.read_roles_json)],
     memberIds: [...parseMemberIdArray(row.read_member_ids_json)],
   },
@@ -1366,7 +1368,7 @@ const make = Effect.gen(function* () {
             yield* sql`
               INSERT INTO team_views (
                 id, team_id, name, description, is_default,
-                read_roles_json, read_member_ids_json,
+                read_all, read_roles_json, read_member_ids_json,
                 post_roles_json, post_member_ids_json,
                 created_at, updated_at
               )
@@ -1376,7 +1378,8 @@ const make = Effect.gen(function* () {
                 'Default',
                 NULL,
                 1,
-                ${encodeStringArrayJson(ALL_TEAM_ROLES)},
+                ${input.team.teamType === "personal" ? 1 : 0},
+                ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
                 ${encodeStringArrayJson(input.team.teamType === "personal" ? [] : ALL_TEAM_ROLES)},
                 '[]',
@@ -1561,6 +1564,14 @@ const make = Effect.gen(function* () {
     }),
 
     updateMemberRole: Effect.fn("TeamRepository.updateMemberRole")(function* (input) {
+      const workspace = yield* runSql(
+        "updateMemberRole.workspace",
+        sql<{
+          readonly team_type: string;
+        }>`SELECT team_type FROM team_workspaces WHERE id = ${input.teamId}`,
+      );
+      if (workspace[0]?.team_type === "personal")
+        return yield* new TeamMemberForbiddenError({ reason: "Personal Teams do not have roles." });
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -1679,8 +1690,18 @@ const make = Effect.gen(function* () {
               WHERE id = ${input.actorMemberId} AND team_id = ${input.teamId}
               LIMIT 1
             `;
+            const workspace = yield* sql<{
+              readonly creator_member_id: string | null;
+              readonly team_type: string;
+            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             const actor = actorRows[0];
-            if (!actor || actor.status !== "active" || !canManageTeamMembers(actor.role)) {
+            if (
+              !actor ||
+              actor.status !== "active" ||
+              (workspace[0]?.team_type === "personal"
+                ? actor.id !== workspace[0].creator_member_id
+                : !canManageTeamMembers(actor.role))
+            ) {
               return yield* new TeamMemberForbiddenError({
                 reason: "Only active modo, admin, and owner members can suspend or remove members.",
               });
@@ -1695,7 +1716,10 @@ const make = Effect.gen(function* () {
             if (!current) {
               return Option.none();
             }
-            if (!canModifyTeamMember(actor.role, current.role)) {
+            if (
+              workspace[0]?.team_type !== "personal" &&
+              !canModifyTeamMember(actor.role, current.role)
+            ) {
               return yield* new TeamMemberForbiddenError({
                 reason: `You cannot modify a member whose role "${current.role}" is higher than your own "${actor.role}".`,
               });
@@ -1705,10 +1729,6 @@ const make = Effect.gen(function* () {
                 reason: "Removed members cannot be reactivated; send a new invite instead.",
               });
             }
-            const workspace = yield* sql<{
-              readonly creator_member_id: string | null;
-              readonly team_type: string;
-            }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             if (
               workspace[0]?.team_type === "personal" &&
               workspace[0].creator_member_id === current.id &&
@@ -1716,6 +1736,7 @@ const make = Effect.gen(function* () {
             )
               return yield* new TeamLastOwnerProtectedError({});
             if (
+              workspace[0]?.team_type !== "personal" &&
               current.role === "owner" &&
               current.status === "active" &&
               input.status !== "active"
@@ -1745,7 +1766,7 @@ const make = Effect.gen(function* () {
               yield* sql`DELETE FROM team_member_thread_pins WHERE member_id = ${input.memberId}`;
               const views = yield* sql<ViewRow>`
                 SELECT id, team_id, name, description, is_default,
-                       read_roles_json, read_member_ids_json,
+                       read_all, read_roles_json, read_member_ids_json,
                        post_roles_json, post_member_ids_json,
                        created_at, updated_at
                 FROM team_views
@@ -1886,11 +1907,10 @@ const make = Effect.gen(function* () {
             }>`SELECT creator_member_id, team_type FROM team_workspaces WHERE id = ${input.teamId}`;
             if (
               workspace[0]?.team_type === "personal" &&
-              workspace[0].creator_member_id === current.id &&
-              true
+              workspace[0].creator_member_id === current.id
             )
               return yield* new TeamLastOwnerProtectedError({});
-            if (current.role === "owner") {
+            if (workspace[0]?.team_type !== "personal" && current.role === "owner") {
               const owners = yield* sql<{ readonly count: number }>`
                 SELECT COUNT(*) AS count
                 FROM team_members
@@ -1921,7 +1941,7 @@ const make = Effect.gen(function* () {
             `;
             const views = yield* sql<ViewRow>`
               SELECT id, team_id, name, description, is_default,
-                     read_roles_json, read_member_ids_json,
+                     read_all, read_roles_json, read_member_ids_json,
                      post_roles_json, post_member_ids_json,
                      created_at, updated_at
               FROM team_views
@@ -2184,7 +2204,7 @@ const make = Effect.gen(function* () {
         "listViews",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2200,7 +2220,7 @@ const make = Effect.gen(function* () {
         "getViewById",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2215,7 +2235,7 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO team_views (
           id, team_id, name, description, is_default,
-          read_roles_json, read_member_ids_json,
+          read_all, read_roles_json, read_member_ids_json,
           post_roles_json, post_member_ids_json,
           created_at, updated_at
         )
@@ -2225,6 +2245,7 @@ const make = Effect.gen(function* () {
           ${view.name},
           ${view.description},
           ${view.isDefault ? 1 : 0},
+          ${view.readRule.all === true ? 1 : 0},
           ${encodeStringArrayJson(view.readRule.roles)},
           ${encodeStringArrayJson(view.readRule.memberIds)},
           ${encodeStringArrayJson(view.postRule.roles)},
@@ -2246,7 +2267,7 @@ const make = Effect.gen(function* () {
         "updateView.select",
         sql<ViewRow>`
           SELECT id, team_id, name, description, is_default,
-                 read_roles_json, read_member_ids_json,
+                 read_all, read_roles_json, read_member_ids_json,
                  post_roles_json, post_member_ids_json,
                  created_at, updated_at
           FROM team_views
@@ -2283,6 +2304,7 @@ const make = Effect.gen(function* () {
         SET
           name = ${nextName},
           description = ${nextDescription},
+          read_all = ${input.readRule === undefined ? current.read_all : input.readRule.all === true ? 1 : 0},
           read_roles_json = ${nextReadRolesJson},
           read_member_ids_json = ${nextReadMemberIdsJson},
           post_roles_json = ${nextPostRolesJson},
@@ -2290,7 +2312,7 @@ const make = Effect.gen(function* () {
           updated_at = ${input.updatedAt}
         WHERE id = ${input.viewId} AND team_id = ${input.teamId}
         RETURNING id, team_id, name, description, is_default,
-                  read_roles_json, read_member_ids_json,
+                  read_all, read_roles_json, read_member_ids_json,
                   post_roles_json, post_member_ids_json,
                   created_at, updated_at
       `.pipe(

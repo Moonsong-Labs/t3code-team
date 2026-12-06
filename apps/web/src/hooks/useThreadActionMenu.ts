@@ -59,6 +59,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   readTeamThreadAccessActionState,
   readTeamThreadFollowActionState,
+  readIsPersonalTeamPeerThread,
   readTeamThreadPostPermission,
 } from "../state/team";
 import { useTeamThreadAccessActions } from "../components/team/useTeamThreadAccessActions";
@@ -160,6 +161,10 @@ export function useThreadActionMenu(input: {
       threadRef.threadId,
     ).canPost;
     const items = buildThreadActionMenuItems({
+      readOnlyPersonalPeer: readIsPersonalTeamPeerThread(
+        threadRef.environmentId,
+        threadRef.threadId,
+      ),
       canOperate:
         readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) && canTeamPost,
       canTriage: threadTriagePermitted(threadRef.environmentId) && canTeamPost,

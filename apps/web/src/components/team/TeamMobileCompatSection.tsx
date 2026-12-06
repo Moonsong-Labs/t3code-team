@@ -82,7 +82,9 @@ export function TeamMobileCompatSection({
   environmentId,
   serverBaseUrl,
   currentMember,
+  teamType = "professional",
 }: {
+  readonly teamType?: "personal" | "professional";
   readonly environmentId: EnvironmentId;
   readonly serverBaseUrl: string;
   readonly currentMember: TeamMember | null;
@@ -312,13 +314,20 @@ export function TeamMobileCompatSection({
       <SettingsRow
         id="teams-connect-mobile"
         title={gt("Connect mobile")}
-        description={gt(
-          "Generate a standard pairing QR code or code bound to {pseudo} ({role}) for the official upstream T3 Code iOS/Android app.",
-          {
-            pseudo: currentMember.pseudo,
-            role: formatTeamRoleLabel(currentMember.role, gt),
-          },
-        )}
+        description={
+          teamType === "personal"
+            ? gt(
+                "Generate a pairing QR code or code for {pseudo} in the official T3 Code mobile app.",
+                { pseudo: currentMember.pseudo },
+              )
+            : gt(
+                "Generate a standard pairing QR code or code bound to {pseudo} ({role}) for the official upstream T3 Code iOS/Android app.",
+                {
+                  pseudo: currentMember.pseudo,
+                  role: formatTeamRoleLabel(currentMember.role, gt),
+                },
+              )
+        }
       >
         <form
           className="mt-2 space-y-3 pb-3"

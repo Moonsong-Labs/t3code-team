@@ -106,7 +106,7 @@ describe("Team WS access enforcement helpers", () => {
         });
         const invite = yield* team.createInvite({
           sessionId: owner.sessionId,
-          payload: { role: "owner", password: "personal-test-password" },
+          payload: { role: "regular", password: "personal-test-password" },
         });
         const joined = yield* team.redeemInvite({
           password: "personal-test-password",

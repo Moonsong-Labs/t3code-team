@@ -1,3 +1,4 @@
+import { canMemberReadTeamView } from "@t3tools/contracts";
 import {
   AuthSessionId,
   OrchestratorMcpFailure,
@@ -364,11 +365,7 @@ const assertPersonalSharedThreadReadable = Effect.fn(
   const view = yield* repository
     .getViewById(attribution.value.viewId)
     .pipe(Effect.mapError(() => forbiddenFailure("Could not verify shared View permissions.")));
-  if (
-    Option.isNone(view) ||
-    (!view.value.readRule.roles.includes(member.value.role) &&
-      !view.value.readRule.memberIds.includes(member.value.id))
-  )
+  if (Option.isNone(view) || !canMemberReadTeamView(member.value, view.value, "personal"))
     return yield* forbiddenFailure("This Personal Team history is outside your readable Views.");
 });
 

@@ -1,5 +1,5 @@
 import { resolveTeamThreadSnoozeEligibility } from "../team/threadSnooze";
-import { teamEnvironment, useTeamThreadLocation } from "~/state/team";
+import { readTeamThreadPostPermission, teamEnvironment, useTeamThreadLocation } from "~/state/team";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -956,7 +956,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     if (
       event.key === "F2" &&
       !isRenaming &&
-      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
+      readTeamThreadPostPermission(threadRef.environmentId, threadRef.threadId).canPost
     ) {
       event.preventDefault();
       onStartRename(threadRef, thread.title);
@@ -969,6 +970,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (
       !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
+      !readTeamThreadPostPermission(threadRef.environmentId, threadRef.threadId).canPost ||
       isRenaming ||
       event.metaKey ||
       event.ctrlKey ||

@@ -318,6 +318,7 @@ export const TeamSessionBinding = Schema.Struct({
 export type TeamSessionBinding = typeof TeamSessionBinding.Type;
 
 export const TeamAccessRule = Schema.Struct({
+  all: Schema.optionalKey(Schema.Boolean),
   roles: Schema.Array(TeamRole),
   memberIds: Schema.Array(TeamMemberId),
 });
@@ -691,6 +692,8 @@ export function canMemberReadTeamView(
   if (!member || member.status !== "active") return false;
   if (teamType === "professional" && isTeamAdminRole(member.role)) return true;
   if (!view) return false;
+  if (teamType === "personal")
+    return view.readRule.all === true || view.readRule.memberIds.includes(member.id);
   return matchesTeamAccessRule(view.readRule, member);
 }
 
@@ -702,7 +705,7 @@ export function canMemberCreateThreadInTeamView(
   teamType: TeamType = "professional",
 ): boolean {
   if (!member || member.status !== "active") return false;
-  if (locked && !canToggleTeamThreadLock(member.role)) return false;
+  if (teamType !== "personal" && locked && !canToggleTeamThreadLock(member.role)) return false;
   return canMemberReadTeamView(member, view, teamType);
 }
 
@@ -726,9 +729,8 @@ export function resolveTeamThreadPostBlockReason(input: {
   if (!canMemberReadTeamThread({ member, view, teamType: input.teamType }) || !member) {
     return "no_access";
   }
-  if (input.teamType === "personal" && attribution.creatorMemberId !== member.id) {
-    return "view_read_only";
-  }
+  if (input.teamType === "personal")
+    return attribution.creatorMemberId === member.id ? "ok" : "view_read_only";
   if (attribution.locked) {
     return isTeamAdminRole(member.role) ? "ok" : "locked";
   }
@@ -780,7 +782,8 @@ export function canMemberSteerActiveTeamTurn(input: {
   if (isTeamOwnedThreadAttribution(attribution)) return false;
   if (activeTurnAuthorKind === "team_automation") return false;
   if (attribution.creatorMemberId !== member.id) return false;
-  if (attribution.locked && !isTeamAdminRole(member.role)) return false;
+  if (input.teamType !== "personal" && attribution.locked && !isTeamAdminRole(member.role))
+    return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
     return false;
   return true;
@@ -808,11 +811,12 @@ export function canMemberInterruptTeamTurn(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
@@ -849,11 +853,12 @@ export function canMemberRespondToTeamRuntimeRequest(input: {
   readonly view?: Pick<TeamView, "readRule"> | null | undefined;
   readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
@@ -885,11 +890,12 @@ export function canMemberManageTeamQueuedRun(input: {
   readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
   readonly queuedRunAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  if (
-    input.teamType === "personal" &&
-    (!input.member || input.attribution?.creatorMemberId !== input.member.id)
-  )
-    return false;
+  if (input.teamType === "personal")
+    return (
+      input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+    );
   const { member, attribution, view, queuedRunAuthorMemberId } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))

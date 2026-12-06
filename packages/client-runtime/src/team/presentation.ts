@@ -386,10 +386,17 @@ export function listCreatableTeamViews(
 
 export function canCurrentMemberChangeThreadView(
   teamState: TeamEnvironmentState | null | undefined,
+  threadId?: ThreadId,
 ): boolean {
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
     return false;
   }
+  if (teamState.team.teamType === "personal")
+    return (
+      teamState.currentMember.status === "active" &&
+      threadId !== undefined &&
+      teamState.attributionByThreadId.get(threadId)?.creatorMemberId === teamState.currentMember.id
+    );
   return (
     teamState.currentMember.status === "active" &&
     canChangeThreadTeamView(teamState.currentMember.role) &&
@@ -399,10 +406,18 @@ export function canCurrentMemberChangeThreadView(
 
 export function canCurrentMemberToggleThreadLock(
   teamState: TeamEnvironmentState | null | undefined,
+  threadId?: ThreadId,
 ): boolean {
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
     return false;
   }
+  if (teamState.team.teamType === "personal")
+    return (
+      teamState.currentMember.status === "active" &&
+      (threadId === undefined ||
+        teamState.attributionByThreadId.get(threadId)?.creatorMemberId ===
+          teamState.currentMember.id)
+    );
   return (
     teamState.currentMember.status === "active" &&
     canToggleTeamThreadLock(teamState.currentMember.role)
@@ -984,6 +999,16 @@ export function resolveTeamThreadEnvironmentAccessForClient(input: {
       environmentLabel: teamState.team.name,
     };
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
+  if (
+    teamState.team.teamType === "personal" &&
+    attribution !== null &&
+    attribution.creatorMemberId !== teamState.currentMember?.id
+  )
+    return {
+      canExecute: false,
+      reason: "other_member_local",
+      environmentLabel: attribution.executionEnvironmentLabel ?? teamState.team.name,
+    };
   if (attribution === null) {
     return TEAM_THREAD_ENV_ACCESS_ALLOWED;
   }

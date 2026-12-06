@@ -198,7 +198,9 @@ export function TeamJoinForm({
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-medium text-foreground">{preview.teamName}</span>
             <Badge variant="secondary" size="sm">
-              {formatTeamRoleLabel(preview.role, gt)}
+              {preview.teamType === "personal"
+                ? gt("Personal Team")
+                : formatTeamRoleLabel(preview.role, gt)}
             </Badge>
           </div>
           <p className="truncate text-xs text-muted-foreground">

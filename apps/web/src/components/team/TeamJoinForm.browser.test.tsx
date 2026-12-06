@@ -54,6 +54,8 @@ it("requires the invite password and supports signing in without another invite"
     />,
   );
   await expect.element(screen.getByLabelText("Password", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Personal Team", { exact: true })).toBeVisible();
+  expect(screen.getByText("Regular", { exact: true }).query()).toBeNull();
   await screen.getByRole("button", { name: "Join team", exact: true }).click();
   expect(mocks.redeem).not.toHaveBeenCalled();
   await screen.getByLabelText("Password", { exact: true }).fill("member-password");

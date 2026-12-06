@@ -110,6 +110,7 @@ describe("team GitHub MCP tools", () => {
               }),
           Layer.mock(TeamService.TeamService)({
             isTeamConfigured: () => Effect.succeed(true),
+            isActorPersonalThread: () => Effect.succeed(false),
             assertActorIsActiveMember: () => Effect.void,
             assertActorCanExecuteLocally: () =>
               Effect.fail(

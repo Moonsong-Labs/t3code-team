@@ -190,7 +190,7 @@ export function useTeamCommandPaletteActions(
         });
       }
     }
-    if (canSetLockScope && canCurrentMemberToggleThreadLock(activeTeamState)) {
+    if (canSetLockScope && canCurrentMemberToggleThreadLock(activeTeamState, activeThread.id)) {
       const isLocked = isTeamThreadLocked({
         teamState: activeTeamState,
         threadId: activeThread.id,
@@ -214,7 +214,7 @@ export function useTeamCommandPaletteActions(
         },
       });
     }
-    if (canSetViewScope && canCurrentMemberChangeThreadView(activeTeamState)) {
+    if (canSetViewScope && canCurrentMemberChangeThreadView(activeTeamState, activeThread.id)) {
       const currentView = resolveTeamThreadView({
         teamState: activeTeamState,
         threadId: activeThread.id,

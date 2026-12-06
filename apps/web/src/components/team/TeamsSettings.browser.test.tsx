@@ -384,6 +384,10 @@ describe("TeamsSettings", () => {
       .mockResolvedValue(AsyncResult.success(colleague));
     try {
       await using screen = await render(<TeamsSettings />);
+      expect(screen.getByTestId("team-invite-role-select").query()).toBeNull();
+      expect(screen.getByTestId("team-member-role-select-bob").query()).toBeNull();
+      await expect.element(screen.getByText("Creator", { exact: true }).first()).toBeVisible();
+      await expect.element(screen.getByText("Member", { exact: true }).first()).toBeVisible();
       await screen.getByLabelText("Public server URL (HTTPS)").fill("https://public.example.com");
       await screen.getByRole("button", { name: "Save", exact: true }).last().click();
       expect(mockState.setPublicServerUrlHandler).toHaveBeenCalledWith({
@@ -397,7 +401,9 @@ describe("TeamsSettings", () => {
       await expect.element(screen.getByTestId("team-invite-max-uses-input")).toBeDisabled();
       await screen.getByTestId("team-invite-create").click();
       expect(mockState.createInviteHandler).toHaveBeenCalledWith(
-        expect.objectContaining({ input: expect.objectContaining({ password, maxUses: 1 }) }),
+        expect.objectContaining({
+          input: expect.objectContaining({ password, maxUses: 1, role: "regular" }),
+        }),
       );
       await expect
         .element(screen.getByTestId("team-invite-deeplink"))
@@ -896,12 +902,12 @@ describe("Personal Team Views", () => {
       />,
     );
     await screen.getByTestId("team-view-create-open").click();
-    await expect.element(screen.getByTestId("team-view-post-role-regular")).toBeDisabled();
-    await expect.element(screen.getByTestId("team-view-read-role-regular")).toBeEnabled();
-    await expect.element(screen.getByTestId("team-view-read-role-owner")).toBeEnabled();
-    await expect.element(screen.getByTestId("team-view-read-role-admin")).toBeEnabled();
-    await screen.getByTestId("team-view-read-role-owner").click();
-    await expect.element(screen.getByTestId("team-view-read-role-owner")).not.toBeChecked();
+    expect(screen.getByTestId("team-view-post-role-regular").query()).toBeNull();
+    expect(screen.getByTestId("team-view-read-role-owner").query()).toBeNull();
+    expect(screen.getByTestId("team-view-read-role-regular").query()).toBeNull();
+    await expect.element(screen.getByTestId("team-view-read-everyone")).toBeChecked();
+    await screen.getByTestId("team-view-read-everyone").click();
+    await expect.element(screen.getByTestId("team-view-read-everyone")).not.toBeChecked();
     await expect.element(screen.getByTestId("team-view-cancel")).toBeEnabled();
     await screen.getByTestId("team-view-cancel").click();
     expect(screen.getByTestId("team-view-save").query()).toBeNull();
