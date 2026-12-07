@@ -186,8 +186,10 @@ export function releaseNotesOfOfferedVersion(info: {
   readonly releaseName?: string | null | undefined;
 }): unknown {
   if (typeof info.releaseNotes !== "string" || !info.releaseName) return info.releaseNotes;
+  // Strip fork upstream annotations like `(upstream v0.1.14)` so fork versions never match an older upstream base.
+  const releaseTitle = info.releaseName.replace(/\s*\(upstream\b[^)]*\)/gi, "");
   const namesVersion = new RegExp(`(?:^|[^\\w.-])v?${escapeRegExp(info.version)}(?![\\w.-])`);
-  return namesVersion.test(info.releaseName) ? info.releaseNotes : undefined;
+  return namesVersion.test(releaseTitle) ? info.releaseNotes : undefined;
 }
 
 /** fullChangelog includes all greater semvers, so preview cuts sort above nightlies of the same base version. */

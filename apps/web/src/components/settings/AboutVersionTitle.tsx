@@ -1,3 +1,4 @@
+import { formatForkVersionLabel, UPSTREAM_T3CODE_VERSION } from "@t3tools/shared/forkVersion";
 import { msg, T, useGT } from "gt-react";
 
 import { APP_VERSION } from "../../branding";
@@ -8,6 +9,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AboutVersionTitle() {
   const gt = useGT();
+  const displayVersion = formatForkVersionLabel(APP_VERSION);
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -26,7 +28,7 @@ export function AboutVersionTitle() {
   });
 
   return (
-    <span className="inline-flex items-baseline gap-2">
+    <span className="inline-flex flex-wrap items-baseline gap-2">
       <span>
         <T>Version</T>
       </span>
@@ -35,10 +37,15 @@ export function AboutVersionTitle() {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_VERSION }}`}
-              onClick={() => copyToClipboard(APP_VERSION, undefined)}
+              aria-label={gt`Copy version ${{ version: displayVersion }}`}
+              onClick={() => copyToClipboard(displayVersion, undefined)}
             >
-              {APP_VERSION}
+              <span className="inline-flex flex-wrap items-baseline gap-1.5">
+                <span>{APP_VERSION}</span>
+                <span className="text-muted-foreground font-normal">
+                  {`(upstream v${UPSTREAM_T3CODE_VERSION})`}
+                </span>
+              </span>
             </InlineButton>
           }
           label={

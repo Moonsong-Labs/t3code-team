@@ -94,20 +94,25 @@ Because `teams-release.yml` forwards `secrets: inherit` to upstream's `release-d
    - Upstream's `main` branch carries daily `*-nightly.*` churn. This fork merges **only published stable upstream release tags** (`vX.Y.Z`, excluding `*-nightly.*` and `*-preview.*`).
    - Always use a `--no-ff` merge commit (never rebase `main`) so `git merge-base` stays accurate across future upstream releases:
      ```sh
-     VERSION="v0.1.12"
+     VERSION="v0.1.14"
      UPSTREAM_SHA=$(git ls-remote --tags upstream "refs/tags/${VERSION}^{}" | awk '{print $1}')
      UPSTREAM_SHA=${UPSTREAM_SHA:-$(git ls-remote --tags upstream "refs/tags/${VERSION}" | awk '{print $1}')}
      git fetch --no-tags upstream "$UPSTREAM_SHA"
-     git checkout -b "sync/upstream-${VERSION}" origin/main
-     git merge --no-ff "$UPSTREAM_SHA" -m "chore(sync): merge upstream ${VERSION}"
+     git checkout -b "chore/sync-upstream-${VERSION}" origin/main
+     git merge --no-ff "$UPSTREAM_SHA" -m "chore(sync): merge upstream ${VERSION} (${UPSTREAM_SHA:0:10})"
      ```
-   - For mechanical JSON conflicts in `apps/web/src/i18n/translations/*.json`, merge both key sets (keeping all upstream entries + all fork `team.*` entries) and verify with `vp run i18n:check`.
+   - Update `UPSTREAM_T3CODE_VERSION` and `UPSTREAM_T3CODE_COMMIT` in [`packages/shared/src/forkVersion.ts`](../../packages/shared/src/forkVersion.ts) as part of every upstream sync PR, and keep the fork's own SemVer in `apps/{desktop,server,web}/package.json` and `packages/contracts/package.json` (do not overwrite it with upstream's version).
+   - For mechanical JSON conflicts in `apps/{web,desktop}/src/i18n/translations/*.json`, merge both key sets (keeping all upstream entries + all fork entries) and verify with `vp run i18n:check`.
    - Verify with `vp run check:changed` and `vp run scenarios:team` before merging to `main`, then rebase any active feature worktrees onto the updated `main`.
-3. **Cutting a release on the fork:**
-   - Use clean 3-part SemVer tags on the fork (e.g., `v1.0.0`, `v1.1.0`) so `electron-updater`'s `latest` channel works without prerelease quirks, and note the upstream base version in the release title/notes (e.g., `T3 Code Teams v1.0.0 (upstream v0.1.12)`).
+3. **Fork version naming convention & cutting a release:**
+   - **Clean fork SemVer for tags, manifests, and binaries:** use standard 3-part SemVer (`v0.1.0`, `v0.1.1`, `v0.2.0`, ...) for stable releases and `X.Y.Z-nightly.YYYYMMDD.N` / `X.Y.Z-preview.YYYYMMDD.N` for prereleases. Do **not** embed upstream versions in tags with `-` (SemVer/`electron-updater` treats `-...` as prerelease and skips it on the `latest` channel) or `+` (GitHub Releases rewrites `+` to `.` in asset filenames, breaking `SHA256SUMS`/`latest*.yml`, and upstream mobile's release parser rejects `+`).
+   - **Upstream base tracked in one place:** [`packages/shared/src/forkVersion.ts`](../../packages/shared/src/forkVersion.ts) (`UPSTREAM_T3CODE_VERSION` + `UPSTREAM_T3CODE_COMMIT`) is the single source of truth. It is surfaced automatically across:
+     - **GitHub Release titles & notes** via [`scripts/resolve-team-release-metadata.ts`](../../scripts/resolve-team-release-metadata.ts) and [`.github/workflows/teams-release.yml`](../../.github/workflows/teams-release.yml) — e.g. tag `v0.1.0` publishes **`T3 Code Team v0.1.0 (upstream v0.1.14)`** with ``#### Based on upstream T3 Code v0.1.14 (`c0eed7328d`).``, and nightlies publish **`T3 Code Team Nightly 0.1.1-nightly.YYYYMMDD.N (upstream v0.1.14, <sha>)`**.
+     - **Desktop / Web UI**: Settings → About shows `0.1.0 (upstream v0.1.14)` and copies the full label.
+     - **CLI (`t3 --version`)**: prints `t3 v0.1.0 (upstream v0.1.14)` in interactive terminals while keeping exact `t3 v0.1.0` on non-TTY stdout so `bootService` and SSH runners parse it unchanged.
    - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview`, `targets=mac-and-linux` (builds Apple Silicon macOS + Linux, skipping Intel macOS and Windows; optionally `skip_tests=true` for faster turnaround). Unsigned macOS `arm64` `.dmg`/`.zip` + Linux server `t3-*-linux-*.tar.gz` archives build with zero signing secrets.
    - **Nightly:** Actions → **Teams Release** → `channel=nightly` on `main`.
-   - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (leave `version` empty to promote the latest nightly, or specify e.g. `1.0.0`), or push a tag `git tag v1.0.0 && git push origin v1.0.0`.
+   - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (recommended for the first fork release: pass `version=0.1.0`; for subsequent releases leave `version` empty to promote the latest nightly). If tagging manually instead, verify no stale upstream tag exists locally first (`git rev-parse v0.1.0` — delete it with `git tag -d v0.1.0` if it points to an upstream commit) before running `git tag v0.1.0 origin/main && git push origin v0.1.0`.
 4. **Never delete the `update-feed` release** once created—nightly desktop clients read `nightly.json` from it.
 
 Desktop update feeds, release notes and CLI upgrade links use

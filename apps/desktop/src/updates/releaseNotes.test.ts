@@ -1,6 +1,10 @@
+import { formatForkReleaseUpstreamLine } from "@t3tools/shared/forkVersion";
 import { describe, expect, it } from "vite-plus/test";
 
-import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
+import {
+  normalizeDesktopUpdateReleaseNotes,
+  releaseNotesOfOfferedVersion,
+} from "./releaseNotes.ts";
 
 describe("normalizeDesktopUpdateReleaseNotes", () => {
   it("shows the newest changes and counts all real changes", () => {
@@ -90,5 +94,63 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
         totalItems: 10,
       },
     ]);
+  });
+
+  it("keeps generated highlights when prefixed with the fork upstream heading", () => {
+    const markdown = [
+      formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d", 130),
+      "",
+      "**v0.1.0** · 4 changes from 2 contributors",
+      "- Fix team sync (#1)",
+      "- Add upstream version indicator (#5)",
+      "<details>",
+      "<summary>Full changelog</summary>",
+      "* raw entry",
+      "</details>",
+    ].join("\n");
+
+    const fromMarkdown = normalizeDesktopUpdateReleaseNotes(
+      markdown,
+      "0.1.0",
+      "latest",
+      "2026-12-07T12:00:00.000Z",
+    );
+    expect(fromMarkdown.releaseNotes).toEqual([
+      {
+        version: "0.1.0",
+        releasedAt: "2026-12-07T12:00:00.000Z",
+        stats: "4 changes from 2 contributors",
+        items: ["Fix team sync", "Add upstream version indicator"],
+        totalItems: 2,
+      },
+    ]);
+
+    const fromHtml = normalizeDesktopUpdateReleaseNotes(
+      "<h4>Based on upstream T3 Code v0.1.14 (<code>c0eed7328d</code>).</h4>" +
+        "<p><strong>v0.1.0</strong> · 4 changes from 2 contributors</p>" +
+        "<ul><li>Fix team sync (#1)</li><li>Add upstream version indicator (#5)</li></ul>" +
+        "<details><summary>Full changelog</summary><ul><li>raw entry</li></ul></details>",
+      "0.1.0",
+      "latest",
+      "2026-12-07T12:00:00.000Z",
+    );
+    expect(fromHtml.releaseNotes).toEqual(fromMarkdown.releaseNotes);
+  });
+
+  it("does not confuse an upstream base version annotation with the offered fork version", () => {
+    expect(
+      releaseNotesOfOfferedVersion({
+        version: "0.1.14",
+        releaseName: "T3 Code Team v0.1.0 (upstream v0.1.14)",
+        releaseNotes: "Old 0.1.0 notes",
+      }),
+    ).toBeUndefined();
+    expect(
+      releaseNotesOfOfferedVersion({
+        version: "0.1.0",
+        releaseName: "T3 Code Team v0.1.0 (upstream v0.1.14)",
+        releaseNotes: "Current 0.1.0 notes",
+      }),
+    ).toBe("Current 0.1.0 notes");
   });
 });
