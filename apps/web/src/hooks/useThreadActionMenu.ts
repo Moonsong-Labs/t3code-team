@@ -65,6 +65,7 @@ import {
   readTeamThreadFollowActionState,
   readIsPersonalTeamPeerThread,
   readTeamThreadPostPermission,
+  readTeamThreadWorkspacePermissions,
 } from "../state/team";
 import { useTeamThreadAccessActions } from "../components/team/useTeamThreadAccessActions";
 import { useTeamThreadFollowToggle } from "../components/team/useTeamThreadFollowToggle";
@@ -160,10 +161,11 @@ export function useThreadActionMenu(input: {
       threadRef.environmentId,
       threadRef.threadId,
     );
-    const canTeamPost = readTeamThreadPostPermission(
+    const teamWorkspacePermissions = readTeamThreadWorkspacePermissions(
       threadRef.environmentId,
       threadRef.threadId,
-    ).canPost;
+    );
+    const canTeamPost = teamWorkspacePermissions.canPost;
     const items = buildThreadActionMenuItems({
       readOnlyPersonalPeer: readIsPersonalTeamPeerThread(
         threadRef.environmentId,
@@ -196,15 +198,16 @@ export function useThreadActionMenu(input: {
       snoozePresets,
       canShareWithGuest: canShareWithGuest && canTeamPost,
       canMoveWorkspace:
-        canTeamPost &&
+        teamWorkspacePermissions.canPost &&
+        teamWorkspacePermissions.canExecute &&
         thread.lineage.relationshipToParent !== "subagent" &&
         threadCanStartHandoff(thread.handoff) &&
         readCanMoveThreadWorkspace(threadRef.environmentId),
       canContinueElsewhere:
-        canTeamPost &&
+        teamWorkspacePermissions.canHandoff &&
         threadCanStartHandoff(thread.handoff) &&
         readCanMoveThreads(threadRef.environmentId),
-      canTurnIntoProject: canTeamPost && canTurnThreadIntoProject(threadRef),
+      canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       teamFollow: readTeamThreadFollowActionState(threadRef.environmentId, threadRef.threadId),
       teamView: teamAccessActions.teamView,
       teamLock: teamAccessActions.teamLock,

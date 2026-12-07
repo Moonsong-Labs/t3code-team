@@ -812,6 +812,39 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? undefined
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
+        const teamProviderManagerOpt = yield* Effect.serviceOption(
+          TeamProviderManager.TeamProviderManager,
+        );
+        const repoIdentityKey =
+          project.repositoryIdentity?.origin?.canonicalKey ??
+          project.repositoryIdentity?.canonicalKey ??
+          null;
+        const authorizeImport = Effect.fnUntraced(function* () {
+          if (input.continuationPrompt !== undefined) {
+            yield* assertLocalAgentMcpExecutionAllowed;
+          }
+          if (Option.isSome(teamProviderManagerOpt)) {
+            yield* teamProviderManagerOpt.value
+              .assertProviderAllowedForProject({
+                projectId: input.projectId,
+                repoIdentityKey,
+                instanceId: input.modelSelection.instanceId,
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "capability_denied",
+                      message: error.message,
+                    }),
+                ),
+              );
+          }
+          return yield* TeamMcpAccess.authorizeChildThreadCreation({
+            projectId: input.projectId,
+          });
+        });
+        let teamChildAuth = yield* authorizeImport();
         const registry = yield* ProviderRegistry.ProviderRegistry;
         const { instanceId, options } = input.modelSelection;
         let providers = yield* registry.getProviders;
@@ -836,36 +869,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: input.modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
-        if (input.continuationPrompt !== undefined) {
-          yield* assertLocalAgentMcpExecutionAllowed;
-        }
-        const teamProviderManagerOpt = yield* Effect.serviceOption(
-          TeamProviderManager.TeamProviderManager,
-        );
-        if (Option.isSome(teamProviderManagerOpt)) {
-          const repoIdentityKey =
-            project.repositoryIdentity?.origin?.canonicalKey ??
-            project.repositoryIdentity?.canonicalKey ??
-            null;
-          yield* teamProviderManagerOpt.value
-            .assertProviderAllowedForProject({
-              projectId: input.projectId,
-              repoIdentityKey,
-              instanceId: input.modelSelection.instanceId,
-            })
-            .pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "capability_denied",
-                    message: error.message,
-                  }),
-              ),
-            );
-        }
-        const teamChildAuth = yield* TeamMcpAccess.authorizeChildThreadCreation({
-          projectId: input.projectId,
-        });
         const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
         let preparedAttribution = false;
         const imports = yield* ThreadImportService.ThreadImportService;
@@ -888,12 +891,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
-            beforeCreate: Effect.fnUntraced(
-              function* (threadId) {
-                if (Option.isNone(teamServiceOption) || Option.isNone(teamChildAuth)) return;
-                if (teamChildAuth.value.teamAutomation !== null) {
-                  preparedAttribution =
-                    yield* teamServiceOption.value.prepareTeamAutomationThreadAttribution({
+            beforeCreate: Effect.fnUntraced(function* (threadId) {
+              teamChildAuth = yield* authorizeImport();
+              if (Option.isNone(teamServiceOption) || Option.isNone(teamChildAuth)) return;
+              const prepare =
+                teamChildAuth.value.teamAutomation !== null
+                  ? teamServiceOption.value.prepareTeamAutomationThreadAttribution({
                       threadId,
                       taskId: teamChildAuth.value.teamAutomation.taskId,
                       projectId: input.projectId,
@@ -901,27 +904,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                         ? {}
                         : { viewId: teamChildAuth.value.inheritedViewId }),
                       environmentId: teamChildAuth.value.teamAutomation.environmentId,
-                    });
-                } else if (teamChildAuth.value.memberId !== null) {
-                  preparedAttribution =
-                    yield* teamServiceOption.value.prepareThreadAttributionForMember({
-                      memberId: teamChildAuth.value.memberId,
-                      threadId,
-                      projectId: input.projectId,
-                      ...(teamChildAuth.value.inheritedViewId === undefined
-                        ? {}
-                        : { viewId: teamChildAuth.value.inheritedViewId }),
-                    });
-                }
-              },
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "orchestration_error",
-                    message: error.message,
-                  }),
-              ),
-            ),
+                    })
+                  : teamChildAuth.value.memberId !== null
+                    ? teamServiceOption.value.prepareThreadAttributionForMember({
+                        memberId: teamChildAuth.value.memberId,
+                        threadId,
+                        projectId: input.projectId,
+                        ...(teamChildAuth.value.inheritedViewId === undefined
+                          ? {}
+                          : { viewId: teamChildAuth.value.inheritedViewId }),
+                      })
+                    : Effect.succeed(false);
+              preparedAttribution = yield* prepare.pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.message,
+                    }),
+                ),
+              );
+            }),
             rollbackCreate: (threadId) =>
               preparedAttribution && Option.isSome(teamServiceOption)
                 ? teamServiceOption.value.rollbackPreparedThreadAttribution(threadId)
@@ -940,34 +943,40 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 });
               }
             }),
-            beforeContinue: Effect.fnUntraced(function* (threadId, messageId, created) {
+            beforeContinue: Effect.fnUntraced(function* (threadId, messageId) {
+              yield* assertLocalAgentMcpExecutionAllowed;
               if (Option.isNone(teamChildAuth)) return;
-              if (!created) {
-                const actor: TeamService.TeamActor | null =
-                  teamChildAuth.value.teamAutomation !== null
-                    ? { kind: "team_automation", principal: teamChildAuth.value.teamAutomation }
-                    : teamChildAuth.value.memberId !== null
-                      ? { kind: "member", memberId: teamChildAuth.value.memberId }
-                      : null;
-                if (actor !== null) {
-                  yield* teamChildAuth.value.teamService
-                    .assertActorCanPostInThread(actor, threadId)
-                    .pipe(
-                      Effect.andThen(
-                        teamChildAuth.value.teamService.assertActorCanExecuteOnThreadEnvironment(
-                          actor,
-                          threadId,
-                        ),
-                      ),
-                      Effect.mapError(
-                        (error) =>
-                          new OrchestratorMcpFailure({
-                            code: "capability_denied",
-                            message: error.message,
-                          }),
-                      ),
-                    );
-                }
+              const actor: TeamService.TeamActor | null =
+                teamChildAuth.value.teamAutomation !== null
+                  ? { kind: "team_automation", principal: teamChildAuth.value.teamAutomation }
+                  : teamChildAuth.value.memberId !== null
+                    ? { kind: "member", memberId: teamChildAuth.value.memberId }
+                    : null;
+              if (actor !== null) {
+                yield* teamChildAuth.value.teamService.assertActorIsActiveMember(actor).pipe(
+                  Effect.andThen(
+                    teamChildAuth.value.teamService.assertActorCanPostInThread(actor, threadId),
+                  ),
+                  Effect.andThen(
+                    teamChildAuth.value.teamService.assertActorCanExecuteOnThreadEnvironment(
+                      actor,
+                      threadId,
+                    ),
+                  ),
+                  Effect.andThen(
+                    teamChildAuth.value.teamService.assertActorCanAccessEnvironment(
+                      actor,
+                      scope.environmentId,
+                    ),
+                  ),
+                  Effect.mapError(
+                    (error) =>
+                      new OrchestratorMcpFailure({
+                        code: "capability_denied",
+                        message: error.message,
+                      }),
+                  ),
+                );
               }
               if (teamChildAuth.value.teamAutomation !== null) {
                 yield* teamChildAuth.value.teamService

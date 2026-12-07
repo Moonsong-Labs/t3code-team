@@ -27,6 +27,7 @@ import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentsWithScope } from "~/state/session";
+import { useTeamThreadWorkspacePermissions } from "~/state/team";
 import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
@@ -70,7 +71,12 @@ function PendingHandoffRequest(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
+  const teamWorkspacePermissions = useTeamThreadWorkspacePermissions(
+    props.environmentId,
+    item.threadId,
+  );
+  const canMove =
+    useAtomValue(canMoveThreadsAtom(props.environmentId)) && teamWorkspacePermissions.canHandoff;
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: props.environmentId,

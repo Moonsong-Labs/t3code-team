@@ -17,6 +17,7 @@ import { useState } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { useTeamThreadWorkspacePermissions } from "~/state/team";
 import {
   canMoveThreadsAtom,
   dismissedThreadHandoffsAtom,
@@ -87,13 +88,19 @@ export function useThreadHandoffBannerItem(
   const [cancelling, setCancelling] = useState(false);
   const connected = useConnectedEnvironmentIds();
   const dismissed = useAtomValue(dismissedThreadHandoffsAtom);
-  const canMove = useAtomValue(
-    canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+  const teamWorkspacePermissions = useTeamThreadWorkspacePermissions(
+    shell?.environmentId,
+    shell?.id,
   );
+  const canMove =
+    useAtomValue(
+      canMoveThreadsAtom(shell?.environmentId ?? ("" as HandoffShell["environmentId"])),
+    ) && teamWorkspacePermissions.canHandoff;
   // Adopting is local to this machine, so it does not need linked environments switched on.
-  const canAdopt = useAtomValue(
-    threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null),
-  );
+  const canAdopt =
+    useAtomValue(threadHandoffEnvironment.adopt.permissionAtom(shell?.environmentId ?? null)) &&
+    teamWorkspacePermissions.canPost &&
+    teamWorkspacePermissions.canExecute;
   const handoff = shell?.handoff ?? null;
   if (shell != null && handoff === null && threadAwaitsAdoption(shell)) {
     const origin = shell.linkOrigin?.label ?? "";

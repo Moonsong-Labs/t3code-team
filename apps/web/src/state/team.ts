@@ -33,16 +33,17 @@ import {
   type TeamThreadPostPermission,
   type TeamThreadTurnControls,
 } from "@t3tools/client-runtime/team";
-import type {
-  EnvironmentId,
-  ProjectId,
-  RepositoryIdentity,
-  TeamEnvironment,
-  TeamThreadEnvironmentAccess,
-  TeamThreadNote,
-  TeamView,
-  TeamViewId,
-  ThreadId,
+import {
+  canManageTeamProjects,
+  type EnvironmentId,
+  type ProjectId,
+  type RepositoryIdentity,
+  type TeamEnvironment,
+  type TeamThreadEnvironmentAccess,
+  type TeamThreadNote,
+  type TeamView,
+  type TeamViewId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -385,6 +386,88 @@ export function readTeamThreadPostPermission(
   threadId: ThreadId,
 ): TeamThreadPostPermission {
   return appAtomRegistry.get(teamThreadPostPermissionAtom(`${environmentId}\0${threadId}`));
+}
+
+export interface TeamThreadWorkspacePermissions {
+  readonly canPost: boolean;
+  readonly canExecute: boolean;
+  readonly canPromoteToProject: boolean;
+  readonly canHandoff: boolean;
+}
+
+const TEAM_THREAD_WORKSPACE_PERMISSIONS_ALLOWED: TeamThreadWorkspacePermissions = {
+  canPost: true,
+  canExecute: true,
+  canPromoteToProject: true,
+  canHandoff: true,
+};
+
+const teamThreadWorkspacePermissionsAtom = Atom.family((threadKey: string) =>
+  Atom.make((get): TeamThreadWorkspacePermissions => {
+    const separatorIndex = threadKey.indexOf("\0");
+    if (separatorIndex === -1) return TEAM_THREAD_WORKSPACE_PERMISSIONS_ALLOWED;
+    const environmentId = threadKey.slice(0, separatorIndex) as EnvironmentId;
+    const directResult = get(teamEnvironment.state(environmentId));
+    const directState = directResult._tag === "Success" ? directResult.value : null;
+    const directTeam = directState?.team ?? null;
+    const location = get(teamThreadLocationAtom(threadKey));
+    if (location === null && directTeam === null) {
+      return TEAM_THREAD_WORKSPACE_PERMISSIONS_ALLOWED;
+    }
+    const teamState = location?.teamState ?? directState;
+    const team = teamState?.team ?? directTeam;
+    const currentMember = teamState?.currentMember ?? null;
+    const isActiveMember =
+      team !== null &&
+      currentMember !== null &&
+      currentMember.teamId === team.id &&
+      currentMember.status === "active";
+    const isPersonalCreator =
+      team?.teamType === "personal" && isActiveMember && currentMember.id === team.creatorMemberId;
+    const canPost =
+      location !== null
+        ? resolveTeamThreadPostPermission(location).canPost
+        : team?.teamType === "personal"
+          ? isPersonalCreator
+          : isActiveMember;
+    const canExecute =
+      location !== null
+        ? resolveTeamThreadEnvironmentAccessForClient({
+            teamState: location.teamState,
+            threadId: location.threadId,
+            viewingOnLocalExecutionEnvironment: location.teamEnvironmentId !== environmentId,
+          }).canExecute
+        : team?.teamType === "personal"
+          ? isPersonalCreator
+          : isActiveMember;
+    const isTeamAdmin =
+      team === null
+        ? true
+        : team.teamType === "personal"
+          ? isPersonalCreator
+          : isActiveMember && canManageTeamProjects(currentMember.role);
+    return {
+      canPost,
+      canExecute,
+      canPromoteToProject: canPost && canExecute && isTeamAdmin,
+      canHandoff: canPost && canExecute && directTeam?.teamType !== "personal",
+    };
+  }).pipe(Atom.withLabel(`team:thread-workspace-permissions:${threadKey}`)),
+);
+
+export function readTeamThreadWorkspacePermissions(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): TeamThreadWorkspacePermissions {
+  return appAtomRegistry.get(teamThreadWorkspacePermissionsAtom(`${environmentId}\0${threadId}`));
+}
+
+export function useTeamThreadWorkspacePermissions(
+  environmentId: EnvironmentId | null | undefined,
+  threadId: ThreadId | null | undefined,
+): TeamThreadWorkspacePermissions {
+  const key = environmentId != null && threadId != null ? `${environmentId}\0${threadId}` : "";
+  return useAtomValue(teamThreadWorkspacePermissionsAtom(key));
 }
 
 export function useTeamThreadTurnControls(input: {

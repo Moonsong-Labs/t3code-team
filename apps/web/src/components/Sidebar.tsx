@@ -290,6 +290,7 @@ import {
   readTeamThreadFollowActionState,
   readIsPersonalTeamPeerThread,
   readTeamThreadPostPermission,
+  readTeamThreadWorkspacePermissions,
   useShowColleaguesThreads,
   useShowFollowedThreadsOnly,
   useTeamStatesByEnvironment,
@@ -3024,10 +3025,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadRef.environmentId,
           threadRef.threadId,
         );
-        const canTeamPost = readTeamThreadPostPermission(
+        const teamWorkspacePermissions = readTeamThreadWorkspacePermissions(
           threadRef.environmentId,
           threadRef.threadId,
-        ).canPost;
+        );
+        const canTeamPost = teamWorkspacePermissions.canPost;
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
@@ -3064,15 +3066,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               canShareWithGuest:
                 appAtomRegistry.get(canShareWithGuestAtom(threadRef.environmentId)) && canTeamPost,
               canMoveWorkspace:
-                canTeamPost &&
+                teamWorkspacePermissions.canPost &&
+                teamWorkspacePermissions.canExecute &&
                 thread.lineage.relationshipToParent !== "subagent" &&
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreadWorkspace(threadRef.environmentId),
               canContinueElsewhere:
-                canTeamPost &&
+                teamWorkspacePermissions.canHandoff &&
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
-              canTurnIntoProject: canTeamPost && canTurnThreadIntoProject(threadRef),
+              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
               teamFollow: readTeamThreadFollowActionState(
                 threadRef.environmentId,
                 threadRef.threadId,

@@ -93,7 +93,6 @@ export class ThreadImportService extends Context.Service<
         readonly beforeContinue?: (
           threadId: ThreadId,
           messageId: MessageId,
-          created: boolean,
         ) => Effect.Effect<void, E>;
         readonly afterContinue?: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
       },
@@ -255,7 +254,7 @@ const make = Effect.gen(function* () {
       yield* input.afterCreate(threadId);
     }
     if (input.continuationPrompt !== undefined && input.beforeContinue !== undefined) {
-      yield* input.beforeContinue(threadId, threadMoveMessageId(threadId), created);
+      yield* input.beforeContinue(threadId, threadMoveMessageId(threadId));
     }
     const runId = yield* startContinuation(threadId, input);
     if (runId !== null && input.afterContinue !== undefined) {

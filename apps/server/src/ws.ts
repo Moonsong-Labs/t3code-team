@@ -4167,6 +4167,9 @@ export const layerWsRpc = (
         }),
         [WS_METHODS.threadHandoffOptions]: Effect.fnUntraced(function* ({ threadId }) {
           yield* teamService.assertCanReadThreadExecution(currentSessionId, threadId);
+          if (yield* isPersonalTeamServer) {
+            return { options: [] };
+          }
           const links = yield* peerLinks.list.pipe(Effect.orElseSucceed(() => []));
           const allowedEnvironmentIds = yield* teamService.filterAccessibleEnvironmentIds(
             currentSessionId,
@@ -4561,6 +4564,32 @@ export const layerWsRpc = (
               sessionId: currentSessionId,
               projectId: targetProjectId,
             });
+            if (teamRepository !== undefined && (yield* teamService.isTeamConfigured())) {
+              const assignment = yield* teamRepository.getProjectAssignment(targetProjectId).pipe(
+                Effect.mapError(
+                  () =>
+                    new EnvironmentAuthorizationError({
+                      message: "Could not verify destination project view permissions.",
+                      requiredScope: AuthOrchestrationOperateScope,
+                      requiredPermission: "team:project:read",
+                    }),
+                ),
+              );
+              if (Option.isSome(assignment) && assignment.value.defaultViewId !== null) {
+                const attribution = yield* teamService.getThreadAttribution(input.threadId);
+                if (
+                  Option.isNone(attribution) ||
+                  attribution.value.viewId !== assignment.value.defaultViewId
+                ) {
+                  return yield* new EnvironmentAuthorizationError({
+                    message:
+                      "Cannot move this thread to a project assigned to a different team view. Change the thread's view first.",
+                    requiredScope: AuthOrchestrationOperateScope,
+                    requiredPermission: "team:thread:view",
+                  });
+                }
+              }
+            }
             const thread = yield* threadManagement
               .getThreadShell(input.threadId)
               .pipe(Effect.orElseSucceed(() => null));

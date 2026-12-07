@@ -1782,7 +1782,7 @@ const make = Effect.gen(function* () {
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
-      yield* TeamMcpAccess.assertCanReadThread(threadId);
+      yield* TeamMcpAccess.assertCanReadThread(shell?.id ?? candidate ?? threadId);
       return yield* threadNotFound(
         threadManagement,
         scope,

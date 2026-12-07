@@ -42,6 +42,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
+import { readTeamThreadWorkspacePermissions } from "../state/team";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
@@ -292,7 +293,19 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+  if (
+    !thread?.worktreePath ||
+    config?.environment.capabilities.threadProjectFromScratch !== true ||
+    !appAtomRegistry.get(
+      projectEnvironment.createFromThread.permissionAtom(threadRef.environmentId),
+    )
+  ) {
+    return false;
+  }
+  if (
+    !readTeamThreadWorkspacePermissions(threadRef.environmentId, threadRef.threadId)
+      .canPromoteToProject
+  ) {
     return false;
   }
   const project = readProject({

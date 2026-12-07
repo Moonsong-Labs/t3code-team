@@ -40,6 +40,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import * as TeamRepository from "../../team/TeamRepository.ts";
+import * as TeamService from "../../team/TeamService.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -136,6 +138,42 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
+  );
+  const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
+  const teamRepositoryOpt = yield* Effect.serviceOption(TeamRepository.TeamRepository);
+
+  const assertHandoffSourceAuthorized = Effect.fn("ThreadHandoff.assertSourceAuthorized")(
+    function* (threadId: ThreadId, actingMemberId: TeamMemberId | undefined) {
+      if (Option.isNone(teamServiceOpt)) return;
+      const teamService = teamServiceOpt.value;
+      if (!(yield* teamService.isTeamConfigured())) return;
+      if (Option.isSome(teamRepositoryOpt)) {
+        const workspace = yield* teamRepositoryOpt.value
+          .getWorkspace()
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(workspace) && workspace.value.teamType === "personal") {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "Personal Team hubs cannot hand off threads to remote environments.",
+          });
+        }
+      }
+      if (actingMemberId === undefined) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This handoff is not bound to an active team member.",
+        });
+      }
+      const actor: TeamService.TeamActor = { kind: "member", memberId: actingMemberId };
+      yield* teamService.assertActorIsActiveMember(actor).pipe(
+        Effect.andThen(teamService.assertActorCanPostInThread(actor, threadId)),
+        Effect.andThen(teamService.assertActorCanExecuteOnThreadEnvironment(actor, threadId)),
+        Effect.andThen(teamService.assertActorCanAccessEnvironment(actor, hereId)),
+        Effect.mapError(
+          (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+        ),
+      );
+    },
   );
 
   /** The thread's agent, acting on its own behalf there through the link. */
@@ -383,6 +421,7 @@ const make = Effect.gen(function* () {
     if (uncertain) recovering.set(threadId, handoff.handoffId);
     const scope = scopeFor(thread, handoff.actingMemberId);
     const result = yield* Effect.gen(function* () {
+      yield* assertHandoffSourceAuthorized(threadId, handoff.actingMemberId);
       const projectId = yield* remoteProject(
         scope,
         handoff.environmentId,
@@ -450,6 +489,8 @@ const make = Effect.gen(function* () {
               }),
         },
       );
+      // Re-verify source authorization after packaging/upload and before committing the import.
+      yield* assertHandoffSourceAuthorized(threadId, handoff.actingMemberId);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(
@@ -938,6 +979,25 @@ const make = Effect.gen(function* () {
             threadId,
             "pending",
             { ...failed, state: "failed", lastError: SUBAGENTS_STILL_WORK },
+            "failed",
+          );
+          return;
+        }
+        const sourceAuth = yield* Effect.result(
+          assertHandoffSourceAuthorized(threadId, handoff.actingMemberId),
+        );
+        if (sourceAuth._tag === "Failure") {
+          const {
+            acceptedAt: _a,
+            projectId: _p,
+            continuationPrompt: _c,
+            actingMemberId: _m,
+            ...failed
+          } = handoff;
+          yield* setHandoff(
+            threadId,
+            "pending",
+            { ...failed, state: "failed", lastError: sourceAuth.failure.message },
             "failed",
           );
           return;

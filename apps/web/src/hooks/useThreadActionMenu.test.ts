@@ -86,6 +86,12 @@ vi.mock("../state/team", () => ({
     canPost: state.teamSnoozeAllowed === undefined,
     blockReason: null,
   }),
+  readTeamThreadWorkspacePermissions: () => ({
+    canPost: state.teamSnoozeAllowed === undefined,
+    canExecute: state.teamSnoozeAllowed === undefined,
+    canPromoteToProject: state.teamSnoozeAllowed === undefined,
+    canHandoff: state.teamSnoozeAllowed === undefined,
+  }),
   teamEnvironment: {
     followThread: "follow",
     unfollowThread: "unfollow",
