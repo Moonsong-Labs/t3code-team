@@ -1540,7 +1540,7 @@ it("Personal shared history omits execution state and preserves message paginati
           getThreadRecords: (id) =>
             Effect.succeed({ ...projection, thread: { ...projection.thread, id } }),
           getProjectThreadRecords: () => Effect.succeed(projection),
-          getThreadShell: () => Effect.succeed(shell),
+          getThreadShell: (id) => Effect.succeed({ ...shell, id }),
           getRunCount: () => Effect.succeed(1),
           listProjectThreads: () =>
             Effect.succeed([
