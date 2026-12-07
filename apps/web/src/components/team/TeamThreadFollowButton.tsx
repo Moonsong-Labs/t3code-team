@@ -36,11 +36,11 @@ export function TeamThreadFollowButton({
 
   const canToggle = isFollowing ? canUnfollowPermission : canFollowPermission;
   const label = isFollowing
-    ? gt("Following", { $context: "state, subscribed to thread notifications" })
-    : gt("Follow", { $context: "verb, subscribe to thread notifications" });
+    ? gt({ context: "state, subscribed to thread notifications" })`Following`
+    : gt({ context: "verb, subscribe to thread notifications" })`Follow`;
   const ariaLabel = isFollowing
-    ? gt("Unfollow thread notifications")
-    : gt("Follow thread notifications");
+    ? gt`Unfollow thread notifications`
+    : gt`Follow thread notifications`;
 
   const handleClick = async () => {
     if (isPending || !canToggle) return;

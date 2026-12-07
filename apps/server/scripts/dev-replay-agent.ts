@@ -163,8 +163,8 @@ function materialize(
 ): unknown {
   if (typeof value === "string")
     return value
-      .replaceAll("<workspace>", live.workspace)
-      .replaceAll("<prompt-echo>", live.promptEcho);
+      .replaceAll("<workspace>", () => live.workspace)
+      .replaceAll("<prompt-echo>", () => live.promptEcho);
   if (Array.isArray(value)) return value.map((entry) => materialize(entry, live));
   if (typeof value !== "object" || value === null) return value;
   return Object.fromEntries(

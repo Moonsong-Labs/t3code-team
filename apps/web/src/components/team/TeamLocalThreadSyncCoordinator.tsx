@@ -718,7 +718,7 @@ export function TeamLocalThreadSyncCoordinator() {
             attribution?.isLocalSynced && attribution.executionEnvironmentId
               ? attribution.executionEnvironmentId
               : teamEnvId;
-          const title = m(msg("New note from {author}", { author: note.authorPseudo }));
+          const title = m(msg`New note from ${{ author: note.authorPseudo }}`);
           const bodyPreview =
             note.originalBody.length > 140
               ? `${note.originalBody.slice(0, 137)}…`

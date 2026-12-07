@@ -63,7 +63,7 @@ export function TeamDraftAccessControls({
           <SelectTrigger
             size="sm"
             data-testid="team-draft-view-select"
-            aria-label={gt("Team view for new thread")}
+            aria-label={gt`Team view for new thread`}
           >
             <LayersIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <SelectValue>{selectedView.name}</SelectValue>
@@ -92,9 +92,7 @@ export function TeamDraftAccessControls({
                 variant={locked ? "secondary" : "ghost"}
                 data-testid="team-draft-lock-toggle"
                 aria-pressed={locked}
-                aria-label={
-                  locked ? gt("New thread will start locked") : gt("Start new thread locked")
-                }
+                aria-label={locked ? gt`New thread will start locked` : gt`Start new thread locked`}
                 onClick={() => setTeamDraftLocked(draftKey, !locked, environmentId)}
               />
             }

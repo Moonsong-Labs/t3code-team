@@ -90,11 +90,11 @@ function formatRuleSummary(
   gt: ReturnType<typeof useGT>,
   personal: boolean,
 ): string {
-  if (personal && kind === "post") return gt("Thread creator only");
-  if (personal && rule.all === true) return gt("Everyone");
+  if (personal && kind === "post") return gt`Thread creator only`;
+  if (personal && rule.all === true) return gt`Everyone`;
   const parts: string[] = [];
   if (rule.roles.length === ALL_TEAM_ROLES.length) {
-    parts.push(gt("All roles"));
+    parts.push(gt`All roles`);
   } else if (rule.roles.length > 0) {
     parts.push(rule.roles.map((role) => formatTeamRoleLabel(role, gt)).join(", "));
   }
@@ -105,9 +105,9 @@ function formatRuleSummary(
   if (parts.length === 0) {
     return kind === "read"
       ? personal
-        ? gt("No members")
-        : gt("Owners & admins only")
-      : gt("Thread creator only");
+        ? gt`No members`
+        : gt`Owners & admins only`
+      : gt`Thread creator only`;
   }
   return parts.join(" · ");
 }
@@ -159,7 +159,7 @@ export function TeamViewsSettingsSection({
     if (trimmedName.length === 0) {
       toastManager.add({
         type: "error",
-        title: gt("View name is required"),
+        title: gt`View name is required`,
       });
       return;
     }
@@ -209,7 +209,7 @@ export function TeamViewsSettingsSection({
       setDraft(null);
       toastManager.add({
         type: "success",
-        title: draft.mode === "create" ? gt("View created") : gt("View updated"),
+        title: draft.mode === "create" ? gt`View created` : gt`View updated`,
         description: result.value.name,
       });
       return;
@@ -218,16 +218,16 @@ export function TeamViewsSettingsSection({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: draft.mode === "create" ? gt("Could not create view") : gt("Could not update view"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: draft.mode === "create" ? gt`Could not create view` : gt`Could not update view`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     }
   };
 
   const handleDelete = async (view: TeamView) => {
     const confirmMessage = [
-      gt('Delete view "{viewName}"?', { viewName: view.name }),
-      gt("Threads in this view will be moved to the Default view."),
+      gt`Delete view "${{ viewName: view.name }}"?`,
+      gt`Threads in this view will be moved to the Default view.`,
     ].join("\n");
     const confirmed = await confirmTeamDestructiveAction(confirmMessage);
     if (!confirmed) return;
@@ -243,10 +243,8 @@ export function TeamViewsSettingsSection({
       }
       toastManager.add({
         type: "success",
-        title: gt("View deleted"),
-        description: gt("Threads in {viewName} were moved to Default.", {
-          viewName: view.name,
-        }),
+        title: gt`View deleted`,
+        description: gt`Threads in ${{ viewName: view.name }} were moved to Default.`,
       });
       return;
     }
@@ -254,8 +252,8 @@ export function TeamViewsSettingsSection({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not delete view"),
-        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        title: gt`Could not delete view`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     }
   };
@@ -263,7 +261,7 @@ export function TeamViewsSettingsSection({
   return (
     <SettingsSection
       id="teams-views"
-      title={gt("Views")}
+      title={gt`Views`}
       icon={<LayersIcon className="size-4" />}
       headerAction={
         actorCanManage && canCreateViewScope && draft === null ? (
@@ -288,19 +286,13 @@ export function TeamViewsSettingsSection({
       <div data-testid="team-views-section">
         {draft !== null ? (
           <SettingsRow
-            title={draft.mode === "create" ? gt("Create view") : gt("Edit view")}
+            title={draft.mode === "create" ? gt`Create view` : gt`Edit view`}
             description={
               teamType === "personal"
-                ? gt(
-                    "Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.",
-                  )
+                ? gt`Only the immutable Personal Team server creator can run their own threads and terminals on this host. Other members can read shared threads, fork locally, or leave notes for explicit approval.`
                 : draft.isDefault
-                  ? gt(
-                      "The Default view is always readable by all roles. You can customize who can post in colleagues' threads.",
-                    )
-                  : gt(
-                      "Control which roles or specific members can read and post in threads assigned to this view.",
-                    )
+                  ? gt`The Default view is always readable by all roles. You can customize who can post in colleagues' threads.`
+                  : gt`Control which roles or specific members can read and post in threads assigned to this view.`
             }
           >
             <form
@@ -324,7 +316,7 @@ export function TeamViewsSettingsSection({
                       const nextName = event.currentTarget.value;
                       setDraft((current) => (current ? { ...current, name: nextName } : null));
                     }}
-                    placeholder={gt("e.g. Announcements")}
+                    placeholder={gt`e.g. Announcements`}
                     disabled={saving}
                   />
                 </div>
@@ -345,7 +337,7 @@ export function TeamViewsSettingsSection({
                         current ? { ...current, description: nextDescription } : null,
                       );
                     }}
-                    placeholder={gt("e.g. Visible to everyone, posting restricted to staff")}
+                    placeholder={gt`e.g. Visible to everyone, posting restricted to staff`}
                     disabled={saving}
                   />
                 </div>
@@ -584,7 +576,7 @@ export function TeamViewsSettingsSection({
                   ) : null}
                   <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
                     <span>
-                      {gt("Read: {summary}", {
+                      {gt`Read: ${{
                         summary: formatRuleSummary(
                           view.readRule,
                           "read",
@@ -592,10 +584,10 @@ export function TeamViewsSettingsSection({
                           gt,
                           teamType === "personal",
                         ),
-                      })}
+                      }}`}
                     </span>
                     <span>
-                      {gt("Post: {summary}", {
+                      {gt`Post: ${{
                         summary: formatRuleSummary(
                           view.postRule,
                           "post",
@@ -603,7 +595,7 @@ export function TeamViewsSettingsSection({
                           gt,
                           teamType === "personal",
                         ),
-                      })}
+                      }}`}
                     </span>
                   </div>
                 </div>

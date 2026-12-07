@@ -49,10 +49,7 @@ export function TeamNoteConfirmDialog({
             </span>
           </DialogTitle>
           <DialogDescription>
-            {gt(
-              "Review the exact text from {author} that will be included in the prompt on your environment:",
-              { author: authorPseudo },
-            )}
+            {gt`Review the exact text from ${{ author: authorPseudo }} that will be included in the prompt on your environment:`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

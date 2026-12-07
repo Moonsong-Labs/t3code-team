@@ -42,7 +42,7 @@ function WorkspaceImageUpload({
         <Input
           type="file"
           accept=".png,.jpg,.jpeg,.webp,.svg"
-          aria-label={gt("Upload a workspace image", { $id: "team.workspace.image.upload" })}
+          aria-label={gt`Upload a workspace image`}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             if (!file) return;
@@ -67,14 +67,12 @@ function WorkspaceImageUpload({
       </div>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
-          {gt("Use a PNG, JPEG, WebP, or static SVG image up to 256 KB.", {
-            $id: "team.workspace.image.invalid",
-          })}
+          {gt`Use a PNG, JPEG, WebP, or static SVG image up to 256 KB.`}
         </p>
       ) : null}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={close}>
-          {gt("Cancel")}
+          {gt`Cancel`}
         </Button>
         <Button
           disabled={!image}
@@ -84,7 +82,7 @@ function WorkspaceImageUpload({
             close();
           }}
         >
-          {gt("Save icon")}
+          {gt`Save icon`}
         </Button>
       </div>
     </div>
@@ -119,13 +117,13 @@ function WorkspaceIconRow({
                 <TooltipTrigger
                   render={<Button variant="outline" size="sm" onClick={() => setOpen(true)} />}
                 >
-                  {gt("Change icon", { $id: "team.workspace.icon.change" })}
+                  {gt`Change icon`}
                 </TooltipTrigger>
                 <TooltipPopup>{label}</TooltipPopup>
               </Tooltip>
               {icon ? (
                 <Button variant="ghost" size="sm" onClick={() => save(null)}>
-                  {gt("Reset to default")}
+                  {gt`Reset to default`}
                 </Button>
               ) : null}
               <ProjectIconPickerDialog
@@ -135,11 +133,9 @@ function WorkspaceIconRow({
                 onOpenChange={setOpen}
                 onSelect={save}
                 additionalTab={{
-                  label: gt("Image"),
+                  label: gt`Image`,
                   title: label,
-                  description: gt("Choose an icon, emoji, monogram, or image.", {
-                    $id: "team.workspace.icon.options",
-                  }),
+                  description: gt`Choose an icon, emoji, monogram, or image.`,
                   selected: icon?.kind === "image",
                   render: (close) => (
                     <WorkspaceImageUpload
@@ -180,7 +176,7 @@ export function TeamWorkspaceIconSettings({
   return (
     <WorkspaceIconRow
       id="teams-workspace-icon"
-      label={gt("Team workspace icon", { $id: "team.workspace.icon.team" })}
+      label={gt`Team workspace icon`}
       name={team.name}
       icon={team.icon ?? null}
       {...(editable
@@ -196,7 +192,7 @@ export function PersonalWorkspaceIconSettings() {
   return (
     <WorkspaceIconRow
       id="teams-personal-workspace-icon"
-      label={gt("Personal workspace icon", { $id: "team.workspace.icon.personal" })}
+      label={gt`Personal workspace icon`}
       name="me"
       icon={icon ?? null}
       save={(personalWorkspaceIcon) => void updateClientSettings({ personalWorkspaceIcon })}

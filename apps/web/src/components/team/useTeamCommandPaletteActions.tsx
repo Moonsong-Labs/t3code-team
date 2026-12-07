@@ -113,10 +113,7 @@ export function useTeamCommandPaletteActions(
         kind: "action",
         value: `action:team-switch-workspace:${workspace.id ?? "me"}`,
         searchTerms: ["workspace", workspace.name],
-        title: gt("Switch workspace: {name}", {
-          $id: "team.workspace.switch",
-          name: workspace.name,
-        }),
+        title: gt`Switch workspace: ${{ name: workspace.name }}`,
         icon: <LayersIcon className={ITEM_ICON_CLASS} />,
         run: async () => selectSidebarWorkspace(workspace.id),
       });
@@ -136,7 +133,7 @@ export function useTeamCommandPaletteActions(
         "mute",
         "thread",
       ],
-      title: isFollowingActiveThread ? gt("Unfollow current thread") : gt("Follow current thread"),
+      title: isFollowingActiveThread ? gt`Unfollow current thread` : gt`Follow current thread`,
       icon: isFollowingActiveThread ? (
         <BellOffIcon className={ITEM_ICON_CLASS} />
       ) : (
@@ -179,7 +176,7 @@ export function useTeamCommandPaletteActions(
             "moderator",
             "turn",
           ],
-          title: gt("Interrupt active turn"),
+          title: gt`Interrupt active turn`,
           icon: <OctagonXIcon className={ITEM_ICON_CLASS} />,
           run: async () => {
             await interruptThreadTurn({
@@ -199,7 +196,7 @@ export function useTeamCommandPaletteActions(
         kind: "action",
         value: "action:team-toggle-lock",
         searchTerms: ["team", "lock", "unlock", "read-only", "admin", "owner", "thread"],
-        title: isLocked ? gt("Unlock current thread") : gt("Lock current thread"),
+        title: isLocked ? gt`Unlock current thread` : gt`Lock current thread`,
         icon: isLocked ? (
           <UnlockIcon className={ITEM_ICON_CLASS} />
         ) : (
@@ -226,7 +223,7 @@ export function useTeamCommandPaletteActions(
           kind: "action",
           value: `action:team-move-view:${view.id}`,
           searchTerms: ["team", "view", "move", "access", "visibility", view.name],
-          title: gt("Move current thread to view: {viewName}", { viewName: view.name }),
+          title: gt`Move current thread to view: ${{ viewName: view.name }}`,
           icon: <LayersIcon className={ITEM_ICON_CLASS} />,
           run: async () => {
             await setThreadView({
@@ -247,7 +244,7 @@ export function useTeamCommandPaletteActions(
         kind: "action",
         value: "action:team-fork-thread",
         searchTerms: ["team", "fork", "environment", "handoff", "copy", "thread"],
-        title: gt("Fork this thread to an accessible environment"),
+        title: gt`Fork this thread to an accessible environment`,
         icon: <GitForkIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
           openTeamForkDialog({
@@ -267,7 +264,7 @@ export function useTeamCommandPaletteActions(
           kind: "action",
           value: "action:team-leave-note",
           searchTerms: ["team", "note", "comment", "suggest", "thread"],
-          title: gt("Leave a note on this thread"),
+          title: gt`Leave a note on this thread`,
           icon: <StickyNoteIcon className={ITEM_ICON_CLASS} />,
           run: async () => {
             setTeamThreadNoteMode(
@@ -281,9 +278,9 @@ export function useTeamCommandPaletteActions(
   }
   if (hasActiveTeamEnvironment(teamStatesByEnvironment)) {
     const filterModeLabel = (mode: TeamSidebarFilterMode): string => {
-      if (mode === "mine") return gt("My threads");
-      if (mode === "followed") return gt("Followed");
-      return gt("All team");
+      if (mode === "mine") return gt`My threads`;
+      if (mode === "followed") return gt`Followed`;
+      return gt`All team`;
     };
     const nextCycleMode: TeamSidebarFilterMode =
       sidebarFilterMode === "mine" ? "followed" : sidebarFilterMode === "followed" ? "all" : "mine";
@@ -300,10 +297,7 @@ export function useTeamCommandPaletteActions(
         "all team",
         "cycle",
       ],
-      title: gt("Team thread filter: switch to {next} (currently {current})", {
-        next: filterModeLabel(nextCycleMode),
-        current: filterModeLabel(sidebarFilterMode),
-      }),
+      title: gt`Team thread filter: switch to ${{ next: filterModeLabel(nextCycleMode) }} (currently ${{ current: filterModeLabel(sidebarFilterMode) }})`,
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         cycleTeamSidebarFilterMode();
@@ -313,9 +307,7 @@ export function useTeamCommandPaletteActions(
       kind: "action",
       value: "action:team-toggle-colleagues",
       searchTerms: ["team", "colleagues", "members", "filter", "sidebar", "threads", "pseudo"],
-      title: showColleaguesThreads
-        ? gt("Filter sidebar to my threads")
-        : gt("Show all team threads"),
+      title: showColleaguesThreads ? gt`Filter sidebar to my threads` : gt`Show all team threads`,
       shortcutCommand: "team.toggleColleagues",
       icon: <UsersIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
@@ -327,8 +319,8 @@ export function useTeamCommandPaletteActions(
       value: "action:team-toggle-followed-filter",
       searchTerms: ["team", "followed", "following", "filter", "sidebar", "notifications"],
       title: showFollowedThreadsOnly
-        ? gt("Filter sidebar to my threads")
-        : gt("Filter sidebar to followed threads"),
+        ? gt`Filter sidebar to my threads`
+        : gt`Filter sidebar to followed threads`,
       icon: <BellIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         toggleShowFollowedThreadsOnly();
@@ -338,7 +330,7 @@ export function useTeamCommandPaletteActions(
       kind: "action",
       value: "action:team-open-github",
       searchTerms: ["team", "github", "pat", "token", "identity", "commit", "automation"],
-      title: gt("Open Team GitHub Identity settings"),
+      title: gt`Open Team GitHub Identity settings`,
       icon: <GitBranchIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/settings/teams", hash: "teams-github" });
@@ -348,7 +340,7 @@ export function useTeamCommandPaletteActions(
       kind: "action",
       value: "action:team-open-providers",
       searchTerms: ["team", "providers", "models", "api key", "oauth", "proxy", "lease"],
-      title: gt("Open Team Providers settings"),
+      title: gt`Open Team Providers settings`,
       icon: <CloudIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/settings/teams", hash: "teams-providers" });
@@ -358,7 +350,7 @@ export function useTeamCommandPaletteActions(
       kind: "action",
       value: "action:team-open-skills",
       searchTerms: ["team", "skills", "preprompts", "instructions", "markdown"],
-      title: gt("Open Team Skills & Pre-prompts settings"),
+      title: gt`Open Team Skills & Pre-prompts settings`,
       icon: <BookOpenIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/settings/teams", hash: "teams-skills" });

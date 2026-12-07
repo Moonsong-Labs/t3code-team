@@ -58,8 +58,8 @@ export function TeamJoinDialogHost() {
                 void navigate({ to: "/", replace: true });
               toastManager.add({
                 type: "success",
-                title: gt("Joined {teamName}", { teamName: result.team.name }),
-                description: gt("Connected as {pseudo}.", { pseudo: result.member.pseudo }),
+                title: gt`Joined ${{ teamName: result.team.name }}`,
+                description: gt`Connected as ${{ pseudo: result.member.pseudo }}.`,
               });
             }}
           />

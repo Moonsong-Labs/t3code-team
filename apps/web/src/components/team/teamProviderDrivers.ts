@@ -27,7 +27,7 @@ export const TEAM_PROVIDER_DRIVER_OPTIONS: ReadonlyArray<TeamDriverOption> =
   }));
 
 export function formatTeamDriverLabel(driver: string, gt: ReturnType<typeof useGT>): string {
-  if (driver === "*") return gt("All providers (*)");
+  if (driver === "*") return gt`All providers (*)`;
   const match = TEAM_PROVIDER_DRIVER_OPTIONS.find((option) => option.value === driver);
   return match?.label ?? driver;
 }
@@ -35,7 +35,7 @@ export function formatTeamDriverLabel(driver: string, gt: ReturnType<typeof useG
 export function getTeamAssetDriverOptions(
   gt: ReturnType<typeof useGT>,
 ): ReadonlyArray<TeamDriverOption> {
-  return [{ value: "*", label: gt("All providers (*)") }, ...TEAM_PROVIDER_DRIVER_OPTIONS];
+  return [{ value: "*", label: gt`All providers (*)` }, ...TEAM_PROVIDER_DRIVER_OPTIONS];
 }
 
 export function formatTeamDeliveryStrategyLabel(
@@ -44,9 +44,9 @@ export function formatTeamDeliveryStrategyLabel(
 ): string {
   switch (strategy) {
     case "proxy":
-      return gt("Team proxy (API key)");
+      return gt`Team proxy (API key)`;
     case "remote-only":
-      return gt("Remote environments only");
+      return gt`Remote environments only`;
   }
 }
 
@@ -54,7 +54,5 @@ export function formatTeamPrepromptScopeLabel(
   scope: TeamPrepromptInjectionScope,
   gt: ReturnType<typeof useGT>,
 ): string {
-  return scope === "turn"
-    ? gt("Every turn (compaction-proof)")
-    : gt("Thread start (prefix-cached)");
+  return scope === "turn" ? gt`Every turn (compaction-proof)` : gt`Thread start (prefix-cached)`;
 }

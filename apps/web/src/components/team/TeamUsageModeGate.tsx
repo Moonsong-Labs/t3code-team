@@ -84,9 +84,7 @@ function TeamUsageModeGateContent({
         usageModeConfiguredAt: new Date().toISOString(),
       });
     } catch {
-      setError(
-        gt("Could not save your choice. Please try again.", { $id: "team.usage.saveError" }),
-      );
+      setError(gt`Could not save your choice. Please try again.`);
     }
     setSaving(false);
   };
@@ -136,19 +134,12 @@ function TeamUsageModeGateContent({
       >
         <DialogHeader>
           <DialogTitle>
-            {unconfigured
-              ? gt("How will you use T3 Code?", { $id: "team.usage.title" })
-              : gt("Connect your company workspace", { $id: "team.usage.companyTitle" })}
+            {unconfigured ? gt`How will you use T3 Code?` : gt`Connect your company workspace`}
           </DialogTitle>
           <DialogDescription>
             {unconfigured
-              ? gt(
-                  "Will you use T3 Code for personal projects as well, or exclusively for your company or organization?",
-                  { $id: "team.usage.description" },
-                )
-              : gt("Join an existing team or create a new team to continue.", {
-                  $id: "team.usage.companyDescription",
-                })}
+              ? gt`Will you use T3 Code for personal projects as well, or exclusively for your company or organization?`
+              : gt`Join an existing team or create a new team to continue.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -159,7 +150,7 @@ function TeamUsageModeGateContent({
                 data-testid="team-usage-personal"
                 onClick={() => void choose(true)}
               >
-                {gt("Personal + company / Personal use", { $id: "team.usage.personal" })}
+                {gt`Personal + company / Personal use`}
               </Button>
               <Button
                 disabled={saving}
@@ -167,23 +158,19 @@ function TeamUsageModeGateContent({
                 data-testid="team-usage-company"
                 onClick={() => void choose(false)}
               >
-                {gt("Company / Organization only", { $id: "team.usage.company" })}
+                {gt`Company / Organization only`}
               </Button>
             </div>
           ) : (
             <div className="space-y-4">
-              <div
-                className="flex gap-2"
-                role="tablist"
-                aria-label={gt("Team setup", { $id: "team.usage.tabs" })}
-              >
+              <div className="flex gap-2" role="tablist" aria-label={gt`Team setup`}>
                 <Button
                   role="tab"
                   aria-selected={mode === "join"}
                   variant={mode === "join" ? "default" : "outline"}
                   onClick={() => setMode("join")}
                 >
-                  {gt("Join a team", { $id: "team.usage.join" })}
+                  {gt`Join a team`}
                 </Button>
                 <Button
                   role="tab"
@@ -191,17 +178,17 @@ function TeamUsageModeGateContent({
                   variant={mode === "create" ? "default" : "outline"}
                   onClick={() => setMode("create")}
                 >
-                  {gt("Create a new team", { $id: "team.usage.create" })}
+                  {gt`Create a new team`}
                 </Button>
               </div>
               {mode === "join" ? (
                 <div className="space-y-4">
                   <label htmlFor="team-usage-invite" className="block text-xs font-medium">
-                    {gt("Team invite link", { $id: "team.usage.inviteLink" })}
+                    {gt`Team invite link`}
                   </label>
                   <Input
                     id="team-usage-invite"
-                    aria-label={gt("Team invite link", { $id: "team.usage.inviteLink" })}
+                    aria-label={gt`Team invite link`}
                     placeholder="t3code-team://team/join?..."
                     value={inviteLink}
                     onChange={(event) => setInviteLink(event.currentTarget.value)}
@@ -221,7 +208,7 @@ function TeamUsageModeGateContent({
               ) : (
                 <>
                   <Button variant="outline" onClick={() => setAddingServer(true)}>
-                    {gt("Connect to a Team Server", { $id: "team.usage.connectServer" })}
+                    {gt`Connect to a Team Server`}
                   </Button>
                   <TeamsSettings
                     onboarding
@@ -247,7 +234,7 @@ function TeamUsageModeGateContent({
                 data-testid="team-enable-personal"
                 onClick={() => void choose(true)}
               >
-                {gt("Enable personal workspace instead", { $id: "team.usage.enablePersonal" })}
+                {gt`Enable personal workspace instead`}
               </Button>
             </div>
           )}

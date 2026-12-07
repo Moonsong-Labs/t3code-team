@@ -127,11 +127,11 @@ export function TeamProjectSettingsSection({
         });
         setSaving(false);
         if (result._tag === "Success") {
-          toastManager.add({ type: "success", title: gt("Project removed from team") });
+          toastManager.add({ type: "success", title: gt`Project removed from team` });
         } else if (!isAtomCommandInterrupted(result)) {
           toastManager.add({
             type: "error",
-            title: gt("Could not update team project"),
+            title: gt`Could not update team project`,
             description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
           });
         }
@@ -151,11 +151,11 @@ export function TeamProjectSettingsSection({
     });
     setSaving(false);
     if (result._tag === "Success") {
-      toastManager.add({ type: "success", title: gt("Project assigned to team") });
+      toastManager.add({ type: "success", title: gt`Project assigned to team` });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not assign project to team"),
+        title: gt`Could not assign project to team`,
         description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
       });
     }
@@ -175,31 +175,28 @@ export function TeamProjectSettingsSection({
     });
     setSaving(false);
     if (result._tag === "Success") {
-      toastManager.add({ type: "success", title: gt("Default team view updated") });
+      toastManager.add({ type: "success", title: gt`Default team view updated` });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not update default view"),
+        title: gt`Could not update default view`,
         description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
       });
     }
   };
 
   return (
-    <SettingsSection id="project-team" title={gt("Team")} icon={<UsersIcon className="size-4" />}>
+    <SettingsSection id="project-team" title={gt`Team`} icon={<UsersIcon className="size-4" />}>
       <SettingsRow
-        title={gt("Team workspace")}
+        title={gt`Team workspace`}
         description={
           currentAssignment
             ? repoKey
-              ? gt("Shared with {teamName}. Clones matching {repoKey} sync automatically.", {
-                  teamName: currentAssignment.team.name,
-                  repoKey,
-                })
-              : gt("Shared with {teamName}.", { teamName: currentAssignment.team.name })
+              ? gt`Shared with ${{ teamName: currentAssignment.team.name }}. Clones matching ${{ repoKey }} sync automatically.`
+              : gt`Shared with ${{ teamName: currentAssignment.team.name }}.`
             : targetTeamState?.team?.teamType === "personal"
-              ? gt("Share this project's conversation context through Personal Team Views.")
-              : gt("Assign this project to a team to enable shared environments and local sync.")
+              ? gt`Share this project's conversation context through Personal Team Views.`
+              : gt`Assign this project to a team to enable shared environments and local sync.`
         }
         control={
           canManage ? (
@@ -210,7 +207,7 @@ export function TeamProjectSettingsSection({
             >
               <SelectTrigger size="sm" data-testid="project-team-select">
                 <SelectValue>
-                  {currentAssignment ? currentAssignment.team.name : gt("Personal (none)")}
+                  {currentAssignment ? currentAssignment.team.name : gt`Personal (none)`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -224,7 +221,7 @@ export function TeamProjectSettingsSection({
             </Select>
           ) : (
             <Badge variant={currentAssignment ? "secondary" : "outline"} size="sm">
-              {currentAssignment ? currentAssignment.team.name : gt("Personal")}
+              {currentAssignment ? currentAssignment.team.name : gt`Personal`}
             </Badge>
           )
         }
@@ -232,10 +229,8 @@ export function TeamProjectSettingsSection({
 
       {currentAssignment ? (
         <SettingsRow
-          title={gt("Default team view")}
-          description={gt(
-            "New threads created in this project default to this team view unless overridden.",
-          )}
+          title={gt`Default team view`}
+          description={gt`New threads created in this project default to this team view unless overridden.`}
           control={
             canManage ? (
               <Select
@@ -248,8 +243,8 @@ export function TeamProjectSettingsSection({
                     {currentAssignment.assignment.defaultViewId
                       ? (accessibleViews.find(
                           (view) => view.id === currentAssignment.assignment.defaultViewId,
-                        )?.name ?? gt("Team default"))
-                      : gt("Team default")}
+                        )?.name ?? gt`Team default`)
+                      : gt`Team default`}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -268,8 +263,8 @@ export function TeamProjectSettingsSection({
                 {currentAssignment.assignment.defaultViewId
                   ? (accessibleViews.find(
                       (view) => view.id === currentAssignment.assignment.defaultViewId,
-                    )?.name ?? gt("Team default"))
-                  : gt("Team default")}
+                    )?.name ?? gt`Team default`)
+                  : gt`Team default`}
               </Badge>
             )
           }

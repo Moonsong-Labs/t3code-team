@@ -119,17 +119,17 @@ const INVITE_EXPIRY_HOUR_OPTIONS: ReadonlyArray<number> = [1, 24, 168, 720, 2160
 function formatInviteExpiryOptionLabel(hours: number, gt: ReturnType<typeof useGT>): string {
   switch (hours) {
     case 1:
-      return gt("1 hour");
+      return gt`1 hour`;
     case 24:
-      return gt("24 hours");
+      return gt`24 hours`;
     case 168:
-      return gt("7 days (default)");
+      return gt`7 days (default)`;
     case 720:
-      return gt("30 days");
+      return gt`30 days`;
     case 2160:
-      return gt("90 days");
+      return gt`90 days`;
     default:
-      return gt("{hours} hours", { hours });
+      return gt`${{ hours }} hours`;
   }
 }
 
@@ -160,7 +160,7 @@ function CopyableLinkRow({
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => copyToClipboard(value)}>
           {isCopied ? <CheckIcon /> : <CopyIcon />}
-          {isCopied ? gt("Copied") : gt("Copy")}
+          {isCopied ? gt`Copied` : gt`Copy`}
         </Button>
       </div>
     </div>
@@ -351,13 +351,13 @@ export function TeamsSettings({
     const trimmedName = teamNameInput.trim();
     const normalizedPseudo = normalizeTeamPseudo(ownerPseudoInput);
     if (trimmedName.length === 0) {
-      reportError(gt("Could not create team"), new Error(gt("Enter a team name.")));
+      reportError(gt`Could not create team`, new Error(gt`Enter a team name.`));
       return;
     }
     if (normalizedPseudo.length < 2) {
       reportError(
-        gt("Could not create team"),
-        new Error(gt("Choose a pseudo with at least 2 characters.")),
+        gt`Could not create team`,
+        new Error(gt`Choose a pseudo with at least 2 characters.`),
       );
       return;
     }
@@ -380,16 +380,13 @@ export function TeamsSettings({
       setMyPseudoDraft(null);
       toastManager.add({
         type: "success",
-        title: gt("Team initialized"),
-        description: gt("You are now the owner of {teamName} as {pseudo}.", {
-          teamName: result.value.team.name,
-          pseudo: result.value.owner.pseudo,
-        }),
+        title: gt`Team initialized`,
+        description: gt`You are now the owner of ${{ teamName: result.value.team.name }} as ${{ pseudo: result.value.owner.pseudo }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not create team"), squashAtomCommandFailure(result));
+      reportError(gt`Could not create team`, squashAtomCommandFailure(result));
     }
   };
 
@@ -399,8 +396,8 @@ export function TeamsSettings({
     const normalized = normalizeTeamPseudo(activePseudoValue);
     if (normalized.length < 2) {
       reportError(
-        gt("Could not update pseudo"),
-        new Error(gt("Choose a pseudo with at least 2 characters.")),
+        gt`Could not update pseudo`,
+        new Error(gt`Choose a pseudo with at least 2 characters.`),
       );
       return;
     }
@@ -414,15 +411,13 @@ export function TeamsSettings({
       setMyPseudoDraft(null);
       toastManager.add({
         type: "success",
-        title: gt("Pseudo updated"),
-        description: gt("Your threads now display as {pseudo}.", {
-          pseudo: result.value.pseudo,
-        }),
+        title: gt`Pseudo updated`,
+        description: gt`Your threads now display as ${{ pseudo: result.value.pseudo }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not update pseudo"), squashAtomCommandFailure(result));
+      reportError(gt`Could not update pseudo`, squashAtomCommandFailure(result));
     }
   };
 
@@ -436,8 +431,8 @@ export function TeamsSettings({
       teamState.team?.teamType === "personal" ? 1 : Number.parseInt(inviteMaxUsesInput, 10);
     if (!Number.isInteger(parsedMaxUses) || parsedMaxUses < 1 || parsedMaxUses > 1_000) {
       reportError(
-        gt("Could not create invite"),
-        new Error(gt("Enter a valid max uses count between 1 and 1000.")),
+        gt`Could not create invite`,
+        new Error(gt`Enter a valid max uses count between 1 and 1000.`),
       );
       return;
     }
@@ -468,20 +463,20 @@ export function TeamsSettings({
       setInviteExpiryHours(168);
       toastManager.add({
         type: "success",
-        title: gt("Invite link generated"),
-        description: gt("Share the deep link or web link with your teammate."),
+        title: gt`Invite link generated`,
+        description: gt`Share the deep link or web link with your teammate.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not create invite"), squashAtomCommandFailure(result));
+      reportError(gt`Could not create invite`, squashAtomCommandFailure(result));
     }
   };
 
   const handleRevokeInvite = async (inviteId: (typeof teamState.invites)[number]["id"]) => {
     if (selectedEnvironmentId === null) return;
     const confirmed = await confirmTeamDestructiveAction(
-      [gt("Revoke this invite link?"), gt("Anyone who tries to redeem it will be rejected.")].join(
+      [gt`Revoke this invite link?`, gt`Anyone who tries to redeem it will be rejected.`].join(
         "\n",
       ),
     );
@@ -504,12 +499,12 @@ export function TeamsSettings({
       );
       toastManager.add({
         type: "success",
-        title: gt("Invite revoked"),
+        title: gt`Invite revoked`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not revoke invite"), squashAtomCommandFailure(result));
+      reportError(gt`Could not revoke invite`, squashAtomCommandFailure(result));
     }
   };
 
@@ -535,10 +530,8 @@ export function TeamsSettings({
     const team = teamState.team;
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt('Leave "{teamName}"?', { teamName: team.name }),
-        gt(
-          "Your team sessions, mobile pairing links, and synced team credentials on this machine will be revoked. You will need a new invite to rejoin.",
-        ),
+        gt`Leave "${{ teamName: team.name }}"?`,
+        gt`Your team sessions, mobile pairing links, and synced team credentials on this machine will be revoked. You will need a new invite to rejoin.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -554,13 +547,13 @@ export function TeamsSettings({
       await cleanupLocalTeamState(team.id, targetEnvironmentId, true);
       toastManager.add({
         type: "success",
-        title: gt("Left team"),
-        description: gt("You have left {teamName}.", { teamName: team.name }),
+        title: gt`Left team`,
+        description: gt`You have left ${{ teamName: team.name }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not leave team"), squashAtomCommandFailure(result));
+      reportError(gt`Could not leave team`, squashAtomCommandFailure(result));
     }
   };
 
@@ -584,15 +577,13 @@ export function TeamsSettings({
       await cleanupLocalTeamState(team.id, targetEnvironmentId, false);
       toastManager.add({
         type: "success",
-        title: gt("Team deleted"),
-        description: gt("{teamName} and its team configuration have been removed.", {
-          teamName: team.name,
-        }),
+        title: gt`Team deleted`,
+        description: gt`${{ teamName: team.name }} and its team configuration have been removed.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not delete team"), squashAtomCommandFailure(result));
+      reportError(gt`Could not delete team`, squashAtomCommandFailure(result));
     }
   };
 
@@ -601,7 +592,7 @@ export function TeamsSettings({
     const parsed = parseTeamJoinLink(joinLinkInput);
     if (parsed === null) {
       setJoinLinkError(
-        gt("Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...)."),
+        gt`Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).`,
       );
       return;
     }
@@ -647,20 +638,20 @@ export function TeamsSettings({
     readonly label: string;
     readonly icon: typeof UsersIcon;
   }> = [
-    { id: "overview", label: gt("Overview & Members"), icon: UsersIcon },
-    { id: "access", label: gt("Access & Environments"), icon: ShieldIcon },
-    { id: "providers", label: gt("Providers & GitHub"), icon: CloudIcon },
-    { id: "skills", label: gt("Skills & Pre-prompts"), icon: BookOpenIcon },
+    { id: "overview", label: gt`Overview & Members`, icon: UsersIcon },
+    { id: "access", label: gt`Access & Environments`, icon: ShieldIcon },
+    { id: "providers", label: gt`Providers & GitHub`, icon: CloudIcon },
+    { id: "skills", label: gt`Skills & Pre-prompts`, icon: BookOpenIcon },
   ];
 
   return (
     <SettingsPageContainer>
       {!onboarding && !directTeamWeb ? (
-        <SettingsSection title={gt("Workspaces", { $id: "team.usage.workspaces" })}>
+        <SettingsSection title={gt`Workspaces`}>
           <UpstreamMigrationSettings personalEnabled={personalEnabled} />
           <SettingsRow
             id="teams-personal-workspace"
-            title={gt("Enable personal workspace (me)", { $id: "team.usage.toggle" })}
+            title={gt`Enable personal workspace (me)`}
             control={
               <Switch
                 data-testid="team-personal-workspace-switch"
@@ -677,10 +668,10 @@ export function TeamsSettings({
         </SettingsSection>
       ) : null}
       {connectedEnvironments.length > 1 && selectedEnvironment !== null ? (
-        <SettingsSection title={gt("Team server")} icon={<UsersIcon className="size-4" />}>
+        <SettingsSection title={gt`Team server`} icon={<UsersIcon className="size-4" />}>
           <SettingsRow
-            title={gt("Active server")}
-            description={gt("Choose which connected server to configure as a team workspace.")}
+            title={gt`Active server`}
+            description={gt`Choose which connected server to configure as a team workspace.`}
             control={
               <Select
                 value={selectedEnvironment.environmentId}
@@ -720,32 +711,24 @@ export function TeamsSettings({
       ) : null}
 
       {selectedEnvironment === null ? (
-        <SettingsSection title={gt("Teams")} icon={<UsersIcon className="size-4" />}>
+        <SettingsSection title={gt`Teams`} icon={<UsersIcon className="size-4" />}>
           <SettingsRow
-            title={gt("No connected server")}
-            description={gt(
-              "Connect to a local or remote T3 server, or paste a team invite link below to join a shared server.",
-            )}
+            title={gt`No connected server`}
+            description={gt`Connect to a local or remote T3 server, or paste a team invite link below to join a shared server.`}
           />
         </SettingsSection>
       ) : teamState.team === null ? (
         <SettingsSection
           id="teams-initialize"
-          title={gt("Create a team")}
+          title={gt`Create a team`}
           icon={<UsersIcon className="size-4" />}
         >
           <SettingsRow
-            title={gt("Initialize team workspace")}
+            title={gt`Initialize team workspace`}
             description={
               teamTypeInput === "personal"
-                ? gt(
-                    "Create a Personal Team on {server}. You will be its immutable creator, with equal members and no roles.",
-                    { server: selectedEnvironment.label },
-                  )
-                : gt(
-                    "Turn {server} into a shared team server. You will become the initial owner and can invite teammates with role-scoped links.",
-                    { server: selectedEnvironment.label },
-                  )
+                ? gt`Create a Personal Team on ${{ server: selectedEnvironment.label }}. You will be its immutable creator, with equal members and no roles.`
+                : gt`Turn ${{ server: selectedEnvironment.label }} into a shared team server. You will become the initial owner and can invite teammates with role-scoped links.`
             }
           >
             <form
@@ -753,10 +736,8 @@ export function TeamsSettings({
               onSubmit={(event) => void handleInitializeTeam(event)}
             >
               <SettingsRow
-                title={gt("Team type (permanent)")}
-                description={gt(
-                  "Personal Teams support non-commercial, open-source knowledge sharing with individual local accounts, read-only threads, and human-approved notes. Professional Teams support commercial orchestration using authorized API providers only.",
-                )}
+                title={gt`Team type (permanent)`}
+                description={gt`Personal Teams support non-commercial, open-source knowledge sharing with individual local accounts, read-only threads, and human-approved notes. Professional Teams support commercial orchestration using authorized API providers only.`}
               >
                 <Select
                   value={teamTypeInput}
@@ -766,7 +747,7 @@ export function TeamsSettings({
                 >
                   <SelectTrigger data-testid="team-type-select">
                     <SelectValue>
-                      {teamTypeInput === "personal" ? gt("Personal Team") : gt("Professional Team")}
+                      {teamTypeInput === "personal" ? gt`Personal Team` : gt`Professional Team`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
@@ -792,7 +773,7 @@ export function TeamsSettings({
                     data-testid="team-init-name"
                     value={teamNameInput}
                     onChange={(event) => setTeamNameInput(event.currentTarget.value)}
-                    placeholder={gt("e.g. Core Engineering")}
+                    placeholder={gt`e.g. Core Engineering`}
                     disabled={initializing || !canInitialize}
                   />
                 </div>
@@ -808,7 +789,7 @@ export function TeamsSettings({
                     data-testid="team-init-pseudo"
                     value={ownerPseudoInput}
                     onChange={(event) => setOwnerPseudoInput(event.currentTarget.value)}
-                    placeholder={gt("e.g. alice")}
+                    placeholder={gt`e.g. alice`}
                     disabled={initializing || !canInitialize}
                   />
                 </div>
@@ -837,12 +818,12 @@ export function TeamsSettings({
         <>
           {teamState.team.teamType === "professional" && teamState.singleAccountMode ? (
             <p role="status" className="text-sm text-warning-foreground">
-              {gt("Single-Account · Trusted Team")}
+              {gt`Single-Account · Trusted Team`}
             </p>
           ) : null}
           <div
             role="tablist"
-            aria-label={gt("Team settings sections")}
+            aria-label={gt`Team settings sections`}
             className="flex flex-wrap gap-1 rounded-xl border border-border/70 bg-muted/25 p-1"
             data-testid="teams-settings-tabs"
           >
@@ -908,8 +889,8 @@ export function TeamsSettings({
                 headerAction={
                   <Badge variant="secondary">
                     {teamState.team.teamType === "personal"
-                      ? gt("Personal Team")
-                      : gt("Professional Team")}
+                      ? gt`Personal Team`
+                      : gt`Professional Team`}
                   </Badge>
                 }
                 title={teamState.team.name}
@@ -930,20 +911,17 @@ export function TeamsSettings({
                 <SettingsRow
                   title={
                     teamState.team.teamType === "personal"
-                      ? gt("Personal Team")
-                      : gt("Professional Team")
+                      ? gt`Personal Team`
+                      : gt`Professional Team`
                   }
-                  description={gt("Connected to {server}. {count} members.", {
-                    server: serverBaseUrl || selectedEnvironment.label,
-                    count: teamState.members.length,
-                  })}
+                  description={gt`Connected to ${{ server: serverBaseUrl || selectedEnvironment.label }}. ${{ count: teamState.members.length }} members.`}
                   control={
                     currentMember ? (
                       <Badge variant="secondary">
                         {personal
                           ? isPersonalTeamCreator
-                            ? gt("Creator")
-                            : gt("Member")
+                            ? gt`Creator`
+                            : gt`Member`
                           : formatTeamRoleLabel(currentMember.role, gt)}
                       </Badge>
                     ) : null
@@ -961,14 +939,11 @@ export function TeamsSettings({
                 {currentMember ? (
                   <SettingsRow
                     id="teams-pseudo"
-                    title={gt("Your pseudo")}
+                    title={gt`Your pseudo`}
                     description={
                       teamState.team?.teamType === "personal"
                         ? undefined
-                        : gt(
-                            "Shown as a prefix on every thread you start on this team server (for example, {pseudo}: Fix login bug).",
-                            { pseudo: currentMember.pseudo },
-                          )
+                        : gt`Shown as a prefix on every thread you start on this team server (for example, ${{ pseudo: currentMember.pseudo }}: Fix login bug).`
                     }
                   >
                     <form
@@ -978,7 +953,7 @@ export function TeamsSettings({
                       <div className="max-w-xs flex-1">
                         <Input
                           data-testid="team-my-pseudo-input"
-                          aria-label={gt("Your pseudo")}
+                          aria-label={gt`Your pseudo`}
                           value={activePseudoValue}
                           onChange={(event) => setMyPseudoDraft(event.currentTarget.value)}
                           disabled={savingPseudo || !canUpdatePseudo}
@@ -1003,10 +978,8 @@ export function TeamsSettings({
 
                 <SettingsRow
                   id="teams-colleagues-filter"
-                  title={gt("Show colleagues' threads in sidebar")}
-                  description={gt(
-                    "By default, your sidebar shows only threads you started. Turn this on to see colleagues' threads alongside yours.",
-                  )}
+                  title={gt`Show colleagues' threads in sidebar`}
+                  description={gt`By default, your sidebar shows only threads you started. Turn this on to see colleagues' threads alongside yours.`}
                   control={
                     <Switch
                       checked={showColleagues}
@@ -1020,7 +993,7 @@ export function TeamsSettings({
               </SettingsSection>
 
               {isPersonalTeamCreator && (
-                <SettingsSection id="team-public-url" title={gt("Public server URL (HTTPS)")}>
+                <SettingsSection id="team-public-url" title={gt`Public server URL (HTTPS)`}>
                   <form
                     className="space-y-2"
                     onSubmit={(event) => {
@@ -1040,7 +1013,7 @@ export function TeamsSettings({
                           );
                         else if (!isAtomCommandInterrupted(result))
                           reportError(
-                            gt("Could not save public server URL"),
+                            gt`Could not save public server URL`,
                             squashAtomCommandFailure(result),
                           );
                       });
@@ -1093,7 +1066,7 @@ export function TeamsSettings({
               (personal ? isPersonalTeamCreator : canManageTeamInvites(currentMember.role)) ? (
                 <SettingsSection
                   id="teams-invites"
-                  title={gt("Invites")}
+                  title={gt`Invites`}
                   icon={<LinkIcon className="size-4" />}
                   headerAction={
                     !showInviteForm ? (
@@ -1112,14 +1085,11 @@ export function TeamsSettings({
                 >
                   {showInviteForm || activeLatestInvite ? (
                     <SettingsRow
-                      title={gt("Create invite link")}
+                      title={gt`Create invite link`}
                       description={
                         personal
-                          ? gt("Create a single-use invite for an equal Personal Team member.")
-                          : gt(
-                              "Generate a deep link or web join link. You can grant roles up to your own role ({role}).",
-                              { role: formatTeamRoleLabel(currentMember.role, gt) },
-                            )
+                          ? gt`Create a single-use invite for an equal Personal Team member.`
+                          : gt`Generate a deep link or web join link. You can grant roles up to your own role (${{ role: formatTeamRoleLabel(currentMember.role, gt) }}).`
                       }
                     >
                       <form
@@ -1181,7 +1151,7 @@ export function TeamsSettings({
                               data-testid="team-invite-pseudo-input"
                               value={invitePseudo}
                               onChange={(event) => setInvitePseudo(event.currentTarget.value)}
-                              placeholder={gt("e.g. bob")}
+                              placeholder={gt`e.g. bob`}
                               disabled={creatingInvite || !canCreateInviteScope}
                             />
                           </div>
@@ -1322,14 +1292,14 @@ export function TeamsSettings({
                           >
                             {latestDeepLink ? (
                               <CopyableLinkRow
-                                label={gt("Desktop deep link")}
+                                label={gt`Desktop deep link`}
                                 value={latestDeepLink}
                                 testId="team-invite-deeplink"
                               />
                             ) : null}
                             {latestWebLink ? (
                               <CopyableLinkRow
-                                label={gt("Web join link")}
+                                label={gt`Web join link`}
                                 value={latestWebLink}
                                 testId="team-invite-weblink"
                               />
@@ -1341,8 +1311,8 @@ export function TeamsSettings({
                   ) : null}
 
                   <SettingsRow
-                    title={gt("Recent invites")}
-                    description={gt("Active and used invite links on this team server.")}
+                    title={gt`Recent invites`}
+                    description={gt`Active and used invite links on this team server.`}
                   >
                     <div className="mt-2 space-y-2 pb-3" data-testid="team-invites-list">
                       {teamState.invites.length === 0 ? (
@@ -1383,11 +1353,7 @@ export function TeamsSettings({
                                   </span>
                                 )}
                                 <span className="text-muted-foreground">
-                                  {gt("{remaining} left ({uses}/{maxUses} used)", {
-                                    remaining: remainingUses,
-                                    uses: invite.uses,
-                                    maxUses: invite.maxUses,
-                                  })}
+                                  {gt`${{ remaining: remainingUses }} left (${{ uses: invite.uses }}/${{ maxUses: invite.maxUses }} used)`}
                                 </span>
                                 {!isRevoked && !isExhausted && !isExpired ? (
                                   <span className="text-muted-foreground">
@@ -1446,24 +1412,17 @@ export function TeamsSettings({
               {currentMember && currentMember.status === "active" ? (
                 <SettingsSection
                   id="teams-danger-zone"
-                  title={gt("Danger zone")}
+                  title={gt`Danger zone`}
                   icon={<AlertTriangleIcon className="size-4" />}
                 >
                   <SettingsRow
-                    title={gt("Leave team")}
+                    title={gt`Leave team`}
                     description={
                       isPersonalTeamCreator
-                        ? gt(
-                            "The Personal Team server creator cannot leave or transfer host ownership. Delete the team to remove it.",
-                          )
+                        ? gt`The Personal Team server creator cannot leave or transfer host ownership. Delete the team to remove it.`
                         : isLastActiveOwner
-                          ? gt(
-                              "You are the last active owner. Promote another member to Owner before leaving, or delete the team below.",
-                            )
-                          : gt(
-                              "Leave {teamName}, revoking your sessions, mobile pairing links, and synced credentials for this team.",
-                              { teamName: teamState.team.name },
-                            )
+                          ? gt`You are the last active owner. Promote another member to Owner before leaving, or delete the team below.`
+                          : gt`Leave ${{ teamName: teamState.team.name }}, revoking your sessions, mobile pairing links, and synced credentials for this team.`
                     }
                     control={
                       <Button
@@ -1487,11 +1446,8 @@ export function TeamsSettings({
 
                   {(personal ? isPersonalTeamCreator : currentMember.role === "owner") ? (
                     <SettingsRow
-                      title={gt("Delete team")}
-                      description={gt(
-                        "Permanently delete {teamName}, revoke all teammates' sessions and invites, and return this server to personal mode.",
-                        { teamName: teamState.team.name },
-                      )}
+                      title={gt`Delete team`}
+                      description={gt`Permanently delete ${{ teamName: teamState.team.name }}, revoke all teammates' sessions and invites, and return this server to personal mode.`}
                       control={
                         <Button
                           type="button"
@@ -1555,10 +1511,8 @@ export function TeamsSettings({
             >
               {teamState.team.teamType === "personal" ? (
                 <SettingsRow
-                  title={gt("Share knowledge, not subscriptions")}
-                  description={gt(
-                    "Each member runs agents locally with their own account. Shared providers, environments, and scheduled tasks are unavailable.",
-                  )}
+                  title={gt`Share knowledge, not subscriptions`}
+                  description={gt`Each member runs agents locally with their own account. Shared providers, environments, and scheduled tasks are unavailable.`}
                 />
               ) : (
                 <TeamProvidersSettingsSection
@@ -1612,7 +1566,7 @@ export function TeamsSettings({
       {!onboarding ? (
         <SettingsSection
           id="teams-join"
-          title={gt("Join a team")}
+          title={gt`Join a team`}
           icon={<LinkIcon className="size-4" />}
           headerAction={
             <Button
@@ -1634,17 +1588,15 @@ export function TeamsSettings({
           }
         >
           <SettingsRow
-            title={gt("Paste invite link")}
-            description={gt(
-              "Enter a team deep link (t3code-team://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.",
-            )}
+            title={gt`Paste invite link`}
+            description={gt`Enter a team deep link (t3code-team://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.`}
           >
             <form className="mt-2 space-y-2 pb-3" onSubmit={handleOpenJoinLink}>
               <div className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <Input
                     data-testid="team-paste-invite-input"
-                    aria-label={gt("Team invite link")}
+                    aria-label={gt`Team invite link`}
                     value={joinLinkInput}
                     onChange={(event) => {
                       setJoinLinkInput(event.currentTarget.value);

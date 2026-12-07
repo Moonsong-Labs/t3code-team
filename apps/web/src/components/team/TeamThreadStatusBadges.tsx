@@ -30,7 +30,7 @@ export function TeamThreadStatusBadges({
               <span
                 data-testid="team-thread-locked-indicator"
                 role="img"
-                aria-label={gt("Locked thread")}
+                aria-label={gt`Locked thread`}
                 className="inline-flex shrink-0 items-center text-warning-foreground"
               />
             }

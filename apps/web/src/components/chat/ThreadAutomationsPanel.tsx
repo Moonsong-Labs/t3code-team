@@ -163,7 +163,7 @@ function ThreadAutomationsPanelContent(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not update automation`, squashAtomCommandFailure(result));
     }
   };
 
@@ -181,7 +181,7 @@ function ThreadAutomationsPanelContent(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not run automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not run automation`, squashAtomCommandFailure(result));
     }
   };
 
@@ -192,8 +192,7 @@ function ThreadAutomationsPanelContent(props: {
       !readEnvironmentScope(props.rpcEnvironmentId, AuthOrchestrationOperateScope)
     )
       return;
-    if (!(await confirmTeamDestructiveAction(gt('Delete "{title}"?', { title: task.title }))))
-      return;
+    if (!(await confirmTeamDestructiveAction(gt`Delete "${{ title: task.title }}"?`))) return;
     setBusyTaskId(task.id);
     const result = await deleteTask({
       environmentId: props.rpcEnvironmentId,
@@ -201,14 +200,14 @@ function ThreadAutomationsPanelContent(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not update automation`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <ThreadDetailsSection
       headingId="thread-details-automations-heading"
-      title={gt("Automations")}
+      title={gt`Automations`}
       data-thread-automations-panel
       actions={
         <SharedTooltipTrigger
@@ -217,7 +216,7 @@ function ThreadAutomationsPanelContent(props: {
               size="icon-xs"
               variant="ghost"
               part="icon"
-              aria-label={gt("Manage scheduled tasks")}
+              aria-label={gt`Manage scheduled tasks`}
               onClick={() =>
                 void navigate({
                   to: "/settings/scheduled-tasks",
@@ -286,8 +285,8 @@ function ThreadAutomationsPanelContent(props: {
                     part="icon"
                     aria-label={
                       taskMutable
-                        ? gt("Edit {title}", { title: task.title })
-                        : gt("View {title}", { title: task.title })
+                        ? gt`Edit ${{ title: task.title }}`
+                        : gt`View ${{ title: task.title }}`
                     }
                     onClick={() =>
                       void navigate({
@@ -310,7 +309,7 @@ function ThreadAutomationsPanelContent(props: {
                       size="icon-xs"
                       variant="ghost"
                       part="icon"
-                      aria-label={gt("Run {title} now", { title: task.title })}
+                      aria-label={gt`Run ${{ title: task.title }} now`}
                       disabled={
                         !taskMutable || busyTaskId !== null || task.lastRunStatus === "running"
                       }
@@ -333,7 +332,7 @@ function ThreadAutomationsPanelContent(props: {
                   disabled={busyTaskId !== null}
                   onClick={() => void toggleEnabled(task, false)}
                 >
-                  {gt("Pause")}
+                  {gt`Pause`}
                 </Button>
               ) : taskMutable || teamState.team === null ? (
                 <Switch
@@ -341,8 +340,8 @@ function ThreadAutomationsPanelContent(props: {
                   disabled={!taskMutable || busyTaskId !== null}
                   aria-label={
                     task.enabled
-                      ? gt("Pause {title}", { title: task.title })
-                      : gt("Resume {title}", { title: task.title })
+                      ? gt`Pause ${{ title: task.title }}`
+                      : gt`Resume ${{ title: task.title }}`
                   }
                   onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
                 />
@@ -354,7 +353,7 @@ function ThreadAutomationsPanelContent(props: {
                   disabled={busyTaskId !== null}
                   onClick={() => void remove(task)}
                 >
-                  {gt("Delete")}
+                  {gt`Delete`}
                 </Button>
               ) : null}
             </li>

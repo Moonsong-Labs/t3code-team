@@ -44,10 +44,10 @@ export function TeamScheduledTaskOwnerBadge({
   return (
     <Badge variant="outline" data-testid="scheduled-task-owner">
       {meta?.ownerKind !== "member"
-        ? gt("Team")
+        ? gt`Team`
         : member
-          ? gt("Creator ({name})", { $id: "team.scheduledTask.creatorName", name: member.pseudo })
-          : gt("Creator", { $id: "team.scheduledTask.creator" })}
+          ? gt`Creator (${{ name: member.pseudo }})`
+          : gt`Creator`}
     </Badge>
   );
 }
@@ -74,9 +74,7 @@ export function TeamScheduledTaskOwnerField({
           data-testid="single-account-shared-accounts-warning"
           className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-foreground"
         >
-          {gt(
-            "This scheduled task runs on the shared team server using the team's shared model providers and team automation GitHub account, if configured. It does not use your personal accounts or personal GitHub connection. Choose your local environment to use your personal accounts.",
-          )}
+          {gt`This scheduled task runs on the shared team server using the team's shared model providers and team automation GitHub account, if configured. It does not use your personal accounts or personal GitHub connection. Choose your local environment to use your personal accounts.`}
         </div>
       ) : null}
       {onChange && !singleAccountMode ? (
@@ -87,35 +85,21 @@ export function TeamScheduledTaskOwnerField({
             if (value === "team" || value === "member") onChange(value);
           }}
         >
-          <SelectTrigger
-            size="sm"
-            aria-label={gt("Scheduled task ownership", { $id: "team.scheduledTask.ownership" })}
-          >
+          <SelectTrigger size="sm" aria-label={gt`Scheduled task ownership`}>
             <SelectValue>
-              {ownerKind === "team"
-                ? gt("Team scheduled task", { $id: "team.scheduledTask.teamOwned" })
-                : gt("My scheduled task", { $id: "team.scheduledTask.memberOwned" })}
+              {ownerKind === "team" ? gt`Team scheduled task` : gt`My scheduled task`}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup>
-            <SelectItem value="member">
-              {gt("My scheduled task", { $id: "team.scheduledTask.memberOwned" })}
-            </SelectItem>
-            <SelectItem value="team">
-              {gt("Team scheduled task", { $id: "team.scheduledTask.teamOwned" })}
-            </SelectItem>
+            <SelectItem value="member">{gt`My scheduled task`}</SelectItem>
+            <SelectItem value="team">{gt`Team scheduled task`}</SelectItem>
           </SelectPopup>
         </Select>
       ) : null}
       <p className="text-xs text-muted-foreground">
         {ownerKind === "team"
-          ? gt(
-              "Uses the team automation GitHub account when connected. Threads start with “scheduled:”.",
-            )
-          : gt(
-              "Uses the creator’s live permissions and connected GitHub account. Threads start with “{name} (scheduled):”.",
-              { name: pseudo },
-            )}
+          ? gt`Uses the team automation GitHub account when connected. Threads start with “scheduled:”.`
+          : gt`Uses the creator’s live permissions and connected GitHub account. Threads start with “${{ name: pseudo }} (scheduled):”.`}
       </p>
     </div>
   );

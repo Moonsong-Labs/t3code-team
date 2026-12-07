@@ -265,15 +265,15 @@ export function ComposerControlsBar(props: {
     >
       <CircleAlertIcon className="size-4" />
       {remoteOnlyTeamProviders.length > 0
-        ? gt("Remote-only team provider ({name}): run on Team Server", {
+        ? gt`Remote-only team provider (${{
             name:
               remoteOnlyTeamProviders[0]?.displayName ??
               remoteOnlyTeamProviders[0]?.providerInstanceId ??
               "",
-          })
+          }}): run on Team Server`
         : providerSetupInstanceId
-          ? gt("Open provider settings")
-          : gt("No provider available")}
+          ? gt`Open provider settings`
+          : gt`No provider available`}
     </ComposerControl>
   ) : (
     <>

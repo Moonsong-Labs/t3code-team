@@ -25,7 +25,7 @@ export function teamNotificationSnoozeAction(
     return {};
   return {
     secondaryActionProps: {
-      children: m(msg("Snooze", { $context: "verb, snooze the thread" })),
+      children: m(msg({ context: "verb, snooze the thread" })`Snooze`),
       onClick: () => {
         const now = new Date();
         const [preset] = resolveSnoozePresets(now, timestampFormat, access.teamEnvironmentId);

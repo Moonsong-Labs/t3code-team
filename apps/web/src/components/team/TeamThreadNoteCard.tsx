@@ -111,7 +111,7 @@ export function TeamThreadNoteCard({
       return result.value;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not update note"), squashAtomCommandFailure(result));
+      reportError(gt`Could not update note`, squashAtomCommandFailure(result));
     }
     return null;
   };
@@ -156,7 +156,7 @@ export function TeamThreadNoteCard({
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not edit note"), squashAtomCommandFailure(result));
+      reportError(gt`Could not edit note`, squashAtomCommandFailure(result));
     }
   };
 
@@ -168,7 +168,7 @@ export function TeamThreadNoteCard({
     });
     setBusy(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not delete note"), squashAtomCommandFailure(result));
+      reportError(gt`Could not delete note`, squashAtomCommandFailure(result));
     }
   };
 
@@ -208,11 +208,8 @@ export function TeamThreadNoteCard({
 
   const headerLabel =
     isEdited && note.resolvedByPseudo
-      ? gt("Note from {author} (edited by {editor}):", {
-          author: note.authorPseudo,
-          editor: note.resolvedByPseudo,
-        })
-      : gt("Note from {author}:", { author: note.authorPseudo });
+      ? gt`Note from ${{ author: note.authorPseudo }} (edited by ${{ editor: note.resolvedByPseudo }}):`
+      : gt`Note from ${{ author: note.authorPseudo }}:`;
 
   const statusBadge =
     note.status === "pending" ? (
@@ -459,7 +456,7 @@ export function TeamThreadNoteCard({
                     className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => setShowOriginal((prev) => !prev)}
                   >
-                    {showOriginal ? gt("Hide original note") : gt("Show original note")}
+                    {showOriginal ? gt`Hide original note` : gt`Show original note`}
                   </button>
                   {showOriginal ? (
                     <p
@@ -482,10 +479,10 @@ export function TeamThreadNoteCard({
         exactText={confirmation?.text ?? effectiveBody}
         actionLabel={
           confirmation?.kind === "accept_and_send"
-            ? gt("Confirm & Send")
+            ? gt`Confirm & Send`
             : isThreadRunning
-              ? gt("Confirm & Queue")
-              : gt("Confirm & Accept")
+              ? gt`Confirm & Queue`
+              : gt`Confirm & Accept`
         }
         busy={busy}
         onCancel={() => setConfirmation(null)}
