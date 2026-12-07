@@ -67,20 +67,14 @@ function UpstreamSetup({
       });
       setError(
         result.imported
-          ? gt("Import complete. {count} remote environments need re-authentication. Restarting…", {
-              count: result.remoteEnvironmentsNeedingReauth,
-            })
-          : gt("Setup complete. Restarting…"),
+          ? gt`Import complete. ${{ count: result.remoteEnvironmentsNeedingReauth }} remote environments need re-authentication. Restarting…`
+          : gt`Setup complete. Restarting…`,
       );
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message.includes("upstream connection catalog")
-          ? gt(
-              "The encrypted upstream connection catalog could not be imported. Your data and existing Team connections are unchanged. Use the separate app until your upstream remote connection details can be recovered.",
-            )
-          : gt(
-              "Setup could not complete. Quit upstream T3 Code, check again, and retry. Your original data is preserved.",
-            ),
+          ? gt`The encrypted upstream connection catalog could not be imported. Your data and existing Team connections are unchanged. Use the separate app until your upstream remote connection details can be recovered.`
+          : gt`Setup could not complete. Quit upstream T3 Code, check again, and retry. Your original data is preserved.`,
       );
       setBusy(false);
     }
@@ -88,20 +82,16 @@ function UpstreamSetup({
   return (
     <div className="space-y-4">
       <p>
-        {gt(
-          "Keep T3 Code for personal use, or import its data into T3 Code Team. Upstream data and worktrees stay in place as a backup.",
-        )}
+        {gt`Keep T3 Code for personal use, or import its data into T3 Code Team. Upstream data and worktrees stay in place as a backup.`}
       </p>
       <div className="grid gap-3">
         {!late ? (
           <Button disabled={busy} onClick={() => void complete("separate")}>
-            {gt("Separate app: Teams only (Recommended)")}
+            {gt`Separate app: Teams only (Recommended)`}
           </Button>
         ) : null}
         {status.running ? (
-          <p role="alert">
-            {gt("Upstream T3 Code is running. Quit it before importing your data.")}
-          </p>
+          <p role="alert">{gt`Upstream T3 Code is running. Quit it before importing your data.`}</p>
         ) : null}
         <Button
           variant="outline"
@@ -110,16 +100,14 @@ function UpstreamSetup({
             void window
               .desktopBridge!.getUpstreamMigrationStatus()
               .then(onRefresh)
-              .catch(() => setError(gt("Could not check upstream T3 Code. Please try again.")));
+              .catch(() => setError(gt`Could not check upstream T3 Code. Please try again.`));
           }}
         >
-          {gt("Check again")}
+          {gt`Check again`}
         </Button>
         {confirm ? (
           <p role="alert">
-            {gt(
-              "Import will replace existing local data and server settings in T3 Code Team. A recovery copy will be kept. Remote environments will need re-authentication. Continue?",
-            )}
+            {gt`Import will replace existing local data and server settings in T3 Code Team. A recovery copy will be kept. Remote environments will need re-authentication. Continue?`}
           </p>
         ) : null}
         <Button
@@ -128,14 +116,14 @@ function UpstreamSetup({
           onClick={() => void complete("unified")}
         >
           {confirm
-            ? gt("Confirm import and restart")
+            ? gt`Confirm import and restart`
             : late
-              ? gt("Import data from upstream T3 Code")
-              : gt("Unified app: Personal + Teams")}
+              ? gt`Import data from upstream T3 Code`
+              : gt`Unified app: Personal + Teams`}
         </Button>
         {confirm ? (
           <Button variant="outline" disabled={busy} onClick={() => setConfirm(false)}>
-            {gt("Cancel")}
+            {gt`Cancel`}
           </Button>
         ) : null}
       </div>
@@ -154,11 +142,11 @@ export function UpstreamSetupGate({ children }: { children: React.ReactNode }) {
       <Dialog open disablePointerDismissal onOpenChange={() => {}}>
         <DialogPopup showCloseButton={false} className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>{gt("Choose how to use T3 Code Team")}</DialogTitle>
+            <DialogTitle>{gt`Choose how to use T3 Code Team`}</DialogTitle>
             <DialogDescription>
               {status?.setupRequired
-                ? gt("Your upstream T3 Code installation was detected.")
-                : gt("Could not check upstream T3 Code. Please try again.")}
+                ? gt`Your upstream T3 Code installation was detected.`
+                : gt`Could not check upstream T3 Code. Please try again.`}
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -166,9 +154,9 @@ export function UpstreamSetupGate({ children }: { children: React.ReactNode }) {
               <UpstreamSetup status={status} onRefresh={setStatus} />
             ) : error ? (
               <>
-                <Button onClick={() => window.location.reload()}>{gt("Check again")}</Button>
+                <Button onClick={() => window.location.reload()}>{gt`Check again`}</Button>
                 <Button variant="outline" onClick={() => setContinueWithoutImport(true)}>
-                  {gt("Continue without importing")}
+                  {gt`Continue without importing`}
                 </Button>
               </>
             ) : null}
@@ -183,14 +171,10 @@ export function UpstreamMigrationSettings({ personalEnabled }: { personalEnabled
   const gt = useGT();
   const { status, setStatus } = useUpstreamMigrationStatus();
   return (
-    <SettingsRow
-      title={personalEnabled ? gt("Unified: Personal + Teams") : gt("Separate: Teams only")}
-    >
+    <SettingsRow title={personalEnabled ? gt`Unified: Personal + Teams` : gt`Separate: Teams only`}>
       {status?.imported && (status.remoteEnvironmentsNeedingReauth ?? 0) > 0 ? (
         <p>
-          {gt("{count} imported remote environments need re-authentication.", {
-            count: status.remoteEnvironmentsNeedingReauth ?? 0,
-          })}
+          {gt`${{ count: status.remoteEnvironmentsNeedingReauth ?? 0 }} imported remote environments need re-authentication.`}
         </p>
       ) : null}
       {status?.detected && !status.imported && status.importAvailable !== false ? (

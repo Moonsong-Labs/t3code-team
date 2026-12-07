@@ -10,7 +10,7 @@ import {
   type TeamNotificationSoundPreset,
   type TeamWorkspace,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlayIcon } from "lucide-react";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
@@ -26,15 +26,15 @@ import { toastManager } from "../ui/toast";
 
 const soundOptionRowClassName = "grid grid-cols-[1fr_auto]";
 
-const SOUND_PRESET_LABELS: Readonly<Record<TeamNotificationSoundPreset, string>> = {
-  chime: msg("Chime", { $context: "name of a notification sound preset" }),
-  bell: msg("Bell", { $context: "name of a notification sound preset" }),
-  marimba: msg("Marimba", { $context: "name of a notification sound preset" }),
-  pulse: msg("Pulse", { $context: "name of a notification sound preset" }),
-  classic: msg("Classic (Personal)", {
-    $context: "notification sound preset matching personal threads",
-  }),
-  off: msg("Off", { $context: "team notification sound turned off" }),
+const SOUND_PRESET_LABELS: Readonly<Record<TeamNotificationSoundPreset, string | Msg>> = {
+  chime: msg({ context: "name of a notification sound preset" })`Chime`,
+  bell: msg({ context: "name of a notification sound preset" })`Bell`,
+  marimba: msg({ context: "name of a notification sound preset" })`Marimba`,
+  pulse: msg({ context: "name of a notification sound preset" })`Pulse`,
+  classic: msg({
+    context: "notification sound preset matching personal threads",
+  })`Classic (Personal)`,
+  off: msg({ context: "team notification sound turned off" })`Off`,
 };
 
 function reportTeamNotificationSoundSaveFailure(error: unknown): void {
@@ -101,17 +101,14 @@ function TeamNotificationSoundControl({
   const m = useMessages();
   const presetDisplayLabel =
     preset === DEFAULT_TEAM_NOTIFICATION_SOUND
-      ? gt("Chime (Default)")
+      ? gt`Chime (Default)`
       : m(SOUND_PRESET_LABELS[preset]);
 
   return (
     <div className="flex items-center gap-2">
       <Menu>
         <MenuTrigger
-          aria-label={gt("Notification sound for {team}: {sound}", {
-            team: team.name,
-            sound: presetDisplayLabel,
-          })}
+          aria-label={gt`Notification sound for ${{ team: team.name }}: ${{ sound: presetDisplayLabel }}`}
           data-testid={`${testIdPrefix}-select-${team.id}`}
           render={<SelectButton size="sm" />}
           className="w-auto min-w-0"
@@ -147,7 +144,7 @@ function TeamNotificationSoundControl({
                     <TeamSoundPresetLabel preset={option} m={m} />
                   </MenuRadioItem>
                   <MenuItem
-                    aria-label={gt("Preview {sound}", { sound: m(SOUND_PRESET_LABELS[option]) })}
+                    aria-label={gt`Preview ${{ sound: m(SOUND_PRESET_LABELS[option]) }}`}
                     closeOnClick={false}
                     data-testid={`${testIdPrefix}-option-preview-${option}`}
                     onClick={() => void previewTeamNotificationSound(option)}
@@ -165,7 +162,7 @@ function TeamNotificationSoundControl({
         size="sm"
         variant="outline"
         disabled={preset === "off"}
-        aria-label={gt("Preview {team} notification sound", { team: team.name })}
+        aria-label={gt`Preview ${{ team: team.name }} notification sound`}
         data-testid={`${testIdPrefix}-preview-${team.id}`}
         onClick={() => void previewTeamNotificationSound(preset)}
       >
@@ -197,20 +194,17 @@ export function TeamNotificationSoundRow({
     <SettingsRow
       id="teams-notification-sound"
       devicePreference
-      title={gt("Notification sound")}
-      description={gt(
-        "Distinct alert sound for threads in {team} (both remote and local team projects). Personal threads continue using the classic sound.",
-        { team: team.name },
-      )}
+      title={gt`Notification sound`}
+      description={gt`Distinct alert sound for threads in ${{ team: team.name }} (both remote and local team projects). Personal threads continue using the classic sound.`}
       status={
         !hasNotificationSound(notificationMode)
-          ? gt("Thread notification sounds are currently off in General settings.")
+          ? gt`Thread notification sounds are currently off in General settings.`
           : undefined
       }
       resetAction={
         isCustomized ? (
           <SettingResetButton
-            ariaLabel={gt("Reset {team} notification sound to default", { team: team.name })}
+            ariaLabel={gt`Reset ${{ team: team.name }} notification sound to default`}
             onClick={() => resetTeamNotificationSoundPreset(team.id)}
           />
         ) : null
@@ -245,7 +239,7 @@ export function ConnectedTeamsNotificationSoundSettings() {
   }
 
   const mutedStatus = !hasNotificationSound(notificationMode)
-    ? gt("Turn on thread notification sound above to hear team alerts automatically.")
+    ? gt`Turn on thread notification sound above to hear team alerts automatically.`
     : undefined;
 
   if (connectedTeams.length === 1) {
@@ -260,15 +254,12 @@ export function ConnectedTeamsNotificationSoundSettings() {
       <SettingsRow
         {...searchableSetting("team-notification-sounds")}
         devicePreference
-        description={gt(
-          "Sound played for {team} threads (distinct from personal thread alerts). Applies to this device.",
-          { team: team.name },
-        )}
+        description={gt`Sound played for ${{ team: team.name }} threads (distinct from personal thread alerts). Applies to this device.`}
         status={mutedStatus}
         resetAction={
           isCustomized ? (
             <SettingResetButton
-              ariaLabel={gt("Reset {team} notification sound to default", { team: team.name })}
+              ariaLabel={gt`Reset ${{ team: team.name }} notification sound to default`}
               onClick={() => resetTeamNotificationSoundPreset(team.id)}
             />
           ) : null
@@ -288,9 +279,7 @@ export function ConnectedTeamsNotificationSoundSettings() {
     <SettingsRow
       {...searchableSetting("team-notification-sounds")}
       devicePreference
-      description={gt(
-        "Choose a distinct alert sound for each connected team (personal threads keep the classic sound). Applies to this device.",
-      )}
+      description={gt`Choose a distinct alert sound for each connected team (personal threads keep the classic sound). Applies to this device.`}
       status={mutedStatus}
     >
       <div className="mt-2 space-y-2 pb-3" data-testid="notification-team-sounds-list">
@@ -309,9 +298,7 @@ export function ConnectedTeamsNotificationSoundSettings() {
                 <p className="truncate text-sm font-medium text-foreground">{team.name}</p>
                 {isCustomized ? (
                   <SettingResetButton
-                    ariaLabel={gt("Reset {team} notification sound to default", {
-                      team: team.name,
-                    })}
+                    ariaLabel={gt`Reset ${{ team: team.name }} notification sound to default`}
                     onClick={() => resetTeamNotificationSoundPreset(team.id)}
                   />
                 ) : null}

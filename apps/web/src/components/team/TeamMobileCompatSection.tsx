@@ -71,7 +71,7 @@ function CopyableMobileValueRow({
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => copyToClipboard(value)}>
           {isCopied ? <CheckIcon /> : <CopyIcon />}
-          {isCopied ? gt("Copied") : gt("Copy")}
+          {isCopied ? gt`Copied` : gt`Copy`}
         </Button>
       </div>
     </div>
@@ -155,8 +155,8 @@ export function TeamMobileCompatSection({
 
   const visibility = effectiveUpstreamClientThreadVisibility(currentMember);
   const visibilityLabels: Readonly<Record<TeamUpstreamClientThreadVisibility, string>> = {
-    owned_and_followed: gt("My threads + followed (default)"),
-    all_accessible: gt("All accessible team threads"),
+    owned_and_followed: gt`My threads + followed (default)`,
+    all_accessible: gt`All accessible team threads`,
   };
 
   const reportError = (title: string, error: unknown) => {
@@ -188,19 +188,16 @@ export function TeamMobileCompatSection({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Mobile thread visibility updated"),
+        title: gt`Mobile thread visibility updated`,
         description:
           next === "owned_and_followed"
-            ? gt("Upstream mobile clients will show only your threads and threads you follow.")
-            : gt("Upstream mobile clients will show all team threads you can access."),
+            ? gt`Upstream mobile clients will show only your threads and threads you follow.`
+            : gt`Upstream mobile clients will show all team threads you can access.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(
-        gt("Could not update mobile thread visibility"),
-        squashAtomCommandFailure(result),
-      );
+      reportError(gt`Could not update mobile thread visibility`, squashAtomCommandFailure(result));
     }
   };
 
@@ -224,25 +221,20 @@ export function TeamMobileCompatSection({
       await refreshPendingLinks(targetEnvironmentId);
       toastManager.add({
         type: "success",
-        title: gt("Mobile pairing code created"),
-        description: gt(
-          "Scan the QR code or enter the code in the official T3 Code mobile app to connect as {pseudo}.",
-          { pseudo: currentMember.pseudo },
-        ),
+        title: gt`Mobile pairing code created`,
+        description: gt`Scan the QR code or enter the code in the official T3 Code mobile app to connect as ${{ pseudo: currentMember.pseudo }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not create mobile pairing code"), squashAtomCommandFailure(result));
+      reportError(gt`Could not create mobile pairing code`, squashAtomCommandFailure(result));
     }
   };
 
   const handleRevokePairing = async (id: string) => {
     if (!canRevokePairing) return;
     const confirmed = await confirmTeamDestructiveAction(
-      gt(
-        "Revoke this mobile pairing code?\nDevices using this pending code will no longer be able to pair.",
-      ),
+      gt`Revoke this mobile pairing code?\nDevices using this pending code will no longer be able to pair.`,
     );
     if (!confirmed) return;
     const targetEnvironmentId = environmentId;
@@ -256,12 +248,12 @@ export function TeamMobileCompatSection({
       await refreshPendingLinks(targetEnvironmentId);
       toastManager.add({
         type: "success",
-        title: gt("Mobile pairing code revoked"),
+        title: gt`Mobile pairing code revoked`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not revoke mobile pairing code"), squashAtomCommandFailure(result));
+      reportError(gt`Could not revoke mobile pairing code`, squashAtomCommandFailure(result));
     }
   };
 
@@ -278,16 +270,14 @@ export function TeamMobileCompatSection({
   return (
     <SettingsSection
       id="teams-mobile-compat"
-      title={gt("Upstream mobile app")}
+      title={gt`Upstream mobile app`}
       icon={<SmartphoneIcon className="size-4" />}
       data-testid="team-mobile-compat-section"
     >
       <SettingsRow
         id="teams-mobile-visibility"
-        title={gt("Visible threads on upstream mobile")}
-        description={gt(
-          "Choose which team threads appear in the official T3 Code mobile app sidebar. Your Views, locks, and follow notifications remain enforced by the server.",
-        )}
+        title={gt`Visible threads on upstream mobile`}
+        description={gt`Choose which team threads appear in the official T3 Code mobile app sidebar. Your Views, locks, and follow notifications remain enforced by the server.`}
         control={
           <Select
             value={visibility}
@@ -313,20 +303,11 @@ export function TeamMobileCompatSection({
 
       <SettingsRow
         id="teams-connect-mobile"
-        title={gt("Connect mobile")}
+        title={gt`Connect mobile`}
         description={
           teamType === "personal"
-            ? gt(
-                "Generate a pairing QR code or code for {pseudo} in the official T3 Code mobile app.",
-                { pseudo: currentMember.pseudo },
-              )
-            : gt(
-                "Generate a standard pairing QR code or code bound to {pseudo} ({role}) for the official upstream T3 Code iOS/Android app.",
-                {
-                  pseudo: currentMember.pseudo,
-                  role: formatTeamRoleLabel(currentMember.role, gt),
-                },
-              )
+            ? gt`Generate a pairing QR code or code for ${{ pseudo: currentMember.pseudo }} in the official T3 Code mobile app.`
+            : gt`Generate a standard pairing QR code or code bound to ${{ pseudo: currentMember.pseudo }} (${{ role: formatTeamRoleLabel(currentMember.role, gt) }}) for the official upstream T3 Code iOS/Android app.`
         }
       >
         <form
@@ -339,7 +320,7 @@ export function TeamMobileCompatSection({
               <Input
                 value={labelInput}
                 onChange={(event) => setLabelInput(event.currentTarget.value)}
-                placeholder={gt("Device label (optional, e.g. iPhone)")}
+                placeholder={gt`Device label (optional, e.g. iPhone)`}
                 disabled={creatingPairing || !canCreatePairing}
                 data-testid="team-mobile-pairing-label-input"
               />
@@ -379,19 +360,19 @@ export function TeamMobileCompatSection({
                       value={activeLatestPairingUrl}
                       size={128}
                       marginSize={2}
-                      title={gt("Team mobile pairing QR code")}
+                      title={gt`Team mobile pairing QR code`}
                     />
                   </div>
                 ) : null}
                 <div className="min-w-0 flex-1 space-y-2.5">
                   <CopyableMobileValueRow
-                    label={gt("Pairing code")}
+                    label={gt`Pairing code`}
                     value={activeLatestPairing.credential}
                     testId="team-mobile-pairing-code"
                   />
                   {activeLatestPairingUrl ? (
                     <CopyableMobileValueRow
-                      label={gt("Pairing link")}
+                      label={gt`Pairing link`}
                       value={activeLatestPairingUrl}
                       testId="team-mobile-pairing-url"
                     />
@@ -434,7 +415,7 @@ export function TeamMobileCompatSection({
                 >
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="font-medium text-foreground">
-                      {link.label ?? gt("Mobile pairing code")}
+                      {link.label ?? gt`Mobile pairing code`}
                     </span>
                     <Badge variant="outline" size="sm">
                       {formatExpiresInLabel(link.expiresAt, nowMs, m)}

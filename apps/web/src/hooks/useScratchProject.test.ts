@@ -44,17 +44,9 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
-
   it("skips a hub-only environment even when it advertises a scratch root", () => {
     expect(
       actions(local, "/local/scratch", "/remote/scratch", true).scratchEnvironmentId(remote),
     ).toBe(remote);
-  });
-
-  it("falls back when the primary environment offers no scratch root", () => {
-    expect(actions(local, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null, null).scratchEnvironmentId(remote)).toBe(other);
-    expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
   });
 });

@@ -52,14 +52,9 @@ export function TeamGitHubOnboardingDialog() {
     >
       <DialogPopup className="max-w-xl" data-testid="team-github-onboarding">
         <DialogHeader>
-          <DialogTitle>
-            {gt("Connect your GitHub account", { $id: "team.github.onboarding.title" })}
-          </DialogTitle>
+          <DialogTitle>{gt`Connect your GitHub account`}</DialogTitle>
           <DialogDescription>
-            {gt(
-              "Connect GitHub for this team to push code and work with pull requests, issues, and CI. You can also do this later in Settings.",
-              { $id: "team.github.onboarding.description" },
-            )}
+            {gt`Connect GitHub for this team to push code and work with pull requests, issues, and CI. You can also do this later in Settings.`}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -81,7 +76,7 @@ export function TeamGitHubOnboardingDialog() {
               data-testid="team-github-skip"
               onClick={closeTeamGitHubOnboarding}
             >
-              {gt("Skip for now", { $id: "team.github.onboarding.skip" })}
+              {gt`Skip for now`}
             </Button>
           </div>
         </DialogPanel>

@@ -65,16 +65,16 @@ const GITHUB_OAUTH_CALLBACK_PATH = "/api/team/github/oauth/callback";
 function formatAuthMethodBadge(method: TeamGitHubAuthMethod, gt: ReturnType<typeof useGT>): string {
   switch (method) {
     case "pat":
-      return gt("PAT");
+      return gt`PAT`;
     case "oauth":
-      return gt("OAuth");
+      return gt`OAuth`;
     case "github_app":
-      return gt("GitHub App");
+      return gt`GitHub App`;
   }
 }
 
 function formatOAuthModeLabel(mode: TeamGitHubOAuthMode, gt: ReturnType<typeof useGT>): string {
-  return mode === "github_app" ? gt("GitHub App (auto-refreshing tokens)") : gt("GitHub OAuth App");
+  return mode === "github_app" ? gt`GitHub App (auto-refreshing tokens)` : gt`GitHub OAuth App`;
 }
 
 function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -341,8 +341,8 @@ export function TeamGitHubSettingsSection({
     const clientId = effectiveAppClientId.trim();
     if (clientId.length === 0) {
       reportError(
-        gt("Could not save GitHub OAuth configuration"),
-        new Error(gt("Enter the GitHub App or OAuth App Client ID.")),
+        gt`Could not save GitHub OAuth configuration`,
+        new Error(gt`Enter the GitHub App or OAuth App Client ID.`),
       );
       return;
     }
@@ -378,28 +378,23 @@ export function TeamGitHubSettingsSection({
       resetAppConfigDrafts();
       toastManager.add({
         type: "success",
-        title: gt("GitHub OAuth configuration saved"),
+        title: gt`GitHub OAuth configuration saved`,
         description: result.value.enabled
-          ? gt("Team members can now sign in with GitHub in one click.")
-          : gt("GitHub OAuth sign-in is saved but currently disabled."),
+          ? gt`Team members can now sign in with GitHub in one click.`
+          : gt`GitHub OAuth sign-in is saved but currently disabled.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(
-        gt("Could not save GitHub OAuth configuration"),
-        squashAtomCommandFailure(result),
-      );
+      reportError(gt`Could not save GitHub OAuth configuration`, squashAtomCommandFailure(result));
     }
   };
 
   const handleClearAppConfig = async () => {
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt("Remove GitHub OAuth / GitHub App configuration?"),
-        gt(
-          "One-click GitHub sign-in will be disabled for this team. Members can still connect using personal access tokens.",
-        ),
+        gt`Remove GitHub OAuth / GitHub App configuration?`,
+        gt`One-click GitHub sign-in will be disabled for this team. Members can still connect using personal access tokens.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -414,14 +409,14 @@ export function TeamGitHubSettingsSection({
       resetAppConfigDrafts();
       toastManager.add({
         type: "success",
-        title: gt("GitHub OAuth configuration removed"),
-        description: gt("Members can still connect using fine-grained personal access tokens."),
+        title: gt`GitHub OAuth configuration removed`,
+        description: gt`Members can still connect using fine-grained personal access tokens.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       reportError(
-        gt("Could not remove GitHub OAuth configuration"),
+        gt`Could not remove GitHub OAuth configuration`,
         squashAtomCommandFailure(result),
       );
     }
@@ -435,7 +430,7 @@ export function TeamGitHubSettingsSection({
       const cleared = await clearShare({ environmentId: localEnvironmentId, input: { teamId } });
       if (cleared._tag === "Failure")
         reportError(
-          gt("Could not disable GitHub auto-share on this device"),
+          gt`Could not disable GitHub auto-share on this device`,
           squashAtomCommandFailure(cleared),
         );
     }
@@ -477,15 +472,15 @@ export function TeamGitHubSettingsSection({
         pendingWindow?.close();
         toastManager.add({
           type: "info",
-          title: gt("Open GitHub to finish sign-in"),
-          description: gt("Use the sign-in link below to authorize in your browser."),
+          title: gt`Open GitHub to finish sign-in`,
+          description: gt`Use the sign-in link below to authorize in your browser.`,
         });
       }
       return;
     }
     pendingWindow?.close();
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not start GitHub sign-in"), squashAtomCommandFailure(result));
+      reportError(gt`Could not start GitHub sign-in`, squashAtomCommandFailure(result));
     }
   };
 
@@ -508,10 +503,8 @@ export function TeamGitHubSettingsSection({
       setOAuthConfirmationCode("");
       toastManager.add({
         type: "success",
-        title: gt("GitHub identity connected"),
-        description: gt("Turns you start will authenticate and commit as @{login}.", {
-          login: result.value.githubLogin,
-        }),
+        title: gt`GitHub identity connected`,
+        description: gt`Turns you start will authenticate and commit as @${{ login: result.value.githubLogin }}.`,
       });
       return;
     }
@@ -526,7 +519,7 @@ export function TeamGitHubSettingsSection({
         setPendingOAuth(null);
         setOAuthConfirmationCode("");
       }
-      reportError(gt("Could not finish GitHub sign-in"), failure);
+      reportError(gt`Could not finish GitHub sign-in`, failure);
     }
   };
 
@@ -548,7 +541,7 @@ export function TeamGitHubSettingsSection({
     setStartingDeviceFlow(false);
     if (result._tag !== "Success") {
       if (!isAtomCommandInterrupted(result)) {
-        reportError(gt("Could not start GitHub device sign-in"), squashAtomCommandFailure(result));
+        reportError(gt`Could not start GitHub device sign-in`, squashAtomCommandFailure(result));
       }
       return;
     }
@@ -586,7 +579,7 @@ export function TeamGitHubSettingsSection({
           }
           setActiveDeviceFlow(null);
           if (!isAtomCommandInterrupted(pollResult)) {
-            reportError(gt("GitHub device sign-in failed"), failure);
+            reportError(gt`GitHub device sign-in failed`, failure);
           }
           return;
         }
@@ -600,22 +593,20 @@ export function TeamGitHubSettingsSection({
         if (outcome.status === "completed") {
           toastManager.add({
             type: "success",
-            title: gt("GitHub identity connected"),
+            title: gt`GitHub identity connected`,
             description: outcome.identity
-              ? gt("Turns you start will authenticate and commit as @{login}.", {
-                  login: outcome.identity.githubLogin,
-                })
-              : gt("Your GitHub account is connected."),
+              ? gt`Turns you start will authenticate and commit as @${{ login: outcome.identity.githubLogin }}.`
+              : gt`Your GitHub account is connected.`,
           });
         } else {
           toastManager.add({
             type: "error",
-            title: gt("GitHub device sign-in did not complete"),
+            title: gt`GitHub device sign-in did not complete`,
             description:
               outcome.errorMessage ??
               (outcome.status === "expired"
-                ? gt("The device code expired. Please try again.")
-                : gt("GitHub authorization was cancelled or denied.")),
+                ? gt`The device code expired. Please try again.`
+                : gt`GitHub authorization was cancelled or denied.`),
           });
         }
         return;
@@ -640,8 +631,8 @@ export function TeamGitHubSettingsSection({
     const token = myTokenInput.trim();
     if (token.length === 0) {
       reportError(
-        gt("Could not connect GitHub"),
-        new Error(gt("Enter a GitHub personal access token.")),
+        gt`Could not connect GitHub`,
+        new Error(gt`Enter a GitHub personal access token.`),
       );
       return;
     }
@@ -674,7 +665,7 @@ export function TeamGitHubSettingsSection({
         });
         if (saved._tag === "Failure")
           reportError(
-            gt("Could not save GitHub auto-share on this device"),
+            gt`Could not save GitHub auto-share on this device`,
             squashAtomCommandFailure(saved),
           );
       }
@@ -684,23 +675,21 @@ export function TeamGitHubSettingsSection({
       setActiveDeviceFlow(null);
       toastManager.add({
         type: "success",
-        title: gt("GitHub identity connected"),
-        description: gt("Turns you start will authenticate and commit as @{login}.", {
-          login: result.value.githubLogin,
-        }),
+        title: gt`GitHub identity connected`,
+        description: gt`Turns you start will authenticate and commit as @${{ login: result.value.githubLogin }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not connect GitHub"), squashAtomCommandFailure(result));
+      reportError(gt`Could not connect GitHub`, squashAtomCommandFailure(result));
     }
   };
 
   const handleDisconnectMyGitHub = async () => {
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt("Disconnect your GitHub identity?"),
-        gt("Your stored token will be removed and any active turn leases will be revoked."),
+        gt`Disconnect your GitHub identity?`,
+        gt`Your stored token will be removed and any active turn leases will be revoked.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -725,13 +714,13 @@ export function TeamGitHubSettingsSection({
       setMyGitEmailInput("");
       toastManager.add({
         type: "success",
-        title: gt("GitHub identity disconnected"),
-        description: gt("Your stored token was removed and any active turn leases were revoked."),
+        title: gt`GitHub identity disconnected`,
+        description: gt`Your stored token was removed and any active turn leases were revoked.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not disconnect GitHub"), squashAtomCommandFailure(result));
+      reportError(gt`Could not disconnect GitHub`, squashAtomCommandFailure(result));
     }
   };
 
@@ -740,8 +729,8 @@ export function TeamGitHubSettingsSection({
     const token = autoTokenInput.trim();
     if (token.length === 0) {
       reportError(
-        gt("Could not save team automation GitHub account"),
-        new Error(gt("Enter a GitHub personal access token for team automation.")),
+        gt`Could not save team automation GitHub account`,
+        new Error(gt`Enter a GitHub personal access token for team automation.`),
       );
       return;
     }
@@ -763,16 +752,14 @@ export function TeamGitHubSettingsSection({
       setAutoTokenInput("");
       toastManager.add({
         type: "success",
-        title: gt("Team automation GitHub account saved"),
-        description: gt("Scheduled automation runs will authenticate as @{login}.", {
-          login: result.value.githubLogin,
-        }),
+        title: gt`Team automation GitHub account saved`,
+        description: gt`Scheduled automation runs will authenticate as @${{ login: result.value.githubLogin }}.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       reportError(
-        gt("Could not save team automation GitHub account"),
+        gt`Could not save team automation GitHub account`,
         squashAtomCommandFailure(result),
       );
     }
@@ -781,8 +768,8 @@ export function TeamGitHubSettingsSection({
   const handleClearAutomationGitHub = async () => {
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt("Remove the team automation GitHub account?"),
-        gt("Scheduled automation runs will execute without GitHub credentials."),
+        gt`Remove the team automation GitHub account?`,
+        gt`Scheduled automation runs will execute without GitHub credentials.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -800,14 +787,14 @@ export function TeamGitHubSettingsSection({
       setAutoGitEmailInput("");
       toastManager.add({
         type: "success",
-        title: gt("Team automation GitHub account removed"),
-        description: gt("Scheduled automation runs will now run with no GitHub credentials."),
+        title: gt`Team automation GitHub account removed`,
+        description: gt`Scheduled automation runs will now run with no GitHub credentials.`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
       reportError(
-        gt("Could not remove team automation GitHub account"),
+        gt`Could not remove team automation GitHub account`,
         squashAtomCommandFailure(result),
       );
     }
@@ -823,16 +810,14 @@ export function TeamGitHubSettingsSection({
   return (
     <SettingsSection
       id="teams-github"
-      title={gt("GitHub identity")}
+      title={gt`GitHub identity`}
       icon={<GitBranchIcon className="size-4" />}
     >
       {singleAccountMode ? (
         <div className="space-y-2 px-4 py-3" data-testid="team-single-account-mode">
-          <Badge variant="warning">{gt("Single-Account · Trusted Team")}</Badge>
+          <Badge variant="warning">{gt`Single-Account · Trusted Team`}</Badge>
           <p className="text-sm text-muted-foreground">
-            {gt(
-              "Agents and the team server share one OS account, without OS-level privilege separation. Use this mode only with trusted teammates. Your GitHub credential stays in server memory while your app is connected and is cleared on disconnect.",
-            )}
+            {gt`Agents and the team server share one OS account, without OS-level privilege separation. Use this mode only with trusted teammates. Your GitHub credential stays in server memory while your app is connected and is cleared on disconnect.`}
           </p>
           {canRemember && canSaveShare ? (
             <label className="flex items-center gap-2 text-sm">
@@ -847,7 +832,7 @@ export function TeamGitHubSettingsSection({
                         if (result._tag === "Success") cancelPendingTeamGitHubShare(teamId);
                         if (result._tag === "Failure")
                           reportError(
-                            gt("Could not disable GitHub auto-share on this device"),
+                            gt`Could not disable GitHub auto-share on this device`,
                             squashAtomCommandFailure(result),
                           );
                       },
@@ -855,22 +840,18 @@ export function TeamGitHubSettingsSection({
                 }}
               />
               <span>
-                {gt("Remember my PAT on this device and automatically share it when reconnecting")}
+                {gt`Remember my PAT on this device and automatically share it when reconnecting`}
               </span>
             </label>
           ) : null}
         </div>
       ) : null}
       <SettingsRow
-        title={gt("Your GitHub identity")}
+        title={gt`Your GitHub identity`}
         description={
           singleAccountMode
-            ? gt(
-                "Shared temporarily by your connected app. No personal GitHub token is saved on the team server.",
-              )
-            : gt(
-                "Stored encrypted for your member account only and never shared with colleagues. Forwarded dynamically per turn via a local credential broker (never as a static GH_TOKEN) and revoked immediately when a turn ends, is interrupted, or is steered.",
-              )
+            ? gt`Shared temporarily by your connected app. No personal GitHub token is saved on the team server.`
+            : gt`Stored encrypted for your member account only and never shared with colleagues. Forwarded dynamically per turn via a local credential broker (never as a static GH_TOKEN) and revoked immediately when a turn ends, is interrupted, or is steered.`
         }
         control={
           needsReconnect ? (
@@ -944,9 +925,7 @@ export function TeamGitHubSettingsSection({
                 role="alert"
               >
                 {myGitHubIdentity.reconnectReason ??
-                  gt(
-                    "Your GitHub authorization expired or was revoked. Sign in again to restore per-turn GitHub access.",
-                  )}
+                  gt`Your GitHub authorization expired or was revoked. Sign in again to restore per-turn GitHub access.`}
               </p>
             ) : null}
           </div>
@@ -1044,7 +1023,7 @@ export function TeamGitHubSettingsSection({
                     onClick={() => copyOAuthUrl(pendingOAuth.authorizeUrl)}
                   >
                     {oauthUrlCopied ? <CheckIcon /> : <CopyIcon />}
-                    {oauthUrlCopied ? gt("Copied") : gt("Copy link")}
+                    {oauthUrlCopied ? gt`Copied` : gt`Copy link`}
                   </Button>
                 </div>
                 <form
@@ -1057,7 +1036,7 @@ export function TeamGitHubSettingsSection({
                     className="max-w-44"
                     value={oauthConfirmationCode}
                     onChange={(event) => setOAuthConfirmationCode(event.target.value)}
-                    placeholder={gt("Confirmation code")}
+                    placeholder={gt`Confirmation code`}
                     disabled={completingOAuth}
                     data-testid="team-my-github-oauth-confirm-input"
                   />
@@ -1120,7 +1099,7 @@ export function TeamGitHubSettingsSection({
                     data-testid="team-my-github-device-copy"
                   >
                     {deviceCodeCopied ? <CheckIcon /> : <CopyIcon />}
-                    {deviceCodeCopied ? gt("Copied") : gt("Copy code")}
+                    {deviceCodeCopied ? gt`Copied` : gt`Copy code`}
                   </Button>
                   <Button
                     type="button"
@@ -1179,7 +1158,7 @@ export function TeamGitHubSettingsSection({
                   data-testid="team-my-github-name-input"
                   value={myGitNameInput}
                   onChange={(event) => setMyGitNameInput(event.currentTarget.value)}
-                  placeholder={gt("From GitHub profile")}
+                  placeholder={gt`From GitHub profile`}
                   disabled={savingMine || !canConnectMine}
                 />
               </div>
@@ -1195,7 +1174,7 @@ export function TeamGitHubSettingsSection({
                   data-testid="team-my-github-email-input"
                   value={myGitEmailInput}
                   onChange={(event) => setMyGitEmailInput(event.currentTarget.value)}
-                  placeholder={gt("From GitHub profile")}
+                  placeholder={gt`From GitHub profile`}
                   disabled={savingMine || !canConnectMine}
                 />
               </div>
@@ -1247,7 +1226,7 @@ export function TeamGitHubSettingsSection({
                 autoComplete="off"
                 value={myTokenInput}
                 onChange={(event) => setMyTokenInput(event.currentTarget.value)}
-                placeholder={gt("github_pat_…")}
+                placeholder={gt`github_pat_…`}
                 disabled={savingMine || !canConnectMine}
               />
             </div>
@@ -1312,10 +1291,8 @@ export function TeamGitHubSettingsSection({
       {!memberOnly && currentMember !== null && canManageTeamGitHubAppConfig(currentMember.role) ? (
         <SettingsRow
           id="teams-github-oauth-app"
-          title={gt("GitHub OAuth / GitHub App sign-in")}
-          description={gt(
-            "Configure a team GitHub App (recommended for short-lived auto-refreshing user tokens) or OAuth App so members can sign in with one click or a device code. Client secrets are stored encrypted on the Team Server and never sent to clients.",
-          )}
+          title={gt`GitHub OAuth / GitHub App sign-in`}
+          description={gt`Configure a team GitHub App (recommended for short-lived auto-refreshing user tokens) or OAuth App so members can sign in with one click or a device code. Client secrets are stored encrypted on the Team Server and never sent to clients.`}
           control={
             githubAppConfig?.enabled ? (
               <Badge variant="success" size="sm" data-testid="team-github-app-status">
@@ -1395,7 +1372,7 @@ export function TeamGitHubSettingsSection({
                   data-testid="team-github-app-client-id-input"
                   value={effectiveAppClientId}
                   onChange={(event) => setAppClientIdDraft(event.currentTarget.value)}
-                  placeholder={gt("Iv1.… or Ov23li…")}
+                  placeholder={gt`Iv1.… or Ov23li…`}
                   disabled={savingAppConfig || !canManageAppConfig}
                 />
               </div>
@@ -1418,8 +1395,8 @@ export function TeamGitHubSettingsSection({
                   }}
                   placeholder={
                     githubAppConfig?.hasClientSecret && !appClearClientSecret
-                      ? gt("Configured (leave blank to keep existing)")
-                      : gt("Optional for PKCE / Device Flow")
+                      ? gt`Configured (leave blank to keep existing)`
+                      : gt`Optional for PKCE / Device Flow`
                   }
                   disabled={savingAppConfig || !canManageAppConfig}
                 />
@@ -1447,7 +1424,7 @@ export function TeamGitHubSettingsSection({
                     data-testid="team-github-app-callback-copy"
                   >
                     {callbackUrlCopied ? <CheckIcon /> : <CopyIcon />}
-                    {callbackUrlCopied ? gt("Copied") : gt("Copy")}
+                    {callbackUrlCopied ? gt`Copied` : gt`Copy`}
                   </Button>
                 </div>
               </div>
@@ -1594,10 +1571,8 @@ export function TeamGitHubSettingsSection({
       canManageTeamAutomationGitHub(currentMember.role) ? (
         <SettingsRow
           id="teams-github-automation"
-          title={gt("Team automation GitHub account (optional)")}
-          description={gt(
-            "Dedicated GitHub account used by team scheduled-task runs. Scheduled tasks never borrow a human member's token; when unconfigured, automation runs cleanly with no GitHub credentials.",
-          )}
+          title={gt`Team automation GitHub account (optional)`}
+          description={gt`Dedicated GitHub account used by team scheduled-task runs. Scheduled tasks never borrow a human member's token; when unconfigured, automation runs cleanly with no GitHub credentials.`}
           control={
             automationGitHubIdentity ? (
               <Badge variant="info" size="sm" data-testid="team-automation-github-status">
@@ -1676,7 +1651,7 @@ export function TeamGitHubSettingsSection({
                 autoComplete="off"
                 value={autoTokenInput}
                 onChange={(event) => setAutoTokenInput(event.currentTarget.value)}
-                placeholder={gt("github_pat_…")}
+                placeholder={gt`github_pat_…`}
                 disabled={savingAuto || !canManageAutomation}
               />
             </div>
@@ -1744,7 +1719,7 @@ export function TeamGitHubSettingsSection({
                     data-testid="team-automation-github-name-input"
                     value={autoGitNameInput}
                     onChange={(event) => setAutoGitNameInput(event.currentTarget.value)}
-                    placeholder={gt("From GitHub profile")}
+                    placeholder={gt`From GitHub profile`}
                     disabled={savingAuto || !canManageAutomation}
                   />
                 </div>
@@ -1760,7 +1735,7 @@ export function TeamGitHubSettingsSection({
                     data-testid="team-automation-github-email-input"
                     value={autoGitEmailInput}
                     onChange={(event) => setAutoGitEmailInput(event.currentTarget.value)}
-                    placeholder={gt("From GitHub profile")}
+                    placeholder={gt`From GitHub profile`}
                     disabled={savingAuto || !canManageAutomation}
                   />
                 </div>

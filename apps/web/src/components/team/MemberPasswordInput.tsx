@@ -38,7 +38,7 @@ export function MemberPasswordInput({
           size="sm"
           variant="outline"
           disabled={disabled}
-          aria-label={visible ? gt("Hide password") : gt("Show password")}
+          aria-label={visible ? gt`Hide password` : gt`Show password`}
           onClick={() => setVisible(!visible)}
         >
           {visible ? <T>Hide</T> : <T>Show</T>}

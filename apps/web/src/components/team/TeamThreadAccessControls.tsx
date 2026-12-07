@@ -71,9 +71,7 @@ export function TeamThreadAccessControls({
                   size="xs"
                   variant="ghost"
                   data-testid="team-thread-view-pill"
-                  aria-label={gt("Change thread view ({viewName})", {
-                    viewName: access.view.name,
-                  })}
+                  aria-label={gt`Change thread view (${{ viewName: access.view.name }})`}
                   disabled={isUpdatingView}
                 />
               }
@@ -120,7 +118,7 @@ export function TeamThreadAccessControls({
                 data-testid="team-thread-lock-button"
                 data-locked={access.locked ? "true" : "false"}
                 aria-pressed={access.locked}
-                aria-label={access.locked ? gt("Unlock thread") : gt("Lock thread")}
+                aria-label={access.locked ? gt`Unlock thread` : gt`Lock thread`}
                 disabled={isUpdatingLock}
                 onClick={() => void handleToggleLock()}
               />

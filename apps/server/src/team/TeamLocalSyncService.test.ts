@@ -44,7 +44,10 @@ const makeLocalSyncTestLayer = () => {
     Layer.provide(config),
   );
   const eventStore = EventStoreV2.layer.pipe(Layer.provideMerge(persistence));
-  const projectionStore = ProjectionStoreV2.layer.pipe(Layer.provideMerge(persistence));
+  const projectionStore = ProjectionStoreV2.layer.pipe(
+    Layer.provideMerge(persistence),
+    Layer.provide(NodeCrypto.layer),
+  );
   const eventSink = EventSink.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(eventStore, projectionStore, persistence)),
   );

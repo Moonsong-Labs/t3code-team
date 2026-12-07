@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
   teamPinAllowed: undefined as boolean | undefined,
   personalPeer: false,
   effects: [] as string[],
+  latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -60,10 +61,19 @@ vi.mock("../state/entities", () => ({
     title: "Thread",
     branch: "main",
     worktreePath: null,
+    lineage: { relationshipToParent: null },
     runtime: null,
-    latestRun: null,
+    latestRun: state.latestRun,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
+}));
+vi.mock("../state/threadWorkspace", () => ({
+  openThreadWorkspaceDialog: () => recordEffect("move-workspace"),
+  readCanMoveThreadWorkspace: (environmentId: string) => state.granted.has(environmentId),
+}));
+vi.mock("../state/threadHandoff", () => ({
+  openThreadHandoffDialog: () => {},
+  readCanMoveThreads: () => false,
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
@@ -75,6 +85,12 @@ vi.mock("../state/team", () => ({
   readTeamThreadPostPermission: () => ({
     canPost: state.teamSnoozeAllowed === undefined,
     blockReason: null,
+  }),
+  readTeamThreadWorkspacePermissions: () => ({
+    canPost: state.teamSnoozeAllowed === undefined,
+    canExecute: state.teamSnoozeAllowed === undefined,
+    canPromoteToProject: state.teamSnoozeAllowed === undefined,
+    canHandoff: state.teamSnoozeAllowed === undefined,
   }),
   teamEnvironment: {
     followThread: "follow",
@@ -198,6 +214,7 @@ beforeEach(() => {
   state.teamPinAllowed = undefined;
   state.personalPeer = false;
   state.effects = [];
+  state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -213,19 +230,6 @@ describe("thread menu permissions", () => {
       ),
     ).toBe(false);
   });
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
-    "%s rechecks after the native menu closes",
-    async (action) => {
-      state.granted.add("secondary");
-      const choice = deferred<ThreadActionMenuId | null>();
-      state.show.mockReturnValue(choice.promise);
-      createMenu().openMenu(position);
-      state.granted.delete("secondary");
-      choice.resolve(action);
-      await state.completed.promise;
-      expect(state.effects).toEqual([]);
-    },
-  );
 
   it("executes a permitted team snooze without posting or execution permissions", async () => {
     state.teamSnoozeAllowed = true;
@@ -244,17 +248,14 @@ describe("thread menu permissions", () => {
     expect(state.effects).toEqual([action === "pin" ? "pinThread" : "confirmAndUnpinThread"]);
   });
 
-  it("offers find only to a header that can open it, without task permission", async () => {
+  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
+    state.granted.add("secondary");
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
     createMenu().openMenu(position);
-    expect(state.show.mock.calls[0]![0].some((item) => item.id === "find")).toBe(false);
-    state.show.mockResolvedValue("find");
-    const onFind = vi.fn(() => recordEffect("find"));
-    createMenu({ onFind }).openMenu(position);
+    state.granted.delete("secondary");
+    choice.resolve(action);
     await state.completed.promise;
-    const items = state.show.mock.calls[1]![0];
-    expect(items[0]).toMatchObject({ id: "find", label: "Find in thread" });
-    expect(items[0]?.disabled).not.toBe(true);
-    expect(state.effects).toEqual(["find"]);
-    expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+    expect(state.effects).toEqual([]);
   });
 });

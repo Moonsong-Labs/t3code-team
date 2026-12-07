@@ -171,7 +171,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     event.preventDefault();
     const trimmedSlug = skillSlug.trim().toLowerCase();
     if (trimmedSlug.length === 0) {
-      reportError(gt("Could not save team skill"), new Error(gt("Enter a skill slug.")));
+      reportError(gt`Could not save team skill`, new Error(gt`Enter a skill slug.`));
       return;
     }
     setSavingSkill(true);
@@ -193,21 +193,21 @@ export function TeamSkillsAndPrepromptsSettingsSection({
       resetSkillForm(true);
       toastManager.add({
         type: "success",
-        title: gt("Team skill saved"),
+        title: gt`Team skill saved`,
         description: `/${result.value.slug} (rev ${result.value.revision})`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not save team skill"), squashAtomCommandFailure(result));
+      reportError(gt`Could not save team skill`, squashAtomCommandFailure(result));
     }
   };
 
   const handleDeleteSkill = async (skill: TeamSkill) => {
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt('Delete team skill "/{slug}"?', { slug: skill.slug }),
-        gt("This removes the skill from all teammates' isolated team profiles on next sync."),
+        gt`Delete team skill "/${{ slug: skill.slug }}"?`,
+        gt`This removes the skill from all teammates' isolated team profiles on next sync.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -217,11 +217,11 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     setDeletingSkillId(null);
     if (result._tag === "Success") {
       if (editingSkillId === skill.id) resetSkillForm(true);
-      toastManager.add({ type: "success", title: gt("Team skill deleted") });
+      toastManager.add({ type: "success", title: gt`Team skill deleted` });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not delete team skill"), squashAtomCommandFailure(result));
+      reportError(gt`Could not delete team skill`, squashAtomCommandFailure(result));
     }
   };
 
@@ -229,8 +229,8 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     event.preventDefault();
     if (prepromptName.trim().length === 0 || prepromptContent.trim().length === 0) {
       reportError(
-        gt("Could not save team pre-prompt"),
-        new Error(gt("Enter both a name and instruction text.")),
+        gt`Could not save team pre-prompt`,
+        new Error(gt`Enter both a name and instruction text.`),
       );
       return;
     }
@@ -251,21 +251,21 @@ export function TeamSkillsAndPrepromptsSettingsSection({
       resetPrepromptForm(true);
       toastManager.add({
         type: "success",
-        title: gt("Team pre-prompt saved"),
+        title: gt`Team pre-prompt saved`,
         description: `${result.value.name} (${formatTeamPrepromptScopeLabel(result.value.injectionScope, gt)})`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not save team pre-prompt"), squashAtomCommandFailure(result));
+      reportError(gt`Could not save team pre-prompt`, squashAtomCommandFailure(result));
     }
   };
 
   const handleDeletePreprompt = async (preprompt: TeamPreprompt) => {
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt('Delete team pre-prompt "{name}"?', { name: preprompt.name }),
-        gt("This instruction will no longer be injected into team threads."),
+        gt`Delete team pre-prompt "${{ name: preprompt.name }}"?`,
+        gt`This instruction will no longer be injected into team threads.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -278,11 +278,11 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     setDeletingPrepromptId(null);
     if (result._tag === "Success") {
       if (editingPrepromptId === preprompt.id) resetPrepromptForm(true);
-      toastManager.add({ type: "success", title: gt("Team pre-prompt deleted") });
+      toastManager.add({ type: "success", title: gt`Team pre-prompt deleted` });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not delete team pre-prompt"), squashAtomCommandFailure(result));
+      reportError(gt`Could not delete team pre-prompt`, squashAtomCommandFailure(result));
     }
   };
 
@@ -290,14 +290,12 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     return (
       <SettingsSection
         id="teams-skills"
-        title={gt("Team skills")}
+        title={gt`Team skills`}
         icon={<FileTextIcon className="size-4" />}
       >
         <SettingsRow
-          title={gt("Thread & per-turn instructions")}
-          description={gt(
-            "Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.",
-          )}
+          title={gt`Thread & per-turn instructions`}
+          description={gt`Personal Team agent instructions require individual owner approval through Cross-Thread Notes. Shared skills and pre-prompts are unavailable.`}
         />
       </SettingsSection>
     );
@@ -306,7 +304,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
     <>
       <SettingsSection
         id="teams-skills"
-        title={gt("Team skills")}
+        title={gt`Team skills`}
         icon={<FileTextIcon className="size-4" />}
         headerAction={
           canEditSkills && !showSkillForm ? (
@@ -327,10 +325,8 @@ export function TeamSkillsAndPrepromptsSettingsSection({
         }
       >
         <SettingsRow
-          title={gt("Pure Markdown skills (rev {revision})", { revision: assetsRevision })}
-          description={gt(
-            "Shared skills sync automatically into teammates' isolated team profiles without touching personal ~/.gemini, ~/.codex, or ~/.claude directories. Executable scripts and binaries are rejected.",
-          )}
+          title={gt`Pure Markdown skills (rev ${{ revision: assetsRevision }})`}
+          description={gt`Shared skills sync automatically into teammates' isolated team profiles without touching personal ~/.gemini, ~/.codex, or ~/.claude directories. Executable scripts and binaries are rejected.`}
         >
           <div className="mt-2 space-y-2 pb-3" data-testid="team-skills-list">
             {skills.length === 0 ? (
@@ -359,15 +355,12 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                         ) : null}
                         {skill.references.length > 0 ? (
                           <Badge variant="outline" size="sm">
-                            {gt("{count} refs", { count: skill.references.length })}
+                            {gt`${{ count: skill.references.length }} refs`}
                           </Badge>
                         ) : null}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {gt("Rev {revision} · Updated by {pseudo}", {
-                          revision: skill.revision,
-                          pseudo: updater,
-                        })}
+                        {gt`Rev ${{ revision: skill.revision }} · Updated by ${{ pseudo: updater }}`}
                       </p>
                     </div>
                     {canEditSkills ? (
@@ -410,10 +403,8 @@ export function TeamSkillsAndPrepromptsSettingsSection({
 
         {canEditSkills && showSkillForm ? (
           <SettingsRow
-            title={editingSkillId ? gt("Edit team skill") : gt("Create team skill")}
-            description={gt(
-              "Provide SKILL.md with YAML frontmatter (name & description) plus optional Markdown/text reference files.",
-            )}
+            title={editingSkillId ? gt`Edit team skill` : gt`Create team skill`}
+            description={gt`Provide SKILL.md with YAML frontmatter (name & description) plus optional Markdown/text reference files.`}
           >
             <form
               className="mt-2 space-y-3 pb-3"
@@ -508,7 +499,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                     <div className="flex items-center gap-2">
                       <Input
                         value={ref.path}
-                        aria-label={gt("Reference file path")}
+                        aria-label={gt`Reference file path`}
                         onChange={(event) => {
                           const nextPath = event.currentTarget.value;
                           setSkillRefs((prev) =>
@@ -523,9 +514,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                         type="button"
                         size="xs"
                         variant="ghost"
-                        aria-label={gt("Remove reference file {path}", {
-                          path: ref.path || gt("untitled"),
-                        })}
+                        aria-label={gt`Remove reference file ${{ path: ref.path || gt`untitled` }}`}
                         onClick={() =>
                           setSkillRefs((prev) => prev.filter((item) => item.key !== ref.key))
                         }
@@ -536,9 +525,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                     <Textarea
                       rows={3}
                       value={ref.content}
-                      aria-label={gt("Reference file contents for {path}", {
-                        path: ref.path || gt("untitled"),
-                      })}
+                      aria-label={gt`Reference file contents for ${{ path: ref.path || gt`untitled` }}`}
                       onChange={(event) => {
                         const nextContent = event.currentTarget.value;
                         setSkillRefs((prev) =>
@@ -587,7 +574,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
 
       <SettingsSection
         id="teams-preprompts"
-        title={gt("Team pre-prompts")}
+        title={gt`Team pre-prompts`}
         icon={<BookOpenIcon className="size-4" />}
         headerAction={
           canEditPreprompts && !showPrepromptForm ? (
@@ -608,10 +595,8 @@ export function TeamSkillsAndPrepromptsSettingsSection({
         }
       >
         <SettingsRow
-          title={gt("Thread & per-turn instructions")}
-          description={gt(
-            "Thread pre-prompts materialize once into isolated team profiles (prefix-cached, zero per-turn overhead). Turn pre-prompts re-inject on every turn so critical rules survive compaction.",
-          )}
+          title={gt`Thread & per-turn instructions`}
+          description={gt`Thread pre-prompts materialize once into isolated team profiles (prefix-cached, zero per-turn overhead). Turn pre-prompts re-inject on every turn so critical rules survive compaction.`}
         >
           <div className="mt-2 space-y-2 pb-3" data-testid="team-preprompts-list">
             {preprompts.length === 0 ? (
@@ -634,9 +619,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                           variant={preprompt.injectionScope === "turn" ? "info" : "outline"}
                           size="sm"
                         >
-                          {preprompt.injectionScope === "turn"
-                            ? gt("Every turn")
-                            : gt("Thread start")}
+                          {preprompt.injectionScope === "turn" ? gt`Every turn` : gt`Thread start`}
                         </Badge>
                         <Badge variant="outline" size="sm">
                           {formatTeamDriverLabel(preprompt.providerDriver, gt)}
@@ -651,10 +634,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                         {preprompt.content}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {gt("Rev {revision} · Updated by {pseudo}", {
-                          revision: preprompt.revision,
-                          pseudo: updater,
-                        })}
+                        {gt`Rev ${{ revision: preprompt.revision }} · Updated by ${{ pseudo: updater }}`}
                       </p>
                     </div>
                     {canEditPreprompts ? (
@@ -697,10 +677,8 @@ export function TeamSkillsAndPrepromptsSettingsSection({
 
         {canEditPreprompts && showPrepromptForm ? (
           <SettingsRow
-            title={editingPrepromptId ? gt("Edit team pre-prompt") : gt("Create team pre-prompt")}
-            description={gt(
-              "Choose 'Thread start' for general coding guidelines or 'Every turn' for short mandatory rules that must survive long sessions.",
-            )}
+            title={editingPrepromptId ? gt`Edit team pre-prompt` : gt`Create team pre-prompt`}
+            description={gt`Choose 'Thread start' for general coding guidelines or 'Every turn' for short mandatory rules that must survive long sessions.`}
           >
             <form
               className="mt-2 space-y-3 pb-3"
@@ -720,7 +698,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                     data-testid="team-preprompt-name-input"
                     value={prepromptName}
                     onChange={(event) => setPrepromptName(event.currentTarget.value)}
-                    placeholder={gt("Safety guardrails")}
+                    placeholder={gt`Safety guardrails`}
                   />
                 </div>
                 <div className="space-y-1">
@@ -801,9 +779,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                       }
                       data-testid="team-preprompt-codex-size-hint"
                     >
-                      {gt("{bytes} / 4,000 bytes (Codex per-turn limit)", {
-                        bytes: prepromptByteLength,
-                      })}
+                      {gt`${{ bytes: prepromptByteLength }} / 4,000 bytes (Codex per-turn limit)`}
                     </span>
                   ) : null}
                 </div>
@@ -813,7 +789,7 @@ export function TeamSkillsAndPrepromptsSettingsSection({
                   data-testid="team-preprompt-content-input"
                   value={prepromptContent}
                   onChange={(event) => setPrepromptContent(event.currentTarget.value)}
-                  placeholder={gt("Always run unit tests before declaring work complete.")}
+                  placeholder={gt`Always run unit tests before declaring work complete.`}
                 />
                 {appliesToCodexTurnCap ? (
                   <p className="text-2xs text-muted-foreground">

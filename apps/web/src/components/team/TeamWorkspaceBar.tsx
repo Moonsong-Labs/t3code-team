@@ -134,7 +134,7 @@ export function TeamWorkspaceBar({
   return (
     <div
       role="tablist"
-      aria-label={gt("Workspaces", { $id: "team.workspace.tabs" })}
+      aria-label={gt`Workspaces`}
       className="flex gap-2 overflow-x-auto px-2 py-1.5"
     >
       {tabs.map((tab, index) => (

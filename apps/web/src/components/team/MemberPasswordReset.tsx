@@ -44,14 +44,14 @@ export function MemberPasswordReset({
           if (result._tag === "Success") {
             toastManager.add({
               type: "success",
-              title: gt("Password reset. Active sessions revoked."),
+              title: gt`Password reset. Active sessions revoked.`,
             });
             setOpen(false);
             setPassword("");
           } else if (!isAtomCommandInterrupted(result)) {
             toastManager.add({
               type: "error",
-              title: gt("Could not reset password"),
+              title: gt`Could not reset password`,
               description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? undefined,
             });
           }

@@ -26,15 +26,15 @@ export function TeamColleaguesToggle() {
 
   const shortcut = shortcutLabelForCommand(keybindings, "team.toggleColleagues");
   const allTeamLabel = showColleagues
-    ? gt("Show my threads only (currently: All team)")
-    : gt("Show all team threads");
+    ? gt`Show my threads only (currently: All team)`
+    : gt`Show all team threads`;
   const allTeamTooltip = shortcut ? `${allTeamLabel} (${shortcut})` : allTeamLabel;
 
   const followedLabel = showFollowedOnly
-    ? gt("Show my threads only (currently: Followed)")
+    ? gt`Show my threads only (currently: Followed)`
     : followedCount > 0
-      ? gt("Show followed threads only ({count})", { count: followedCount })
-      : gt("Show followed threads only");
+      ? gt`Show followed threads only (${{ count: followedCount }})`
+      : gt`Show followed threads only`;
 
   return (
     <>

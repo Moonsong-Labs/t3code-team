@@ -24,7 +24,7 @@ export function TeamThreadFollowedBadge({
           <span
             data-testid="team-thread-followed-badge"
             role="img"
-            aria-label={gt("Following thread")}
+            aria-label={gt`Following thread`}
             className="inline-flex shrink-0 items-center text-muted-foreground/75"
           />
         }

@@ -148,15 +148,15 @@ export function TeamProvidersSettingsSection({
     const trimmedId = (editingProviderId ?? instanceIdInput).trim();
     if (trimmedId.length === 0) {
       reportError(
-        gt("Could not save team provider"),
-        new Error(gt("Enter a provider instance ID (for example, team-openai).")),
+        gt`Could not save team provider`,
+        new Error(gt`Enter a provider instance ID (for example, team-openai).`),
       );
       return;
     }
     if (strategyInput === "proxy" && upstreamBaseUrlInput.trim().length === 0) {
       reportError(
-        gt("Could not save team provider"),
-        new Error(gt("Proxy providers require an upstream base URL.")),
+        gt`Could not save team provider`,
+        new Error(gt`Proxy providers require an upstream base URL.`),
       );
       return;
     }
@@ -182,13 +182,13 @@ export function TeamProvidersSettingsSection({
       resetForm(true);
       toastManager.add({
         type: "success",
-        title: gt("Team provider saved"),
+        title: gt`Team provider saved`,
         description: result.value.displayName ?? result.value.providerInstanceId,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not save team provider"), squashAtomCommandFailure(result));
+      reportError(gt`Could not save team provider`, squashAtomCommandFailure(result));
     }
   };
 
@@ -196,10 +196,8 @@ export function TeamProvidersSettingsSection({
     const label = provider.displayName ?? provider.providerInstanceId;
     const confirmed = await confirmTeamDestructiveAction(
       [
-        gt('Remove team provider "{name}"?', { name: label }),
-        gt(
-          "Stored credentials will be deleted and teammates will no longer be able to run turns with this provider.",
-        ),
+        gt`Remove team provider "${{ name: label }}"?`,
+        gt`Stored credentials will be deleted and teammates will no longer be able to run turns with this provider.`,
       ].join("\n"),
     );
     if (!confirmed) return;
@@ -216,12 +214,12 @@ export function TeamProvidersSettingsSection({
       }
       toastManager.add({
         type: "success",
-        title: gt("Team provider removed"),
+        title: gt`Team provider removed`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not remove team provider"), squashAtomCommandFailure(result));
+      reportError(gt`Could not remove team provider`, squashAtomCommandFailure(result));
     }
   };
 
@@ -234,14 +232,14 @@ export function TeamProvidersSettingsSection({
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not load provider usage"), squashAtomCommandFailure(result));
+      reportError(gt`Could not load provider usage`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <SettingsSection
       id="teams-providers"
-      title={gt("Team providers")}
+      title={gt`Team providers`}
       icon={<CloudIcon className="size-4" />}
       headerAction={
         canManage && !showForm ? (
@@ -262,15 +260,11 @@ export function TeamProvidersSettingsSection({
       }
     >
       <SettingsRow
-        title={gt("Zero-config provider delivery")}
+        title={gt`Zero-config provider delivery`}
         description={
           canManage
-            ? gt(
-                "Configure authorized API keys once on the Team Server. Teammates automatically receive isolated team providers without signing in locally. Personal consumer subscriptions are not allowed.",
-              )
-            : gt(
-                "Team providers are configured by team admins on the Team Server and automatically provisioned to your isolated team profiles.",
-              )
+            ? gt`Configure authorized API keys once on the Team Server. Teammates automatically receive isolated team providers without signing in locally. Personal consumer subscriptions are not allowed.`
+            : gt`Team providers are configured by team admins on the Team Server and automatically provisioned to your isolated team profiles.`
         }
       >
         <div className="mt-2 space-y-2 pb-3" data-testid="team-providers-list">
@@ -323,7 +317,7 @@ export function TeamProvidersSettingsSection({
                         <>
                           {provider.providerInstanceId}
                           {provider.upstreamBaseUrl ? ` · ${provider.upstreamBaseUrl}` : ""}
-                          {` · ${gt("Updated by {pseudo}", { pseudo: updater })}`}
+                          {` · ${gt`Updated by ${{ pseudo: updater }}`}`}
                         </>
                       )}
                     </p>
@@ -361,10 +355,8 @@ export function TeamProvidersSettingsSection({
 
       {canManage && showForm ? (
         <SettingsRow
-          title={editingProviderId ? gt("Edit team provider") : gt("Add team provider")}
-          description={gt(
-            "Secrets are write-only and stored encrypted on the Team Server. Leave secret fields blank when updating metadata to keep stored credentials.",
-          )}
+          title={editingProviderId ? gt`Edit team provider` : gt`Add team provider`}
+          description={gt`Secrets are write-only and stored encrypted on the Team Server. Leave secret fields blank when updating metadata to keep stored credentials.`}
         >
           <form
             className="mt-2 space-y-3 pb-3"
@@ -401,7 +393,7 @@ export function TeamProvidersSettingsSection({
                   data-testid="team-provider-name-input"
                   value={displayNameInput}
                   onChange={(event) => setDisplayNameInput(event.currentTarget.value)}
-                  placeholder={gt("Company OpenAI")}
+                  placeholder={gt`Company OpenAI`}
                 />
               </div>
             </div>
@@ -593,8 +585,8 @@ export function TeamProvidersSettingsSection({
 
       {canManage ? (
         <SettingsRow
-          title={gt("Centralized provider usage")}
-          description={gt("Per-member API proxy request counts recorded on this Team Server.")}
+          title={gt`Centralized provider usage`}
+          description={gt`Per-member API proxy request counts recorded on this Team Server.`}
         >
           <div className="mt-2 space-y-2 pb-3">
             <div>
@@ -631,7 +623,7 @@ export function TeamProvidersSettingsSection({
                         {formatTeamDeliveryStrategyLabel(row.strategy, gt)})
                       </span>
                       <span className="text-muted-foreground">
-                        {gt("{count} requests", { count: row.requestCount })}
+                        {gt`${{ count: row.requestCount }} requests`}
                       </span>
                     </div>
                   ))

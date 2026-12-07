@@ -871,6 +871,21 @@ export const authorizeChildThreadCreation = Effect.fn("TeamMcpAccess.authorizeCh
         inheritedViewId = teamAutomation.viewId;
       }
     }
+    if (inheritedViewId === undefined && input?.projectId !== undefined) {
+      const repositoryOption = yield* Effect.serviceOption(TeamRepository);
+      if (Option.isSome(repositoryOption)) {
+        const assignment = yield* repositoryOption.value
+          .getProjectAssignment(input.projectId)
+          .pipe(
+            Effect.mapError(() =>
+              forbiddenFailure("Could not verify team project view permissions."),
+            ),
+          );
+        if (Option.isSome(assignment) && assignment.value.defaultViewId !== null) {
+          inheritedViewId = assignment.value.defaultViewId;
+        }
+      }
+    }
     const scopeOption = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
     if (Option.isSome(scopeOption)) {
       yield* teamService

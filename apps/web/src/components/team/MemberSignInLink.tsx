@@ -56,18 +56,18 @@ export function MemberSignInLink({
           if (result._tag === "Success") setToken(result.value.token);
         }}
       >
-        {gt("Sign-in link", { $id: "team.reconnect.action" })}
+        {gt`Sign-in link`}
       </Button>
       {token ? (
         <>
           <Input
-            aria-label={gt("Web sign-in link", { $id: "team.reconnect.web" })}
+            aria-label={gt`Web sign-in link`}
             readOnly
             value={web.toString()}
             onFocus={(event) => event.currentTarget.select()}
           />
           <Input
-            aria-label={gt("Desktop sign-in link", { $id: "team.reconnect.desktop" })}
+            aria-label={gt`Desktop sign-in link`}
             readOnly
             value={desktop.toString()}
             onFocus={(event) => event.currentTarget.select()}

@@ -24,12 +24,12 @@ export function TeamGitHubReconnectNotice() {
       shown.current.set(key, identity.updatedAt);
       toastManager.add({
         type: "warning",
-        title: gt("Reconnect with GitHub"),
+        title: gt`Reconnect with GitHub`,
         description: identity.reconnectReason
           ? `${team.name} · ${identity.reconnectReason}`
           : team.name,
         actionProps: {
-          children: gt("Reconnect"),
+          children: gt`Reconnect`,
           onClick: () =>
             void navigate({
               to: "/settings/teams",

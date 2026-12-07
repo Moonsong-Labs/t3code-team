@@ -81,11 +81,8 @@ export function TeamMembersSettingsSection({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Member role updated"),
-        description: gt("{pseudo} is now {role}.", {
-          pseudo: result.value.pseudo,
-          role: formatTeamRoleLabel(result.value.role, gt),
-        }),
+        title: gt`Member role updated`,
+        description: gt`${{ pseudo: result.value.pseudo }} is now ${{ role: formatTeamRoleLabel(result.value.role, gt) }}.`,
       });
       return;
     }
@@ -93,8 +90,8 @@ export function TeamMembersSettingsSection({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not update member role"),
-        description: thrownErrorMessage(error, m) ?? gt("Could not update member role"),
+        title: gt`Could not update member role`,
+        description: thrownErrorMessage(error, m) ?? gt`Could not update member role`,
       });
     }
   };
@@ -103,8 +100,8 @@ export function TeamMembersSettingsSection({
     if (member.status === nextStatus) return;
     if (nextStatus === "removed") {
       const confirmMessage = [
-        gt('Remove "{pseudo}" from the team?', { pseudo: member.pseudo }),
-        gt("This revokes all their sessions. Removed members cannot be reactivated."),
+        gt`Remove "${{ pseudo: member.pseudo }}" from the team?`,
+        gt`This revokes all their sessions. Removed members cannot be reactivated.`,
       ].join("\n");
       const confirmed = await confirmTeamDestructiveAction(confirmMessage);
       if (!confirmed) return;
@@ -120,10 +117,10 @@ export function TeamMembersSettingsSection({
         type: "success",
         title:
           nextStatus === "active"
-            ? gt("Member reactivated")
+            ? gt`Member reactivated`
             : nextStatus === "suspended"
-              ? gt("Member suspended")
-              : gt("Member removed"),
+              ? gt`Member suspended`
+              : gt`Member removed`,
         description: result.value.pseudo,
       });
       return;
@@ -132,8 +129,8 @@ export function TeamMembersSettingsSection({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Could not update member status"),
-        description: thrownErrorMessage(error, m) ?? gt("Could not update member status"),
+        title: gt`Could not update member status`,
+        description: thrownErrorMessage(error, m) ?? gt`Could not update member status`,
       });
     }
   };
@@ -141,7 +138,7 @@ export function TeamMembersSettingsSection({
   return (
     <SettingsSection
       id="teams-members"
-      title={gt("Members")}
+      title={gt`Members`}
       icon={<ShieldIcon className="size-4" />}
     >
       <div className="divide-y divide-border/60">
@@ -218,13 +215,13 @@ export function TeamMembersSettingsSection({
                     <SelectTrigger
                       size="sm"
                       data-testid={`team-member-role-select-${member.pseudo}`}
-                      aria-label={gt("Role for {pseudo}", { pseudo: member.pseudo })}
+                      aria-label={gt`Role for ${{ pseudo: member.pseudo }}`}
                     >
                       <SelectValue>
                         {personal
                           ? member.id === team.creatorMemberId
-                            ? gt("Creator")
-                            : gt("Member")
+                            ? gt`Creator`
+                            : gt`Member`
                           : formatTeamRoleLabel(member.role, gt)}
                       </SelectValue>
                     </SelectTrigger>
@@ -244,8 +241,8 @@ export function TeamMembersSettingsSection({
                   <Badge variant="secondary" size="sm">
                     {personal
                       ? member.id === team.creatorMemberId
-                        ? gt("Creator")
-                        : gt("Member")
+                        ? gt`Creator`
+                        : gt`Member`
                       : formatTeamRoleLabel(member.role, gt)}
                   </Badge>
                 )}

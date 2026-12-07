@@ -956,7 +956,7 @@ it.layer(NodeServices.layer)("bwrapSandbox validation, worktrees & fail-closed p
           NodeFS.mkdirSync(codexShadow, { recursive: true });
 
           // 3. Codex spawn integration: explicit extraSocketPaths + shadow/shared profile binds + extendEnv: false.
-          const codexCmd = yield* makeCodexAppServerSpawnCommand({
+          const { command: codexCmd } = yield* makeCodexAppServerSpawnCommand({
             command: fakeCodex,
             args: ["app-server"],
             cwd: wtDir,
@@ -1001,6 +1001,10 @@ it.layer(NodeServices.layer)("bwrapSandbox validation, worktrees & fail-closed p
           const fakeHandle = ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(4242),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({
+              _tag: "Exited",
+              code: ChildProcessSpawner.ExitCode(0),
+            }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,

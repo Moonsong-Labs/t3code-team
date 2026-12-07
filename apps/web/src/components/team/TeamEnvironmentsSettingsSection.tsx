@@ -60,7 +60,7 @@ function formatEnvRuleSummary(
 ): string {
   const parts: string[] = [];
   if (rule.roles.length === ALL_TEAM_ROLES.length) {
-    parts.push(gt("All roles"));
+    parts.push(gt`All roles`);
   } else if (rule.roles.length > 0) {
     parts.push(rule.roles.map((role) => formatTeamRoleLabel(role, gt)).join(", "));
   }
@@ -69,7 +69,7 @@ function formatEnvRuleSummary(
     parts.push(names.join(", "));
   }
   if (parts.length === 0) {
-    return gt("No members (restricted)");
+    return gt`No members (restricted)`;
   }
   return parts.join(" · ");
 }
@@ -220,8 +220,8 @@ export function TeamEnvironmentsSettingsSection({
     const pairingCode = attachCode.trim();
     if (!isExistingPeer && (!url || !pairingCode)) {
       reportError(
-        gt("Could not attach environment"),
-        new Error(gt("Enter both the remote server URL and pairing code.")),
+        gt`Could not attach environment`,
+        new Error(gt`Enter both the remote server URL and pairing code.`),
       );
       return;
     }
@@ -247,13 +247,13 @@ export function TeamEnvironmentsSettingsSection({
       peerLinksQuery.refresh();
       toastManager.add({
         type: "success",
-        title: gt("Remote environment attached"),
+        title: gt`Remote environment attached`,
         description: result.value.name,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not attach environment"), squashAtomCommandFailure(result));
+      reportError(gt`Could not attach environment`, squashAtomCommandFailure(result));
     }
   };
 
@@ -277,12 +277,12 @@ export function TeamEnvironmentsSettingsSection({
       setEditDraft(null);
       toastManager.add({
         type: "success",
-        title: gt("Environment access updated"),
+        title: gt`Environment access updated`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not update environment"), squashAtomCommandFailure(result));
+      reportError(gt`Could not update environment`, squashAtomCommandFailure(result));
     }
   };
 
@@ -290,16 +290,12 @@ export function TeamEnvironmentsSettingsSection({
     const confirmed = await confirmTeamDestructiveAction(
       unlinkPeer
         ? [
-            gt('Detach and unlink "{name}" from this team?', { name: env.name }),
-            gt(
-              "Team members will lose access to this environment and the Team Server's peer link to it will be removed.",
-            ),
+            gt`Detach and unlink "${{ name: env.name }}" from this team?`,
+            gt`Team members will lose access to this environment and the Team Server's peer link to it will be removed.`,
           ].join("\n")
         : [
-            gt('Detach "{name}" from this team (keep peer link)?', { name: env.name }),
-            gt(
-              "Team members will lose access to this environment, while keeping the underlying peer link configured on this server.",
-            ),
+            gt`Detach "${{ name: env.name }}" from this team (keep peer link)?`,
+            gt`Team members will lose access to this environment, while keeping the underlying peer link configured on this server.`,
           ].join("\n"),
     );
     if (!confirmed) return;
@@ -315,20 +311,20 @@ export function TeamEnvironmentsSettingsSection({
       toastManager.add({
         type: "success",
         title: unlinkPeer
-          ? gt("Environment detached and unlinked")
-          : gt("Environment detached (peer link kept)"),
+          ? gt`Environment detached and unlinked`
+          : gt`Environment detached (peer link kept)`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt("Could not detach environment"), squashAtomCommandFailure(result));
+      reportError(gt`Could not detach environment`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <SettingsSection
       id="teams-environments"
-      title={gt("Environments")}
+      title={gt`Environments`}
       icon={<ServerIcon className="size-4" />}
       headerAction={
         canManage && canAttachScope && !showAttachForm ? (
@@ -349,15 +345,11 @@ export function TeamEnvironmentsSettingsSection({
       }
     >
       <SettingsRow
-        title={gt("Team execution environments")}
+        title={gt`Team execution environments`}
         description={
           singleAccountMode
-            ? gt(
-                "The default team server runs agents under the same OS account as the team service. Use a local environment for personal scheduled tasks.",
-              )
-            : gt(
-                "Configure who can launch and execute threads on the default team server and any attached remote environments.",
-              )
+            ? gt`The default team server runs agents under the same OS account as the team service. Use a local environment for personal scheduled tasks.`
+            : gt`Configure who can launch and execute threads on the default team server and any attached remote environments.`
         }
       >
         <div className="mt-2 space-y-2 pb-3" data-testid="team-environments-list">
@@ -382,9 +374,7 @@ export function TeamEnvironmentsSettingsSection({
                     ) : null}
                   </div>
                   <p className="text-muted-foreground">
-                    {gt("Access: {summary}", {
-                      summary: formatEnvRuleSummary(env.accessRule, memberById, gt),
-                    })}
+                    {gt`Access: ${{ summary: formatEnvRuleSummary(env.accessRule, memberById, gt) }}`}
                   </p>
                 </div>
                 {canManage ? (
@@ -448,10 +438,8 @@ export function TeamEnvironmentsSettingsSection({
 
       {showAttachForm && canManage ? (
         <SettingsRow
-          title={gt("Attach remote environment")}
-          description={gt(
-            "Attach an already-linked peer environment or link a new remote T3 Code server by URL and pairing code (or paste a full pairing link).",
-          )}
+          title={gt`Attach remote environment`}
+          description={gt`Attach an already-linked peer environment or link a new remote T3 Code server by URL and pairing code (or paste a full pairing link).`}
         >
           <form
             className="mt-2 space-y-3 pb-3"
@@ -480,17 +468,17 @@ export function TeamEnvironmentsSettingsSection({
                   >
                     <SelectValue>
                       {selectedExistingPeer
-                        ? gt("Linked peer: {label}", { label: selectedExistingPeer.label })
-                        : gt("Link a new remote server")}
+                        ? gt`Linked peer: ${{ label: selectedExistingPeer.label }}`
+                        : gt`Link a new remote server`}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value={NEW_PEER_SENTINEL}>
-                      {gt("Link a new remote server")}
+                      {gt`Link a new remote server`}
                     </SelectItem>
                     {unattachedPeers.map((peer) => (
                       <SelectItem key={peer.environmentId} value={peer.environmentId}>
-                        {gt("Linked peer: {label}", { label: peer.label })}
+                        {gt`Linked peer: ${{ label: peer.label }}`}
                       </SelectItem>
                     ))}
                   </SelectPopup>
@@ -535,16 +523,14 @@ export function TeamEnvironmentsSettingsSection({
                         onChange={(event) =>
                           applyPairingPasteIfPresent(event.currentTarget.value, "code")
                         }
-                        placeholder={gt("Pairing code")}
+                        placeholder={gt`Pairing code`}
                       />
                     </div>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      aria-label={
-                        showAttachCode ? gt("Hide pairing code") : gt("Reveal pairing code")
-                      }
+                      aria-label={showAttachCode ? gt`Hide pairing code` : gt`Reveal pairing code`}
                       data-testid="team-env-attach-code-toggle"
                       onClick={() => setShowAttachCode((visible) => !visible)}
                     >
@@ -571,7 +557,7 @@ export function TeamEnvironmentsSettingsSection({
                 data-testid="team-env-attach-name"
                 value={attachName}
                 onChange={(event) => setAttachName(event.currentTarget.value)}
-                placeholder={selectedExistingPeer?.label ?? gt("e.g. GPU Runner")}
+                placeholder={selectedExistingPeer?.label ?? gt`e.g. GPU Runner`}
               />
             </div>
 
@@ -652,10 +638,8 @@ export function TeamEnvironmentsSettingsSection({
 
       {editDraft && canManage ? (
         <SettingsRow
-          title={gt("Edit environment access")}
-          description={gt(
-            "Update the display name and execution permissions for this environment.",
-          )}
+          title={gt`Edit environment access`}
+          description={gt`Update the display name and execution permissions for this environment.`}
         >
           <form
             className="mt-2 space-y-3 pb-3"

@@ -26,13 +26,13 @@ import { Spinner } from "../ui/spinner";
 export function formatTeamRoleLabel(role: TeamRole, gt: ReturnType<typeof useGT>): string {
   switch (role) {
     case "owner":
-      return gt("Owner", { $context: "team member role" });
+      return gt({ context: "team member role" })`Owner`;
     case "admin":
-      return gt("Admin", { $context: "team member role" });
+      return gt({ context: "team member role" })`Admin`;
     case "modo":
-      return gt("Modo", { $context: "team member role" });
+      return gt({ context: "team member role" })`Modo`;
     case "regular":
-      return gt("Regular", { $context: "team member role" });
+      return gt({ context: "team member role" })`Regular`;
   }
 }
 
@@ -90,7 +90,7 @@ export function TeamJoinForm({
     }
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
-    setErrorMessage(thrownErrorMessage(error, m) ?? gt("Could not verify this team invite."));
+    setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads invite preview metadata when opening a team join link
@@ -113,15 +113,15 @@ export function TeamJoinForm({
     const trimmedToken = parsedInvite?.token ?? token.trim();
     const normalizedPseudo = normalizeTeamPseudo(pseudo);
     if (trimmedServer.length === 0) {
-      setErrorMessage(gt("Enter a team server URL."));
+      setErrorMessage(gt`Enter a team server URL.`);
       return;
     }
     if (!passwordMode && trimmedToken.length === 0) {
-      setErrorMessage(gt("Enter a team invite token."));
+      setErrorMessage(gt`Enter a team invite token.`);
       return;
     }
     if (!trimmedToken.startsWith("t3team_reconnect_") && normalizedPseudo.length < 2) {
-      setErrorMessage(gt("Choose a pseudo with at least 2 characters."));
+      setErrorMessage(gt`Choose a pseudo with at least 2 characters.`);
       return;
     }
 
@@ -151,7 +151,7 @@ export function TeamJoinForm({
     }
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
-    setErrorMessage(thrownErrorMessage(error, m) ?? gt("Could not join the team."));
+    setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not join the team.`);
   };
 
   return (
@@ -199,7 +199,7 @@ export function TeamJoinForm({
             <span className="text-sm font-medium text-foreground">{preview.teamName}</span>
             <Badge variant="secondary" size="sm">
               {preview.teamType === "personal"
-                ? gt("Personal Team")
+                ? gt`Personal Team`
                 : formatTeamRoleLabel(preview.role, gt)}
             </Badge>
           </div>
@@ -258,7 +258,7 @@ export function TeamJoinForm({
             data-testid="team-join-pseudo-input"
             value={pseudo}
             onChange={(event) => setPseudo(event.currentTarget.value)}
-            placeholder={gt("e.g. alice")}
+            placeholder={gt`e.g. alice`}
             autoComplete={passwordMode ? "username" : "off"}
             disabled={submitting}
           />
@@ -317,12 +317,9 @@ export function TeamJoinForm({
             </>
           ) : token.startsWith("t3team_reconnect_") ? (
             preview?.prefilledPseudo ? (
-              gt("Sign in as {pseudo}", {
-                pseudo: preview.prefilledPseudo,
-                $id: "team.reconnect.confirm",
-              })
+              gt`Sign in as ${{ pseudo: preview.prefilledPseudo }}`
             ) : (
-              gt("Sign in")
+              gt`Sign in`
             )
           ) : passwordMode ? (
             <T>Sign in</T>

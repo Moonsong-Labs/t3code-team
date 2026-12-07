@@ -99,11 +99,9 @@ function TeamJoinRouteView() {
         />
       ) : null}
       <StandalonePageHeader
-        context={gt("Team invite")}
-        title={gt("Join a team server")}
-        description={gt(
-          "Confirm your pseudo to redeem this invite and link the shared team server to your app.",
-        )}
+        context={gt`Team invite`}
+        title={gt`Join a team server`}
+        description={gt`Confirm your pseudo to redeem this invite and link the shared team server to your app.`}
       />
       {canJoin ? (
         <div className="mt-6">
@@ -121,8 +119,8 @@ function TeamJoinRouteView() {
               closeTeamJoinDialog();
               toastManager.add({
                 type: "success",
-                title: gt("Joined {teamName}", { teamName: result.team.name }),
-                description: gt("Connected as {pseudo}.", { pseudo: result.member.pseudo }),
+                title: gt`Joined ${{ teamName: result.team.name }}`,
+                description: gt`Connected as ${{ pseudo: result.member.pseudo }}.`,
               });
               void navigate({ to: "/", replace: true });
             }}

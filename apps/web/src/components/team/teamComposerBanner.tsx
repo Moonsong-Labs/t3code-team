@@ -48,25 +48,16 @@ export function formatTeamThreadEnvBlockReason(
   if (envAccess.reason === "own_local_mirror") {
     return options?.canOpenLocalThread
       ? resolve(
-          msg(
-            "This thread runs on your local environment ({environment}). Open the live local thread to continue sending messages.",
-            { environment: envAccess.environmentLabel },
-          ),
+          msg`This thread runs on your local environment (${{ environment: envAccess.environmentLabel }}). Open the live local thread to continue sending messages.`,
         )
       : resolve(
-          msg(
-            "This thread runs on your local environment ({environment}), which is not connected here. Open it on that machine or fork it to an accessible environment.",
-            { environment: envAccess.environmentLabel },
-          ),
+          msg`This thread runs on your local environment (${{ environment: envAccess.environmentLabel }}), which is not connected here. Open it on that machine or fork it to an accessible environment.`,
         );
   }
   if (envAccess.reason === "other_member_local") {
     return ownerPseudo
       ? resolve(
-          msg(
-            "This thread runs exclusively on {owner}'s local machine. Fork it to an accessible environment or leave a note instead.",
-            { owner: ownerPseudo },
-          ),
+          msg`This thread runs exclusively on ${{ owner: ownerPseudo }}'s local machine. Fork it to an accessible environment or leave a note instead.`,
         )
       : resolve(
           msg(
@@ -135,10 +126,10 @@ export function teamInaccessibleEnvironmentBannerItem(input: {
     ? resolve(msg("Viewing mirrored copy of your local thread"))
     : envAccess.reason === "other_member_local"
       ? ownerPseudo
-        ? resolve(msg("Running on {owner}'s local environment", { owner: ownerPseudo }))
+        ? resolve(msg`Running on ${{ owner: ownerPseudo }}'s local environment`)
         : resolve(msg("Running on owner's local environment"))
       : environmentLabel
-        ? resolve(msg("Environment restricted ({environment})", { environment: environmentLabel }))
+        ? resolve(msg`Environment restricted (${{ environment: environmentLabel }})`)
         : resolve(msg("Environment restricted"));
 
   const description = formatTeamThreadEnvBlockReason(envAccess, ownerPseudo, resolve, {
@@ -213,7 +204,7 @@ export function teamNoteModeComposerBannerItem(input: {
     title: (
       <span data-testid="team-note-mode-banner">
         {ownerPseudo
-          ? resolve(msg("Note mode: leave a note for {owner}", { owner: ownerPseudo }))
+          ? resolve(msg`Note mode: leave a note for ${{ owner: ownerPseudo }}`)
           : resolve(msg("Note mode: leave a note for the thread owner"))}
       </span>
     ),
@@ -249,14 +240,9 @@ export function teamPendingNotesComposerBannerItem(input: {
     title: (
       <span data-testid="team-pending-notes-bar" data-pending-count={pendingNotes.length}>
         {pendingNotes.length === 1
-          ? resolve(
-              msg("1 pending note from {authors}. Accept or reject before sending.", { authors }),
-            )
+          ? resolve(msg`1 pending note from ${{ authors }}. Accept or reject before sending.`)
           : resolve(
-              msg("{count} pending notes from {authors}. Accept or reject before sending.", {
-                count: pendingNotes.length,
-                authors,
-              }),
+              msg`${{ count: pendingNotes.length }} pending notes from ${{ authors }}. Accept or reject before sending.`,
             )}
       </span>
     ),
@@ -284,9 +270,7 @@ export function teamMissingGitHubComposerBannerItem(
     icon: <AlertCircleIcon aria-hidden className="size-3.5" />,
     title: (
       <span data-testid="team-github-missing-banner">
-        {resolve(
-          msg("This thread cannot interact with GitHub", { $id: "team.github.missing.title" }),
-        )}
+        {resolve(msg("This thread cannot interact with GitHub"))}
       </span>
     ),
     description: teamState.singleAccountMode
@@ -298,7 +282,6 @@ export function teamMissingGitHubComposerBannerItem(
       : resolve(
           msg(
             "Git push, pull requests, issues, and CI are unavailable until you connect your GitHub account.",
-            { $id: "team.github.missing.description" },
           ),
         ),
     actions: (
@@ -308,7 +291,7 @@ export function teamMissingGitHubComposerBannerItem(
         data-testid="team-github-setup"
         onClick={() => openTeamGitHubOnboarding(teamEnvironmentId)}
       >
-        {resolve(msg("Set up GitHub authentication", { $id: "team.github.missing.setup" }))}
+        {resolve(msg("Set up GitHub authentication"))}
       </Button>
     ),
   };

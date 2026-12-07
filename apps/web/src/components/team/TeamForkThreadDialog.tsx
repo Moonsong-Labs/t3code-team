@@ -106,9 +106,7 @@ export function TeamForkThreadDialogHost() {
   if (request === null) return null;
 
   const personal = teamState.team?.teamType === "personal";
-  const personalForkHint = gt(
-    "Add or clone this repository in your own local environment, then choose a local provider to fork this thread.",
-  );
+  const personalForkHint = gt`Add or clone this repository in your own local environment, then choose a local provider to fork this thread.`;
   const repoKey = extractProjectRepoIdentityKey(request.repositoryIdentity);
   const accessibleTeamEnvs = listAccessibleTeamEnvironments(teamState);
   const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
@@ -144,7 +142,7 @@ export function TeamForkThreadDialogHost() {
       options.push({
         environmentId: primaryEnvironmentId,
         projectId: localProjectId,
-        label: localEnv?.label ?? gt("My local environment"),
+        label: localEnv?.label ?? gt`My local environment`,
         isLocal: true,
         isDefaultTeam: false,
       });
@@ -209,21 +207,17 @@ export function TeamForkThreadDialogHost() {
       toastManager.add({
         type: "error",
         title: personal
-          ? gt("No providers available")
-          : gt("No compatible team provider available on {environment}", {
-              environment: option.label,
-            }),
+          ? gt`No providers available`
+          : gt`No compatible team provider available on ${{ environment: option.label }}`,
         description: personal
           ? personalForkHint
           : option.isLocal
-            ? gt(
-                "Remote-only team providers cannot run locally. Choose a remote team environment or ask an admin to enable a local-compatible team provider.",
-              )
-            : gt("No enabled team provider is available on this target environment."),
+            ? gt`Remote-only team providers cannot run locally. Choose a remote team environment or ask an admin to enable a local-compatible team provider.`
+            : gt`No enabled team provider is available on this target environment.`,
       });
       return;
     }
-    const forkTitle = gt("{title} (fork)", { title: request.sourceThreadTitle });
+    const forkTitle = gt`${{ title: request.sourceThreadTitle }} (fork)`;
     const teamAccess =
       option.isLocal || option.environmentId === request.teamEnvironmentId
         ? prepareTeamThreadAccess(option.environmentId, targetThreadId, {
@@ -272,8 +266,8 @@ export function TeamForkThreadDialogHost() {
       });
       toastManager.add({
         type: "success",
-        title: gt("Thread forked"),
-        description: gt("Created on {environment}.", { environment: option.label }),
+        title: gt`Thread forked`,
+        description: gt`Created on ${{ environment: option.label }}.`,
       });
       return;
     }
@@ -299,15 +293,15 @@ export function TeamForkThreadDialogHost() {
         closeTeamForkDialog();
         toastManager.add({
           type: "info",
-          title: gt("Fork draft prepared"),
+          title: gt`Fork draft prepared`,
           description:
-            thrownErrorMessage(error, m) ?? gt("Review the handoff prompt and send to start."),
+            thrownErrorMessage(error, m) ?? gt`Review the handoff prompt and send to start.`,
         });
         return;
       }
       toastManager.add({
         type: "error",
-        title: gt("Could not fork thread"),
+        title: gt`Could not fork thread`,
         description: thrownErrorMessage(error, m) ?? undefined,
       });
     }

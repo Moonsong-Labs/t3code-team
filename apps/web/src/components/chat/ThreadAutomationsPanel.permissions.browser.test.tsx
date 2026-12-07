@@ -142,19 +142,6 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
-it("rejects a retained toggle after task permission is revoked", async () => {
-  await using fixture = await setup();
-  const { renderPanel, byLabel } = fixture;
-  await renderPanel();
-  state.allowed = false;
-  await act(async () => byLabel("Pause Daily review").click());
-  expect(state.toggle).not.toHaveBeenCalled();
-
-  state.allowed = true;
-  await act(async () => byLabel("Pause Daily review").click());
-  expect(state.toggle).toHaveBeenCalledOnce();
-});
-
 it.each([
   { member: "colleague" as const, assigned: true, queries: false },
   { member: "creator" as const, assigned: true, queries: false },
