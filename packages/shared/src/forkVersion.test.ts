@@ -56,7 +56,7 @@ describe("forkVersion", () => {
     );
 
     expect(formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d")).toBe(
-      "Based on upstream T3 Code v0.1.14 (`c0eed7328d`).",
+      "#### Based on upstream T3 Code v0.1.14 (`c0eed7328d`).",
     );
   });
 });

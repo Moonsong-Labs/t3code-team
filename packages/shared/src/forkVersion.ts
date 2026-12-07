@@ -51,5 +51,6 @@ export function formatForkReleaseUpstreamLine(
   upstreamVersion = UPSTREAM_T3CODE_VERSION,
   upstreamCommit = UPSTREAM_T3CODE_COMMIT,
 ): string {
-  return `Based on upstream T3 Code v${upstreamVersion} (\`${upstreamCommit}\`).`;
+  // Markdown heading so desktop's extractReleaseNoteSummary skips it and keeps generated highlights.
+  return `#### Based on upstream T3 Code v${upstreamVersion} (\`${upstreamCommit}\`).`;
 }

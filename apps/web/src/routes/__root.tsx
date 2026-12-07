@@ -1,5 +1,6 @@
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { formatForkVersionLabel } from "@t3tools/shared/forkVersion";
 import {
   Outlet,
   Link,
@@ -362,7 +363,7 @@ const MAX_ERROR_CAUSE_DEPTH = 5;
 // Use only pathname to keep query tokens off the clipboard.
 function errorReport(error: unknown, pathname: string): string {
   const lines = [
-    `${APP_DISPLAY_NAME} ${APP_VERSION}`,
+    `${APP_DISPLAY_NAME} ${formatForkVersionLabel(APP_VERSION)}`,
     `Path: ${pathname}`,
     `Time: ${new Date().toISOString()}`,
     "",

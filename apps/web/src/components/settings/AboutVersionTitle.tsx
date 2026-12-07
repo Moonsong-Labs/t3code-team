@@ -28,7 +28,7 @@ export function AboutVersionTitle() {
   });
 
   return (
-    <span className="inline-flex items-baseline gap-2">
+    <span className="inline-flex flex-wrap items-baseline gap-2">
       <span>
         <T>Version</T>
       </span>
@@ -40,7 +40,12 @@ export function AboutVersionTitle() {
               aria-label={gt`Copy version ${{ version: displayVersion }}`}
               onClick={() => copyToClipboard(displayVersion, undefined)}
             >
-              {APP_VERSION}
+              <span className="inline-flex flex-wrap items-baseline gap-1.5">
+                <span>{APP_VERSION}</span>
+                <span className="text-muted-foreground font-normal">
+                  {`(upstream v${UPSTREAM_T3CODE_VERSION})`}
+                </span>
+              </span>
             </InlineButton>
           }
           label={
@@ -50,10 +55,6 @@ export function AboutVersionTitle() {
           }
         />
       </code>
-      <span className="text-2xs text-muted-foreground font-mono">
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- Technical version identifier matches CLI and release metadata. */}
-        {`(upstream v${UPSTREAM_T3CODE_VERSION})`}
-      </span>
     </span>
   );
 }

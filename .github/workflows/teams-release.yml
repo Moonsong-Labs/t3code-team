@@ -162,13 +162,13 @@ jobs:
           NIGHTLY_SHA: ${{ needs.resolve_commit.outputs.ref }}
           NIGHTLY_RUN_NUMBER: ${{ github.run_number }}
         run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "nightly" ) ]]; then
-            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
+          set -euo pipefail
 
-            nightly_out="$(node scripts/resolve-nightly-release.ts \
-              --date "$nightly_date" \
-              --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA")"
+          resolve_prerelease_metadata() {
+            local channel="$1"
+            local resolved_out="$2"
+            local version=""
+            local short_sha=""
             while IFS='=' read -r k v; do
               case "$k" in
                 base_version|version|tag|short_sha)
@@ -177,13 +177,28 @@ jobs:
               esac
               if [[ "$k" == "version" ]]; then version="$v"; fi
               if [[ "$k" == "short_sha" ]]; then short_sha="$v"; fi
-            done <<< "$nightly_out"
+            done <<< "$resolved_out"
+
+            if [[ -z "$version" || -z "$short_sha" ]]; then
+              echo "resolve-nightly-release.ts did not emit version and short_sha for $channel." >&2
+              exit 1
+            fi
 
             node scripts/resolve-team-release-metadata.ts \
-              --channel nightly \
+              --channel "$channel" \
               --version "$version" \
               --short-sha "$short_sha" \
               --github-output
+          }
+
+          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "nightly" ) ]]; then
+            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
+
+            nightly_out="$(node scripts/resolve-nightly-release.ts \
+              --date "$nightly_date" \
+              --run-number "$NIGHTLY_RUN_NUMBER" \
+              --sha "$NIGHTLY_SHA")"
+            resolve_prerelease_metadata nightly "$nightly_out"
 
             echo "release_channel=nightly" >> "$GITHUB_OUTPUT"
             echo "cli_dist_tag=nightly" >> "$GITHUB_OUTPUT"
@@ -197,21 +212,7 @@ jobs:
               --date "$nightly_date" \
               --run-number "$NIGHTLY_RUN_NUMBER" \
               --sha "$NIGHTLY_SHA")"
-            while IFS='=' read -r k v; do
-              case "$k" in
-                base_version|version|tag|short_sha)
-                  echo "$k=$v" >> "$GITHUB_OUTPUT"
-                  ;;
-              esac
-              if [[ "$k" == "version" ]]; then version="$v"; fi
-              if [[ "$k" == "short_sha" ]]; then short_sha="$v"; fi
-            done <<< "$preview_out"
-
-            node scripts/resolve-team-release-metadata.ts \
-              --channel preview \
-              --version "$version" \
-              --short-sha "$short_sha" \
-              --github-output
+            resolve_prerelease_metadata preview "$preview_out"
 
             echo "release_channel=preview" >> "$GITHUB_OUTPUT"
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"

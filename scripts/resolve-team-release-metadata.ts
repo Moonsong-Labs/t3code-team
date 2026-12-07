@@ -17,6 +17,8 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 const ReleaseChannel = Schema.Literals(["stable", "nightly", "preview"]);
+const ReleaseVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
+const ShortCommitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,40}$/i));
 
 class TeamReleaseGitHubOutputError extends Schema.TaggedError<TeamReleaseGitHubOutputError>()(
   "TeamReleaseGitHubOutputError",
@@ -59,9 +61,11 @@ const command = Command.make(
     ),
     version: Flag.String("version").pipe(
       Flag.withDescription("Fork release version without leading 'v'."),
+      Flag.withSchema(ReleaseVersion),
     ),
     shortSha: Flag.String("short-sha").pipe(
       Flag.withDescription("Short commit SHA included in nightly/preview release titles."),
+      Flag.withSchema(ShortCommitSha),
       Flag.optional,
     ),
     githubOutput: Flag.Boolean("github-output").pipe(
