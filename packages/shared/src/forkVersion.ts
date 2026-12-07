@@ -50,7 +50,24 @@ export function formatForkReleaseName(options: {
 export function formatForkReleaseUpstreamLine(
   upstreamVersion = UPSTREAM_T3CODE_VERSION,
   upstreamCommit = UPSTREAM_T3CODE_COMMIT,
+  databaseMigration?: number | undefined,
 ): string {
   // Markdown heading so desktop's extractReleaseNoteSummary skips it and keeps generated highlights.
-  return `#### Based on upstream T3 Code v${upstreamVersion} (\`${upstreamCommit}\`).`;
+  const migrationMarker =
+    databaseMigration === undefined
+      ? ""
+      : ` <!-- t3code:databaseMigration=${databaseMigration} -->`;
+  return `#### Based on upstream T3 Code v${upstreamVersion} (\`${upstreamCommit}\`).${migrationMarker}`;
+}
+
+const RELEASE_DATABASE_MIGRATION_MARKER = /<!--\s*t3code:databaseMigration=(\d+)\s*-->/;
+
+export function parseForkReleaseDatabaseMigration(
+  body: string | null | undefined,
+): number | undefined {
+  if (!body) return undefined;
+  const raw = RELEASE_DATABASE_MIGRATION_MARKER.exec(body)?.[1];
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }

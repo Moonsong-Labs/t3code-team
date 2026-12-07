@@ -13,12 +13,50 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 const ReleaseChannel = Schema.Literals(["stable", "nightly", "preview"]);
-const ReleaseVersion = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
+const ReleaseVersion = Schema.String.check(
+  Schema.isPattern(
+    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?$/,
+  ),
+);
 const ShortCommitSha = Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,40}$/i));
+
+class TeamReleaseMigrationLookupError extends Schema.TaggedError<TeamReleaseMigrationLookupError>()(
+  "TeamReleaseMigrationLookupError",
+  {
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return "Failed to resolve highest server database migration id.";
+  }
+}
+
+const latestServerMigrationId = Effect.fn("resolveTeamReleaseMetadata.latestServerMigrationId")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* path
+      .fromFileUrl(new URL("../apps/server/src/persistence/Migrations/", import.meta.url))
+      .pipe(Effect.mapError((cause) => new TeamReleaseMigrationLookupError({ cause })));
+    const entries = yield* fs
+      .readDirectory(dir)
+      .pipe(Effect.mapError((cause) => new TeamReleaseMigrationLookupError({ cause })));
+    const ids = entries.flatMap((name) => {
+      const id = /^(\d+)_\w+\.ts$/.exec(name)?.[1];
+      return id === undefined ? [] : [Number(id)];
+    });
+    const head = Math.max(0, ...ids);
+    if (head <= 0) {
+      return yield* new TeamReleaseMigrationLookupError({});
+    }
+    return head;
+  },
+);
 
 class TeamReleaseGitHubOutputError extends Schema.TaggedError<TeamReleaseGitHubOutputError>()(
   "TeamReleaseGitHubOutputError",
@@ -73,23 +111,30 @@ const command = Command.make(
       Flag.withDefault(false),
     ),
   },
-  ({ channel, version, shortSha, githubOutput }) => {
-    const name = formatForkReleaseName({
-      channel,
-      version,
-      shortSha: Option.getOrUndefined(shortSha),
-    });
-    const upstreamLine = formatForkReleaseUpstreamLine();
-    return writeOutputs(
-      [
-        ["name", name],
-        ["upstream_version", UPSTREAM_T3CODE_VERSION],
-        ["upstream_commit", UPSTREAM_T3CODE_COMMIT],
-        ["upstream_line", upstreamLine],
-      ],
-      githubOutput,
-    );
-  },
+  ({ channel, version, shortSha, githubOutput }) =>
+    Effect.gen(function* () {
+      const databaseMigration = yield* latestServerMigrationId();
+      const name = formatForkReleaseName({
+        channel,
+        version,
+        shortSha: Option.getOrUndefined(shortSha),
+      });
+      const upstreamLine = formatForkReleaseUpstreamLine(
+        UPSTREAM_T3CODE_VERSION,
+        UPSTREAM_T3CODE_COMMIT,
+        databaseMigration,
+      );
+      yield* writeOutputs(
+        [
+          ["name", name],
+          ["upstream_version", UPSTREAM_T3CODE_VERSION],
+          ["upstream_commit", UPSTREAM_T3CODE_COMMIT],
+          ["upstream_line", upstreamLine],
+          ["database_migration", String(databaseMigration)],
+        ],
+        githubOutput,
+      );
+    }),
 ).pipe(Command.withDescription("Resolve T3 Code Team release title and upstream base metadata."));
 
 if (import.meta.main) {

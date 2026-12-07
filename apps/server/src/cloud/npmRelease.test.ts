@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { ServerNpmReleaseError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import { formatForkReleaseUpstreamLine } from "@t3tools/shared/forkVersion";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -12,6 +13,8 @@ import * as NpmRelease from "./npmRelease.ts";
 
 const stableVersion = "0.1.0";
 const nightlyVersion = "0.1.1-nightly.20261207.1";
+const stableBody = formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d", 130);
+const nightlyBody = formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d", 131);
 
 const makeService = Effect.fnUntraced(function* (
   client: HttpClient.HttpClient,
@@ -26,43 +29,72 @@ const makeService = Effect.fnUntraced(function* (
 it.effect.each([
   {
     spec: "latest",
-    expectedVersion: stableVersion,
+    expected: { version: stableVersion, databaseMigration: 130 },
     body: JSON.stringify([
-      { tag_name: `v${nightlyVersion}`, draft: false },
-      { tag_name: "v0.1.0-draft", draft: true },
-      { tag_name: `v${stableVersion}`, draft: false },
+      { tag_name: `v${nightlyVersion}`, draft: false, body: nightlyBody },
+      { tag_name: "v0.1.0-draft", draft: true, body: stableBody },
+      { tag_name: `v${stableVersion}`, draft: false, body: stableBody },
     ]),
   },
   {
     spec: "nightly",
-    expectedVersion: nightlyVersion,
+    expected: { version: nightlyVersion, databaseMigration: 131 },
     body: JSON.stringify([
-      { tag_name: `v${stableVersion}`, draft: false },
-      { tag_name: `v${nightlyVersion}`, draft: false },
+      { tag_name: `v${stableVersion}`, draft: false, body: stableBody },
+      { tag_name: `v${nightlyVersion}`, draft: false, body: nightlyBody },
     ]),
   },
-])("resolves $spec from fork GitHub releases and caches for 1 minute", (fixture) =>
+])(
+  "resolves $spec from fork GitHub releases, retains databaseMigration, and caches for 1 minute",
+  (fixture) =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const headers: Array<Readonly<Record<string, string>>> = [];
+      const service = yield* makeService(
+        HttpClient.make((request) => {
+          urls.push(request.url);
+          headers.push(request.headers);
+          return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(fixture.body)));
+        }),
+        { GH_TOKEN: "test-token" },
+      );
+      expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
+      expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
+      expect(urls).toEqual([
+        `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=1`,
+      ]);
+      expect(headers[0]?.["authorization"]).toBe("Bearer test-token");
+      expect(headers[0]?.["user-agent"]).toBe("t3code-team");
+      yield* TestClock.adjust("1 minute");
+      expect(yield* service.get({ spec: fixture.spec })).toEqual(fixture.expected);
+      expect(urls).toHaveLength(2);
+    }),
+);
+
+it.effect("paginates releases when earlier pages contain only another channel", () =>
   Effect.gen(function* () {
     const urls: string[] = [];
     const service = yield* makeService(
       HttpClient.make((request) => {
         urls.push(request.url);
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(fixture.body)));
+        const body = request.url.endsWith("page=1")
+          ? JSON.stringify([{ tag_name: `v${nightlyVersion}`, draft: false, body: nightlyBody }])
+          : JSON.stringify([{ tag_name: `v${stableVersion}`, draft: false, body: stableBody }]);
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
       }),
     );
-    const expected = { version: fixture.expectedVersion };
-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
+    expect(yield* service.get({ spec: "latest" })).toEqual({
+      version: stableVersion,
+      databaseMigration: 130,
+    });
     expect(urls).toEqual([
       `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=1`,
+      `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=2`,
     ]);
-    yield* TestClock.adjust("1 minute");
-    expect(yield* service.get({ spec: fixture.spec })).toEqual(expected);
-    expect(urls).toHaveLength(2);
   }),
 );
 
-it.effect("resolves exact version tags, ignores drafts, and treats 404 as unpublished", () =>
+it.effect("resolves exact version tags, retains migration metadata, and ignores drafts/404s", () =>
   Effect.gen(function* () {
     const urls: string[] = [];
     const service = yield* makeService(
@@ -72,7 +104,17 @@ it.effect("resolves exact version tags, ignores drafts, and treats 404 as unpubl
           return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
-              new Response(JSON.stringify({ tag_name: `v${stableVersion}`, draft: false })),
+              new Response(
+                JSON.stringify({ tag_name: `v${stableVersion}`, draft: false, body: stableBody }),
+              ),
+            ),
+          );
+        }
+        if (request.url.endsWith("/tags/v0.0.9")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ tag_name: "v0.0.9", draft: false, body: null })),
             ),
           );
         }
@@ -89,11 +131,16 @@ it.effect("resolves exact version tags, ignores drafts, and treats 404 as unpubl
         );
       }),
     );
-    expect(yield* service.get({ spec: stableVersion })).toEqual({ version: stableVersion });
+    expect(yield* service.get({ spec: stableVersion })).toEqual({
+      version: stableVersion,
+      databaseMigration: 130,
+    });
+    expect(yield* service.get({ spec: "0.0.9" })).toEqual({ version: "0.0.9" });
     expect(yield* service.get({ spec: nightlyVersion })).toBeNull();
     expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
     expect(urls).toEqual([
       `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v${stableVersion}`,
+      `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v0.0.9`,
       `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v${nightlyVersion}`,
       `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases/tags/v9.9.9`,
     ]);

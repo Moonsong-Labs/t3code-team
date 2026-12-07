@@ -9,6 +9,7 @@ import {
   cliReleaseIndexPageUrl,
   newestCliReleaseVersion,
 } from "@t3tools/shared/cliRelease";
+import { parseForkReleaseDatabaseMigration } from "@t3tools/shared/forkVersion";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -18,12 +19,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-const RELEASE_INDEX_MAX_PAGES = 3;
+const RELEASE_INDEX_MAX_PAGES = 10;
 const RELEASE_LOOKUP_TIMEOUT = Duration.seconds(15);
 
 const GitHubReleaseEntry = Schema.Struct({
   tag_name: Schema.String,
   draft: Schema.optionalKey(Schema.Boolean),
+  body: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 const decodeReleaseList = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(GitHubReleaseEntry)),
@@ -38,6 +40,14 @@ const resolveGithubToken = (
   return token ? token : undefined;
 };
 
+const toServerRelease = (version: string, body: string | null | undefined): ServerNpmRelease => {
+  const databaseMigration = parseForkReleaseDatabaseMigration(body);
+  return {
+    version,
+    ...(databaseMigration === undefined ? {} : { databaseMigration }),
+  };
+};
+
 export class NpmRelease extends Context.Service<
   NpmRelease,
   {
@@ -49,15 +59,16 @@ export class NpmRelease extends Context.Service<
 
 export const make = Effect.fn("NpmRelease.make")(function* () {
   const http = yield* HttpClient.HttpClient;
-  const envOpt = yield* Effect.serviceOption(HostProcess.Environment);
+  const env = yield* HostProcess.Environment;
 
   const fetchGithub = Effect.fn("NpmRelease.fetchGithub")(function* (url: string) {
     const unreachable = new ServerNpmReleaseError({
       reason: `Could not reach ${CLI_RELEASE_REPOSITORY} releases.`,
     });
-    const token = Option.isSome(envOpt) ? resolveGithubToken(envOpt.value) : undefined;
+    const token = resolveGithubToken(env);
     const baseRequest = HttpClientRequest.get(url).pipe(
       HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+      HttpClientRequest.setHeader("User-Agent", "t3code-team"),
     );
     const request =
       token === undefined
@@ -87,7 +98,10 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
         });
       }
       const version = newestCliReleaseVersion(decoded, channel);
-      if (version !== undefined) return { version } satisfies ServerNpmRelease;
+      if (version !== undefined) {
+        const matched = decoded.find((entry) => !entry.draft && entry.tag_name === `v${version}`);
+        return toServerRelease(version, matched?.body);
+      }
       if (decoded.length === 0) break;
     }
     return null;
@@ -105,7 +119,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
       });
     }
     if (decoded.draft === true) return null;
-    return { version: spec } satisfies ServerNpmRelease;
+    return toServerRelease(spec, decoded.body);
   });
 
   const cache = yield* Cache.make({

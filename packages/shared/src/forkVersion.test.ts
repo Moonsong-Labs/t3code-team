@@ -7,6 +7,7 @@ import {
   formatForkReleaseName,
   formatForkReleaseUpstreamLine,
   formatForkVersionLabel,
+  parseForkReleaseDatabaseMigration,
 } from "./forkVersion.ts";
 
 describe("forkVersion", () => {
@@ -58,5 +59,12 @@ describe("forkVersion", () => {
     expect(formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d")).toBe(
       "#### Based on upstream T3 Code v0.1.14 (`c0eed7328d`).",
     );
+    const withMigration = formatForkReleaseUpstreamLine("0.1.14", "c0eed7328d", 130);
+    expect(withMigration).toBe(
+      "#### Based on upstream T3 Code v0.1.14 (`c0eed7328d`). <!-- t3code:databaseMigration=130 -->",
+    );
+    expect(parseForkReleaseDatabaseMigration(withMigration)).toBe(130);
+    expect(parseForkReleaseDatabaseMigration("No marker here")).toBeUndefined();
+    expect(parseForkReleaseDatabaseMigration(null)).toBeUndefined();
   });
 });
