@@ -18,11 +18,16 @@ import {
 } from "effect/http";
 
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamMcpAccess from "../team/mcpAccess.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
+import * as TeamService from "../team/TeamService.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
@@ -94,6 +99,34 @@ const makeHandler = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const client = yield* HttpClient.HttpClient;
+  const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
+  const teamRepositoryOpt = yield* Effect.serviceOption(TeamRepository.TeamRepository);
+  const secretStoreOpt = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+
+  const teamStillAllowed = Effect.fn("McpGatewayHttp.teamStillAllowed")(
+    function* (invocation: McpInvocationContext.McpThreadInvocationScope) {
+      let check = TeamMcpAccess.assertActiveMemberIfTeamConfigured.pipe(
+        Effect.andThen(TeamMcpAccess.assertCanAccessCallerThread("write")),
+        Effect.andThen(TeamMcpAccess.assertCanAccessEnvironment(invocation.environmentId)),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      );
+      if (Option.isSome(teamServiceOpt)) {
+        check = check.pipe(Effect.provideService(TeamService.TeamService, teamServiceOpt.value));
+      }
+      if (Option.isSome(teamRepositoryOpt)) {
+        check = check.pipe(
+          Effect.provideService(TeamRepository.TeamRepository, teamRepositoryOpt.value),
+        );
+      }
+      if (Option.isSome(secretStoreOpt)) {
+        check = check.pipe(
+          Effect.provideService(ServerSecretStore.ServerSecretStore, secretStoreOpt.value),
+        );
+      }
+      return yield* check.pipe(Effect.as(true));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+  );
 
   /**
    * Whether current settings still give the thread this server at the routed address. Routes are
@@ -147,7 +180,9 @@ const makeHandler = Effect.gen(function* () {
     }
     const route = yield* gateway.upstream(scope, name);
     const allowed =
-      route !== undefined && (yield* stillAllowed(scope.thread.threadId, route.upstream));
+      route !== undefined &&
+      (yield* stillAllowed(scope.thread.threadId, route.upstream)) &&
+      (yield* teamStillAllowed(scope));
     if (route === undefined || !allowed) {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,
@@ -230,7 +265,8 @@ const makeHandler = Effect.gen(function* () {
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
         (yield* route.active) &&
-        (yield* stillAllowed(scope.thread.threadId, upstream))
+        (yield* stillAllowed(scope.thread.threadId, upstream)) &&
+        (yield* teamStillAllowed(current))
       );
     });
     const revokedResponse = HttpServerResponse.empty({ status: 404 });
@@ -302,15 +338,31 @@ const makeHandler = Effect.gen(function* () {
   );
 });
 
-/** Settings changes end open relays; their next request is checked against the new settings. */
+/** Settings or team access changes end open relays; their next request is re-checked. */
 const layerPolicyWatch = Layer.effectDiscard(
   Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
     const gateway = yield* McpGateway.McpGateway;
+    const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
     yield* settings.streamChanges.pipe(
       Stream.runForEach(() => gateway.policyChanged),
       Effect.forkScoped,
     );
+    if (Option.isSome(teamServiceOpt)) {
+      const accessChanges = yield* teamServiceOpt.value.openAccessChangeSubscription();
+      yield* accessChanges.pipe(
+        Stream.filter(
+          (change) =>
+            change.type !== "memberVisibility" &&
+            change.type !== "memberFollow" &&
+            change.type !== "memberPin" &&
+            change.type !== "memberSnooze" &&
+            change.type !== "memberPseudo",
+        ),
+        Stream.runForEach(() => gateway.policyChanged),
+        Effect.forkScoped,
+      );
+    }
   }),
 );
 

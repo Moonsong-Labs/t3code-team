@@ -306,6 +306,7 @@ export interface ProviderSessionManagerV2Shape {
   /** Refuses, before any workspace change, a session `open` would refuse for its driver. */
   readonly checkCompatible: (input: {
     readonly providerSessionId: ProviderSessionId;
+    readonly threadId?: ThreadId | undefined;
     readonly instanceId: ProviderInstanceId;
     readonly expectedDriver: ProviderDriverKind;
   }) => Effect.Effect<void, ProviderSessionOpenError>;
@@ -3904,7 +3905,15 @@ export const layerWithOptions = (
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
-          const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          const effectiveSessionId =
+            input.threadId === undefined
+              ? input.providerSessionId
+              : resolveThreadSessionId(
+                  yield* Ref.get(activeSessionIdByThread),
+                  input.providerSessionId,
+                  input.threadId,
+                );
+          const live = (yield* Ref.get(sessions)).get(sessionKey(effectiveSessionId));
           yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
         }),
         open: (input) => {

@@ -3072,7 +3072,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canTeamPost &&
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
-              canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              canTurnIntoProject: canTeamPost && canTurnThreadIntoProject(threadRef),
               teamFollow: readTeamThreadFollowActionState(
                 threadRef.environmentId,
                 threadRef.threadId,

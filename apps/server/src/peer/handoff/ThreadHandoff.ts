@@ -10,6 +10,7 @@ import {
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
+  type TeamMemberId,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
@@ -61,6 +62,10 @@ export class ThreadHandoff extends Context.Service<
     /** Where the thread can go: linked environments with a project of its repository. */
     readonly options: (
       threadId: ThreadId,
+      options?: {
+        readonly actingMemberId?: TeamMemberId | undefined;
+        readonly allowedEnvironmentIds?: ReadonlySet<EnvironmentId> | undefined;
+      },
     ) => Effect.Effect<ReadonlyArray<ThreadHandoffOption>, ThreadHandoffError>;
     /**
      * Shows a card in the calling agent's thread asking its user to move it. Nothing moves
@@ -87,6 +92,7 @@ export class ThreadHandoff extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly projectId?: ProjectId | undefined;
       readonly turnItemId?: TurnItemId | undefined;
+      readonly actingMemberId?: TeamMemberId | undefined;
     }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /** Declines the request `turnItemId`, or cancels a move still waiting for its turn to end. */
     readonly cancel: (input: {
@@ -133,16 +139,20 @@ const make = Effect.gen(function* () {
   );
 
   /** The thread's agent, acting on its own behalf there through the link. */
-  const scopeFor = (thread: {
-    readonly id: ThreadId;
-    readonly providerInstanceId: string;
-  }): McpInvocationContext.McpThreadInvocationScope => ({
+  const scopeFor = (
+    thread: {
+      readonly id: ThreadId;
+      readonly providerInstanceId: string;
+    },
+    actingMemberId?: TeamMemberId,
+  ): McpInvocationContext.McpThreadInvocationScope => ({
     environmentId: hereId,
     requestNamespace: `handoff:${thread.id}`,
     thread: {
       threadId: thread.id,
       providerSessionId: `handoff:${thread.id}`,
       providerInstanceId: thread.providerInstanceId as never,
+      ...(actingMemberId === undefined ? {} : { actingMemberId }),
     },
     client: undefined,
     capabilities: new Set(["orchestration"]),
@@ -371,7 +381,7 @@ const make = Effect.gen(function* () {
     };
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, handoff.handoffId);
-    const scope = scopeFor(thread);
+    const scope = scopeFor(thread, handoff.actingMemberId);
     const result = yield* Effect.gen(function* () {
       const projectId = yield* remoteProject(
         scope,
@@ -521,7 +531,7 @@ const make = Effect.gen(function* () {
     );
 
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
-    function* (threadId) {
+    function* (threadId, opts) {
       const records = yield* threads
         .getThreadRecords(threadId, [])
         .pipe(
@@ -530,11 +540,15 @@ const make = Effect.gen(function* () {
               new ThreadHandoffError({ reason: "not_found", message: "The thread was not found." }),
           ),
         );
-      const listed = yield* links.list.pipe(
+      const allLinks = yield* links.list.pipe(
         Effect.mapError(
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
+      const listed =
+        opts?.allowedEnvironmentIds === undefined
+          ? allLinks
+          : allLinks.filter((link) => opts.allowedEnvironmentIds!.has(link.environmentId));
       return yield* Effect.forEach(
         listed,
         (link) =>
@@ -553,7 +567,7 @@ const make = Effect.gen(function* () {
               };
             }
             return yield* inspectRemoteProject(
-              scopeFor(records.thread),
+              scopeFor(records.thread, opts?.actingMemberId),
               link.environmentId,
               records.thread.projectId,
             ).pipe(
@@ -754,7 +768,7 @@ const make = Effect.gen(function* () {
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
       // Resolved once and kept, so a restart mid-move lands in the same project.
       const projectId = yield* remoteProject(
-        scopeFor(thread),
+        scopeFor(thread, input.actingMemberId),
         input.environmentId,
         thread.projectId,
         projectHint,
@@ -773,6 +787,7 @@ const make = Effect.gen(function* () {
         environmentId: input.environmentId,
         label: link.label,
         projectId,
+        ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
         ...(request?.continuationPrompt === undefined
           ? {}
           : { continuationPrompt: request.continuationPrompt }),
@@ -912,7 +927,13 @@ const make = Effect.gen(function* () {
           return;
         }
         if (yield* subagentsStillWork(threadId)) {
-          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+          const {
+            acceptedAt: _a,
+            projectId: _p,
+            continuationPrompt: _c,
+            actingMemberId: _m,
+            ...failed
+          } = handoff;
           yield* setHandoff(
             threadId,
             "pending",

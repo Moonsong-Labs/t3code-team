@@ -277,6 +277,7 @@ export const layer: Layer.Layer<
       // this thread (a retired adapter, or its instance id now another driver's) stops first.
       const ensureProviderCanOpen = sessions.checkCompatible({
         providerSessionId: providerThread.providerSessionId,
+        threadId: input.threadId,
         instanceId: context.thread.modelSelection.instanceId,
         expectedDriver,
       });

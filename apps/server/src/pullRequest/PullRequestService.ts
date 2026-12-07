@@ -3395,7 +3395,7 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
         (exit.value.errors.length === 0 ||
-          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-2) === null)
           ? LIST_CACHE_TTL
           : Duration.zero,
     },

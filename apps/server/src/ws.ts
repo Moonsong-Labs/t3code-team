@@ -52,7 +52,7 @@ import {
   requiredScopesForServerSettingsPatch,
   type AuthEnvironmentScope,
   ProviderDriverKind,
-  type ProjectId,
+  ProjectId,
   type ProviderInstanceId,
   type ScheduledTaskListResult,
   WorkflowRequestError,
@@ -3760,8 +3760,14 @@ export const layerWsRpc = (
           teamService
             .assertCanAccessLocalEnvironment(currentSessionId)
             .pipe(Effect.andThen(mcpSignIn.complete(input))),
-        [WS_METHODS.mcpGatewayServers]: () => mcpSignIn.gatewayServers,
-        [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
+        [WS_METHODS.mcpGatewayServers]: () =>
+          teamService
+            .assertCanAccessLocalEnvironment(currentSessionId)
+            .pipe(Effect.andThen(mcpSignIn.gatewayServers)),
+        [WS_METHODS.mcpServerIcons]: () =>
+          teamService
+            .assertCanAccessLocalEnvironment(currentSessionId)
+            .pipe(Effect.andThen(mcpSignIn.serverIcons)),
         [WS_METHODS.mcpGatewaySignInStart]: (input) =>
           teamService
             .assertCanAccessLocalEnvironment(currentSessionId)
@@ -4092,10 +4098,25 @@ export const layerWsRpc = (
             ),
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
-        [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+        [WS_METHODS.toolsAgentMcpServers]: () =>
+          teamService
+            .assertCanAccessLocalEnvironment(currentSessionId)
+            .pipe(Effect.andThen(agentMcpServers.list)),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
+          yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
           if (input.threadId !== undefined) {
             yield* teamService.assertCanReadThreadExecution(currentSessionId, input.threadId);
+          } else if (input.projectId !== undefined) {
+            const readable = yield* teamService.filterReadableProjectIds(currentSessionId, [
+              input.projectId,
+            ]);
+            if (!readable.has(input.projectId)) {
+              return yield* new EnvironmentAuthorizationError({
+                message: "You do not have access to this project.",
+                requiredScope: AuthOrchestrationOperateScope,
+                requiredPermission: "team:project:read",
+              });
+            }
           }
           const thread =
             input.threadId === undefined
@@ -4144,29 +4165,46 @@ export const layerWsRpc = (
             cwd,
           });
         }),
-        [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
-          teamService.assertCanReadThreadExecution(currentSessionId, threadId).pipe(
+        [WS_METHODS.threadHandoffOptions]: Effect.fnUntraced(function* ({ threadId }) {
+          yield* teamService.assertCanReadThreadExecution(currentSessionId, threadId);
+          const links = yield* peerLinks.list.pipe(Effect.orElseSucceed(() => []));
+          const allowedEnvironmentIds = yield* teamService.filterAccessibleEnvironmentIds(
+            currentSessionId,
+            links.map((link) => link.environmentId),
+          );
+          const actingMemberId = Option.getOrUndefined(
+            yield* teamService.resolveMemberIdForSession(currentSessionId),
+          );
+          return yield* Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
             Effect.andThen(
-              Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(
-                Effect.andThen(threadHandoff.options(threadId)),
-                Effect.map((options) => ({ options })),
-              ),
+              threadHandoff.options(threadId, {
+                allowedEnvironmentIds,
+                ...(actingMemberId === undefined ? {} : { actingMemberId }),
+              }),
             ),
-          ),
-        [WS_METHODS.threadHandoffStart]: (input) =>
-          teamService
-            .assertCanPostInThread(currentSessionId, input.threadId)
-            .pipe(
-              Effect.andThen(
-                teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
-              ),
-              Effect.andThen(teamService.assertCanAccessLocalEnvironment(currentSessionId)),
-              Effect.andThen(
-                Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-                  Effect.andThen(threadHandoff.start(input)),
-                ),
-              ),
+            Effect.map((options) => ({ options })),
+          );
+        }),
+        [WS_METHODS.threadHandoffStart]: Effect.fnUntraced(function* (input) {
+          yield* teamService.assertCanPostInThread(currentSessionId, input.threadId);
+          yield* teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId);
+          yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+          yield* assertPersonalTeamRemoteAccessAllowed;
+          yield* teamService.assertCanAccessEnvironment(currentSessionId, input.environmentId);
+          const actingMemberId = Option.getOrUndefined(
+            yield* teamService.resolveMemberIdForSession(currentSessionId),
+          );
+          return yield* Effect.annotateCurrentSpan({
+            "orchestration_v2.thread_id": input.threadId,
+          }).pipe(
+            Effect.andThen(
+              threadHandoff.start({
+                ...input,
+                ...(actingMemberId === undefined ? {} : { actingMemberId }),
+              }),
             ),
+          );
+        }),
         [WS_METHODS.threadHandoffAdopt]: ({ threadId }) =>
           teamService
             .assertCanPostInThread(currentSessionId, threadId)
@@ -4497,25 +4535,60 @@ export const layerWsRpc = (
                   ),
               ),
             ),
-        [WS_METHODS.threadsMoveWorkspace]: (input) =>
-          teamService
-            .assertCanPostInThread(currentSessionId, input.threadId)
+        [WS_METHODS.threadsMoveWorkspace]: Effect.fnUntraced(function* (input) {
+          yield* teamService.assertCanPostInThread(currentSessionId, input.threadId);
+          yield* teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId);
+          yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+          if (input.target.type === "project-directory" || input.target.type === "directory") {
+            yield* teamService.assertActorIsAdmin(
+              { kind: "session", sessionId: currentSessionId },
+              "Only owner and admin members can rebind workspace directories on a Team Server.",
+              "team:project:write",
+            );
+          } else if (input.target.type === "project") {
+            const targetProjectId = input.target.projectId;
+            const readable = yield* teamService.filterReadableProjectIds(currentSessionId, [
+              targetProjectId,
+            ]);
+            if (!readable.has(targetProjectId)) {
+              return yield* new EnvironmentAuthorizationError({
+                message: "You do not have access to the destination project.",
+                requiredScope: AuthOrchestrationOperateScope,
+                requiredPermission: "team:project:read",
+              });
+            }
+            yield* teamService.assertCanLaunchThread({
+              sessionId: currentSessionId,
+              projectId: targetProjectId,
+            });
+            const thread = yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (thread !== null) {
+              yield* assertTeamProviderAllowedForProject(
+                targetProjectId,
+                thread.providerInstanceId,
+              );
+            }
+          } else if (input.target.type === "scratch") {
+            const thread = yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (thread !== null) {
+              yield* assertTeamProviderAllowedForProject(
+                ProjectId.make("__scratch__"),
+                thread.providerInstanceId,
+              );
+            }
+          }
+          return yield* threadWorkspace
+            .moveWorkspace(input)
             .pipe(
-              Effect.andThen(
-                teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
+              Effect.mapError(
+                (cause) => new OrchestrationDispatchCommandError({ message: cause.message, cause }),
               ),
-              Effect.andThen(teamService.assertCanAccessLocalEnvironment(currentSessionId)),
-              Effect.andThen(
-                threadWorkspace
-                  .moveWorkspace(input)
-                  .pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationDispatchCommandError({ message: cause.message, cause }),
-                    ),
-                  ),
-              ),
-            ),
+            );
+        }),
         [WS_METHODS.projectsCreateFromThread]: (input) =>
           teamService
             .assertCanPostInThread(currentSessionId, input.threadId)
@@ -4524,6 +4597,13 @@ export const layerWsRpc = (
                 teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
               ),
               Effect.andThen(teamService.assertCanAccessLocalEnvironment(currentSessionId)),
+              Effect.andThen(
+                teamService.assertActorIsAdmin(
+                  { kind: "session", sessionId: currentSessionId },
+                  "Only owner and admin members can promote folders into projects on a Team Server.",
+                  "team:project:write",
+                ),
+              ),
               Effect.andThen(
                 threadWorkspace
                   .promote(input)

@@ -836,6 +836,38 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: input.modelSelection,
           supportedRuntimeModes: provider?.supportedRuntimeModes,
         });
+        if (input.continuationPrompt !== undefined) {
+          yield* assertLocalAgentMcpExecutionAllowed;
+        }
+        const teamProviderManagerOpt = yield* Effect.serviceOption(
+          TeamProviderManager.TeamProviderManager,
+        );
+        if (Option.isSome(teamProviderManagerOpt)) {
+          const repoIdentityKey =
+            project.repositoryIdentity?.origin?.canonicalKey ??
+            project.repositoryIdentity?.canonicalKey ??
+            null;
+          yield* teamProviderManagerOpt.value
+            .assertProviderAllowedForProject({
+              projectId: input.projectId,
+              repoIdentityKey,
+              instanceId: input.modelSelection.instanceId,
+            })
+            .pipe(
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "capability_denied",
+                    message: error.message,
+                  }),
+              ),
+            );
+        }
+        const teamChildAuth = yield* TeamMcpAccess.authorizeChildThreadCreation({
+          projectId: input.projectId,
+        });
+        const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
+        let preparedAttribution = false;
         const imports = yield* ThreadImportService.ThreadImportService;
         const handoffs = yield* HandoffImport.HandoffImport;
         const bundle = input.bundle;
@@ -856,6 +888,137 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
+            beforeCreate: Effect.fnUntraced(
+              function* (threadId) {
+                if (Option.isNone(teamServiceOption) || Option.isNone(teamChildAuth)) return;
+                if (teamChildAuth.value.teamAutomation !== null) {
+                  preparedAttribution =
+                    yield* teamServiceOption.value.prepareTeamAutomationThreadAttribution({
+                      threadId,
+                      taskId: teamChildAuth.value.teamAutomation.taskId,
+                      projectId: input.projectId,
+                      ...(teamChildAuth.value.inheritedViewId === undefined
+                        ? {}
+                        : { viewId: teamChildAuth.value.inheritedViewId }),
+                      environmentId: teamChildAuth.value.teamAutomation.environmentId,
+                    });
+                } else if (teamChildAuth.value.memberId !== null) {
+                  preparedAttribution =
+                    yield* teamServiceOption.value.prepareThreadAttributionForMember({
+                      memberId: teamChildAuth.value.memberId,
+                      threadId,
+                      projectId: input.projectId,
+                      ...(teamChildAuth.value.inheritedViewId === undefined
+                        ? {}
+                        : { viewId: teamChildAuth.value.inheritedViewId }),
+                    });
+                }
+              },
+              Effect.mapError(
+                (error) =>
+                  new OrchestratorMcpFailure({
+                    code: "orchestration_error",
+                    message: error.message,
+                  }),
+              ),
+            ),
+            rollbackCreate: (threadId) =>
+              preparedAttribution && Option.isSome(teamServiceOption)
+                ? teamServiceOption.value.rollbackPreparedThreadAttribution(threadId)
+                : Effect.void,
+            afterCreate: Effect.fnUntraced(function* (threadId) {
+              if (Option.isNone(teamServiceOption) || Option.isNone(teamChildAuth)) return;
+              if (teamChildAuth.value.teamAutomation !== null) {
+                yield* teamServiceOption.value.publishTeamAutomationThreadAttributed(threadId);
+              } else if (teamChildAuth.value.memberId !== null) {
+                yield* teamServiceOption.value.recordThreadCreatedByMember({
+                  memberId: teamChildAuth.value.memberId,
+                  threadId,
+                  ...(teamChildAuth.value.inheritedViewId === undefined
+                    ? {}
+                    : { viewId: teamChildAuth.value.inheritedViewId }),
+                });
+              }
+            }),
+            beforeContinue: Effect.fnUntraced(function* (threadId, messageId, created) {
+              if (Option.isNone(teamChildAuth)) return;
+              if (!created) {
+                const actor: TeamService.TeamActor | null =
+                  teamChildAuth.value.teamAutomation !== null
+                    ? { kind: "team_automation", principal: teamChildAuth.value.teamAutomation }
+                    : teamChildAuth.value.memberId !== null
+                      ? { kind: "member", memberId: teamChildAuth.value.memberId }
+                      : null;
+                if (actor !== null) {
+                  yield* teamChildAuth.value.teamService
+                    .assertActorCanPostInThread(actor, threadId)
+                    .pipe(
+                      Effect.andThen(
+                        teamChildAuth.value.teamService.assertActorCanExecuteOnThreadEnvironment(
+                          actor,
+                          threadId,
+                        ),
+                      ),
+                      Effect.mapError(
+                        (error) =>
+                          new OrchestratorMcpFailure({
+                            code: "capability_denied",
+                            message: error.message,
+                          }),
+                      ),
+                    );
+                }
+              }
+              if (teamChildAuth.value.teamAutomation !== null) {
+                yield* teamChildAuth.value.teamService
+                  .requireTeamAutomationTurn({
+                    threadId,
+                    turnId: `msg:${messageId}`,
+                    principal: teamChildAuth.value.teamAutomation,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new OrchestratorMcpFailure({
+                          code: "capability_denied",
+                          message: error.message,
+                        }),
+                    ),
+                  );
+              } else if (teamChildAuth.value.memberId !== null) {
+                yield* teamChildAuth.value.teamService
+                  .requireTurnAuthoredByMember({
+                    memberId: teamChildAuth.value.memberId,
+                    threadId,
+                    turnId: `msg:${messageId}`,
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new OrchestratorMcpFailure({
+                          code: "capability_denied",
+                          message: error.message,
+                        }),
+                    ),
+                  );
+              }
+            }),
+            afterContinue: Effect.fnUntraced(function* (threadId, runId) {
+              if (Option.isNone(teamServiceOption) || Option.isNone(teamChildAuth)) return;
+              if (teamChildAuth.value.teamAutomation !== null) {
+                yield* teamServiceOption.value.recordTeamAutomationTurn({
+                  threadId,
+                  turnId: runId,
+                  principal: teamChildAuth.value.teamAutomation,
+                });
+              } else if (teamChildAuth.value.memberId !== null) {
+                yield* teamServiceOption.value.recordTurnAuthoredByMember({
+                  memberId: teamChildAuth.value.memberId,
+                  threadId,
+                  turnId: runId,
+                });
+              }
+            }),
           })
           .pipe(
             Effect.mapError((error) =>

@@ -317,9 +317,11 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
   ),
   t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
-      const { settings } = yield* access;
+      const { descriptor, settings } = yield* access;
+      yield* TeamMcpAccess.assertCanAccessEnvironment(descriptor.environmentId);
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
       if (projectId === undefined) return mcpServersView(current.mcpServers);
+      yield* TeamMcpAccess.assertCanAccessProject(projectId);
       yield* requireProject(projectId);
       return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     }),

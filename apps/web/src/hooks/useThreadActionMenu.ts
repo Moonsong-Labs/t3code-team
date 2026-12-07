@@ -204,7 +204,7 @@ export function useThreadActionMenu(input: {
         canTeamPost &&
         threadCanStartHandoff(thread.handoff) &&
         readCanMoveThreads(threadRef.environmentId),
-      canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      canTurnIntoProject: canTeamPost && canTurnThreadIntoProject(threadRef),
       teamFollow: readTeamThreadFollowActionState(threadRef.environmentId, threadRef.threadId),
       teamView: teamAccessActions.teamView,
       teamLock: teamAccessActions.teamLock,

@@ -2,6 +2,7 @@ import {
   CommandId,
   EventId,
   threadMoveMessageId,
+  type MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2LinkOrigin,
@@ -86,6 +87,15 @@ export class ThreadImportService extends Context.Service<
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        readonly beforeCreate?: (threadId: ThreadId) => Effect.Effect<void, E>;
+        readonly rollbackCreate?: (threadId: ThreadId) => Effect.Effect<void>;
+        readonly afterCreate?: (threadId: ThreadId) => Effect.Effect<void>;
+        readonly beforeContinue?: (
+          threadId: ThreadId,
+          messageId: MessageId,
+          created: boolean,
+        ) => Effect.Effect<void, E>;
+        readonly afterContinue?: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
       },
     ) => Effect.Effect<OrchestratorMcpThreadImportResult, ThreadImportError | E>;
   }
@@ -137,6 +147,11 @@ const make = Effect.gen(function* () {
         let landed = existing;
         if (existing === null) {
           const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
+          if (input.beforeCreate !== undefined) {
+            yield* input
+              .beforeCreate(threadId)
+              .pipe(Effect.tapError(() => workspace?.undo ?? Effect.void));
+          }
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -199,12 +214,20 @@ const make = Effect.gen(function* () {
                 ),
               ),
               // The checkout was made for a thread that now does not exist.
-              Effect.tapError(() => workspace?.undo ?? Effect.void),
+              Effect.tapError(() =>
+                (workspace?.undo ?? Effect.void).pipe(
+                  Effect.andThen(input.rollbackCreate?.(threadId) ?? Effect.void),
+                ),
+              ),
               // An interrupt can land after the write committed; the thread then owns the checkout.
               Effect.onInterrupt(() =>
                 threads.getThreadShell(threadId).pipe(
                   Effect.flatMap((written) =>
-                    written === null ? (workspace?.undo ?? Effect.void) : Effect.void,
+                    written === null
+                      ? (workspace?.undo ?? Effect.void).pipe(
+                          Effect.andThen(input.rollbackCreate?.(threadId) ?? Effect.void),
+                        )
+                      : Effect.void,
                   ),
                   // A lookup that fails says nothing about the write: keep the checkout.
                   Effect.ignore,
@@ -228,7 +251,16 @@ const make = Effect.gen(function* () {
         return landed === null;
       }),
     );
+    if (created && input.afterCreate !== undefined) {
+      yield* input.afterCreate(threadId);
+    }
+    if (input.continuationPrompt !== undefined && input.beforeContinue !== undefined) {
+      yield* input.beforeContinue(threadId, threadMoveMessageId(threadId), created);
+    }
     const runId = yield* startContinuation(threadId, input);
+    if (runId !== null && input.afterContinue !== undefined) {
+      yield* input.afterContinue(threadId, runId);
+    }
     return { threadId, projectId: input.projectId, created, runId };
   });
 

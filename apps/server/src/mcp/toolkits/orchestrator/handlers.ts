@@ -215,6 +215,18 @@ const handlers = {
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (yield* TeamMcpAccess.isPersonalTeamHub) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Personal Team hubs cannot hand off threads to remote environments.",
+          });
+        }
+        if (scope.thread !== undefined) {
+          yield* TeamMcpAccess.assertCanPostInThread(scope.thread.threadId);
+        }
+        if (input.environmentId !== undefined) {
+          yield* TeamMcpAccess.assertCanAccessEnvironment(input.environmentId);
+        }
         const handoff = yield* ThreadHandoff.ThreadHandoff;
         // An agent only asks: the user confirms in the thread and picks the machine.
         const proposed = yield* handoff

@@ -48,7 +48,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
-import { TeamAcceptedNoteRef, TeamViewId } from "./team/schemas.ts";
+import { TeamAcceptedNoteRef, TeamMemberId, TeamViewId } from "./team/schemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -190,6 +190,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    actingMemberId: Schema.optional(TeamMemberId),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
   }),
@@ -200,6 +201,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
+    actingMemberId: Schema.optional(TeamMemberId),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({

@@ -1770,7 +1770,6 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     runLimit: number,
   ) {
-    yield* TeamMcpAccess.assertCanReadThread(threadId);
     const { parent } = yield* loadCaller(scope, []);
     const exactShell = yield* threadManagement
       .getThreadShell(threadId)
@@ -1783,6 +1782,7 @@ const make = Effect.gen(function* () {
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
     if (shell === null || shell.deletedAt !== null) {
+      yield* TeamMcpAccess.assertCanReadThread(threadId);
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -1790,6 +1790,7 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} is no longer available.`,
       );
     }
+    yield* TeamMcpAccess.assertCanReadThread(shell.id);
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
@@ -4162,10 +4163,10 @@ const make = Effect.gen(function* () {
         shell: rawShell,
         runCount,
       } = yield* loadReadableThread(scope, input.threadId, runLimit);
-      const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([input.threadId]))(
-        makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([input.threadId]))(rawShell),
+      const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([rawShell.id]))(
+        makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([rawShell.id]))(rawShell),
       );
-      const personalTeamHub = yield* TeamMcpAccess.isThreadTextOnly(input.threadId);
+      const personalTeamHub = yield* TeamMcpAccess.isThreadTextOnly(rawShell.id);
       const view = personalTeamHub ? "messages" : (input.view ?? "messages");
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
