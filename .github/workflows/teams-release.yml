@@ -21,7 +21,7 @@ on:
           - nightly
           - stable
       version:
-        description: "Stable version (for example 0.2.0). If omitted on stable dispatch, promotes the latest nightly."
+        description: "Stable fork version (for example 0.1.0). If omitted on stable dispatch, promotes the latest nightly."
         required: false
         type: string
       skip_tests:
@@ -122,6 +122,9 @@ jobs:
       version: ${{ steps.release_meta.outputs.version }}
       tag: ${{ steps.release_meta.outputs.tag }}
       release_name: ${{ steps.release_meta.outputs.name }}
+      upstream_version: ${{ steps.release_meta.outputs.upstream_version }}
+      upstream_commit: ${{ steps.release_meta.outputs.upstream_commit }}
+      upstream_line: ${{ steps.release_meta.outputs.upstream_line }}
       short_sha: ${{ steps.release_meta.outputs.short_sha }}
       previous_tag: ${{ steps.previous_tag.outputs.previous_tag }}
       cli_dist_tag: ${{ steps.release_meta.outputs.cli_dist_tag }}
@@ -162,10 +165,24 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME}" == "schedule" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "nightly" ) ]]; then
             nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
 
-            node scripts/resolve-nightly-release.ts \
+            nightly_out="$(node scripts/resolve-nightly-release.ts \
               --date "$nightly_date" \
               --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA" \
+              --sha "$NIGHTLY_SHA")"
+            while IFS='=' read -r k v; do
+              case "$k" in
+                base_version|version|tag|short_sha)
+                  echo "$k=$v" >> "$GITHUB_OUTPUT"
+                  ;;
+              esac
+              if [[ "$k" == "version" ]]; then version="$v"; fi
+              if [[ "$k" == "short_sha" ]]; then short_sha="$v"; fi
+            done <<< "$nightly_out"
+
+            node scripts/resolve-team-release-metadata.ts \
+              --channel nightly \
+              --version "$version" \
+              --short-sha "$short_sha" \
               --github-output
 
             echo "release_channel=nightly" >> "$GITHUB_OUTPUT"
@@ -175,11 +192,25 @@ jobs:
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "preview" ]]; then
             nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
 
-            node scripts/resolve-nightly-release.ts \
+            preview_out="$(node scripts/resolve-nightly-release.ts \
               --channel preview \
               --date "$nightly_date" \
               --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA" \
+              --sha "$NIGHTLY_SHA")"
+            while IFS='=' read -r k v; do
+              case "$k" in
+                base_version|version|tag|short_sha)
+                  echo "$k=$v" >> "$GITHUB_OUTPUT"
+                  ;;
+              esac
+              if [[ "$k" == "version" ]]; then version="$v"; fi
+              if [[ "$k" == "short_sha" ]]; then short_sha="$v"; fi
+            done <<< "$preview_out"
+
+            node scripts/resolve-team-release-metadata.ts \
+              --channel preview \
+              --version "$version" \
+              --short-sha "$short_sha" \
               --github-output
 
             echo "release_channel=preview" >> "$GITHUB_OUTPUT"
@@ -205,7 +236,10 @@ jobs:
             echo "release_channel=stable" >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
             echo "tag=v$version" >> "$GITHUB_OUTPUT"
-            echo "name=T3 Code Teams v$version" >> "$GITHUB_OUTPUT"
+            node scripts/resolve-team-release-metadata.ts \
+              --channel stable \
+              --version "$version" \
+              --github-output
             echo "cli_dist_tag=latest" >> "$GITHUB_OUTPUT"
             if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
@@ -755,6 +789,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          UPSTREAM_LINE: ${{ needs.preflight.outputs.upstream_line }}
         run: |
           if [[ -z "${OPENAI_API_KEY:-}" ]]; then
             echo "OPENAI_API_KEY not set; falling back to GitHub generated release notes."
@@ -768,6 +803,11 @@ jobs:
             --version "${{ needs.preflight.outputs.version }}" \
             --output release-notes.md
           if [[ -f release-notes.md ]]; then
+            {
+              printf '%s\n\n' "$UPSTREAM_LINE"
+              cat release-notes.md
+            } > release-notes.with-upstream.md
+            mv release-notes.with-upstream.md release-notes.md
             cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -781,6 +821,8 @@ jobs:
           >
           > Preview builds are cut from unreleased branches to exercise the release pipeline. They stay as draft releases and are never offered as updates.
 
+          ${{ needs.preflight.outputs.upstream_line }}
+
           Built from `${{ needs.preflight.outputs.ref }}`.
           EOF
 
@@ -792,6 +834,7 @@ jobs:
           target_commitish: ${{ needs.preflight.outputs.ref }}
           name: ${{ needs.preflight.outputs.release_name }}
           generate_release_notes: ${{ hashFiles('release-notes.md') == '' }}
+          body: ${{ hashFiles('release-notes.md') == '' && needs.preflight.outputs.upstream_line || '' }}
           body_path: ${{ hashFiles('release-notes.md') != '' && 'release-notes.md' || '' }}
           previous_tag: ${{ needs.preflight.outputs.previous_tag }}
           prerelease: ${{ needs.preflight.outputs.is_prerelease }}
@@ -809,6 +852,7 @@ jobs:
           target_commitish: ${{ needs.preflight.outputs.ref }}
           name: ${{ needs.preflight.outputs.release_name }}
           generate_release_notes: ${{ needs.preflight.outputs.release_channel != 'preview' }}
+          body: ${{ needs.preflight.outputs.release_channel != 'preview' && needs.preflight.outputs.upstream_line || '' }}
           body_path: ${{ needs.preflight.outputs.release_channel == 'preview' && 'release-notes.md' || '' }}
           prerelease: ${{ needs.preflight.outputs.is_prerelease }}
           draft: ${{ needs.preflight.outputs.is_prerelease }}

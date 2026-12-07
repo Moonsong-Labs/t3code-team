@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
+import { formatForkCliVersion } from "@t3tools/shared/forkVersion";
 import * as NetService from "@t3tools/shared/Net";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
@@ -137,7 +138,11 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? Command.run(cli, {
+            version: formatForkCliVersion(packageJson.version, {
+              interactive: Boolean(process.stdout.isTTY),
+            }),
+          })
         : Effect.sync(() => {
             process.exitCode = 130;
           }),
