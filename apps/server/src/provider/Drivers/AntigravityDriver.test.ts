@@ -12,7 +12,10 @@ import {
   ProviderSessionId,
   RunAttemptId,
   RunId,
+  TEAM_SERVER_SESSION_TOKEN_PENDING,
+  TeamId,
   ThreadId,
+  makeTeamProviderInstanceId,
   type AntigravitySettings,
   type ProviderInstallState,
   type ServerProvider,
@@ -33,6 +36,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as TeamProviderManager from "../../team/TeamProviderManager.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -95,6 +99,8 @@ const outdatedManagedRuntime: ProviderInstallState = {
 
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
+    readonly instanceId?: ProviderInstanceId;
+    readonly teamProviderManagerLayer?: Layer.Layer<TeamProviderManager.TeamProviderManager>;
     readonly config?: Partial<AntigravitySettings>;
     readonly enabled?: boolean;
     /** Extra instance variables, such as ones a parent T3 turn already exported. */
@@ -127,7 +133,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const baseEnv = yield* HostProcess.Environment;
   const bundledCatalog = yield* ModelCatalog.ModelCatalog;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-driver-" });
-  const instanceId = ProviderInstanceId.make(path.basename(root));
+  const instanceId = options.instanceId ?? ProviderInstanceId.make(path.basename(root));
   const mockAgentPath = yield* path.fromFileUrl(
     new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
   );
@@ -337,7 +343,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       ...(options.environment ?? []),
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
-    Effect.provide(layerInstallation),
+    Effect.provide(
+      options.teamProviderManagerLayer
+        ? Layer.merge(layerInstallation, options.teamProviderManagerLayer)
+        : layerInstallation,
+    ),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, observedSpawner),
     Effect.provideService(
       ModelCatalog.ModelCatalog,
@@ -1431,5 +1441,142 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       expect(usageArgs()).toEqual([["usage", "--json"]]);
       yield* h.assertClosed;
     }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "auto-discovers models for team proxy Antigravity using ephemeral probe tokens and re-discovers on provider update",
+    () =>
+      Effect.gen(function* () {
+        const teamId = TeamId.make("team-agy-auto");
+        const virtualId = makeTeamProviderInstanceId(
+          teamId,
+          ProviderInstanceId.make("antigravity"),
+        );
+        const proxyBase = "http://127.0.0.1:4444/api/team/provider-proxy/antigravity";
+        const issued: Array<{ readonly sessionId: ProviderSessionId; readonly token: string }> = [];
+        const revoked: Array<ProviderSessionId> = [];
+        let updatedAt = "2026-12-08T10:00:00.000Z";
+        let counter = 0;
+
+        const teamProviderManagerLayer = Layer.mock(TeamProviderManager.TeamProviderManager)({
+          getVirtualProviderUpdatedAt: (id) => Effect.succeed(id === virtualId ? updatedAt : null),
+          issueInternalProxySessionToken: (input) =>
+            Effect.sync(() => {
+              if (input.virtualInstanceId !== virtualId) return null;
+              const token = `t3teamint_probe_${++counter}`;
+              issued.push({ sessionId: input.providerSessionId, token });
+              return TeamProviderManager.teamProxySessionEnvironment(token);
+            }),
+          revokeInternalProxySessionToken: (sessionId) =>
+            Effect.sync(() => {
+              revoked.push(sessionId);
+            }),
+        });
+
+        const h = yield* makeHarness({
+          instanceId: virtualId,
+          teamProviderManagerLayer,
+          config: {
+            authMethod: "gemini-api-key",
+            apiKey: TEAM_SERVER_SESSION_TOKEN_PENDING,
+          },
+          environment: [
+            { name: "GOOGLE_GEMINI_BASE_URL", value: proxyBase },
+            { name: "GEMINI_API_KEY", value: TEAM_SERVER_SESSION_TOKEN_PENDING },
+            { name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" },
+          ],
+        });
+
+        const first = yield* h.instance.snapshot.refresh;
+        expect(first.status).toBe("ready");
+        expect(first.auth).toMatchObject({ status: "authenticated", type: "gemini-api-key" });
+        expect(first.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        expect(issued).toHaveLength(1);
+        expect(revoked).toEqual([issued[0]!.sessionId]);
+        const firstLaunch = h.launches.find((launch) => launch.agent);
+        expect(firstLaunch?.environment.GOOGLE_GEMINI_BASE_URL).toBe(proxyBase);
+        expect(firstLaunch?.geminiApiKey).toBe(issued[0]!.token);
+        expect(firstLaunch?.geminiApiKey).not.toBe(TEAM_SERVER_SESSION_TOKEN_PENDING);
+
+        // Unchanged Team Provider config does not spawn another discovery handshake on re-probe.
+        const second = yield* h.instance.snapshot.refresh;
+        expect(second.status).toBe("ready");
+        expect(issued).toHaveLength(1);
+
+        // Updating the Team Provider (secret/URL) bumps updatedAt and triggers authenticated re-discovery.
+        updatedAt = "2026-12-08T10:05:00.000Z";
+        const afterUpdate = yield* h.instance.snapshot.refresh;
+        expect(afterUpdate.status).toBe("ready");
+        expect(issued).toHaveLength(2);
+        expect(revoked).toEqual([issued[0]!.sessionId, issued[1]!.sessionId]);
+
+        // If updated credentials are rejected, surface a Team Provider error and still revoke the probe token.
+        updatedAt = "2026-12-08T10:10:00.000Z";
+        h.controls.selected = yield* h.makeExecutable("team-auth-rejected", {
+          loginRequired: true,
+        });
+        const rejected = yield* h.instance.snapshot.refresh;
+        expect(rejected.status).toBe("error");
+        expect(rejected.auth.status).toBe("unauthenticated");
+        expect(rejected.models).toEqual([]);
+        expect(rejected.message).toContain("Team Settings");
+        expect(rejected.message).not.toContain("Connect with Gemini API key");
+        expect(issued).toHaveLength(3);
+        expect(revoked).toEqual([issued[0]!.sessionId, issued[1]!.sessionId, issued[2]!.sessionId]);
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "auto-discovers models for team proxy Antigravity in local-binding mode using the member token",
+    () =>
+      Effect.gen(function* () {
+        const teamId = TeamId.make("team-agy-local");
+        const virtualId = makeTeamProviderInstanceId(
+          teamId,
+          ProviderInstanceId.make("antigravity"),
+        );
+        const proxyBase = "https://team.example.com/api/team/provider-proxy/antigravity";
+        const memberToken = "t3local_member_token_123";
+        let internalTokenCalls = 0;
+
+        const teamProviderManagerLayer = Layer.mock(TeamProviderManager.TeamProviderManager)({
+          getVirtualProviderUpdatedAt: () => Effect.succeed("2026-12-08T10:00:00.000Z"),
+          issueInternalProxySessionToken: () =>
+            Effect.sync(() => {
+              internalTokenCalls += 1;
+              return null;
+            }),
+        });
+
+        const h = yield* makeHarness({
+          instanceId: virtualId,
+          teamProviderManagerLayer,
+          config: {
+            authMethod: "gemini-api-key",
+            apiKey: memberToken,
+          },
+          environment: [
+            { name: "GOOGLE_GEMINI_BASE_URL", value: proxyBase },
+            { name: "GEMINI_API_KEY", value: memberToken },
+          ],
+        });
+
+        const snapshot = yield* h.instance.snapshot.refresh;
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.auth).toMatchObject({ status: "authenticated", type: "gemini-api-key" });
+        expect(snapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+        expect(internalTokenCalls).toBe(0);
+        const launch = h.launches.find((entry) => entry.agent);
+        expect(launch?.environment.GOOGLE_GEMINI_BASE_URL).toBe(proxyBase);
+        expect(launch?.geminiApiKey).toBe(memberToken);
+        yield* h.assertClosed;
+      }),
   );
 });

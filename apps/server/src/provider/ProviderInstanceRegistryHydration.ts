@@ -220,7 +220,7 @@ export const layer: Layer.Layer<
     );
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
-    const layerMutable = ProviderInstanceRegistry.layer({
+    const layerMutableBase = ProviderInstanceRegistry.layer({
       drivers: BUILT_IN_DRIVERS,
       configMap: initialConfigMap,
       blockedReason: (driver) =>
@@ -232,6 +232,14 @@ export const layer: Layer.Layer<
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
       Layer.provide(SecretResolver.layer),
     );
+    const layerMutable =
+      teamProviderManager !== undefined
+        ? layerMutableBase.pipe(
+            Layer.provide(
+              Layer.succeed(TeamProviderManager.TeamProviderManager, teamProviderManager),
+            ),
+          )
+        : layerMutableBase;
 
     return layerSettingsWatcher(settingsChanges, initialSettings, teamProviderManager).pipe(
       Layer.provideMerge(layerMutable),

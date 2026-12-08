@@ -98,7 +98,11 @@ import { TeamSkillsAndPrepromptsSettingsSection } from "./TeamSkillsAndPreprompt
 import { PersonalWorkspaceIconSettings, TeamWorkspaceIconSettings } from "./WorkspaceIconSettings";
 import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 
-type TeamsSettingsTab = "overview" | "access" | "providers" | "skills";
+export type TeamsSettingsTab = "overview" | "access" | "providers" | "skills";
+
+export function isTeamsSettingsTab(value: unknown): value is TeamsSettingsTab {
+  return value === "overview" || value === "access" || value === "providers" || value === "skills";
+}
 
 const TARGET_ID_TO_TAB: Readonly<Record<string, TeamsSettingsTab>> = {
   "teams-workspace": "overview",
@@ -193,11 +197,13 @@ export function TeamsSettings({
   onInitializingChange,
   onInitialized,
   initialEnvironmentId = null,
+  initialTab = null,
 }: {
   readonly onboarding?: boolean;
   readonly onInitializingChange?: (initializing: boolean) => void;
   readonly onInitialized?: () => void;
   readonly initialEnvironmentId?: EnvironmentId | null;
+  readonly initialTab?: TeamsSettingsTab | null;
 }) {
   const gt = useGT();
   const directTeamWeb = useDirectTeamWeb();
@@ -212,12 +218,14 @@ export function TeamsSettings({
 
   const hashTargetId = locationHash.replace(/^#/, "");
   const hashTab = hashTargetId ? (TARGET_ID_TO_TAB[hashTargetId] ?? null) : null;
-  const [activeTab, setActiveTab] = useState<TeamsSettingsTab>(() => hashTab ?? "overview");
-  const [lastSyncedHash, setLastSyncedHash] = useState(locationHash);
-  if (locationHash !== lastSyncedHash) {
-    setLastSyncedHash(locationHash);
-    if (hashTab !== null && hashTab !== activeTab) {
-      setActiveTab(hashTab);
+  const requestedTab = hashTab ?? initialTab;
+  const [activeTab, setActiveTab] = useState<TeamsSettingsTab>(() => requestedTab ?? "overview");
+  const currentTabTarget = `${locationHash}\0${initialTab ?? ""}`;
+  const [lastSyncedTabTarget, setLastSyncedTabTarget] = useState(currentTabTarget);
+  if (currentTabTarget !== lastSyncedTabTarget) {
+    setLastSyncedTabTarget(currentTabTarget);
+    if (requestedTab !== null && requestedTab !== activeTab) {
+      setActiveTab(requestedTab);
     }
   }
 
@@ -231,6 +239,14 @@ export function TeamsSettings({
 
   const [selectedEnvironmentIdOverride, setSelectedEnvironmentIdOverride] =
     useState(initialEnvironmentId);
+  const [lastSyncedInitialEnvironmentId, setLastSyncedInitialEnvironmentId] =
+    useState(initialEnvironmentId);
+  if (initialEnvironmentId !== lastSyncedInitialEnvironmentId) {
+    setLastSyncedInitialEnvironmentId(initialEnvironmentId);
+    if (initialEnvironmentId !== null) {
+      setSelectedEnvironmentIdOverride(initialEnvironmentId);
+    }
+  }
   const selectedEnvironment =
     connectedEnvironments.find(
       (environment) => environment.environmentId === selectedEnvironmentIdOverride,

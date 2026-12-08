@@ -1,4 +1,8 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type {
+  ResolvedProjectTeamAssignment,
+  TeamEnvironmentState,
+} from "@t3tools/client-runtime/team";
 import type { UnifiedSettings } from "@t3tools/contracts";
 import { useMessages } from "gt-react";
 import type { Dispatch } from "react";
@@ -35,8 +39,11 @@ import {
   deriveLockedProvider,
   makeModelDisabledReason,
 } from "../ChatView.logic";
+import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
 interface ComposerSelectionInput {
   readonly environmentId: EnvironmentId;
+  readonly teamStatesByEnvironment?: ReadonlyMap<EnvironmentId, TeamEnvironmentState> | undefined;
+  readonly activeProjectTeamAssignment?: ResolvedProjectTeamAssignment | null | undefined;
   readonly composerDraftTarget: ComposerThreadTarget;
   readonly draftThread: DraftSessionState | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
@@ -68,6 +75,8 @@ interface ComposerSelectionInput {
 export function useComposerSelection(input: ComposerSelectionInput) {
   const {
     environmentId,
+    teamStatesByEnvironment,
+    activeProjectTeamAssignment,
     composerDraftTarget,
     draftThread,
     activeThread,
@@ -107,10 +116,14 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const handleRuntimeModeChangeStable = useStableCallback(handleRuntimeModeChange);
 
   const openProviderSetup = (instanceId: ProviderInstanceId) => {
-    void navigate({
-      to: "/settings/providers",
-      search: { environmentId, instanceId },
-    });
+    void navigate(
+      resolveProviderSetupNavigationTarget({
+        environmentId,
+        instanceId,
+        teamStates: teamStatesByEnvironment ?? new Map(),
+        teamAssignment: activeProjectTeamAssignment ?? null,
+      }),
+    );
   };
   const openProviderSetupStable = useStableCallback(openProviderSetup);
 

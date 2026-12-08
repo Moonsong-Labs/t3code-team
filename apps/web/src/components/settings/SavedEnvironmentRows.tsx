@@ -69,6 +69,7 @@ import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
@@ -1000,12 +1001,26 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
+  const { deferred, requestSignIn } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
   if (!canReadRelay) {
     return (
       <SettingsRow
         title={gt`T3 Connect`}
         description={gt`To edit these settings, pair this connection with both View relay and Manage relay permissions.`}
+      />
+    );
+  }
+  if (deferred) {
+    return (
+      <SettingsRow
+        title={gt`T3 Connect`}
+        description={gt`Sign in to make this environment available to your other devices through T3 Connect.`}
+        control={
+          <Button size="sm" variant="outline" onClick={requestSignIn}>
+            <T>Sign in</T>
+          </Button>
+        }
       />
     );
   }

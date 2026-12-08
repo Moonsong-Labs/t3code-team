@@ -24,6 +24,7 @@ import { useEnvironmentProviders, useEnvironments } from "../../state/environmen
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useTeamStatesByEnvironment } from "../../state/team";
+import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
 import { resolveEnvModeLabel, WORKTREE_SUBMODULES_LABELS } from "../BranchToolbar.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -208,10 +209,14 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               getModelDisabledReason={modelDisabledReason}
               onOpenProviderSetup={(instanceId) => {
                 if (representative)
-                  void navigate({
-                    to: "/settings/providers",
-                    search: { environmentId: representative.environmentId, instanceId },
-                  });
+                  void navigate(
+                    resolveProviderSetupNavigationTarget({
+                      environmentId: representative.environmentId,
+                      instanceId,
+                      teamStates,
+                      teamAssignment: targetTeamAssignment,
+                    }),
+                  );
               }}
               onInstanceModelChange={(instanceId, model) =>
                 setModel(pickModelSelection(mixedModel ? null : selection, instanceId, model))

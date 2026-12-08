@@ -36,6 +36,7 @@ import {
   useEnvironmentCanConfigureRelay,
   useEnvironmentScope,
 } from "~/state/session";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import {
   type T3ConnectAccountPageUrl,
   useT3ConnectAccountPage,
@@ -50,7 +51,8 @@ import { toastManager } from "../ui/toast";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
 
 export function ConnectOnboardingDialog() {
-  if (!hasCloudPublicConfig()) return null;
+  const { deferred } = useDeferredElectronClerk();
+  if (!hasCloudPublicConfig() || deferred) return null;
 
   return <ConfiguredConnectOnboardingDialog />;
 }

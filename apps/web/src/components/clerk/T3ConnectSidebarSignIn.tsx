@@ -5,17 +5,34 @@ import { LogInIcon, RotateCwIcon } from "lucide-react";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
+import { useDeferredElectronClerk } from "./deferredElectronClerk";
 import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
 export function T3ConnectSidebarSignIn() {
+  const { deferred, requestSignIn } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
+  if (deferred) {
+    return (
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={requestSignIn}>
+            <LogInIcon />
+            <span>
+              <T>Sign in to T3 Connect</T>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    );
+  }
 
   return <ConfiguredT3ConnectSidebarSignIn />;
 }
 
 export function T3ConnectSidebarAvatar() {
-  if (!hasCloudPublicConfig()) return null;
+  const { deferred } = useDeferredElectronClerk();
+  if (!hasCloudPublicConfig() || deferred) return null;
 
   return <ConfiguredT3ConnectSidebarAvatar />;
 }

@@ -9,6 +9,10 @@ import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
+import {
+  DeferredElectronManagedAuthShell,
+  shouldDeferElectronClerkMount,
+} from "./components/clerk/deferredElectronClerk";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
@@ -21,9 +25,19 @@ const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string
 
 const app = <AppRoot router={router} />;
 
+const cloudAuthConfigured = Boolean(clerkPublishableKey && hasCloudPublicConfig());
+const deferElectronClerk =
+  cloudAuthConfigured &&
+  shouldDeferElectronClerkMount({
+    isElectron,
+    hasPersistedClerkTokens: window.desktopBridge?.hasPersistedClerkTokens,
+  });
+
 // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
+// On fresh desktop boots without saved Clerk tokens, defer mounting ElectronManagedAuthShell
+// until the user initiates T3 Connect sign-in so startup makes zero macOS Keychain calls.
 const managedAuthShellModule =
-  clerkPublishableKey && hasCloudPublicConfig()
+  cloudAuthConfigured && !deferElectronClerk
     ? isElectron
       ? import("./components/clerk/ElectronManagedAuthShell")
       : import("./components/clerk/BrowserManagedAuthShell")
@@ -49,7 +63,11 @@ export const startup = Promise.all([
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {ManagedAuthShell && clerkPublishableKey ? (
+        {deferElectronClerk && clerkPublishableKey ? (
+          <DeferredElectronManagedAuthShell publishableKey={clerkPublishableKey}>
+            {app}
+          </DeferredElectronManagedAuthShell>
+        ) : ManagedAuthShell && clerkPublishableKey ? (
           <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
         ) : (
           app

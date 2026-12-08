@@ -57,6 +57,10 @@ const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
+const TEAM_SIGN_IN_MESSAGE =
+  "Team provider credentials for Antigravity were rejected. Ask a team owner or admin to check the API key in Team Settings → Providers & GitHub.";
+const TEAM_AUTH_UNCHECKED_MESSAGE =
+  "Antigravity is installed. Team provider models will load when a team session starts.";
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -229,6 +233,14 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly teamManaged?: boolean;
+  readonly discoverModels?: (input: {
+    readonly authenticated: boolean;
+    readonly modelCount: number;
+  }) => Effect.Effect<
+    | { readonly status: "discovered" | "skipped" }
+    | { readonly status: "failed"; readonly message: string; readonly authRejected?: boolean }
+  >;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -259,12 +271,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 ) {
   const usesCredentials =
     options.auth?.type === "gemini-api-key" || options.auth?.type === "agent-platform";
-  const signInMessage = usesCredentials
-    ? `Connect with ${options.auth.label} to use Antigravity and load models.`
-    : SIGN_IN_MESSAGE;
-  const authUncheckedMessage = usesCredentials
-    ? `Antigravity is installed. Connect with ${options.auth.label} to load models.`
-    : AUTH_UNCHECKED_MESSAGE;
+  const signInMessage = options.teamManaged
+    ? TEAM_SIGN_IN_MESSAGE
+    : usesCredentials
+      ? `Connect with ${options.auth.label} to use Antigravity and load models.`
+      : SIGN_IN_MESSAGE;
+  const authUncheckedMessage = options.teamManaged
+    ? TEAM_AUTH_UNCHECKED_MESSAGE
+    : usesCredentials
+      ? `Antigravity is installed. Connect with ${options.auth.label} to load models.`
+      : AUTH_UNCHECKED_MESSAGE;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const initialDraft = {
     ...buildServerProvider({
@@ -432,6 +448,65 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    if (
+      initialized !== undefined &&
+      options.discoverModels !== undefined &&
+      !(yield* PublishingUsage)
+    ) {
+      const current = yield* SubscriptionRef.get(metadata);
+      const discovered = yield* options.discoverModels({
+        authenticated: current.draft.auth.status === "authenticated",
+        modelCount: current.draft.models.length,
+      });
+      if (discovered.status === "discovered") {
+        yield* refreshUsage(true);
+        return yield* getSnapshot;
+      }
+      if (discovered.status === "failed") {
+        const failedAt = DateTime.formatIso(yield* DateTime.now);
+        const deferDiscoveryFailure = !discovered.authRejected && (yield* DeferringFailedCheck);
+        const failedState = yield* SubscriptionRef.modifySome(metadata, (state) => {
+          const { message: _previousMessage, ...draft } = state.draft;
+          const previousVersion =
+            initialized.invalidatedVersion === draft.version ? null : draft.version;
+          const failed: AntigravityProviderState = {
+            authRevision: discovered.authRejected ? state.authRevision + 1 : state.authRevision,
+            draft: {
+              ...draft,
+              installed: true,
+              version: version === "unknown" ? previousVersion : version || previousVersion,
+              status: "error",
+              checkedAt: failedAt,
+              message: discovered.message,
+              ...(discovered.authRejected
+                ? {
+                    auth: {
+                      status: "unauthenticated",
+                      ...(usesCredentials ? options.auth : {}),
+                    },
+                    models: [],
+                    slashCommands: [],
+                    skills: [],
+                    workspaceSnapshots: [],
+                    supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+                    supportsTextGeneration: false,
+                    usageLimits: undefined,
+                  }
+                : {}),
+            },
+          };
+          const stored = deferDiscoveryFailure && state.draft.status === "ready" ? state : failed;
+          return [failed, stored === state ? Option.none() : Option.some(stored)];
+        });
+        if (discovered.authRejected) {
+          discoveredSkills.clear();
+          workspaceCommands.clear();
+          thinkingLevels.clear();
+          defaultModelSlug = undefined;
+        }
+        return yield* options.stampIdentity(failedState.draft);
+      }
+    }
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -501,6 +576,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    ...(options.teamManaged
+      ? {
+          retryCheckSoon: (snapshot: ServerProvider) =>
+            snapshot.enabled && snapshot.installed && snapshot.auth.status !== "authenticated",
+        }
+      : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),

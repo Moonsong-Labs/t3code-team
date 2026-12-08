@@ -251,6 +251,10 @@ export class TeamProviderManager extends Context.Service<
       readonly isTeamAutomation?: boolean;
       readonly verifiedRunnerTeam?: TeamId;
     }) => Effect.Effect<TeamTurnPreparationResult, TeamProviderTurnGuardError>;
+    /** Returns the persisted `updatedAt` timestamp for a virtual team provider instance, if found. */
+    readonly getVirtualProviderUpdatedAt: (
+      virtualInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<string | null>;
     /** Mints a per-session ephemeral loopback proxy token scoped to `(teamId, providerInstanceId, memberId)` on Team Server hosts. */
     readonly issueInternalProxySessionToken: (input: {
       readonly virtualInstanceId: ProviderInstanceId;
@@ -1480,6 +1484,38 @@ const make = Effect.gen(function* () {
         genericThreadPrepromptText,
       };
     }),
+
+    getVirtualProviderUpdatedAt: Effect.fn("TeamProviderManager.getVirtualProviderUpdatedAt")(
+      function* (virtualInstanceId) {
+        const parsed = parseTeamProviderInstanceId(virtualInstanceId);
+        if (parsed === null) return null;
+        const workspaceOpt = yield* teamRepo
+          .getWorkspace()
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(workspaceOpt) && workspaceOpt.value.id === parsed.teamId) {
+          const providerOpt = yield* assetsRepo
+            .getProviderByInstanceId(parsed.teamId, parsed.sourceInstanceId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          return Option.isSome(providerOpt) ? providerOpt.value.updatedAt : null;
+        }
+        const bindingOpt = yield* assetsRepo
+          .getLocalBinding(parsed.teamId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(bindingOpt)) {
+          const match = bindingOpt.value.providers.find(
+            (provider) => provider.providerInstanceId === parsed.sourceInstanceId,
+          );
+          if (match !== undefined) return match.updatedAt;
+        }
+        const runnerProviders = yield* configuredRunnerProviders();
+        const runnerMatch = runnerProviders.find(
+          (bundle) =>
+            bundle.provider.teamId === parsed.teamId &&
+            bundle.provider.providerInstanceId === parsed.sourceInstanceId,
+        );
+        return runnerMatch?.provider.updatedAt ?? null;
+      },
+    ),
 
     issueInternalProxySessionToken: Effect.fn("TeamProviderManager.issueInternalProxySessionToken")(
       function* (input) {

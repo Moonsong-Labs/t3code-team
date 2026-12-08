@@ -53,6 +53,7 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
@@ -1244,6 +1245,23 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
 }
 
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const { deferred, requestSignIn } = useDeferredElectronClerk();
+  if (deferred) {
+    return (
+      <>
+        <p className="text-sm text-foreground">
+          <T>Sign in to T3 Connect here, then in the app with the same account.</T>
+        </p>
+        <Button variant="outline" size="xs" onClick={requestSignIn}>
+          <T>Sign in to T3 Connect</T>
+        </Button>
+      </>
+    );
+  }
+  return <ConfiguredPhoneConnectLink environmentId={environmentId} />;
+}
+
+function ConfiguredPhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
   const gt = useGT();
   const loadFailed = useClerkLoadFailed();

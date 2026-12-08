@@ -50,6 +50,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
 import { AccessOption, accessConfig } from "../auth/ConnectAgentSurface";
@@ -66,13 +67,27 @@ import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
+  const { deferred, requestSignIn } = useDeferredElectronClerk();
   const gt = useGT();
   const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
         {environment !== null && hasCloudPublicConfig() ? (
-          <Wizard key={environment.environmentId} environment={environment} title={title} />
+          deferred ? (
+            <>
+              <WizardHeader title={title} />
+              <WizardPanel>
+                <GateMessage title={gt`Sign in to T3 Connect`}>
+                  <Button size="sm" onClick={requestSignIn}>
+                    <T>Sign in to T3 Connect</T>
+                  </Button>
+                </GateMessage>
+              </WizardPanel>
+            </>
+          ) : (
+            <Wizard key={environment.environmentId} environment={environment} title={title} />
+          )
         ) : (
           <>
             <WizardHeader title={title} />

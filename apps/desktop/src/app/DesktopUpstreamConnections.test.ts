@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Base64 from "effect/encoding/Base64";
 import { ConnectionCatalogDocument } from "@t3tools/client-runtime/platform";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import {
@@ -55,10 +56,11 @@ function catalog(id: string) {
   };
 }
 const decodeCatalog = Schema.decodeSync(Schema.fromJsonString(ConnectionCatalogDocument));
-const prepare = (root: string, current: string | null) =>
+const prepare = (root: string, current: string | null, platform: NodeJS.Platform = "linux") =>
   prepareMigrationConnections(root, current).pipe(
     Effect.provide(NodeServices.layer),
     Effect.provideService(ElectronSafeStorage, storage),
+    Effect.provideService(HostProcess.Platform, platform),
   );
 
 it.effect(
@@ -156,4 +158,51 @@ it.effect("accepts legacy registry documents without records as empty", () =>
     NodeFS.writeFileSync(NodePath.join(f.root, "saved-environments.json"), '{"version":1}');
     expect(yield* prepare(f.root, null)).toBeUndefined();
   }),
+);
+
+it.effect(
+  "skips macOS cross-app encrypted catalog decryption without touching Electron safeStorage",
+  () =>
+    Effect.gen(function* () {
+      using f = fixture();
+      const file = NodePath.join(f.root, "connection-catalog.json");
+      NodeFS.writeFileSync(
+        file,
+        JSON.stringify({
+          version: 1,
+          encryptedCatalog: Base64.encode(encoder.encode("upstream-keychain:secret")),
+        }),
+      );
+      const safeStorageCalls: Array<string> = [];
+      const spyStorage = ElectronSafeStorage.of({
+        isEncryptionAvailable: Effect.sync(() => {
+          safeStorageCalls.push("isEncryptionAvailable");
+          return true;
+        }),
+        encryptString: () =>
+          Effect.sync(() => {
+            safeStorageCalls.push("encryptString");
+            return encoder.encode("encrypted");
+          }),
+        decryptString: () =>
+          Effect.sync(() => {
+            safeStorageCalls.push("decryptString");
+            return "{}";
+          }),
+        selectedStorageBackend: Effect.succeedNone,
+      });
+      const result = yield* prepareMigrationConnections(
+        f.root,
+        JSON.stringify(catalog("team")),
+      ).pipe(
+        Effect.provide(NodeServices.layer),
+        Effect.provideService(ElectronSafeStorage, spyStorage),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+      expect(result).toEqual({
+        remoteEnvironmentsNeedingReauth: 0,
+        skippedEncryptedCatalog: true,
+      });
+      expect(safeStorageCalls).toEqual([]);
+    }),
 );

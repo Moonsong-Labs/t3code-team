@@ -162,11 +162,100 @@ describe("DesktopClerk", () => {
         "on:open-url",
         "createClerkBridge",
       ]);
-      assert.deepEqual(storageMock.mock.calls, [
-        [{ path: NodePath.join(NodePath.resolve(clerkStateDir), "clerk") }],
-      ]);
-      assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
+      // Fresh boot defers constructing the safeStorage-backed Clerk store until tokens exist or sign-in persists.
+      assert.deepEqual(storageMock.mock.calls, []);
+      assert.isDefined(createClerkBridgeMock.mock.calls[0]?.[0]?.storage);
     },
+  );
+
+  it.effect(
+    "keeps anonymous __clerk_client_jwt in memory without touching safeStorage until persistence is enabled",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-deferred-"));
+        try {
+          const persistentStore = {
+            getItem: vi.fn(async () => null),
+            setItem: vi.fn(async () => undefined),
+            removeItem: vi.fn(async () => undefined),
+          };
+          const createPersistent = vi.fn(() => persistentStore);
+          const deferred = DesktopClerk.createDeferredClerkStorage(tempDir, createPersistent);
+
+          assert.isFalse(deferred.hasPersistedTokens());
+          assert.isNull(
+            yield* Effect.promise(() =>
+              Promise.resolve(deferred.storage.getItem(DesktopClerk.CLERK_CLIENT_JWT_KEY)),
+            ),
+          );
+          assert.strictEqual(createPersistent.mock.calls.length, 0);
+
+          // Anonymous client JWT stays in memory with zero persistent/safeStorage calls.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              deferred.storage.setItem(DesktopClerk.CLERK_CLIENT_JWT_KEY, "anon-jwt"),
+            ),
+          );
+          assert.strictEqual(createPersistent.mock.calls.length, 0);
+          assert.strictEqual(persistentStore.setItem.mock.calls.length, 0);
+          assert.strictEqual(
+            yield* Effect.promise(() =>
+              Promise.resolve(deferred.storage.getItem(DesktopClerk.CLERK_CLIENT_JWT_KEY)),
+            ),
+            "anon-jwt",
+          );
+
+          // Once user signs in and persistence is enabled, the token flushes to encrypted storage.
+          yield* Effect.promise(() => deferred.enablePersistence());
+          assert.strictEqual(createPersistent.mock.calls.length, 1);
+          assert.deepEqual(persistentStore.setItem.mock.calls, [
+            [DesktopClerk.CLERK_CLIENT_JWT_KEY, "anon-jwt"],
+          ]);
+
+          // Subsequent token writes persist directly.
+          yield* Effect.promise(() =>
+            Promise.resolve(
+              deferred.storage.setItem(DesktopClerk.CLERK_CLIENT_JWT_KEY, "signed-in-jwt"),
+            ),
+          );
+          assert.deepEqual(persistentStore.setItem.mock.calls, [
+            [DesktopClerk.CLERK_CLIENT_JWT_KEY, "anon-jwt"],
+            [DesktopClerk.CLERK_CLIENT_JWT_KEY, "signed-in-jwt"],
+          ]);
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "detects persisted clerk-tokens.json via plain fs and delegates reads to encrypted storage",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-clerk-persisted-"));
+        try {
+          NodeFS.writeFileSync(
+            NodePath.join(tempDir, DesktopClerk.CLERK_TOKENS_FILENAME),
+            JSON.stringify({ [DesktopClerk.CLERK_CLIENT_JWT_KEY]: "enc:ciphertext" }),
+          );
+          const persistentStore = {
+            getItem: vi.fn(async () => "restored-jwt"),
+            setItem: vi.fn(async () => undefined),
+            removeItem: vi.fn(async () => undefined),
+          };
+          const createPersistent = vi.fn(() => persistentStore);
+          const deferred = DesktopClerk.createDeferredClerkStorage(tempDir, createPersistent);
+
+          assert.isTrue(deferred.hasPersistedTokens());
+          const token = yield* Effect.promise(() =>
+            Promise.resolve(deferred.storage.getItem(DesktopClerk.CLERK_CLIENT_JWT_KEY)),
+          );
+          assert.strictEqual(token, "restored-jwt");
+          assert.strictEqual(createPersistent.mock.calls.length, 1);
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
   );
 
   it.effect.each(["before configure", "after configure"] as const)(

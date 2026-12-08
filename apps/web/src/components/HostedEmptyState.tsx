@@ -11,6 +11,7 @@ import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
+import { useDeferredElectronClerk } from "./clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
@@ -67,6 +68,25 @@ export function HostedEmptyState() {
 }
 
 function T3ConnectSteps() {
+  const { deferred, requestSignIn } = useDeferredElectronClerk();
+  if (deferred) {
+    return (
+      <>
+        <SetupStep number={1}>
+          <Button size="sm" onClick={requestSignIn}>
+            <T>Sign in</T>
+          </Button>
+        </SetupStep>
+        <SetupStep number={2}>
+          <RunOnComputer command="t3 connect" />
+        </SetupStep>
+      </>
+    );
+  }
+  return <ConfiguredT3ConnectSteps />;
+}
+
+function ConfiguredT3ConnectSteps() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();

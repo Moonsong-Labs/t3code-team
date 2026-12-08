@@ -3,6 +3,7 @@ import {
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
 } from "@t3tools/client-runtime/platform";
 import { PersistedSavedEnvironmentRecordSchema } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -107,6 +108,13 @@ export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnection
             Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause })),
           );
     if (modern) {
+      if ((yield* HostProcess.Platform) === "darwin") {
+        // Upstream safeStorage uses "t3code Safe Storage" in macOS Keychain, which t3code-team cannot decrypt.
+        return {
+          remoteEnvironmentsNeedingReauth: 0,
+          skippedEncryptedCatalog: true,
+        } satisfies PreparedMigrationConnections;
+      }
       const decryptedModern = yield* Effect.gen(function* () {
         if (!(yield* storage.isEncryptionAvailable)) {
           return yield* Effect.fail("Secure storage unavailable");

@@ -323,4 +323,66 @@ describe("DesktopConnectionCatalogStore", () => {
       }),
     ),
   );
+
+  it.effect(
+    "never touches Electron safeStorage on get when no catalog or legacy records exist",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-desktop-connection-catalog-empty-",
+        });
+        const safeStorageCalls: Array<string> = [];
+        const spySafeStorageLayer = Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
+          isEncryptionAvailable: Effect.sync(() => {
+            safeStorageCalls.push("isEncryptionAvailable");
+            return true;
+          }),
+          encryptString: () =>
+            Effect.sync(() => {
+              safeStorageCalls.push("encryptString");
+              return textEncoder.encode("encrypted");
+            }),
+          decryptString: () =>
+            Effect.sync(() => {
+              safeStorageCalls.push("decryptString");
+              return "{}";
+            }),
+          selectedStorageBackend: Effect.succeedNone,
+        } satisfies ElectronSafeStorage.ElectronSafeStorage["Service"]);
+        const layerEnvironment = DesktopEnvironment.layer({
+          dirname: "/repo/apps/desktop/src",
+          homeDirectory: baseDir,
+          platform: "darwin",
+          processArch: "arm64",
+          appVersion: "1.2.3",
+          appPath: "/repo",
+          isPackaged: true,
+          resourcesPath: "/missing/resources",
+          runningUnderArm64Translation: false,
+        }).pipe(
+          Layer.provide(
+            Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({ T3CODE_HOME: baseDir })),
+          ),
+        );
+        const layerDependencies = Layer.mergeAll(
+          layerEnvironment,
+          spySafeStorageLayer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        );
+        const layerSavedEnvironments = DesktopSavedEnvironments.layer.pipe(
+          Layer.provideMerge(layerDependencies),
+        );
+        const storeLayer = DesktopConnectionCatalogStore.layer.pipe(
+          Layer.provideMerge(layerSavedEnvironments),
+          Layer.provideMerge(layerDependencies),
+        );
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore.pipe(
+          Effect.provide(storeLayer),
+        );
+        assert.deepStrictEqual(yield* store.get, Option.none());
+        assert.deepStrictEqual(safeStorageCalls, []);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

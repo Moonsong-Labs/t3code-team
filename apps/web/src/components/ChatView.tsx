@@ -3642,6 +3642,8 @@ export default function ChatView(props: ChatViewProps) {
     openProviderSetupStable,
   } = useComposerSelection({
     environmentId,
+    teamStatesByEnvironment,
+    activeProjectTeamAssignment,
     composerDraftTarget,
     draftThread,
     activeThread,

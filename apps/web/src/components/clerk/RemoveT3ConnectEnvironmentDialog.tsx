@@ -14,20 +14,50 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
+import { useDeferredElectronClerk } from "./deferredElectronClerk";
 import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
 
-export function RemoveT3ConnectEnvironmentDialog({
-  environmentLabel,
-  environmentId,
-  onCancel,
-  onConfirm,
-}: {
+export function RemoveT3ConnectEnvironmentDialog(props: {
+  readonly environmentLabel: string | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}) {
+  const { deferred } = useDeferredElectronClerk();
+  if (deferred) {
+    return (
+      <RemoveT3ConnectEnvironmentDialogBody
+        {...props}
+        accountPage={{ open: null, portals: null }}
+      />
+    );
+  }
+  return <ConfiguredRemoveT3ConnectEnvironmentDialog {...props} />;
+}
+
+function ConfiguredRemoveT3ConnectEnvironmentDialog(props: {
   readonly environmentLabel: string | null;
   readonly environmentId: EnvironmentId | null;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
   const accountPage = useT3ConnectAccountPage();
+  return <RemoveT3ConnectEnvironmentDialogBody {...props} accountPage={accountPage} />;
+}
+
+function RemoveT3ConnectEnvironmentDialogBody({
+  environmentLabel,
+  environmentId,
+  onCancel,
+  onConfirm,
+  accountPage,
+}: {
+  readonly environmentLabel: string | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+  readonly accountPage: ReturnType<typeof useT3ConnectAccountPage>;
+}) {
   const gt = useGT();
   const discovery = useRelayEnvironmentDiscovery();
   const registration = environmentId

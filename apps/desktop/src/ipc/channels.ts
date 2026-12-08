@@ -161,3 +161,5 @@ export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 
 export const GET_UPSTREAM_MIGRATION_STATUS_CHANNEL = "desktop:get-upstream-migration-status";
 export const COMPLETE_UPSTREAM_SETUP_CHANNEL = "desktop:complete-upstream-setup";
+export const GET_HAS_PERSISTED_CLERK_TOKENS_CHANNEL = "desktop:get-has-persisted-clerk-tokens";
+export const ENABLE_CLERK_TOKEN_PERSISTENCE_CHANNEL = "desktop:enable-clerk-token-persistence";

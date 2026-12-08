@@ -2,14 +2,17 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  isTeamProviderInstanceId,
   ProviderDriverKind,
   type ProviderInstallState,
+  ProviderSessionId,
   ProviderSetupError,
   RuntimeMode,
   TEAM_SERVER_SESSION_TOKEN_PENDING,
   type ServerProvider,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
+import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -111,6 +114,7 @@ import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvi
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
 import { discoverAntigravitySkills, resolveAntigravityUserHome } from "./AntigravitySkills.ts";
+import * as TeamProviderManager from "../../team/TeamProviderManager.ts";
 
 const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
@@ -125,6 +129,13 @@ const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntim
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
+const TEAM_AUTH_REJECTED =
+  "Team provider credentials for Antigravity were rejected. Ask a team owner or admin to verify the API key and upstream URL in Team Settings → Providers & GitHub.";
+const TEAM_DISCOVERY_FAILED =
+  "Antigravity could not load models from the team provider. Ask a team owner or admin to check the team provider API key and upstream URL in Team Settings → Providers & GitHub.";
+const TEAM_DISCOVERY_TIMED_OUT =
+  "Antigravity did not respond while loading models from the team provider. Check the team provider upstream URL and network connection.";
+const TEAM_DISCOVERY_TIMEOUT_MS = 90_000;
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
 
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
@@ -412,6 +423,9 @@ export const AntigravityDriver: ProviderDriver<
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+    const teamProviderManagerOption = yield* Effect.serviceOption(
+      TeamProviderManager.TeamProviderManager,
+    );
     const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
     const settings = { ...config, enabled } satisfies AntigravitySettings;
     const auth: AntigravityAuthConfig = {
@@ -421,7 +435,13 @@ export const AntigravityDriver: ProviderDriver<
       gcpProject: settings.gcpProject,
       gcpLocation: settings.gcpLocation,
     };
-    const authConfigIssue = antigravityAuthConfigIssue(auth);
+    const isTeamProxyProvider =
+      isTeamProviderInstanceId(instanceId) && auth.authMethod === "gemini-api-key";
+    const rawAuthConfigIssue = antigravityAuthConfigIssue(auth);
+    const authConfigIssue =
+      rawAuthConfigIssue !== null && isTeamProxyProvider
+        ? "Team provider proxy credentials are missing. Reconnect to the team server in Team Settings."
+        : rawAuthConfigIssue;
     const processEnvironment = yield* withVendorCliInstallPath(
       yield* mergeProviderInstanceEnvironment(environment),
     );
@@ -741,7 +761,7 @@ export const AntigravityDriver: ProviderDriver<
       | undefined;
 
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-      input: AntigravityAdapterV2RuntimeInput,
+      input: AntigravityAdapterV2RuntimeInput & { readonly notifyOnAuthRequired?: boolean },
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -749,7 +769,11 @@ export const AntigravityDriver: ProviderDriver<
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
+      const {
+        processEnvironment: threadEnvironment,
+        notifyOnAuthRequired = true,
+        ...runtimeInput
+      } = input;
       const { executable, spawn } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
@@ -793,6 +817,7 @@ export const AntigravityDriver: ProviderDriver<
         start: () =>
           startCompatible().pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
+              notifyOnAuthRequired &&
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
                 ? provider.onAuthRequired
@@ -803,7 +828,9 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
-      input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
+      input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl"> & {
+        readonly notifyOnAuthRequired?: boolean;
+      },
     ) {
       const cwd = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
@@ -832,6 +859,9 @@ export const AntigravityDriver: ProviderDriver<
         cwd,
         mcpServers: [],
         ...(input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {}),
+        ...(input.notifyOnAuthRequired !== undefined
+          ? { notifyOnAuthRequired: input.notifyOnAuthRequired }
+          : {}),
       });
       return {
         ...runtime,
@@ -957,6 +987,128 @@ export const AntigravityDriver: ProviderDriver<
       }
       yield* runtime.drainEvents;
     }, Effect.scoped);
+
+    const withTeamProxyProbeEnvironment = Effect.fn(
+      "AntigravityDriver.withTeamProxyProbeEnvironment",
+    )(function* <A, E, R>(
+      task: Effect.Effect<A, E, R>,
+    ): Effect.fn.Return<{ readonly ran: true; readonly value: A } | { readonly ran: false }, E, R> {
+      if (!isTeamProxyProvider) {
+        return { ran: true as const, value: yield* task };
+      }
+      if (auth.apiKey !== TEAM_SERVER_SESSION_TOKEN_PENDING) {
+        if (!auth.apiKey.trim()) return { ran: false as const };
+        return { ran: true as const, value: yield* task };
+      }
+      if (Option.isNone(teamProviderManagerOption)) {
+        return { ran: false as const };
+      }
+      const manager = teamProviderManagerOption.value;
+      const probeSessionId = ProviderSessionId.make(
+        `team-probe-${yield* random.uuidV4().pipe(Effect.orDie)}`,
+      );
+      const override = yield* manager.issueInternalProxySessionToken({
+        virtualInstanceId: instanceId,
+        providerSessionId: probeSessionId,
+        memberId: null,
+      });
+      if (override === null) {
+        return { ran: false as const };
+      }
+      const value = yield* task.pipe(
+        Effect.provideService(ProviderSessionEnvironmentOverride, override),
+        Effect.ensuring(manager.revokeInternalProxySessionToken(probeSessionId)),
+      );
+      return { ran: true as const, value };
+    });
+
+    const runModelCatalogProbe = Effect.fn("AntigravityDriver.runModelCatalogProbe")(
+      function* (options?: { readonly notifyOnAuthRequired?: boolean }) {
+        return yield* Effect.scoped(
+          Effect.gen(function* () {
+            const processScope = yield* Scope.make();
+            yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+            return yield* withTeamProxyProbeEnvironment(
+              authFlow
+                .withProcess(
+                  Scope.close(processScope, Exit.void),
+                  Effect.gen(function* () {
+                    const runtime = yield* makeDisposableRuntime(
+                      options?.notifyOnAuthRequired !== undefined
+                        ? { notifyOnAuthRequired: options.notifyOnAuthRequired }
+                        : {},
+                    );
+                    const started = yield* runtime.start();
+                    yield* publishCatalog(started, runtime);
+                  }),
+                )
+                .pipe(Effect.provideService(Scope.Scope, processScope)),
+            );
+          }),
+        );
+      },
+    );
+
+    const readTeamProviderUpdatedAt = Effect.fn("AntigravityDriver.readTeamProviderUpdatedAt")(
+      function* () {
+        if (!isTeamProxyProvider || Option.isNone(teamProviderManagerOption)) return null;
+        return yield* teamProviderManagerOption.value
+          .getVirtualProviderUpdatedAt(instanceId)
+          .pipe(Effect.orElseSucceed(() => null));
+      },
+    );
+
+    let lastDiscoveredProviderUpdatedAt: string | null | undefined;
+    const discoverTeamModels = Effect.fn("AntigravityDriver.discoverTeamModels")(function* (input: {
+      readonly authenticated: boolean;
+      readonly modelCount: number;
+    }): Effect.fn.Return<
+      | { readonly status: "discovered" | "skipped" }
+      | { readonly status: "failed"; readonly message: string; readonly authRejected?: boolean }
+    > {
+      const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
+      if (
+        input.authenticated &&
+        input.modelCount > 0 &&
+        lastDiscoveredProviderUpdatedAt !== undefined &&
+        currentUpdatedAt === lastDiscoveredProviderUpdatedAt
+      ) {
+        return { status: "skipped" as const };
+      }
+      const timeoutMs = resolveProviderProbeTimeoutMs(
+        "antigravity",
+        TEAM_DISCOVERY_TIMEOUT_MS,
+        processEnvironment,
+      );
+      const outcome = yield* runModelCatalogProbe({ notifyOnAuthRequired: false }).pipe(
+        Effect.timeoutOption(timeoutMs),
+        Effect.result,
+      );
+      if (outcome._tag === "Failure") {
+        lastDiscoveredProviderUpdatedAt = undefined;
+        const cause = outcome.failure;
+        const authRejected =
+          isAntigravitySignInRequiredError(cause) ||
+          (isAcpRequestError(cause) && cause.code === -32602);
+        const message = authRejected
+          ? TEAM_AUTH_REJECTED
+          : cause._tag === "ProviderSetupError"
+            ? cause.detail
+            : cause._tag === "AcpTransportError" && isProviderSetupError(cause.cause)
+              ? cause.cause.detail
+              : TEAM_DISCOVERY_FAILED;
+        return { status: "failed" as const, message, authRejected };
+      }
+      if (Option.isNone(outcome.success)) {
+        lastDiscoveredProviderUpdatedAt = undefined;
+        return { status: "failed" as const, message: TEAM_DISCOVERY_TIMED_OUT };
+      }
+      if (!outcome.success.value.ran) {
+        return { status: "skipped" as const };
+      }
+      lastDiscoveredProviderUpdatedAt = currentUpdatedAt;
+      return { status: "discovered" as const };
+    });
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
@@ -1137,6 +1289,7 @@ export const AntigravityDriver: ProviderDriver<
       usageAccess,
       clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
+      ...(isTeamProxyProvider ? { teamManaged: true, discoverModels: discoverTeamModels } : {}),
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
         writeFileStringAtomically({
@@ -1186,9 +1339,21 @@ export const AntigravityDriver: ProviderDriver<
       ),
       profileDirectory,
       onSessionStarted: (started, cwd, session) =>
-        provider
-          .onSessionStarted(started, cwd, session)
-          .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+        provider.onSessionStarted(started, cwd, session).pipe(
+          Effect.andThen(authFlow.onSignedInElsewhere),
+          Effect.andThen(
+            isTeamProxyProvider
+              ? readTeamProviderUpdatedAt().pipe(
+                  Effect.tap((updatedAt) =>
+                    Effect.sync(() => {
+                      lastDiscoveredProviderUpdatedAt = updatedAt;
+                    }),
+                  ),
+                  Effect.asVoid,
+                )
+              : Effect.void,
+          ),
+        ),
       onSessionEvent: (event, cwd) => {
         if (event._tag === "ConfigOptionsUpdated") {
           return provider.onConfigOptionsUpdated(event.configOptions);
@@ -1218,20 +1383,11 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
-        const processScope = yield* Scope.make();
-        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
-        yield* authFlow
-          .withProcess(
-            Scope.close(processScope, Exit.void),
-            Effect.gen(function* () {
-              const runtime = yield* makeDisposableRuntime({});
-              const started = yield* runtime.start();
-              yield* publishCatalog(started, runtime);
-            }),
-          )
-          .pipe(Effect.provideService(Scope.Scope, processScope));
+        const result = yield* runModelCatalogProbe();
+        if (result.ran && isTeamProxyProvider) {
+          lastDiscoveredProviderUpdatedAt = yield* readTeamProviderUpdatedAt();
+        }
       },
-      Effect.scoped,
       Effect.timeoutOrElse({
         duration: "90 seconds",
         orElse: () =>
@@ -1239,7 +1395,9 @@ export const AntigravityDriver: ProviderDriver<
             new ProviderDriverError({
               driver: DRIVER,
               instanceId,
-              detail: "Antigravity model refresh timed out. Try again or check Google sign-in.",
+              detail: isTeamProxyProvider
+                ? TEAM_DISCOVERY_TIMED_OUT
+                : "Antigravity model refresh timed out. Try again or check Google sign-in.",
             }),
           ),
       }),
@@ -1258,7 +1416,9 @@ export const AntigravityDriver: ProviderDriver<
               driver: DRIVER,
               instanceId,
               detail: isAntigravitySignInRequiredError(cause)
-                ? "Sign in to Antigravity in provider settings before refreshing models."
+                ? isTeamProxyProvider
+                  ? TEAM_AUTH_REJECTED
+                  : "Sign in to Antigravity in provider settings before refreshing models."
                 : cause._tag === "ProviderSetupError" &&
                     (cause.operation === "configure" ||
                       cause.operation === "resolve" ||
@@ -1268,7 +1428,9 @@ export const AntigravityDriver: ProviderDriver<
                       isProviderSetupError(cause.cause) &&
                       cause.cause.operation === "runtime"
                     ? cause.cause.detail
-                    : refreshFailureDetail(cause),
+                    : isTeamProxyProvider
+                      ? TEAM_DISCOVERY_FAILED
+                      : refreshFailureDetail(cause),
               cause,
             }),
       ),
