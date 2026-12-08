@@ -308,19 +308,20 @@ export const provisionDesktopSshEnvironment = Effect.fn(
   );
 });
 
-function teamServerSignInRequiredError(serverName?: string) {
+function teamServerSignInRequiredError(serverName?: string, httpStatus?: number) {
   return new ConnectionBlockedError({
     reason: "authentication",
     detail: serverName
       ? m(
-          msg`${{ serverName }} is now a Team Server. Open the invite or sign-in link from your team admin to sign in.`,
+          msg`${{ serverName }} is now a Team Server. Sign in with a team invite, sign-in link, or team password.`,
         )
       : m(
           msg(
-            "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
+            "This server is now a Team Server. Sign in with a team invite, sign-in link, or team password.",
           ),
         ),
     hop: "server",
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
     failureCause: "team_sign_in_required",
   });
 }
@@ -370,17 +371,6 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       if (error._tag === "ConnectionBlockedError") {
         return error;
       }
-      if (error.detail.includes("[ssh_http:401]")) {
-        return new ConnectionBlockedError({
-          reason: "authentication",
-          detail: m(
-            msg`${{ label: descriptor.label }} rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin.`,
-          ),
-          hop: "server",
-          httpStatus: 401,
-          failureCause: "team_sign_in_required",
-        });
-      }
       // A reused remote server on another build can fail to decode the grant
       // the desktop's runner just minted, and answers 500 on every retry.
       if (descriptor.serverVersion === APP_VERSION || !error.detail.includes("[ssh_http:500]")) {
@@ -393,7 +383,25 @@ const authenticateDesktopSshEnvironment = Effect.fn(
         ),
       });
     },
-  });
+  }).pipe(
+    Effect.catchIf(
+      (error) =>
+        error._tag === "ConnectionTransientError" && error.detail.includes("[ssh_http:401]"),
+      (error) =>
+        Effect.tryPromise({
+          try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, ""),
+          catch: () => error,
+        }).pipe(
+          Effect.flatMap((session) =>
+            session.auth?.team?.configured === true
+              ? Effect.fail(
+                  teamServerSignInRequiredError(session.auth.team.name || descriptor.label, 401),
+                )
+              : Effect.fail(error),
+          ),
+        ),
+    ),
+  );
   return {
     environmentId: descriptor.environmentId,
     label: descriptor.label,

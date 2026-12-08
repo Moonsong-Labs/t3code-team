@@ -2717,7 +2717,7 @@
   "061db4286660c980": "Den här enheten är offline",
   "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
+  "d648a340e350754d": [["host"], " är en teamserver. Logga in med en teamlänk."],
   "48914c27b7c236c1": [["host"], " kör en äldre T3 Code"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
@@ -2765,8 +2765,8 @@
     ["host"],
     "."
   ],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
+  "2fed5bacce44d0ef": [
+    "Logga in med din teaminbjudan, inloggningslänk eller ditt teamlösenord för ",
     ["host"],
     "."
   ],
@@ -8627,21 +8627,17 @@
   "536d19946cd9f550": "De nuvarande titlarna passar redan trådarna.",
   "086b6cef06dbbd41": "De titlarna passar redan sina trådar.",
   "5bbacca51fb6de81": ["Kunde inte förbereda SSH-miljön: ", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    " är nu en teamserver. Logga in med en teaminbjudan, inloggningslänk eller ett teamlösenord."
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
-  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
+  "7c44fd12d67c0d5c": "Den här servern är nu en teamserver. Logga in med en teaminbjudan, inloggningslänk eller ett teamlösenord.",
+  "ae4de8b65738e1bf": "Din teamsession har löpt ut. Logga in igen med en teaminbjudan eller inloggningslänk.",
   "7961921fa0027283": "SSH-miljön utfärdade ingen parkopplingsuppgift.",
   "5f186df546f1f73c": [
     "Den värden når ",
     ["label"],
     ", en annan dator. Lägg till den som en egen miljö i stället."
-  ],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -22087,20 +22083,20 @@
   "3faf68a922e0c7fa": "Det gick inte att återställa lösenordet",
   "41e2219eed9b8247": "Återställ lösenord",
   "6f82feea67c390da": "När lösenordet återställs loggas medlemmen omedelbart ut från alla enheter. Skicka det nya lösenordet separat.",
-  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
-  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "Inloggningslänk",
-  "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "46fd71e0086fa165": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningslänken.",
+  "13373c4a0ba528a5": "Det gick inte att kopiera inloggningslänken till urklipp.",
+  "d3672a6c2608370f": "Delbar SSH-värd",
+  "a6b2acceb7d9d328": "t.ex. t3@team.example.com",
   "485c6aa3f2f1ce47": "Inloggningslänk för skrivbordsappen",
   "ec18a43a7b972630": "Inloggningslänk för webben",
+  "871145a56d744670": "Inloggningslänk",
   "dea3d73a17344fe5": [
-    "Your connection uses local SSH alias ",
+    "Din anslutning använder det lokala SSH-aliaset ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Teammates may need a reachable host like ",
+    ". Teammedlemmar kan behöva en nåbar värd som ",
     {
       "i": 2,
       "v": "v"
@@ -22188,12 +22184,12 @@
   "6d9a68014512f4d7": "Visa teammiljöer",
   "88516c68e8bb86e0": "Lokalt",
   "b8bfbfef9a8e4d3c": "Default team",
-  "1dbce5b5c4fc2303": "Finish team setup",
+  "1dbce5b5c4fc2303": "Slutför teamkonfiguration",
   "f163444816d15d96": "Anslut ditt GitHub-konto",
-  "e35d1f8eef2cc62d": "Connect Codex (optional)",
-  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
+  "e35d1f8eef2cc62d": "Anslut Codex (valfritt)",
+  "d6dac084356472c8": "Anslut GitHub för att pusha kod och arbeta med pull requests, issues och CI. Du kan även valfritt ansluta ditt ChatGPT Enterprise-konto för Codex.",
   "1e361b2bc437119b": "Anslut GitHub för teamet för att pusha kod och arbeta med pull requests, ärenden och CI. Du kan också göra det senare i Inställningar.",
-  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
+  "7f7c7a831b6e79d0": "Ditt team tillåter individuella ChatGPT Enterprise-konton för Codex. Anslut ditt nu eller hoppa över för att använda teamets övriga konfigurerade leverantörer.",
   "a5cafd4049304491": "Anslut till GitHub igen",
   "f8ba3cbed8d414cb": "Urklipps-API är inte tillgängligt vid kopiering av återanrops-URL.",
   "3cb7a2005bdc758d": "Kunde inte kopiera GitHub OAuth återanrops-URL.",
@@ -22329,7 +22325,7 @@
   "381435f0ee4f3c47": "Enterprise API-URL och alternativ för Git-författare",
   "a09d04e960f82de8": "Uppdatera automatiseringskonto",
   "8135a929e48bfbe8": "Spara automatiseringskonto",
-  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
+  "7137e9ff6a045eac": ["Inloggad i ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -22349,12 +22345,12 @@
   "c773838f626e2a9d": "Logga in med lösenord",
   "6923a51a1885d924": "Checking team invite…",
   "7a9280043f0a31cf": [
-    "Sign in as ",
+    "Logga in som ",
     {
       "i": 1,
       "v": "v"
     },
-    " to ",
+    " till ",
     {
       "i": 2,
       "v": "v"
@@ -22384,7 +22380,7 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "Lösenord",
-  "5ef6a0a3f2f7a150": "Signing in…",
+  "5ef6a0a3f2f7a150": "Loggar in…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
@@ -22881,22 +22877,22 @@
   "8a81a458c0baeedf": "Offentlig serveradress (HTTPS)",
   "466aa121ace0a7eb": "Inbjudningslänkar använder denna adress. Du ansvarar för en omvänd HTTPS/TLS-proxy som vidarebefordrar HTTP- och WebSocket-trafik till din T3-server.",
   "3759cf4c766bde53": "Skapa inbjudan",
-  "c979ef786e285815": "Shareable SSH host for links",
+  "c979ef786e285815": "Delbar SSH-värd för länkar",
   "c972603974c014e5": [
-    "Your connection uses local SSH alias",
+    "Din anslutning använder det lokala SSH-aliaset",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Use a host every teammate can reach, such as ",
+    ". Använd en värd som alla teammedlemmar når, till exempel ",
     {
       "i": 2,
       "v": "v"
     },
     "."
   ],
-  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
+  "4c15cb2dc5b4d11b": "Används i genererade skrivbordslänkar för inbjudan och inloggning till den här servern.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "Max antal användningar",

@@ -56,7 +56,7 @@ export function TeamJoinForm({
   readonly initialPseudo: string | null;
   readonly sameOriginOnly?: boolean;
   readonly sshSupported?: boolean;
-  readonly onJoined: (result: TeamInviteJoinResult) => void;
+  readonly onJoined: (result: TeamInviteJoinResult & { readonly isReconnect?: boolean }) => void;
   readonly onCancel?: () => void;
   readonly onSubmittingChange?: (submitting: boolean) => void;
 }) {
@@ -277,7 +277,12 @@ export function TeamJoinForm({
       if (result._tag === "Success") {
         selectSidebarWorkspace(result.value.team.id);
         openTeamGitHubOnboarding(result.value.environmentId);
-        onJoined(result.value);
+        onJoined({
+          ...result.value,
+          ...(trimmedToken.startsWith("t3team_reconnect_") && !passwordMode
+            ? { isReconnect: true }
+            : {}),
+        });
         return;
       }
       if (isAtomCommandInterrupted(result)) return;
@@ -313,7 +318,12 @@ export function TeamJoinForm({
     if (result._tag === "Success") {
       selectSidebarWorkspace(result.value.team.id);
       openTeamGitHubOnboarding(result.value.environmentId);
-      onJoined(result.value);
+      onJoined({
+        ...result.value,
+        ...(trimmedToken.startsWith("t3team_reconnect_") && !passwordMode
+          ? { isReconnect: true }
+          : {}),
+      });
       if (sameOrigin) window.location.assign("/");
       return;
     }
@@ -326,7 +336,7 @@ export function TeamJoinForm({
 
   return (
     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
-      {!token.startsWith("t3team_reconnect_") ? (
+      {!token.trim().startsWith("t3team_reconnect_") ? (
         <div className="flex gap-2">
           <Button
             type="button"
@@ -610,13 +620,7 @@ export function TeamJoinForm({
         ) : null}
         <Button
           type="submit"
-          disabled={
-            submitting ||
-            (!passwordMode &&
-              token.startsWith("t3team_reconnect_") &&
-              transport !== "ssh" &&
-              !preview?.prefilledPseudo)
-          }
+          disabled={submitting || (isReconnect && transport !== "ssh" && !preview?.prefilledPseudo)}
           data-testid="team-join-submit"
         >
           {submitting ? (
@@ -624,7 +628,7 @@ export function TeamJoinForm({
               <Spinner />
               {isReconnect || passwordMode ? <T>Signing in…</T> : <T>Joining…</T>}
             </>
-          ) : token.startsWith("t3team_reconnect_") ? (
+          ) : isReconnect ? (
             preview?.prefilledPseudo ? (
               gt`Sign in as ${{ pseudo: preview.prefilledPseudo }}`
             ) : (

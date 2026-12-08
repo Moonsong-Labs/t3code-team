@@ -1,7 +1,7 @@
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { type DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -57,12 +57,38 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesWithLabel,
-  sshTargetKey,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
+
+function matchesSameSshHost(
+  a: DesktopSshEnvironmentTarget,
+  b: DesktopSshEnvironmentTarget,
+): boolean {
+  const hostA = a.hostname.trim().toLowerCase();
+  const hostB = b.hostname.trim().toLowerCase();
+  if (hostA.length === 0 || hostA !== hostB) return false;
+  return a.port === null || b.port === null || a.port === b.port;
+}
+
+/**
+ * True when two saved SSH targets can resolve via `ssh -G` to the same `targetConnectionKey`
+ * (alias/hostname, resolved hostname, username, and port where `null` inherits SSH config).
+ */
+function mayShareSshTunnel(
+  a: DesktopSshEnvironmentTarget,
+  b: DesktopSshEnvironmentTarget,
+): boolean {
+  const aliasA = a.alias.trim() || a.hostname.trim();
+  const aliasB = b.alias.trim() || b.hostname.trim();
+  if (aliasA !== aliasB) return false;
+  if (a.hostname.trim().toLowerCase() !== b.hostname.trim().toLowerCase()) return false;
+  if (a.username !== null && b.username !== null && a.username !== b.username) return false;
+  if (a.port !== null && b.port !== null && a.port !== b.port) return false;
+  return true;
+}
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
@@ -129,6 +155,10 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly assertKnownAddress: (
       route: ConnectionRoute,
+      options?: {
+        /** Allows matching a saved SSH route on the same resolved host when upgrading an SSH alias. */
+        readonly allowSshHostMatch?: boolean;
+      },
     ) => Effect.Effect<void, ConnectionBlockedError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
@@ -576,21 +606,36 @@ export const make = Effect.gen(function* () {
 
   const assertKnownAddress = Effect.fn("EnvironmentRegistry.assertKnownAddress")(function* (
     route: ConnectionRoute,
+    options?: { readonly allowSshHostMatch?: boolean },
   ) {
     const environmentId = route.target.environmentId;
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    if (saved === undefined) return;
+    const savedRoutes = connectionRoutes(saved);
+    if (findRouteToSameAddress(savedRoutes, route) !== undefined) return;
+    const incomingProfile = Option.getOrNull(route.profile);
     if (
-      saved !== undefined &&
-      findRouteToSameAddress(connectionRoutes(saved), route) === undefined
+      options?.allowSshHostMatch === true &&
+      incomingProfile !== null &&
+      isSshConnectionProfile(incomingProfile) &&
+      savedRoutes.some((existing) => {
+        const existingProfile = Option.getOrNull(existing.profile);
+        return (
+          existingProfile !== null &&
+          isSshConnectionProfile(existingProfile) &&
+          matchesSameSshHost(existingProfile.target, incomingProfile.target)
+        );
+      })
     ) {
-      return yield* new ConnectionBlockedError({
-        reason: "configuration",
-        ...translatableDetail(
-          msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
-        ),
-      });
+      return;
     }
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
+      ),
+    });
   });
 
   // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
@@ -618,7 +663,10 @@ export const make = Effect.gen(function* () {
           return false;
         }
         if (options?.knownAddressOnly === true) {
-          yield* assertKnownAddress(incoming);
+          yield* assertKnownAddress(
+            incoming,
+            options.replaceSshRoutes === true ? { allowSshHostMatch: true } : undefined,
+          );
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
@@ -635,27 +683,34 @@ export const make = Effect.gen(function* () {
         if (previous !== undefined) {
           const existing = connectionRoutes(previous);
           const sameAddress = findRouteToSameAddress(existing, incoming);
-          const replaceSsh =
-            options?.replaceSshRoutes === true && incoming.target._tag === "SshConnectionTarget";
-          const incomingSshKey =
-            replaceSsh &&
+          const incomingSshProfile =
+            options?.replaceSshRoutes === true &&
+            incoming.target._tag === "SshConnectionTarget" &&
             Option.isSome(incoming.profile) &&
             isSshConnectionProfile(incoming.profile.value)
-              ? sshTargetKey(incoming.profile.value.target)
+              ? incoming.profile.value
               : null;
-          if (replaceSsh) {
+          if (incomingSshProfile !== null) {
             replacedSshProfiles = existing.flatMap((route) => {
               const profile = Option.getOrNull(route.profile);
               return profile !== null &&
                 isSshConnectionProfile(profile) &&
-                sshTargetKey(profile.target) !== incomingSshKey
+                matchesSameSshHost(profile.target, incomingSshProfile.target) &&
+                !mayShareSshTunnel(profile.target, incomingSshProfile.target)
                 ? [profile]
                 : [];
             });
           }
           const routes = existing.filter((route) => {
-            if (replaceSsh && route.target._tag === "SshConnectionTarget") {
-              return connectionRouteId(route.target) === connectionRouteId(incoming.target);
+            if (incomingSshProfile !== null && route.target._tag === "SshConnectionTarget") {
+              const profile = Option.getOrNull(route.profile);
+              if (
+                profile !== null &&
+                isSshConnectionProfile(profile) &&
+                matchesSameSshHost(profile.target, incomingSshProfile.target)
+              ) {
+                return connectionRouteId(route.target) === connectionRouteId(incoming.target);
+              }
             }
             return (
               route !== sameAddress ||

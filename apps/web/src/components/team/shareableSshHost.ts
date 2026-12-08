@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useEffect, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
@@ -71,7 +72,7 @@ export function resetShareableSshHostOverrides(): void {
 }
 
 /** Formats the resolved user@hostname[:port] (omitting default port 22) for sharing across machines. */
-export function formatResolvedShareableSshTarget(target: DesktopSshEnvironmentTarget): string {
+function formatResolvedShareableSshTarget(target: DesktopSshEnvironmentTarget): string {
   const hostname = target.hostname.trim();
   const host = hostname.includes(":") ? `[${hostname}]` : hostname;
   const authority = target.username ? `${target.username}@${host}` : host;
@@ -82,6 +83,62 @@ export function isPersonalSshAlias(target: DesktopSshEnvironmentTarget): boolean
   const alias = target.alias.trim();
   const hostname = target.hostname.trim();
   return alias.length > 0 && hostname.length > 0 && alias !== hostname;
+}
+
+/**
+ * Resolves the effective shareable `user@hostname[:port]` for a personal `~/.ssh/config` alias.
+ * When `target.port` is `null` (inherited from SSH config), resolves the effective port via
+ * Electron IPC (`resolveSshHost`) so non-default ports such as `Port 2222` are preserved.
+ */
+export function useResolvedShareableSshHost(
+  sshTarget: DesktopSshEnvironmentTarget | null,
+): string | null {
+  const alias = sshTarget !== null && isPersonalSshAlias(sshTarget) ? sshTarget.alias.trim() : null;
+  const targetHostname = sshTarget?.hostname ?? "";
+  const targetUsername = sshTarget?.username ?? null;
+  const targetPort = sshTarget?.port ?? null;
+  const canResolveViaDesktop =
+    typeof window !== "undefined" && typeof window.desktopBridge?.resolveSshHost === "function";
+  const needsAsyncResolve = alias !== null && targetPort === null && canResolveViaDesktop;
+  const [resolvedState, setResolvedState] = useState<{
+    readonly key: string;
+    readonly value: string | null;
+  } | null>(null);
+  const requestKey = alias !== null ? `${alias}\0${targetHostname}\0${targetUsername ?? ""}` : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolves effective ~/.ssh/config port via Electron IPC for personal SSH aliases
+  useEffect(() => {
+    if (!needsAsyncResolve || alias === null || requestKey === null) return;
+    const resolveSshHost = window.desktopBridge?.resolveSshHost;
+    if (typeof resolveSshHost !== "function") return;
+    let cancelled = false;
+    void resolveSshHost(alias).then(
+      (resolved) => {
+        if (cancelled) return;
+        const effective: DesktopSshEnvironmentTarget = {
+          alias: resolved.alias,
+          hostname: resolved.hostname || targetHostname,
+          username: targetUsername ?? resolved.username,
+          port: resolved.port,
+        };
+        setResolvedState({
+          key: requestKey,
+          value: formatResolvedShareableSshTarget(effective),
+        });
+      },
+      () => {
+        if (cancelled) return;
+        setResolvedState({ key: requestKey, value: null });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [alias, needsAsyncResolve, requestKey, targetHostname, targetUsername]);
+
+  if (sshTarget === null || alias === null) return null;
+  if (!needsAsyncResolve) return formatResolvedShareableSshTarget(sshTarget);
+  return resolvedState?.key === requestKey ? resolvedState.value : null;
 }
 
 export function resolveEffectiveShareableSshHost(input: {

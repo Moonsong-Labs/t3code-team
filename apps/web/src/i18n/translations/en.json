@@ -2722,8 +2722,8 @@
     ", open Settings > Sharing & access and approve this device."
   ],
   "f3e316ff9ac84c8f": ["Or run `t3 auth connect-device approve ", ["code"], "` on ", ["host"], "."],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
+  "2fed5bacce44d0ef": [
+    "Sign in using your team invite, sign-in link, or team password for ",
     ["host"],
     "."
   ],
@@ -8531,21 +8531,17 @@
   "536d19946cd9f550": "The current titles already fit these threads.",
   "086b6cef06dbbd41": "Those titles already fit their threads.",
   "5bbacca51fb6de81": ["Could not prepare the SSH environment: ", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    " is now a Team Server. Sign in with a team invite, sign-in link, or team password."
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
+  "7c44fd12d67c0d5c": "This server is now a Team Server. Sign in with a team invite, sign-in link, or team password.",
   "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
   "7961921fa0027283": "The SSH environment did not issue a pairing credential.",
   "5f186df546f1f73c": [
     "That host reaches ",
     ["label"],
     ", a different machine. Add it as its own environment instead."
-  ],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -21937,11 +21933,11 @@
   "6f82feea67c390da": "Resetting the password immediately signs this member out on all devices. Send the new password separately.",
   "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
   "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "Sign-in link",
   "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "a6b2acceb7d9d328": "e.g. t3@team.example.com",
   "485c6aa3f2f1ce47": "Desktop sign-in link",
   "ec18a43a7b972630": "Web sign-in link",
+  "871145a56d744670": "Sign-in link",
   "dea3d73a17344fe5": [
     "Your connection uses local SSH alias ",
     {

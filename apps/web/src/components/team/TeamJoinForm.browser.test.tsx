@@ -270,7 +270,7 @@ it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits
   await using screen = await render(
     <TeamJoinForm
       initialServerUrl=""
-      initialSshHost="t3@45.143.196.104"
+      initialSshHost="t3@203.0.113.10"
       initialToken="t3team_reconnect_bob123"
       initialPseudo={null}
       onJoined={joined}
@@ -285,8 +285,8 @@ it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits
   expect(mocks.redeem).toHaveBeenLastCalledWith({
     serverUrl: "",
     sshTarget: {
-      alias: "45.143.196.104",
-      hostname: "45.143.196.104",
+      alias: "203.0.113.10",
+      hostname: "203.0.113.10",
       username: "t3",
       port: null,
     },
@@ -297,5 +297,10 @@ it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits
   });
   expect(mocks.selectSidebarWorkspace).toHaveBeenCalledWith(TeamId.make("team-msl"));
   expect(mocks.openTeamGitHubOnboarding).toHaveBeenCalledWith(EnvironmentId.make("host-prod"));
-  expect(joined).toHaveBeenCalledTimes(1);
+  expect(joined).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: EnvironmentId.make("host-prod"),
+      isReconnect: true,
+    }),
+  );
 });

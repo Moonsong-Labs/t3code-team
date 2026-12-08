@@ -2392,7 +2392,7 @@
   "061db4286660c980": "이 기기는 오프라인입니다",
   "7ada273df5553bca": "이 기기에서 아직 T3 Connect 로그인을 불러오는 중입니다",
   "bc1e9f13486ec3a5": [["host"], "에서 이 기기의 승인을 기다리는 중입니다"],
-  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
+  "d648a340e350754d": [["host"], "은(는) 팀 서버입니다. 팀 링크로 로그인하세요."],
   "48914c27b7c236c1": [["host"], "에서 이전 버전의 T3 Code를 실행 중입니다"],
   "1264a8595d7f54c0": "이 기기의 시계가 맞지 않습니다",
   "7f1fbbeca06af652": [["host"], "이(가) T3 Connect 계정에 연결되어 있지 않습니다"],
@@ -2437,11 +2437,7 @@
     ["code"],
     "`를 실행하세요."
   ],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
-    ["host"],
-    "."
-  ],
+  "2fed5bacce44d0ef": [["host"], "의 팀 초대 링크, 로그인 링크 또는 팀 비밀번호로 로그인하세요."],
   "2cdb53a074eaf3e2": [["host"], "의 T3 Code를 업데이트하세요."],
   "1bac9f2b328d0f1a": [
     "이 기기와 ",
@@ -8118,21 +8114,17 @@
   "536d19946cd9f550": "현재 제목이 이미 이 스레드들에 적합합니다.",
   "086b6cef06dbbd41": "해당 제목이 이미 각 스레드에 적합합니다.",
   "5bbacca51fb6de81": ["SSH 환경을 준비할 수 없습니다: ", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    "이(가) 이제 팀 서버입니다. 팀 초대 링크, 로그인 링크 또는 팀 비밀번호로 로그인하세요."
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
-  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
+  "7c44fd12d67c0d5c": "이 서버는 이제 팀 서버입니다. 팀 초대 링크, 로그인 링크 또는 팀 비밀번호로 로그인하세요.",
+  "ae4de8b65738e1bf": "팀 세션이 만료되었습니다. 팀 초대 링크 또는 로그인 링크로 다시 로그인하세요.",
   "7961921fa0027283": "SSH 환경에서 페어링 자격 증명을 발급하지 않았습니다.",
   "5f186df546f1f73c": [
     "해당 호스트는 다른 머신인 ",
     ["label"],
     "에 연결됩니다. 별도의 환경으로 추가하세요."
-  ],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -21104,25 +21096,25 @@
   "3faf68a922e0c7fa": "비밀번호를 재설정할 수 없습니다",
   "41e2219eed9b8247": "비밀번호 재설정",
   "6f82feea67c390da": "비밀번호를 재설정하면 이 멤버가 모든 기기에서 즉시 로그아웃됩니다. 새 비밀번호는 별도로 보내세요.",
-  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
-  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "로그인 링크",
-  "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "46fd71e0086fa165": "로그인 링크를 복사하는 동안 클립보드 API를 사용할 수 없습니다.",
+  "13373c4a0ba528a5": "로그인 링크를 클립보드에 복사하지 못했습니다.",
+  "d3672a6c2608370f": "공유 가능한 SSH 호스트",
+  "a6b2acceb7d9d328": "예: t3@team.example.com",
   "485c6aa3f2f1ce47": "데스크톱 로그인 링크",
   "ec18a43a7b972630": "웹 로그인 링크",
+  "871145a56d744670": "로그인 링크",
   "dea3d73a17344fe5": [
-    "Your connection uses local SSH alias ",
+    "현재 연결이 로컬 SSH 별칭 ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Teammates may need a reachable host like ",
+    "을(를) 사용 중입니다. 팀원에게는 ",
     {
       "i": 2,
       "v": "v"
     },
-    "."
+    " 같은 접근 가능한 호스트가 필요할 수 있습니다."
   ],
   "ccb91065ab56ed98": "내 스레드만 보기 (현재: 전체 팀)",
   "e200b4cf94ed5c2e": "모든 팀 스레드 보기",
@@ -21201,12 +21193,12 @@
   "6d9a68014512f4d7": "팀 환경 보기",
   "88516c68e8bb86e0": "로컬",
   "b8bfbfef9a8e4d3c": "Default team",
-  "1dbce5b5c4fc2303": "Finish team setup",
+  "1dbce5b5c4fc2303": "팀 설정 완료",
   "f163444816d15d96": "GitHub 계정 연결",
-  "e35d1f8eef2cc62d": "Connect Codex (optional)",
-  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
+  "e35d1f8eef2cc62d": "Codex 연결 (선택 사항)",
+  "d6dac084356472c8": "GitHub를 연결하여 코드를 푸시하고 Pull Request, 이슈 및 CI 작업을 수행하세요. 선택적으로 Codex용 ChatGPT Enterprise 계정도 연결할 수 있습니다.",
   "1e361b2bc437119b": "이 팀에 GitHub를 연결하여 코드를 푸시하고 풀 리퀘스트, 이슈, CI를 사용하세요. 나중에 설정에서도 연결할 수 있습니다.",
-  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
+  "7f7c7a831b6e79d0": "팀에서 Codex용 개별 ChatGPT Enterprise 계정을 허용합니다. 지금 연결하거나 건너뛰고 팀의 다른 공급자를 사용하세요.",
   "a5cafd4049304491": "GitHub에 다시 연결",
   "f8ba3cbed8d414cb": "콜백 URL을 복사하는 동안 클립보드 API를 사용할 수 없습니다.",
   "3cb7a2005bdc758d": "GitHub OAuth 콜백 URL을 복사하지 못했습니다.",
@@ -21342,7 +21334,7 @@
   "381435f0ee4f3c47": "Enterprise API URL 및 Git 작성자 옵션",
   "a09d04e960f82de8": "자동화 계정 업데이트",
   "8135a929e48bfbe8": "자동화 계정 저장",
-  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
+  "7137e9ff6a045eac": [["teamName"], "에 로그인됨"],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -21362,16 +21354,16 @@
   "c773838f626e2a9d": "비밀번호로 로그인",
   "6923a51a1885d924": "Checking team invite…",
   "7a9280043f0a31cf": [
-    "Sign in as ",
     {
       "i": 1,
       "v": "v"
     },
-    " to ",
+    "(으)로 ",
     {
       "i": 2,
       "v": "v"
-    }
+    },
+    "에 로그인"
   ],
   "98f35a6bcf0061ef": [
     "SSH: ",
@@ -21397,7 +21389,7 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "비밀번호",
-  "5ef6a0a3f2f7a150": "Signing in…",
+  "5ef6a0a3f2f7a150": "로그인 중…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
@@ -21889,22 +21881,22 @@
   "8a81a458c0baeedf": "공개 서버 URL(HTTPS)",
   "466aa121ace0a7eb": "초대 링크에 이 주소가 사용됩니다. HTTP 및 WebSocket 트래픽을 T3 서버로 전달하는 HTTPS/TLS 리버스 프록시는 호스트가 구성해야 합니다.",
   "3759cf4c766bde53": "초대 만들기",
-  "c979ef786e285815": "Shareable SSH host for links",
+  "c979ef786e285815": "링크용 공유 가능한 SSH 호스트",
   "c972603974c014e5": [
-    "Your connection uses local SSH alias",
+    "현재 연결이 로컬 SSH 별칭",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Use a host every teammate can reach, such as ",
+    "을(를) 사용 중입니다. ",
     {
       "i": 2,
       "v": "v"
     },
-    "."
+    "처럼 모든 팀원이 접근할 수 있는 호스트를 사용하세요."
   ],
-  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
+  "4c15cb2dc5b4d11b": "이 서버용으로 생성되는 데스크톱 초대 및 로그인 링크에 사용됩니다.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "최대 사용 횟수",

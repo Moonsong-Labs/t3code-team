@@ -48,17 +48,23 @@ export function TeamMemberCodexCard({
   const [startingCodexLogin, setStartingCodexLogin] = useState(false);
   const [disconnectingCodex, setDisconnectingCodex] = useState(false);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const stopPolling = () => {
+    pollGenerationRef.current += 1;
     if (pollTimerRef.current !== null) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears active Codex device-code polling timer when unmounting
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Codex device-code polling and invalidates in-flight continuations on unmount
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      pollGenerationRef.current += 1;
       if (pollTimerRef.current !== null) {
         clearTimeout(pollTimerRef.current);
         pollTimerRef.current = null;
@@ -74,8 +80,11 @@ export function TeamMemberCodexCard({
     });
   };
 
-  const pollOnce = async () => {
+  const pollOnce = async (generation: number) => {
     const result = await runGetMyCodexLoginStatus({ environmentId, input: {} });
+    if (!mountedRef.current || pollGenerationRef.current !== generation) {
+      return;
+    }
     if (result._tag !== "Success") {
       stopPolling();
       return;
@@ -84,7 +93,7 @@ export function TeamMemberCodexCard({
     setCodexLoginFlow(status);
     if (status.status === "pending") {
       pollTimerRef.current = setTimeout(() => {
-        void pollOnce();
+        void pollOnce(generation);
       }, 2_000);
       return;
     }
@@ -102,17 +111,21 @@ export function TeamMemberCodexCard({
 
   const handleStartLogin = async () => {
     stopPolling();
+    const generation = pollGenerationRef.current;
     setStartingCodexLogin(true);
     const result = await runStartMyCodexLogin({
       environmentId,
       input: { mode: "deviceCode" },
     });
+    if (!mountedRef.current || pollGenerationRef.current !== generation) {
+      return;
+    }
     setStartingCodexLogin(false);
     if (result._tag === "Success") {
       setCodexLoginFlow(result.value);
       if (result.value.status === "pending") {
         pollTimerRef.current = setTimeout(() => {
-          void pollOnce();
+          void pollOnce(generation);
         }, 2_000);
       }
       return;
@@ -125,7 +138,9 @@ export function TeamMemberCodexCard({
   const handleCancelLogin = async () => {
     stopPolling();
     await runCancelMyCodexLogin({ environmentId, input: {} });
-    setCodexLoginFlow(null);
+    if (mountedRef.current) {
+      setCodexLoginFlow(null);
+    }
   };
 
   const handleDisconnect = async () => {

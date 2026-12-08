@@ -200,7 +200,7 @@ function steps(
     case "team_sign_in_required":
       return [
         resolve(
-          msg`Open the invite or sign-in link from your team admin to sign in to ${{ host }}.`,
+          msg`Sign in using your team invite, sign-in link, or team password for ${{ host }}.`,
         ),
       ];
     case "outdated":

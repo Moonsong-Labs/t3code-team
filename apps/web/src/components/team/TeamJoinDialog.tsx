@@ -29,7 +29,7 @@ export function TeamJoinDialogHost() {
   )
     return null;
 
-  const isReconnect = request.token.startsWith("t3team_reconnect_");
+  const isReconnect = request.token.trim().startsWith("t3team_reconnect_");
   return (
     <Dialog
       open
@@ -62,9 +62,10 @@ export function TeamJoinDialogHost() {
                 void navigate({ to: "/", replace: true });
               toastManager.add({
                 type: "success",
-                title: isReconnect
-                  ? gt`Signed in to ${{ teamName: result.team.name }}`
-                  : gt`Joined ${{ teamName: result.team.name }}`,
+                title:
+                  result.isReconnect || isReconnect
+                    ? gt`Signed in to ${{ teamName: result.team.name }}`
+                    : gt`Joined ${{ teamName: result.team.name }}`,
                 description: gt`Connected as ${{ pseudo: result.member.pseudo }}.`,
               });
             }}

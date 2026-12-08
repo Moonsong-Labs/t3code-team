@@ -117,7 +117,7 @@ describe("presentConnectionDiagnosis", () => {
     });
     expect(diagnosis?.headline).toBe("Shared Server is a Team Server. Sign in with a team link.");
     expect(diagnosis?.steps).toEqual([
-      "Open the invite or sign-in link from your team admin to sign in to Shared Server.",
+      "Sign in using your team invite, sign-in link, or team password for Shared Server.",
     ]);
   });
 });

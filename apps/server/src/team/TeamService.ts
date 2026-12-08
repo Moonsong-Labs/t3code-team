@@ -14164,6 +14164,7 @@ const make = Effect.gen(function* () {
       wrapPairingRedemption: withMembershipMutationGate,
       beforeIssueSession: Effect.fn("TeamService.pairingHook.beforeIssueSession")(function* ({
         pairingLinkId,
+        subject,
         grantedScopes,
       }) {
         const metaOption = yield* repository
@@ -14175,6 +14176,9 @@ const make = Effect.gen(function* () {
             ),
           );
         if (Option.isNone(metaOption)) {
+          if (subject?.startsWith(PeerClientPairing.TEAM_MEMBER_REMOTE_SUBJECT_PREFIX)) {
+            return null;
+          }
           const workspaceOption = yield* repository
             .getWorkspace()
             .pipe(
@@ -14186,7 +14190,9 @@ const make = Effect.gen(function* () {
           if (Option.isSome(workspaceOption)) {
             return yield* new EnvironmentAuth.ServerAuthInvalidCredentialError({
               diagnostic:
-                "This server is a Team Server. Join or sign in using a team invite or sign-in link.",
+                workspaceOption.value.teamType === "personal"
+                  ? "This server is a Personal Team Server. Sign in with your team password or join via a team invite link."
+                  : "This server is a Team Server. Join or sign in using a team invite or sign-in link.",
             });
           }
           return null;

@@ -471,20 +471,35 @@ describe("desktop SSH pairing", () => {
       }),
   );
 
-  it.effect("blocks instead of looping when SSH pairing returns HTTP 401", () =>
-    Effect.gen(function* () {
-      const error = yield* failPairing(
-        APP_VERSION,
-        "[ssh_http:401] SSH remote API request failed during bootstrap-bearer-session.",
-      );
-      expect(error).toBeInstanceOf(ConnectionBlockedError);
-      expect(error).toMatchObject({
-        reason: "authentication",
-        hop: "server",
-        httpStatus: 401,
-        failureCause: "team_sign_in_required",
-      });
-    }),
+  it.effect(
+    "classifies HTTP 401 during SSH pairing as team_sign_in_required only when the server reports a configured team",
+    () =>
+      Effect.gen(function* () {
+        const PAIRING_401 =
+          "[ssh_http:401] SSH remote API request failed during bootstrap-bearer-session.";
+
+        // Team Server (e.g. older Team Server without descriptor.teamConfigured, or team created mid-flight).
+        const teamBridge = makeBridge([], {
+          savedTokenRejected: true,
+          sessionTeamConfigured: true,
+          sessionTeamName: "Moonsong Labs",
+        });
+        vi.spyOn(teamBridge, "bootstrapSshBearerSession").mockRejectedValue(new Error(PAIRING_401));
+        const teamError = yield* provisionDesktopSshEnvironment(teamBridge, TARGET).pipe(
+          Effect.flip,
+        );
+        expect(teamError).toBeInstanceOf(ConnectionBlockedError);
+        expect(teamError).toMatchObject({
+          reason: "authentication",
+          hop: "server",
+          httpStatus: 401,
+          failureCause: "team_sign_in_required",
+        });
+
+        // Non-team SSH server returning 401 stays a transient error instead of misreporting a Team Server.
+        const nonTeamError = yield* failPairing(APP_VERSION, PAIRING_401);
+        expect(nonTeamError).toBeInstanceOf(ConnectionTransientError);
+      }),
   );
 });
 

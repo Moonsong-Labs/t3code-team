@@ -2731,7 +2731,7 @@
   "061db4286660c980": "Dieses Gerät ist offline",
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
-  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
+  "d648a340e350754d": [["host"], " ist ein Team-Server. Melde dich über einen Team-Link an."],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
@@ -2783,10 +2783,10 @@
     ["host"],
     " aus."
   ],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
+  "2fed5bacce44d0ef": [
+    "Melde dich mit deiner Team-Einladung, deinem Anmeldelink oder deinem Team-Passwort für ",
     ["host"],
-    "."
+    " an."
   ],
   "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
   "1bac9f2b328d0f1a": [
@@ -8741,21 +8741,17 @@
   "536d19946cd9f550": "Die aktuellen Titel passen bereits zu diesen Threads.",
   "086b6cef06dbbd41": "Diese Titel passen bereits zu ihren Threads.",
   "5bbacca51fb6de81": ["Die SSH-Umgebung konnte nicht vorbereitet werden: ", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    " ist jetzt ein Team-Server. Melde dich mit einer Team-Einladung, einem Anmeldelink oder einem Team-Passwort an."
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
-  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
+  "7c44fd12d67c0d5c": "Dieser Server ist jetzt ein Team-Server. Melde dich mit einer Team-Einladung, einem Anmeldelink oder einem Team-Passwort an.",
+  "ae4de8b65738e1bf": "Deine Team-Sitzung ist abgelaufen. Melde dich erneut über eine Team-Einladung oder einen Anmeldelink an.",
   "7961921fa0027283": "Die SSH-Umgebung hat keine Kopplungsdaten ausgestellt.",
   "5f186df546f1f73c": [
     "Dieser Host erreicht ",
     ["label"],
     ", einen anderen Rechner. Füge ihn stattdessen als eigene Umgebung hinzu."
-  ],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -22291,20 +22287,20 @@
   "3faf68a922e0c7fa": "Passwort konnte nicht zurückgesetzt werden",
   "41e2219eed9b8247": "Passwort zurücksetzen",
   "6f82feea67c390da": "Das Zurücksetzen des Passworts meldet dieses Mitglied sofort auf allen Geräten ab. Senden Sie das neue Passwort separat.",
-  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
-  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "Anmeldelink",
-  "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "46fd71e0086fa165": "Die Zwischenablage-API ist beim Kopieren des Anmeldelinks nicht verfügbar.",
+  "13373c4a0ba528a5": "Der Anmeldelink konnte nicht in die Zwischenablage kopiert werden.",
+  "d3672a6c2608370f": "Teilbarer SSH-Host",
+  "a6b2acceb7d9d328": "z. B. t3@team.example.com",
   "485c6aa3f2f1ce47": "Desktop-Anmeldelink",
   "ec18a43a7b972630": "Web-Anmeldelink",
+  "871145a56d744670": "Anmeldelink",
   "dea3d73a17344fe5": [
-    "Your connection uses local SSH alias ",
+    "Deine Verbindung verwendet den lokalen SSH-Alias ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Teammates may need a reachable host like ",
+    ". Teammitglieder benötigen möglicherweise einen erreichbaren Host wie ",
     {
       "i": 2,
       "v": "v"
@@ -22388,12 +22384,12 @@
   "6d9a68014512f4d7": "Team-Umgebungen anzeigen",
   "88516c68e8bb86e0": "Lokal",
   "b8bfbfef9a8e4d3c": "Default team",
-  "1dbce5b5c4fc2303": "Finish team setup",
+  "1dbce5b5c4fc2303": "Team-Einrichtung abschließen",
   "f163444816d15d96": "GitHub-Konto verbinden",
-  "e35d1f8eef2cc62d": "Connect Codex (optional)",
-  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
+  "e35d1f8eef2cc62d": "Codex verbinden (optional)",
+  "d6dac084356472c8": "Verbinde GitHub, um Code zu pushen und mit Pull Requests, Issues und CI zu arbeiten. Optional kannst du auch dein ChatGPT-Enterprise-Konto für Codex verbinden.",
   "1e361b2bc437119b": "Verbinde GitHub für dieses Team, um Code zu pushen und Pull Requests, Issues und CI zu nutzen. Das geht auch später in den Einstellungen.",
-  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
+  "7f7c7a831b6e79d0": "Dein Team erlaubt eigene ChatGPT-Enterprise-Konten für Codex. Verbinde deins jetzt oder überspringe diesen Schritt, um die anderen konfigurierten Anbieter des Teams zu nutzen.",
   "a5cafd4049304491": "Erneut mit GitHub verbinden",
   "f8ba3cbed8d414cb": "Die Zwischenablage-API ist beim Kopieren der Callback-URL nicht verfügbar.",
   "3cb7a2005bdc758d": "GitHub-OAuth-Callback-URL konnte nicht kopiert werden.",
@@ -22537,7 +22533,7 @@
   "381435f0ee4f3c47": "Enterprise-API-URL & Git-Autor-Optionen",
   "a09d04e960f82de8": "Automatisierungskonto aktualisieren",
   "8135a929e48bfbe8": "Automatisierungskonto speichern",
-  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
+  "7137e9ff6a045eac": ["Bei ", ["teamName"], " angemeldet"],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -22557,16 +22553,17 @@
   "c773838f626e2a9d": "Mit Passwort anmelden",
   "6923a51a1885d924": "Checking team invite…",
   "7a9280043f0a31cf": [
-    "Sign in as ",
+    "Als ",
     {
       "i": 1,
       "v": "v"
     },
-    " to ",
+    " bei ",
     {
       "i": 2,
       "v": "v"
-    }
+    },
+    " anmelden"
   ],
   "98f35a6bcf0061ef": [
     "SSH: ",
@@ -22592,7 +22589,7 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "Passwort",
-  "5ef6a0a3f2f7a150": "Signing in…",
+  "5ef6a0a3f2f7a150": "Anmeldung läuft…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
@@ -23087,22 +23084,22 @@
   "8a81a458c0baeedf": "Öffentliche Server-URL (HTTPS)",
   "466aa121ace0a7eb": "Einladungslinks verwenden diese Adresse. Sie sind für einen HTTPS/TLS-Reverse-Proxy verantwortlich, der HTTP- und WebSocket-Verkehr an Ihren T3-Server weiterleitet.",
   "3759cf4c766bde53": "Einladung erstellen",
-  "c979ef786e285815": "Shareable SSH host for links",
+  "c979ef786e285815": "Teilbarer SSH-Host für Links",
   "c972603974c014e5": [
-    "Your connection uses local SSH alias",
+    "Deine Verbindung verwendet den lokalen SSH-Alias",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Use a host every teammate can reach, such as ",
+    ". Verwende einen Host, den alle Teammitglieder erreichen können, z. B. ",
     {
       "i": 2,
       "v": "v"
     },
     "."
   ],
-  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
+  "4c15cb2dc5b4d11b": "Wird in generierten Desktop-Einladungs- und Anmeldelinks für diesen Server verwendet.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "Maximale Verwendungen",

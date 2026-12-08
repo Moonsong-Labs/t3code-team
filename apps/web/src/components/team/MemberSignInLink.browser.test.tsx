@@ -22,10 +22,10 @@ const alwaysAllowedAtom = Atom.make(true);
 const mocks = vi.hoisted(() => ({
   createReconnect: vi.fn(),
   profileTarget: {
-    alias: "solana-srv",
-    hostname: "45.143.196.104",
+    alias: "team-box",
+    hostname: "203.0.113.10",
     username: "t3" as string | null,
-    port: 22 as number | null,
+    port: null as number | null,
   },
 }));
 
@@ -96,42 +96,63 @@ const teammate = {
 };
 
 describe("MemberSignInLink shareable SSH host", () => {
-  it("detects a personal SSH config alias, offers 1-click resolved host, and updates the desktop sign-in link live", async () => {
+  it("detects a personal SSH config alias, resolves its effective SSH-config port, and updates the desktop sign-in link live", async () => {
     resetShareableSshHostOverrides();
     mocks.createReconnect
       .mockReset()
       .mockResolvedValue(AsyncResult.success({ token: "t3team_reconnect_bob999" }));
+    const previousBridge = window.desktopBridge;
+    const resolveSshHost = vi.fn().mockResolvedValue({
+      alias: "team-box",
+      hostname: "203.0.113.10",
+      username: "t3",
+      port: 2222,
+    });
+    Object.assign(window, { desktopBridge: { resolveSshHost } });
 
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <MemberSignInLink environmentId={envId} actor={owner} member={teammate} />
-      </RegistryContext.Provider>,
-    );
-
-    await screen.getByTestId("member-sign-in-link-bob").click();
-
-    const desktopInput = screen.getByTestId("member-sign-in-desktop-link-bob");
-    await expect
-      .element(desktopInput)
-      .toHaveValue("t3code-team://team/join?ssh=solana-srv%3A22&reconnect=t3team_reconnect_bob999");
-
-    // 1-click button switches from personal alias to resolved user@host.
-    await screen.getByTestId("member-sign-in-use-resolved-ssh-bob").click();
-    await expect
-      .element(desktopInput)
-      .toHaveValue(
-        "t3code-team://team/join?ssh=t3%4045.143.196.104&reconnect=t3team_reconnect_bob999",
+    try {
+      await using screen = await render(
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <MemberSignInLink environmentId={envId} actor={owner} member={teammate} />
+        </RegistryContext.Provider>,
       );
 
-    // Admin can also enter any custom shareable SSH host.
-    const sshHostInput = screen.getByTestId("member-sign-in-ssh-host-bob");
-    await sshHostInput.fill("t3@dev.moonsong.xyz:2222");
-    await expect
-      .element(desktopInput)
-      .toHaveValue(
-        "t3code-team://team/join?ssh=t3%40dev.moonsong.xyz%3A2222&reconnect=t3team_reconnect_bob999",
-      );
+      await screen.getByTestId("member-sign-in-link-bob").click();
 
-    resetShareableSshHostOverrides();
+      const desktopInput = screen.getByTestId("member-sign-in-desktop-link-bob");
+      await expect
+        .element(desktopInput)
+        .toHaveValue("t3code-team://team/join?ssh=team-box&reconnect=t3team_reconnect_bob999");
+
+      // 1-click button resolves SSH-config Port 2222 and switches from personal alias to user@host:port.
+      const useResolvedButton = screen.getByTestId("member-sign-in-use-resolved-ssh-bob");
+      await expect.element(useResolvedButton).toHaveTextContent("Use t3@203.0.113.10:2222");
+      await useResolvedButton.click();
+      await expect
+        .element(desktopInput)
+        .toHaveValue(
+          "t3code-team://team/join?ssh=t3%40203.0.113.10%3A2222&reconnect=t3team_reconnect_bob999",
+        );
+
+      // Admin can also enter any custom shareable SSH host, or clear back to default immediately.
+      const sshHostInput = screen.getByTestId("member-sign-in-ssh-host-bob");
+      await sshHostInput.fill("t3@team.example.com");
+      await expect
+        .element(desktopInput)
+        .toHaveValue(
+          "t3code-team://team/join?ssh=t3%40team.example.com&reconnect=t3team_reconnect_bob999",
+        );
+      await sshHostInput.fill("");
+      await expect
+        .element(desktopInput)
+        .toHaveValue("t3code-team://team/join?ssh=team-box&reconnect=t3team_reconnect_bob999");
+    } finally {
+      if (previousBridge === undefined) {
+        delete window.desktopBridge;
+      } else {
+        window.desktopBridge = previousBridge;
+      }
+      resetShareableSshHostOverrides();
+    }
   });
 });

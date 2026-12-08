@@ -92,6 +92,7 @@ export function TeamGitHubOnboardingDialog() {
             {codexOnboardingOptional ? (
               <div className="space-y-2" data-testid="team-onboarding-codex">
                 <TeamMemberCodexCard
+                  key={environmentId}
                   environmentId={environmentId}
                   myCodexAuth={state.myCodexAuth ?? null}
                 />

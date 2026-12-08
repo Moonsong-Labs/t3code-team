@@ -2346,7 +2346,7 @@
   "061db4286660c980": "此设备离线",
   "7ada273df5553bca": "此设备仍在加载 T3 Connect 登录状态",
   "bc1e9f13486ec3a5": [["host"], " 正在等待有人批准此设备"],
-  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
+  "d648a340e350754d": [["host"], " 是团队服务器。请使用团队链接登录。"],
   "48914c27b7c236c1": [["host"], " 运行的 T3 Code 版本较旧"],
   "1264a8595d7f54c0": "此设备的时钟不准确",
   "7f1fbbeca06af652": [["host"], " 未关联到你的 T3 Connect 账户"],
@@ -2390,11 +2390,7 @@
     ["code"],
     "`。"
   ],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
-    ["host"],
-    "."
-  ],
+  "2fed5bacce44d0ef": ["请使用团队邀请链接、登录链接或团队密码登录 ", ["host"], "。"],
   "2cdb53a074eaf3e2": ["请更新 ", ["host"], " 上的 T3 Code。"],
   "1bac9f2b328d0f1a": ["请在此设备和 ", ["host"], " 上开启自动日期与时间，然后重试。"],
   "959db46811a67482": "请确认此设备与主机登录了同一个 T3 Connect 账户。",
@@ -7926,18 +7922,14 @@
   "536d19946cd9f550": "当前标题已适合这些会话。",
   "086b6cef06dbbd41": "这些标题已适合各自的会话。",
   "5bbacca51fb6de81": ["无法准备 SSH 环境：", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    " 现已成为团队服务器。请使用团队邀请链接、登录链接或团队密码登录。"
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
-  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
+  "7c44fd12d67c0d5c": "此服务器现已成为团队服务器。请使用团队邀请链接、登录链接或团队密码登录。",
+  "ae4de8b65738e1bf": "您的团队会话已过期。请使用团队邀请链接或登录链接重新登录。",
   "7961921fa0027283": "SSH 环境没有签发配对凭据。",
   "5f186df546f1f73c": ["该主机连接到的是另一台机器 ", ["label"], "。请将其作为单独的环境添加。"],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
-  ],
   "5931f5f876e1383d": [
     ["label"],
     " 运行的是 T3 Code ",
@@ -20728,25 +20720,25 @@
   "3faf68a922e0c7fa": "无法重置密码",
   "41e2219eed9b8247": "重置密码",
   "6f82feea67c390da": "重置密码会立即将此成员从所有设备上退出登录。请单独发送新密码。",
-  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
-  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "登录链接",
-  "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "46fd71e0086fa165": "复制登录链接时剪贴板 API 不可用。",
+  "13373c4a0ba528a5": "无法将登录链接复制到剪贴板。",
+  "d3672a6c2608370f": "可共享的 SSH 主机",
+  "a6b2acceb7d9d328": "例如 t3@team.example.com",
   "485c6aa3f2f1ce47": "桌面应用登录链接",
   "ec18a43a7b972630": "网页登录链接",
+  "871145a56d744670": "登录链接",
   "dea3d73a17344fe5": [
-    "Your connection uses local SSH alias ",
+    "您的连接使用了本地 SSH 别名 ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Teammates may need a reachable host like ",
+    "。团队成员可能需要可访问的主机地址，例如 ",
     {
       "i": 2,
       "v": "v"
     },
-    "."
+    "。"
   ],
   "ccb91065ab56ed98": "仅显示我的会话（当前：全部团队）",
   "e200b4cf94ed5c2e": "显示全部团队会话",
@@ -20825,12 +20817,12 @@
   "6d9a68014512f4d7": "查看团队环境",
   "88516c68e8bb86e0": "本地",
   "b8bfbfef9a8e4d3c": "Default team",
-  "1dbce5b5c4fc2303": "Finish team setup",
+  "1dbce5b5c4fc2303": "完成团队设置",
   "f163444816d15d96": "连接你的 GitHub 账号",
-  "e35d1f8eef2cc62d": "Connect Codex (optional)",
-  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
+  "e35d1f8eef2cc62d": "连接 Codex（可选）",
+  "d6dac084356472c8": "连接 GitHub 以推送代码并处理拉取请求、议题和 CI。您还可以选择连接您的 ChatGPT Enterprise 账号以使用 Codex。",
   "1e361b2bc437119b": "为此团队连接 GitHub，以推送代码并处理拉取请求、议题和 CI。你也可以稍后在设置中连接。",
-  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
+  "7f7c7a831b6e79d0": "您的团队允许成员使用各自的 ChatGPT Enterprise 账号登录 Codex。立即连接，或跳过以使用团队配置的其他提供商。",
   "a5cafd4049304491": "重新连接 GitHub",
   "f8ba3cbed8d414cb": "复制回调 URL 时剪贴板 API 不可用。",
   "3cb7a2005bdc758d": "复制 GitHub OAuth 回调 URL 失败。",
@@ -20966,7 +20958,7 @@
   "381435f0ee4f3c47": "Enterprise API URL 与 Git 作者选项",
   "a09d04e960f82de8": "更新自动化账号",
   "8135a929e48bfbe8": "保存自动化账号",
-  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
+  "7137e9ff6a045eac": ["已登录到 ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -20986,12 +20978,12 @@
   "c773838f626e2a9d": "使用密码登录",
   "6923a51a1885d924": "Checking team invite…",
   "7a9280043f0a31cf": [
-    "Sign in as ",
+    "以 ",
     {
       "i": 1,
       "v": "v"
     },
-    " to ",
+    " 身份登录到 ",
     {
       "i": 2,
       "v": "v"
@@ -21021,7 +21013,7 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "密码",
-  "5ef6a0a3f2f7a150": "Signing in…",
+  "5ef6a0a3f2f7a150": "正在登录…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
@@ -21514,22 +21506,22 @@
   "8a81a458c0baeedf": "服务器公开 URL（HTTPS）",
   "466aa121ace0a7eb": "邀请链接使用此地址。您有责任配置 HTTPS/TLS 反向代理，将 HTTP 和 WebSocket 流量转发到您的 T3 服务器。",
   "3759cf4c766bde53": "创建邀请",
-  "c979ef786e285815": "Shareable SSH host for links",
+  "c979ef786e285815": "用于链接的可共享 SSH 主机",
   "c972603974c014e5": [
-    "Your connection uses local SSH alias",
+    "您的连接使用了本地 SSH 别名",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Use a host every teammate can reach, such as ",
+    "。请使用所有团队成员都能访问的主机地址，例如 ",
     {
       "i": 2,
       "v": "v"
     },
-    "."
+    "。"
   ],
-  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
+  "4c15cb2dc5b4d11b": "用于为此服务器生成的桌面邀请链接和登录链接。",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "最大使用次数",

@@ -839,6 +839,7 @@ export function TeamProvidersSettingsSection({
             currentMember !== null &&
             currentMember.status === "active" ? (
               <TeamMemberCodexCard
+                key={environmentId}
                 environmentId={environmentId}
                 myCodexAuth={myCodexAuth ?? null}
               />

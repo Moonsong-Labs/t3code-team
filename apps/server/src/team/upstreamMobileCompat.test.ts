@@ -1308,7 +1308,35 @@ describe("upstreamMobileCompat integration", () => {
           expect(browserError.diagnostic).toContain("Team Server");
         }
 
-        // 4. Local desktop primary bootstrap (no pairingLinkId) still works on a configured Team Server.
+        // 4. Unbound T3 Connect credentials also fail closed without persisting the device as trusted.
+        const connectCredential = yield* serverAuth.issueConnectCredential({
+          proofKeyThumbprint: "connect-thumbprint-1",
+          requireApproval: false,
+        });
+        const connectError = yield* Effect.flip(
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            connectCredential.credential,
+            undefined,
+            desktopClientMeta,
+            { proofKeyThumbprint: "connect-thumbprint-1" },
+          ),
+        );
+        expect(connectError._tag).toBe("ServerAuthInvalidCredentialError");
+        expect(yield* serverAuth.listConnectDevices()).toEqual([]);
+
+        // 5. Peer-link client pairings carrying a team-member subject still succeed.
+        const peerMemberLink = yield* serverAuth.createPairingLink({
+          scopes: AuthStandardClientScopes,
+          subject: `team-member:${init.team.id}:${init.owner.id}:session-1`,
+        });
+        const peerMemberToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          peerMemberLink.credential,
+          undefined,
+          desktopClientMeta,
+        );
+        expect(peerMemberToken.access_token.length).toBeGreaterThan(0);
+
+        // 6. Local desktop primary bootstrap (no pairingLinkId) still works on a configured Team Server.
         const desktopBootstrap = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
           "desktop-bootstrap-token",
           undefined,
@@ -1316,7 +1344,7 @@ describe("upstreamMobileCompat integration", () => {
         );
         expect(desktopBootstrap.access_token.length).toBeGreaterThan(0);
 
-        // 5. Member-bound mobile pairing links (with team_pairing_meta) still work and bind the member.
+        // 7. Member-bound mobile pairing links (with team_pairing_meta) still work and bind the member.
         const mobileLink = yield* teamService.createMobilePairingLink({
           sessionId: ownerSession.sessionId,
           callerScopes: ownerSession.scopes,

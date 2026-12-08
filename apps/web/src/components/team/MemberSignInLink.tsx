@@ -12,10 +12,10 @@ import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
-  formatResolvedShareableSshTarget,
   isPersonalSshAlias,
   resolveEffectiveShareableSshHost,
   setShareableSshHostOverride,
+  useResolvedShareableSshHost,
   useShareableSshHostOverride,
 } from "./shareableSshHost";
 
@@ -41,7 +41,7 @@ function useMemberSignInLinkAccess({
   const sshTarget =
     environmentProfile?._tag === "SshConnectionProfile" ? environmentProfile.target : null;
   const defaultSshHost = sshTarget !== null ? formatTeamJoinSshTarget(sshTarget) : null;
-  const resolvedSshHost = sshTarget !== null ? formatResolvedShareableSshTarget(sshTarget) : null;
+  const resolvedSshHost = useResolvedShareableSshHost(sshTarget);
   const sshHost = resolveEffectiveShareableSshHost({
     publicServerUrl: teamState.team?.publicServerUrl,
     override: sshHostOverride,
@@ -161,23 +161,18 @@ export function MemberSignInLinkPanel({
           <Input
             aria-label={gt`Shareable SSH host`}
             data-testid={`member-sign-in-ssh-host-${member.pseudo}`}
-            placeholder={gt`e.g. t3@45.143.196.104`}
+            placeholder={gt`e.g. t3@team.example.com`}
             value={sshHostDraft ?? sshHostOverride ?? defaultSshHost ?? ""}
             onChange={(event) => {
               const next = event.currentTarget.value;
               setSshHostDraft(next);
               const trimmed = next.trim();
-              if (trimmed.length > 0) {
-                setShareableSshHostOverride(
-                  environmentId,
-                  trimmed === (defaultSshHost ?? "") ? null : trimmed,
-                );
-              }
+              setShareableSshHostOverride(
+                environmentId,
+                trimmed.length === 0 || trimmed === (defaultSshHost ?? "") ? null : trimmed,
+              );
             }}
             onBlur={() => {
-              if (sshHostDraft !== null && sshHostDraft.trim().length === 0) {
-                setShareableSshHostOverride(environmentId, null);
-              }
               setSshHostDraft(null);
             }}
           />

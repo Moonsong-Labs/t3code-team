@@ -2716,7 +2716,10 @@
   "061db4286660c980": "Este dispositivo no tiene conexión",
   "7ada273df5553bca": "Este dispositivo aún está cargando su inicio de sesión de T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
-  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
+  "d648a340e350754d": [
+    ["host"],
+    " es un servidor de equipo. Inicia sesión con un enlace de equipo."
+  ],
   "48914c27b7c236c1": [["host"], " ejecuta una versión antigua de T3 Code"],
   "1264a8595d7f54c0": "El reloj de este dispositivo no está en hora",
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
@@ -2764,8 +2767,8 @@
     ["host"],
     "."
   ],
-  "a67750921d5a4439": [
-    "Open the invite or sign-in link from your team admin to sign in to ",
+  "2fed5bacce44d0ef": [
+    "Inicia sesión usando tu invitación de equipo, enlace de acceso o contraseña de equipo para ",
     ["host"],
     "."
   ],
@@ -8681,21 +8684,17 @@
   "536d19946cd9f550": "Los títulos actuales ya encajan con estos hilos.",
   "086b6cef06dbbd41": "Esos títulos ya encajan con sus hilos.",
   "5bbacca51fb6de81": ["No se pudo preparar el entorno SSH: ", ["message"]],
-  "ac03fb5987609105": [
+  "64483192d74b271b": [
     ["serverName"],
-    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+    " ahora es un servidor de equipo. Inicia sesión con una invitación de equipo, enlace de acceso o contraseña de equipo."
   ],
-  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
-  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
+  "7c44fd12d67c0d5c": "Este servidor ahora es un servidor de equipo. Inicia sesión con una invitación de equipo, enlace de acceso o contraseña de equipo.",
+  "ae4de8b65738e1bf": "Tu sesión de equipo caducó. Vuelve a iniciar sesión con una invitación o enlace de acceso del equipo.",
   "7961921fa0027283": "El entorno SSH no emitió una credencial de emparejamiento.",
   "5f186df546f1f73c": [
     "Ese host lleva a ",
     ["label"],
     ", otra máquina. Añádelo como un entorno propio."
-  ],
-  "828eb49e1636386d": [
-    ["label"],
-    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -22196,20 +22195,20 @@
   "3faf68a922e0c7fa": "No se pudo restablecer la contraseña",
   "41e2219eed9b8247": "Restablecer contraseña",
   "6f82feea67c390da": "Restablecer la contraseña cierra inmediatamente la sesión de este miembro en todos sus dispositivos. Envía la nueva contraseña por separado.",
-  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
-  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
-  "871145a56d744670": "Enlace de inicio de sesión",
-  "d3672a6c2608370f": "Shareable SSH host",
-  "247b0d276442bf37": "e.g. t3@45.143.196.104",
+  "46fd71e0086fa165": "La API del portapapeles no está disponible al copiar el enlace de acceso.",
+  "13373c4a0ba528a5": "No se pudo copiar el enlace de acceso al portapapeles.",
+  "d3672a6c2608370f": "Host SSH compartible",
+  "a6b2acceb7d9d328": "p. ej. t3@team.example.com",
   "485c6aa3f2f1ce47": "Enlace de inicio de sesión para escritorio",
   "ec18a43a7b972630": "Enlace web de inicio de sesión",
+  "871145a56d744670": "Enlace de inicio de sesión",
   "dea3d73a17344fe5": [
-    "Your connection uses local SSH alias ",
+    "Tu conexión usa el alias SSH local ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Teammates may need a reachable host like ",
+    ". Tus compañeros pueden necesitar un host accesible como ",
     {
       "i": 2,
       "v": "v"
@@ -22296,12 +22295,12 @@
   "6d9a68014512f4d7": "Ver entornos del equipo",
   "88516c68e8bb86e0": "Local",
   "b8bfbfef9a8e4d3c": "Default team",
-  "1dbce5b5c4fc2303": "Finish team setup",
+  "1dbce5b5c4fc2303": "Finalizar configuración del equipo",
   "f163444816d15d96": "Conecta tu cuenta de GitHub",
-  "e35d1f8eef2cc62d": "Connect Codex (optional)",
-  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
+  "e35d1f8eef2cc62d": "Conectar Codex (opcional)",
+  "d6dac084356472c8": "Conecta GitHub para subir código y trabajar con pull requests, issues y CI. Opcionalmente, también puedes conectar tu cuenta de ChatGPT Enterprise para Codex.",
   "1e361b2bc437119b": "Conecta GitHub a este equipo para subir código y trabajar con pull requests, incidencias y CI. También puedes hacerlo más tarde en Configuración.",
-  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
+  "7f7c7a831b6e79d0": "Tu equipo permite cuentas individuales de ChatGPT Enterprise para Codex. Conecta la tuya ahora u omite este paso para usar los demás proveedores configurados del equipo.",
   "a5cafd4049304491": "Volver a conectar con GitHub",
   "f8ba3cbed8d414cb": "La API del portapapeles no está disponible al copiar la URL de callback.",
   "3cb7a2005bdc758d": "No se pudo copiar la URL de callback de GitHub OAuth.",
@@ -22445,7 +22444,7 @@
   "381435f0ee4f3c47": "URL de API Enterprise y opciones de autor de Git",
   "a09d04e960f82de8": "Actualizar cuenta de automatización",
   "8135a929e48bfbe8": "Guardar cuenta de automatización",
-  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
+  "7137e9ff6a045eac": ["Sesión iniciada en ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -22465,12 +22464,12 @@
   "c773838f626e2a9d": "Iniciar sesión con contraseña",
   "6923a51a1885d924": "Checking team invite…",
   "7a9280043f0a31cf": [
-    "Sign in as ",
+    "Iniciar sesión como ",
     {
       "i": 1,
       "v": "v"
     },
-    " to ",
+    " en ",
     {
       "i": 2,
       "v": "v"
@@ -22500,7 +22499,7 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "Contraseña",
-  "5ef6a0a3f2f7a150": "Signing in…",
+  "5ef6a0a3f2f7a150": "Iniciando sesión…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
@@ -23001,22 +23000,22 @@
   "8a81a458c0baeedf": "URL pública del servidor (HTTPS)",
   "466aa121ace0a7eb": "Los enlaces de invitación usan esta dirección. Debes configurar un proxy inverso HTTPS/TLS que reenvíe el tráfico HTTP y WebSocket a tu servidor T3.",
   "3759cf4c766bde53": "Crear invitación",
-  "c979ef786e285815": "Shareable SSH host for links",
+  "c979ef786e285815": "Host SSH compartible para enlaces",
   "c972603974c014e5": [
-    "Your connection uses local SSH alias",
+    "Tu conexión usa el alias SSH local",
     " ",
     {
       "i": 1,
       "v": "v"
     },
-    ". Use a host every teammate can reach, such as ",
+    ". Usa un host al que puedan acceder todos tus compañeros, como ",
     {
       "i": 2,
       "v": "v"
     },
     "."
   ],
-  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
+  "4c15cb2dc5b4d11b": "Se usa en los enlaces de invitación y acceso de escritorio generados para este servidor.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "Usos máximos",

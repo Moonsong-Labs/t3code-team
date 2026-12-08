@@ -396,14 +396,14 @@ it.effect(
     Effect.gen(function* () {
       const envId = EnvironmentId.make("env-shared-prod");
       const canonicalTarget: DesktopSshEnvironmentTarget = {
-        alias: "45.143.196.104",
-        hostname: "45.143.196.104",
+        alias: "203.0.113.10",
+        hostname: "203.0.113.10",
         username: "t3",
         port: 22,
       };
       const personalAliasTarget: DesktopSshEnvironmentTarget = {
-        alias: "solana-srv",
-        hostname: "45.143.196.104",
+        alias: "team-box",
+        hostname: "203.0.113.10",
         username: "t3",
         port: 22,
       };
@@ -482,6 +482,9 @@ it.effect(
           return Promise.reject(new Error(`Unexpected request: ${url}`));
         });
 
+        const knownAddressCalls: Array<{
+          readonly allowSshHostMatch?: boolean;
+        }> = [];
         const joined = yield* redeemTeamInviteAndConnectEffect({
           serverUrl: "",
           sshTarget: canonicalTarget,
@@ -509,8 +512,10 @@ it.effect(
               Layer.mock(EnvironmentRegistry)({
                 entries,
                 networkStatus,
-                assertKnownAddress: () =>
-                  Effect.die("must not reject pre-migration SSH alias upgrades"),
+                assertKnownAddress: (_route, options) =>
+                  Effect.sync(() => {
+                    knownAddressCalls.push(options ?? {});
+                  }),
                 register: (registration, options) =>
                   Effect.sync(() => {
                     registrations.push({ registration, options });
@@ -525,6 +530,7 @@ it.effect(
 
         expect(joined.environmentId).toBe(envId);
         expect(joined.member.pseudo).toBe("bob");
+        expect(knownAddressCalls).toEqual([{ allowSshHostMatch: true }]);
         expect(registrations).toHaveLength(1);
         expect(registrations[0]).toMatchObject({
           registration: {
@@ -540,6 +546,7 @@ it.effect(
             },
           },
           options: {
+            knownAddressOnly: true,
             replaceSshRoutes: true,
             sshTunnelClaim: "upgrade-claim",
           },

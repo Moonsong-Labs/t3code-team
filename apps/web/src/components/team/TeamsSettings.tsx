@@ -61,10 +61,10 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatExpiresInLabel } from "~/timestampFormat";
 import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import {
-  formatResolvedShareableSshTarget,
   isPersonalSshAlias,
   resolveEffectiveShareableSshHost,
   setShareableSshHostOverride,
+  useResolvedShareableSshHost,
   useShareableSshHostOverride,
 } from "./shareableSshHost";
 import { Badge } from "../ui/badge";
@@ -256,10 +256,7 @@ export function TeamsSettings({
     selectedEnvironmentSshTarget !== null
       ? formatTeamJoinSshTarget(selectedEnvironmentSshTarget)
       : null;
-  const resolvedShareableSshHost =
-    selectedEnvironmentSshTarget !== null
-      ? formatResolvedShareableSshTarget(selectedEnvironmentSshTarget)
-      : null;
+  const resolvedShareableSshHost = useResolvedShareableSshHost(selectedEnvironmentSshTarget);
   const shareableSshHostOverride = useShareableSshHostOverride(selectedEnvironmentId);
   const effectiveShareableSshHost = resolveEffectiveShareableSshHost({
     publicServerUrl: teamState.team?.publicServerUrl,
@@ -1206,23 +1203,18 @@ export function TeamsSettings({
                                     value: next,
                                   });
                                   const trimmed = next.trim();
-                                  if (trimmed.length > 0) {
-                                    setShareableSshHostOverride(
-                                      selectedEnvironmentId,
-                                      trimmed === (defaultShareableSshHost ?? "") ? null : trimmed,
-                                    );
-                                  }
+                                  setShareableSshHostOverride(
+                                    selectedEnvironmentId,
+                                    trimmed.length === 0 ||
+                                      trimmed === (defaultShareableSshHost ?? "")
+                                      ? null
+                                      : trimmed,
+                                  );
                                 }}
                                 onBlur={() => {
-                                  if (
-                                    sshHostDraft?.environmentId === selectedEnvironmentId &&
-                                    sshHostDraft.value.trim().length === 0
-                                  ) {
-                                    setShareableSshHostOverride(selectedEnvironmentId, null);
-                                  }
                                   setSshHostDraft(null);
                                 }}
-                                placeholder={gt`e.g. t3@45.143.196.104`}
+                                placeholder={gt`e.g. t3@team.example.com`}
                                 disabled={creatingInvite || !canCreateInviteScope}
                               />
                               <p className="text-xs text-muted-foreground">
