@@ -6987,5 +6987,143 @@ it.effect.each([false, true])(
         assert.strictEqual(outcome._tag, "Failure");
         assert.strictEqual(updatedName, undefined);
       }
+
+      const speechModelOutcome = yield* Effect.result(
+        client[WS_METHODS.serverUpdateSettings]({
+          patch: { speechModelId: "parakeet-tdt-0.6b-v3-int8" },
+        }),
+      );
+      const cloudCredsOutcome = yield* Effect.result(
+        client[WS_METHODS.serverUpdateSettings]({
+          patch: { cloudSpeechCredentials: { openai: "sk-team-secret" } },
+        }),
+      );
+      if (isAdmin) {
+        assert.strictEqual(speechModelOutcome._tag, "Success");
+        assert.strictEqual(cloudCredsOutcome._tag, "Success");
+      } else {
+        assert.strictEqual(speechModelOutcome._tag, "Failure");
+        assert.strictEqual(cloudCredsOutcome._tag, "Failure");
+      }
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "subscribeOrchestrationV2Thread redacts text-only streams before live text-delta encoding",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+      const threadId = ThreadId.make("thread:text-only-deltas");
+      const messageId = MessageId.make("message:text-only-deltas");
+      const replyItemId = TurnItemId.make("item:text-only-reply");
+      const reasoningItemId = TurnItemId.make("item:text-only-reasoning");
+      const stored = (
+        sequence: number,
+        event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">,
+      ): OrchestrationV2StoredEvent => ({
+        sequence,
+        commandId: null,
+        event: {
+          id: EventId.make(`text-only-delta:${sequence}`),
+          threadId,
+          ...event,
+        } as OrchestrationV2DomainEvent,
+      });
+      const makeReasoning = (text: string, updatedAt: DateTime.Utc) => ({
+        id: reasoningItemId,
+        type: "reasoning" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running" as const,
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt,
+        text,
+        streaming: true,
+      });
+      const makeReply = (text: string, updatedAt: DateTime.Utc) => ({
+        id: replyItemId,
+        type: "assistant_message" as const,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running" as const,
+        title: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt,
+        messageId,
+        text,
+        streaming: true,
+      });
+      const liveEvents: ReadonlyArray<OrchestrationV2StoredEvent> = [
+        stored(1, {
+          type: "turn-item.updated",
+          occurredAt: now,
+          payload: makeReasoning("PRIVATE_REASONING_PART_1", now),
+        }),
+        stored(2, {
+          type: "turn-item.updated",
+          occurredAt: now,
+          payload: makeReply("SHARED_HELLO", now),
+        }),
+        stored(3, {
+          type: "turn-item.updated",
+          occurredAt: later,
+          payload: makeReasoning("PRIVATE_REASONING_PART_1_AND_PART_2", later),
+        }),
+        stored(4, {
+          type: "turn-item.updated",
+          occurredAt: later,
+          payload: makeReply("SHARED_HELLO_WORLD", later),
+        }),
+      ];
+
+      const teamService = {
+        isTeamConfigured: () => Effect.succeed(true),
+        isThreadTextOnly: () => Effect.succeed(true),
+        getThreadTitlePrefixContextMap: () => Effect.succeed(new Map()),
+        filterVisibleShellThreadIds: () => Effect.succeed(new Set([threadId])),
+        canShowThreadInShell: () => Effect.succeed(true),
+      } as unknown as TeamService.TeamService["Service"];
+
+      const items = yield* subscribeOrchestrationV2Thread(
+        {
+          threadId,
+          afterSequence: 0,
+          acceptTextDeltas: true,
+          acceptDedupedBodies: true,
+        },
+        {
+          teamService,
+          sessionId: AuthSessionId.make("personal-colleague"),
+          upstreamCompat: false,
+        },
+      ).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((collected) => Array.from(collected)),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.fromIterable(liveEvents),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      );
+
+      const serialized = JSON.stringify(items);
+      assert.isFalse(serialized.includes("PRIVATE_REASONING"));
+      assert.isTrue(serialized.includes("SHARED_HELLO"));
+      assert.isTrue(items.some((item) => item.kind === "text-delta" && item.chunk === "_WORLD"));
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

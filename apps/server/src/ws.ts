@@ -389,6 +389,7 @@ import {
 import {
   adaptThreadProjectionForUpstreamCompat,
   adaptThreadShellsForUpstreamCompat,
+  adaptThreadStreamItemForUpstreamCompat,
   formatUpstreamCompatThreadTitle,
   isTeamAwareClientRequest,
 } from "./team/upstreamMobileCompat.ts";
@@ -1426,26 +1427,42 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
 );
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
-  function* (input: {
-    readonly threadId: ThreadId;
-    readonly afterSequence?: number;
-    readonly requestCompletionMarker?: boolean;
-    readonly acceptBoundedSnapshot?: boolean;
-    readonly acceptDeferredWork?: boolean;
-    readonly acceptDeferredTurns?: boolean;
-    readonly acceptCompactTurnItems?: boolean;
-    readonly acceptDedupedBodies?: boolean;
-    readonly acceptCompactIds?: boolean;
-    readonly acceptTextDeltas?: boolean;
-    readonly acceptCompactItemBodies?: boolean;
-    readonly acceptPrunedOffWindowMessages?: boolean;
-  }) {
+  function* (
+    input: {
+      readonly threadId: ThreadId;
+      readonly afterSequence?: number;
+      readonly requestCompletionMarker?: boolean;
+      readonly acceptBoundedSnapshot?: boolean;
+      readonly acceptDeferredWork?: boolean;
+      readonly acceptDeferredTurns?: boolean;
+      readonly acceptCompactTurnItems?: boolean;
+      readonly acceptDedupedBodies?: boolean;
+      readonly acceptCompactIds?: boolean;
+      readonly acceptTextDeltas?: boolean;
+      readonly acceptCompactItemBodies?: boolean;
+      readonly acceptPrunedOffWindowMessages?: boolean;
+    },
+    teamSession?: {
+      readonly teamService: TeamService.TeamService["Service"];
+      readonly sessionId: AuthSessionId;
+      readonly upstreamCompat?: boolean;
+    },
+  ) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
     const textDeltas = input.acceptTextDeltas === true;
     const compactItemBodies = input.acceptCompactItemBodies === true;
     const pruneOffWindowMessages =
       input.acceptBoundedSnapshot === true && input.acceptPrunedOffWindowMessages === true;
+    const adaptEventItem = (item: OrchestrationV2ThreadStreamItem) =>
+      teamSession
+        ? adaptThreadStreamItemForUpstreamCompat(
+            teamSession.teamService,
+            item,
+            teamSession.upstreamCompat === true,
+            teamSession.sessionId,
+          )
+        : Effect.succeed(item);
     // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
     // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
@@ -1473,8 +1490,8 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ),
     );
 
-    const eventStreamFrom = (afterSequence: number) =>
-      threadManagement
+    const eventStreamFrom = (afterSequence: number) => {
+      const base = threadManagement
         .streamStoredEventsFrom({
           threadId: input.threadId,
           afterSequence,
@@ -1491,6 +1508,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               }),
           ),
         );
+      return teamSession
+        ? base.pipe(
+            Stream.mapEffect(adaptEventItem),
+            Stream.filter((item): item is OrchestrationV2ThreadStreamItem => item !== null),
+          )
+        : base;
+    };
 
     const loadReplayThrough = (afterSequence: number, throughSequence: number) =>
       applicationEvents
@@ -1558,9 +1582,18 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ),
       );
       const { snapshotSequence } = snapshot;
+      const adaptedProjection = teamSession
+        ? yield* adaptThreadProjectionForUpstreamCompat(
+            teamSession.teamService,
+            snapshot.projection,
+            teamSession.upstreamCompat === true,
+            teamSession.sessionId,
+          )
+        : snapshot.projection;
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
-            ...snapshot,
+            snapshotSequence,
+            projection: adaptedProjection,
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
@@ -1568,7 +1601,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             pruneOffWindowMessages,
           })
         : (() => {
-            const projection = projectThreadProjectionForWire(snapshot.projection, {
+            const projection = projectThreadProjectionForWire(adaptedProjection, {
               compactItemBodies,
             });
             return {
@@ -1679,7 +1712,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (plan.mode === "snapshot") {
         return yield* snapshotThenLive();
       }
-      return initialThenLive(replay, highWater);
+      const adaptedReplay = teamSession
+        ? (yield* Effect.forEach(replay, adaptEventItem)).filter(
+            (item): item is OrchestrationV2ThreadStreamItem => item !== null,
+          )
+        : replay;
+      return initialThenLive(adaptedReplay, highWater);
     }
 
     return yield* snapshotThenLive();
@@ -3846,8 +3884,13 @@ export const layerWsRpc = (
               upstreamCompat,
             }),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
-          guardThreadScopedStreamForSession(
+        [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) => {
+          const teamSession = {
+            teamService,
+            sessionId: currentSessionId,
+            upstreamCompat,
+          };
+          return guardThreadScopedStreamForSession(
             teamService,
             currentSessionId,
             input.threadId,
@@ -3863,17 +3906,22 @@ export const layerWsRpc = (
                       ? teamThreadSubscriptionInput(teamService, input)
                       : Effect.succeed(input),
                   ),
-                  Effect.flatMap(subscribeOrchestrationV2Thread),
+                  Effect.flatMap((nextInput) =>
+                    subscribeOrchestrationV2Thread(nextInput, teamSession),
+                  ),
                 ),
               ),
               Stream.unwrap(
                 teamThreadSubscriptionInput(teamService, input).pipe(
-                  Effect.flatMap(subscribeOrchestrationV2Thread),
+                  Effect.flatMap((nextInput) =>
+                    subscribeOrchestrationV2Thread(nextInput, teamSession),
+                  ),
                 ),
               ),
-              { upstreamCompat },
+              { upstreamCompat, alreadyAdapted: true },
             ),
-          ),
+          );
+        },
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
           guardThreadExecutionStreamForSession(
             teamService,
@@ -4823,11 +4871,25 @@ export const layerWsRpc = (
             settingsDefaultsDigest,
           }) {
             yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
-            if (patch.environmentName !== undefined && (yield* teamService.isTeamConfigured())) {
+            const isTeamConfigured = yield* teamService.isTeamConfigured();
+            if (isTeamConfigured && patch.environmentName !== undefined) {
               yield* teamService.assertActorIsAdmin(
                 { kind: "session", sessionId: currentSessionId },
                 "Only owner and admin members can rename a Team environment.",
                 "team:environment:write",
+              );
+            }
+            if (
+              isTeamConfigured &&
+              (patch.cloudSpeechCredentials !== undefined ||
+                patch.speechModelId !== undefined ||
+                patch.speechAcceleration !== undefined ||
+                patch.speechModelUnloadTimeout !== undefined)
+            ) {
+              yield* teamService.assertActorIsAdmin(
+                { kind: "session", sessionId: currentSessionId },
+                "Only owner and admin members can manage Team voice settings.",
+                "team:voice:write",
               );
             }
             if (

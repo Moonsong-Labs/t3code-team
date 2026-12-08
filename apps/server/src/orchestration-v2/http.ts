@@ -1,5 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { sharedProject, sharedTurnItem } from "../team/sharedText.ts";
+import { sharedMessage, sharedProject, sharedTurnItem } from "../team/sharedText.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import {
   AuthOrchestrationReadScope,
@@ -534,6 +534,13 @@ export const layer = HttpApiBuilder.group(
                       args.params.threadId,
                     ))
                   ) {
+                    const sanitizedMessages =
+                      page.messages === undefined
+                        ? undefined
+                        : page.messages.flatMap((message) => {
+                            const safe = sharedMessage(message);
+                            return safe ? [safe] : [];
+                          });
                     page = {
                       ...page,
                       subagents: [],
@@ -551,6 +558,7 @@ export const layer = HttpApiBuilder.group(
                             ]
                           : [];
                       }),
+                      ...(sanitizedMessages === undefined ? {} : { messages: sanitizedMessages }),
                     };
                   }
                   const compacted =

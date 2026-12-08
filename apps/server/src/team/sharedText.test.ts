@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthSessionId,
   EventId,
+  MessageId,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
@@ -14,7 +15,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { sharedEvent, sharedProjection, sharedShell, sharedTurnItem } from "./sharedText.ts";
+import {
+  sharedEvent,
+  sharedMessage,
+  sharedProjection,
+  sharedShell,
+  sharedTurnItem,
+} from "./sharedText.ts";
 import {
   threadShellFromProjection,
   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -239,7 +246,14 @@ describe("Personal Team shared text", () => {
             expect(JSON.stringify(encodeShellFrame(safe!))).not.toContain("PRIVATE_");
             if (safe?.kind === "snapshot") {
               expect(safe.snapshot.projects[0]?.workspaceRoot).toBe("/");
-              expect(safe.resolvedRepositoryIdentityRoots ?? []).toEqual([]);
+              if (
+                frame.kind === "snapshot" &&
+                frame.resolvedRepositoryIdentityRoots === undefined
+              ) {
+                expect(safe.resolvedRepositoryIdentityRoots).toBeUndefined();
+              } else {
+                expect(safe.resolvedRepositoryIdentityRoots).toEqual([]);
+              }
             }
           }
           for (const project of snapshot.projects) {
@@ -343,4 +357,26 @@ describe("Personal Team shared text", () => {
         ).toMatchObject(projection);
       }),
   );
+
+  it("sharedMessage strips private execution fields and drops workflow script messages", () => {
+    const safe = sharedMessage({
+      ...projection.messages[0]!,
+      id: MessageId.make("m-private"),
+      role: "assistant",
+      text: "SHARED_MESSAGE_TEXT",
+      workflowScript: undefined,
+    });
+    expect(safe).not.toBeNull();
+    expect(JSON.stringify(safe)).toContain("SHARED_MESSAGE_TEXT");
+    expect(JSON.stringify(safe)).not.toContain("PRIVATE_");
+    expect(
+      sharedMessage({
+        ...projection.messages[0]!,
+        id: MessageId.make("m-workflow"),
+        role: "user",
+        workflowScript: true,
+        text: "PRIVATE_WORKFLOW_SCRIPT",
+      }),
+    ).toBeNull();
+  });
 });
