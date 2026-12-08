@@ -5,15 +5,27 @@ import { render } from "../../../test/render";
 import { TeamJoinForm } from "./TeamJoinForm";
 import "~/index.css";
 
-const mocks = vi.hoisted(() => ({ preview: vi.fn(), redeem: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  preview: vi.fn(),
+  redeem: vi.fn(),
+  selectSidebarWorkspace: vi.fn(),
+  openTeamGitHubOnboarding: vi.fn(),
+}));
 vi.mock("~/env", () => ({ isElectron: true }));
 vi.mock("~/state/team", () => ({ previewTeamInvite: "preview", redeemTeamInvite: "redeem" }));
 vi.mock("~/state/use-atom-command", () => ({
   useAtomCommand: (command: string) => (command === "preview" ? mocks.preview : mocks.redeem),
 }));
-vi.mock("./teamGitHubOnboardingState", () => ({ openTeamGitHubOnboarding: vi.fn() }));
+vi.mock("./teamGitHubOnboardingState", () => ({
+  openTeamGitHubOnboarding: mocks.openTeamGitHubOnboarding,
+}));
+vi.mock("./TeamWorkspaceBar", () => ({
+  selectSidebarWorkspace: mocks.selectSidebarWorkspace,
+}));
 
 function setup(teamType: "personal" | "professional" = "personal") {
+  mocks.selectSidebarWorkspace.mockReset();
+  mocks.openTeamGitHubOnboarding.mockReset();
   mocks.preview.mockReset().mockResolvedValue(
     AsyncResult.success({
       teamId: TeamId.make("team"),
@@ -224,4 +236,71 @@ it("never posts SSH invite tokens to HTTP origin when opened or pasted on Web", 
     .fill("t3code-team://team/join?ssh=foo[&token=t3team_reconnect_secret");
   expect(mocks.preview).not.toHaveBeenCalled();
   await expect.element(screen.getByTestId("team-join-error")).toBeVisible();
+});
+
+it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits pseudo input, switches workspace, and opens onboarding", async () => {
+  setup("professional");
+  mocks.preview.mockResolvedValueOnce(
+    AsyncResult.success({
+      teamName: "Moonsong Labs",
+      teamType: "professional",
+      requiresPassword: false,
+      role: "regular",
+      prefilledPseudo: "bob",
+      reconnect: true,
+      expiresAt: "2099-01-01T00:00:00Z",
+    }),
+  );
+  mocks.redeem.mockResolvedValueOnce(
+    AsyncResult.success({
+      environmentId: EnvironmentId.make("host-prod"),
+      team: {
+        id: TeamId.make("team-msl"),
+        name: "Moonsong Labs",
+        teamType: "professional",
+        creatorMemberId: null,
+        defaultViewId: TeamViewId.make("default"),
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      member: { pseudo: "bob" },
+    }),
+  );
+  const joined = vi.fn();
+  await using screen = await render(
+    <TeamJoinForm
+      initialServerUrl=""
+      initialSshHost="t3@203.0.113.10"
+      initialToken="t3team_reconnect_bob123"
+      initialPseudo={null}
+      onJoined={joined}
+    />,
+  );
+  // No pseudo input for reconnect links.
+  expect(screen.getByTestId("team-join-pseudo-input").query()).toBeNull();
+  await screen.getByTestId("team-join-check-ssh").click();
+  await expect.element(screen.getByTestId("team-join-preview")).toBeVisible();
+  await expect.element(screen.getByText("Sign in as bob to Moonsong Labs")).toBeVisible();
+  await screen.getByRole("button", { name: "Sign in as bob", exact: true }).click();
+  expect(mocks.redeem).toHaveBeenLastCalledWith({
+    serverUrl: "",
+    sshTarget: {
+      alias: "203.0.113.10",
+      hostname: "203.0.113.10",
+      username: "t3",
+      port: null,
+    },
+    token: "t3team_reconnect_bob123",
+    pseudo: "bob",
+    signInWithPassword: false,
+    establishBrowserSession: false,
+  });
+  expect(mocks.selectSidebarWorkspace).toHaveBeenCalledWith(TeamId.make("team-msl"));
+  expect(mocks.openTeamGitHubOnboarding).toHaveBeenCalledWith(EnvironmentId.make("host-prod"));
+  expect(joined).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: EnvironmentId.make("host-prod"),
+      isReconnect: true,
+    }),
+  );
 });

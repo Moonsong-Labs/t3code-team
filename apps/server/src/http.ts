@@ -71,6 +71,7 @@ import {
   failEnvironmentInternal,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as TeamService from "./team/TeamService.ts";
 import {
   browserApiCorsAllowedHeaders,
   browserApiCorsAllowedMethods,
@@ -573,11 +574,18 @@ export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
   "metadata",
   Effect.fnUntraced(function* (handlers) {
     const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+    const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
     return handlers.handle(
       "descriptor",
       Effect.fn("environment.metadata.descriptor")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        return yield* serverEnvironment.getDescriptor;
+        const descriptor = yield* serverEnvironment.getDescriptor;
+        const teamConfigured = Option.isSome(teamServiceOption)
+          ? yield* teamServiceOption.value
+              .isTeamConfigured()
+              .pipe(Effect.orElseSucceed(() => false))
+          : false;
+        return teamConfigured ? { ...descriptor, teamConfigured: true } : descriptor;
       }, traceRelayRequest),
     );
   }),

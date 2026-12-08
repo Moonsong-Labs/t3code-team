@@ -8,6 +8,7 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -94,5 +95,29 @@ describe("presentConnectionDiagnosis", () => {
       relayStatus: { status: "offline", endpointFailure: "origin_unreachable" },
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
+  });
+
+  it("diagnoses a Team Server sign-in block with a team link instruction instead of generic pairing", () => {
+    const diagnosis = presentConnectionDiagnosis({
+      hostLabel: "Shared Server",
+      state: {
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online",
+        phase: "blocked",
+        attempt: 1,
+        lastFailure: new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "Shared Server is now a Team Server.",
+          hop: "server",
+          failureCause: "team_sign_in_required",
+        }),
+      },
+      via: "direct",
+    });
+    expect(diagnosis?.headline).toBe("Shared Server is a Team Server. Sign in with a team link.");
+    expect(diagnosis?.steps).toEqual([
+      "Sign in using your team invite, sign-in link, or team password for Shared Server.",
+    ]);
   });
 });

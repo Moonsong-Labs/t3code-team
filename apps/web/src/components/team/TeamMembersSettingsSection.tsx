@@ -1,5 +1,5 @@
 import { MemberPasswordReset } from "./MemberPasswordReset";
-import { MemberSignInLink } from "./MemberSignInLink";
+import { MemberSignInLink, MemberSignInLinkPanel } from "./MemberSignInLink";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -57,6 +57,9 @@ export function TeamMembersSettingsSection({
   });
 
   const [busyMemberId, setBusyMemberId] = useState<TeamMemberId | null>(null);
+  const [signInTokensByMember, setSignInTokensByMember] = useState<
+    Partial<Record<TeamMemberId, string>>
+  >({});
 
   const activeOwnerCount = members.filter(
     (member) => member.status === "active" && member.role === "owner",
@@ -164,139 +167,153 @@ export function TeamMembersSettingsSection({
           const canEditStatus =
             actorCanEditTarget && canUpdateStatusScope && !isSelf && !isLastActiveOwner;
           const isBusy = busyMemberId === member.id;
+          const signInToken = signInTokensByMember[member.id] ?? null;
 
           return (
             <div
               key={member.id}
-              className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-4"
+              className="space-y-2.5 px-3 py-2.5 sm:px-4"
               data-testid={`team-member-${member.pseudo}`}
             >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate text-sm font-medium text-foreground">
-                  {member.pseudo}
-                </span>
-                {isSelf ? (
-                  <Badge variant="outline" size="sm">
-                    <T>You</T>
-                  </Badge>
-                ) : null}
-                {member.status !== "active" ? (
-                  <Badge variant="error" size="sm">
-                    {member.status === "suspended" ? <T>Suspended</T> : <T>Removed</T>}
-                  </Badge>
-                ) : null}
-              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {member.pseudo}
+                  </span>
+                  {isSelf ? (
+                    <Badge variant="outline" size="sm">
+                      <T>You</T>
+                    </Badge>
+                  ) : null}
+                  {member.status !== "active" ? (
+                    <Badge variant="error" size="sm">
+                      {member.status === "suspended" ? <T>Suspended</T> : <T>Removed</T>}
+                    </Badge>
+                  ) : null}
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {team?.teamType === "personal" ? (
-                  currentMember?.id === team.creatorMemberId &&
-                  member.id !== team.creatorMemberId &&
-                  member.status === "active" ? (
-                    <MemberPasswordReset environmentId={environmentId} memberId={member.id} />
-                  ) : null
-                ) : (
-                  <MemberSignInLink
-                    key={`${environmentId}:${member.id}`}
-                    environmentId={environmentId}
-                    actor={currentMember}
-                    member={member}
-                  />
-                )}
-                {canEditRole ? (
-                  <Select
-                    value={member.role}
-                    disabled={isBusy}
-                    onValueChange={(value) => {
-                      if (typeof value === "string") {
-                        void handleRoleChange(member, value as TeamRole);
-                      }
-                    }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      data-testid={`team-member-role-select-${member.pseudo}`}
-                      aria-label={gt`Role for ${{ pseudo: member.pseudo }}`}
-                    >
-                      <SelectValue>
-                        {personal
-                          ? member.id === team.creatorMemberId
-                            ? gt`Creator`
-                            : gt`Member`
-                          : formatTeamRoleLabel(member.role, gt)}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end">
-                      {actorAssignableRoles.map((role) => (
-                        <SelectItem
-                          key={role}
-                          value={role}
-                          data-testid={`team-member-role-option-${member.pseudo}-${role}`}
-                        >
-                          {formatTeamRoleLabel(role, gt)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                ) : (
-                  <Badge variant="secondary" size="sm">
-                    {personal
-                      ? member.id === team.creatorMemberId
-                        ? gt`Creator`
-                        : gt`Member`
-                      : formatTeamRoleLabel(member.role, gt)}
-                  </Badge>
-                )}
-
-                {canEditStatus && member.status !== "removed" ? (
-                  member.status === "active" ? (
-                    <>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={isBusy}
-                        data-testid={`team-member-suspend-${member.pseudo}`}
-                        onClick={() => void handleStatusChange(member, "suspended")}
-                      >
-                        <T>Suspend</T>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        data-testid={`team-member-remove-${member.pseudo}`}
-                        onClick={() => void handleStatusChange(member, "removed")}
-                      >
-                        <T>Remove</T>
-                      </Button>
-                    </>
+                <div className="flex flex-wrap items-center gap-2">
+                  {team?.teamType === "personal" ? (
+                    currentMember?.id === team.creatorMemberId &&
+                    member.id !== team.creatorMemberId &&
+                    member.status === "active" ? (
+                      <MemberPasswordReset environmentId={environmentId} memberId={member.id} />
+                    ) : null
                   ) : (
-                    <>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={isBusy}
-                        data-testid={`team-member-reactivate-${member.pseudo}`}
-                        onClick={() => void handleStatusChange(member, "active")}
+                    <MemberSignInLink
+                      key={`${environmentId}:${member.id}`}
+                      environmentId={environmentId}
+                      actor={currentMember}
+                      member={member}
+                      onTokenCreated={(token) =>
+                        setSignInTokensByMember((current) => ({ ...current, [member.id]: token }))
+                      }
+                    />
+                  )}
+                  {canEditRole ? (
+                    <Select
+                      value={member.role}
+                      disabled={isBusy}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") {
+                          void handleRoleChange(member, value as TeamRole);
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        data-testid={`team-member-role-select-${member.pseudo}`}
+                        aria-label={gt`Role for ${{ pseudo: member.pseudo }}`}
                       >
-                        <T>Reactivate</T>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={isBusy}
-                        data-testid={`team-member-remove-${member.pseudo}`}
-                        onClick={() => void handleStatusChange(member, "removed")}
-                      >
-                        <T>Remove</T>
-                      </Button>
-                    </>
-                  )
-                ) : null}
+                        <SelectValue>
+                          {personal
+                            ? member.id === team.creatorMemberId
+                              ? gt`Creator`
+                              : gt`Member`
+                            : formatTeamRoleLabel(member.role, gt)}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup align="end">
+                        {actorAssignableRoles.map((role) => (
+                          <SelectItem
+                            key={role}
+                            value={role}
+                            data-testid={`team-member-role-option-${member.pseudo}-${role}`}
+                          >
+                            {formatTeamRoleLabel(role, gt)}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  ) : (
+                    <Badge variant="secondary" size="sm">
+                      {personal
+                        ? member.id === team.creatorMemberId
+                          ? gt`Creator`
+                          : gt`Member`
+                        : formatTeamRoleLabel(member.role, gt)}
+                    </Badge>
+                  )}
+
+                  {canEditStatus && member.status !== "removed" ? (
+                    member.status === "active" ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={isBusy}
+                          data-testid={`team-member-suspend-${member.pseudo}`}
+                          onClick={() => void handleStatusChange(member, "suspended")}
+                        >
+                          <T>Suspend</T>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isBusy}
+                          data-testid={`team-member-remove-${member.pseudo}`}
+                          onClick={() => void handleStatusChange(member, "removed")}
+                        >
+                          <T>Remove</T>
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={isBusy}
+                          data-testid={`team-member-reactivate-${member.pseudo}`}
+                          onClick={() => void handleStatusChange(member, "active")}
+                        >
+                          <T>Reactivate</T>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isBusy}
+                          data-testid={`team-member-remove-${member.pseudo}`}
+                          onClick={() => void handleStatusChange(member, "removed")}
+                        >
+                          <T>Remove</T>
+                        </Button>
+                      </>
+                    )
+                  ) : null}
+                </div>
               </div>
+              {team?.teamType !== "personal" && signInToken ? (
+                <MemberSignInLinkPanel
+                  environmentId={environmentId}
+                  actor={currentMember}
+                  member={member}
+                  token={signInToken}
+                />
+              ) : null}
             </div>
           );
         })}

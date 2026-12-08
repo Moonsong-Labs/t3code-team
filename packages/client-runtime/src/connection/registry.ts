@@ -1,7 +1,7 @@
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { type DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -63,6 +63,37 @@ import {
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
+interface EffectiveSshEndpoint {
+  readonly hostname: string;
+  readonly username: string | null;
+  readonly port: number;
+}
+
+function buildEffectiveSshEndpoint(
+  target: DesktopSshEnvironmentTarget,
+  resolved: DesktopSshEnvironmentTarget | null,
+): EffectiveSshEndpoint {
+  const alias = target.alias.trim();
+  const resolvedHost = resolved?.hostname.trim() ?? "";
+  const hostname = (
+    resolvedHost.length > 0 && resolvedHost !== alias ? resolvedHost : target.hostname
+  )
+    .trim()
+    .toLowerCase();
+  const username = target.username ?? resolved?.username ?? null;
+  const port = target.port ?? resolved?.port ?? 22;
+  return { hostname, username, port };
+}
+
+function sameEffectiveSshEndpoint(a: EffectiveSshEndpoint, b: EffectiveSshEndpoint): boolean {
+  return (
+    a.hostname.length > 0 &&
+    a.hostname === b.hostname &&
+    a.username === b.username &&
+    a.port === b.port
+  );
+}
+
 function unsupportedState(
   entry: ConnectionCatalogEntry,
 ): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired"> {
@@ -114,6 +145,8 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: {
         readonly knownAddressOnly?: boolean;
+        /** Replaces any saved SSH routes for this environment (e.g. upgrading a pre-migration SSH alias on team sign-in). */
+        readonly replaceSshRoutes?: boolean;
         readonly sshTunnelClaim?: string;
         readonly adopt?: number;
       },
@@ -126,6 +159,10 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly assertKnownAddress: (
       route: ConnectionRoute,
+      options?: {
+        /** Allows matching a saved SSH route on the same resolved host when upgrading an SSH alias. */
+        readonly allowSshHostMatch?: boolean;
+      },
     ) => Effect.Effect<void, ConnectionBlockedError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
@@ -571,23 +608,56 @@ export const make = Effect.gen(function* () {
     return { entry: rest, addressesChanged: true };
   };
 
+  const resolveEffectiveSshEndpoint = Effect.fn("EnvironmentRegistry.resolveEffectiveSshEndpoint")(
+    function* (target: DesktopSshEnvironmentTarget) {
+      if (
+        (target.port !== null && target.username !== null) ||
+        typeof ssh.resolveHost !== "function"
+      ) {
+        return buildEffectiveSshEndpoint(target, null);
+      }
+      const lookup = target.alias.trim() || target.hostname.trim();
+      if (lookup.length === 0) {
+        return buildEffectiveSshEndpoint(target, null);
+      }
+      const resolved = yield* ssh.resolveHost(lookup).pipe(Effect.orElseSucceed(() => null));
+      return buildEffectiveSshEndpoint(target, resolved);
+    },
+  );
+
   const assertKnownAddress = Effect.fn("EnvironmentRegistry.assertKnownAddress")(function* (
     route: ConnectionRoute,
+    options?: { readonly allowSshHostMatch?: boolean },
   ) {
     const environmentId = route.target.environmentId;
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
+    if (saved === undefined) return;
+    const savedRoutes = connectionRoutes(saved);
+    if (findRouteToSameAddress(savedRoutes, route) !== undefined) return;
+    const incomingProfile = Option.getOrNull(route.profile);
     if (
-      saved !== undefined &&
-      findRouteToSameAddress(connectionRoutes(saved), route) === undefined
+      options?.allowSshHostMatch === true &&
+      incomingProfile !== null &&
+      isSshConnectionProfile(incomingProfile)
     ) {
-      return yield* new ConnectionBlockedError({
-        reason: "configuration",
-        ...translatableDetail(
-          msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
-        ),
-      });
+      const incomingEndpoint = yield* resolveEffectiveSshEndpoint(incomingProfile.target);
+      for (const existing of savedRoutes) {
+        const existingProfile = Option.getOrNull(existing.profile);
+        if (existingProfile !== null && isSshConnectionProfile(existingProfile)) {
+          const existingEndpoint = yield* resolveEffectiveSshEndpoint(existingProfile.target);
+          if (sameEffectiveSshEndpoint(existingEndpoint, incomingEndpoint)) {
+            return;
+          }
+        }
+      }
     }
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
+      ),
+    });
   });
 
   // A sign-out cleanup waits for an adoption save in flight, then ends that listing's generation.
@@ -598,6 +668,7 @@ export const make = Effect.gen(function* () {
     registration: ConnectionRegistration,
     options?: {
       readonly knownAddressOnly?: boolean;
+      readonly replaceSshRoutes?: boolean;
       readonly sshTunnelClaim?: string;
       readonly adopt?: number;
     },
@@ -614,7 +685,10 @@ export const make = Effect.gen(function* () {
           return false;
         }
         if (options?.knownAddressOnly === true) {
-          yield* assertKnownAddress(incoming);
+          yield* assertKnownAddress(
+            incoming,
+            options.replaceSshRoutes === true ? { allowSshHostMatch: true } : undefined,
+          );
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
@@ -630,11 +704,38 @@ export const make = Effect.gen(function* () {
         if (previous !== undefined) {
           const existing = connectionRoutes(previous);
           const sameAddress = findRouteToSameAddress(existing, incoming);
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
-          );
+          const incomingSshProfile =
+            options?.replaceSshRoutes === true &&
+            incoming.target._tag === "SshConnectionTarget" &&
+            Option.isSome(incoming.profile) &&
+            isSshConnectionProfile(incoming.profile.value)
+              ? incoming.profile.value
+              : null;
+          const incomingEndpoint =
+            incomingSshProfile !== null
+              ? yield* resolveEffectiveSshEndpoint(incomingSshProfile.target)
+              : null;
+          const routes: Array<ConnectionRoute> = [];
+          for (const route of existing) {
+            if (incomingEndpoint !== null && route.target._tag === "SshConnectionTarget") {
+              const profile = Option.getOrNull(route.profile);
+              if (profile !== null && isSshConnectionProfile(profile)) {
+                const existingEndpoint = yield* resolveEffectiveSshEndpoint(profile.target);
+                if (sameEffectiveSshEndpoint(existingEndpoint, incomingEndpoint)) {
+                  if (connectionRouteId(route.target) === connectionRouteId(incoming.target)) {
+                    routes.push(route);
+                  }
+                  continue;
+                }
+              }
+            }
+            if (
+              route !== sameAddress ||
+              connectionRouteId(route.target) === connectionRouteId(incoming.target)
+            ) {
+              routes.push(route);
+            }
+          }
           const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");

@@ -30,6 +30,8 @@ export interface EnvironmentConnectionPresentation {
    * says where to approve it and shows the code, and is not a failure.
    */
   readonly awaitingApproval?: true;
+  /** Set when a remote host requires a Team invite or sign-in link to authenticate. */
+  readonly teamSignInRequired?: true;
 }
 
 /**
@@ -91,6 +93,9 @@ export function presentConnectionState(
       return {
         phase: state.lastFailure?.reason === "unsupported" ? "unsupported" : "error",
         ...failureError(state.lastFailure),
+        ...(state.lastFailure?.failureCause === "team_sign_in_required"
+          ? { teamSignInRequired: true as const }
+          : {}),
       };
   }
 }

@@ -44,7 +44,12 @@ import {
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import {
+  EnvironmentRow,
+  environmentTransportLabel,
+  formatTeamJoinSshTarget,
+} from "./EnvironmentRow";
+import { openTeamJoinDialog } from "../team/teamJoinDialogState";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -234,6 +239,25 @@ export function SavedBackendListRow({
     relayOnly,
   } = useConnectionDiagnosis(environment);
   const diagnosis = resumingServerUpdate ? null : currentDiagnosis;
+  const teamSignInRequired = environment.connection.teamSignInRequired === true;
+  const openTeamSignIn = () => {
+    const profile = Option.getOrNull(environment.entry.profile);
+    if (profile?._tag === "SshConnectionProfile") {
+      openTeamJoinDialog({
+        serverUrl: "",
+        sshHost: formatTeamJoinSshTarget(profile.target),
+        token: "",
+        prefilledPseudo: null,
+      });
+      return;
+    }
+    openTeamJoinDialog({
+      serverUrl: environment.displayUrl ?? "",
+      sshHost: null,
+      token: "",
+      prefilledPseudo: null,
+    });
+  };
   const prepared = usePreparedConnection(environmentId);
   const connectedTarget = isConnected && prepared._tag === "Some" ? prepared.value.target : null;
   const mcpUrl = environmentMcpUrl({
@@ -363,6 +387,19 @@ export function SavedBackendListRow({
               onToggle={() => setDiagnosisOpen((open) => !open)}
             />
           ) : null}
+          {teamSignInRequired ? (
+            <div className="mt-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid={`environment-team-sign-in-${environmentId}`}
+                onClick={openTeamSignIn}
+              >
+                <T>Sign in to team</T>
+              </Button>
+            </div>
+          ) : null}
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">
               <ServerUpdateProgress state={serverUpdateState} />
@@ -378,6 +415,7 @@ export function SavedBackendListRow({
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
+              onOpenTeamSignIn={teamSignInRequired ? openTeamSignIn : null}
             />
           ) : null}
           {routesOpen && (

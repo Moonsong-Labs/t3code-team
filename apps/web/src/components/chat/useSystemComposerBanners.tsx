@@ -11,10 +11,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Option from "effect/Option";
 import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
 import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
+import { openTeamJoinDialog } from "../team/teamJoinDialogState";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -217,6 +220,34 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         ) : undefined,
         actions: (
           <>
+            {unavailableConnection.teamSignInRequired ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  const profile = activeEnvironment
+                    ? Option.getOrNull(activeEnvironment.entry.profile)
+                    : null;
+                  if (profile?._tag === "SshConnectionProfile") {
+                    openTeamJoinDialog({
+                      serverUrl: "",
+                      sshHost: formatTeamJoinSshTarget(profile.target),
+                      token: "",
+                      prefilledPseudo: null,
+                    });
+                    return;
+                  }
+                  openTeamJoinDialog({
+                    serverUrl: activeEnvironment?.displayUrl ?? "",
+                    sshHost: null,
+                    token: "",
+                    prefilledPseudo: null,
+                  });
+                }}
+              >
+                <T>Sign in to team</T>
+              </Button>
+            ) : null}
             {unavailableConnection.phase !== "connecting" ? (
               <Button
                 size="xs"

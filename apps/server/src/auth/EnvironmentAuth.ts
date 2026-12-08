@@ -126,6 +126,7 @@ export interface PairingRedemptionHook {
   ) => Effect.Effect<A, E, R>;
   readonly beforeIssueSession: (input: {
     readonly pairingLinkId: string;
+    readonly subject?: string;
     readonly grantedScopes: ReadonlyArray<AuthEnvironmentScope>;
   }) => Effect.Effect<
     PairingRedemptionBinding | null,
@@ -1029,6 +1030,7 @@ export const make = Effect.gen(function* () {
   const runBeforePairingIssue = Effect.fn("EnvironmentAuth.runBeforePairingIssue")(function* (
     pairingLinkId: string | undefined,
     grantedScopes: ReadonlyArray<AuthEnvironmentScope>,
+    subject?: string,
   ) {
     if (pairingLinkId === undefined || pairingRedemptionHooks.size === 0) {
       return {
@@ -1049,6 +1051,7 @@ export const make = Effect.gen(function* () {
     for (const hook of pairingRedemptionHooks) {
       const binding = yield* hook.beforeIssueSession({
         pairingLinkId,
+        ...(subject !== undefined ? { subject } : {}),
         grantedScopes: effectiveScopes,
       });
       if (binding !== null) {
@@ -1149,6 +1152,7 @@ export const make = Effect.gen(function* () {
           const preparedPairing = yield* runBeforePairingIssue(
             grant.pairingLinkId,
             grant.scopes,
+            grant.subject,
           ).pipe(
             Effect.catchTags({
               ServerAuthScopeNotGrantedError: () =>
@@ -1301,15 +1305,6 @@ export const make = Effect.gen(function* () {
           requestMetadata,
           ...(requestedScopes !== undefined ? { requestedScopes } : {}),
         }).pipe(
-          // Every T3 Connect key that gets in is remembered, so turning approval on later
-          // keeps the devices already in use and lists them for review.
-          Effect.tap((grant) =>
-            grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint
-              ? bootstrapCredentials
-                  .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
-                  .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })))
-              : Effect.void,
-          ),
           Effect.flatMap((grant) =>
             Effect.gen(function* () {
               const grantedScopes =
@@ -1325,7 +1320,17 @@ export const make = Effect.gen(function* () {
                   const preparedPairing = yield* runBeforePairingIssue(
                     grant.pairingLinkId,
                     grantedScopes,
+                    grant.subject,
                   );
+                  // Every T3 Connect key that gets in is remembered, so turning approval on later
+                  // keeps the devices already in use and lists them for review.
+                  if (grant.subject === CLOUD_CONNECT_SUBJECT && input?.proofKeyThumbprint) {
+                    yield* bootstrapCredentials
+                      .trustConnectDevice(input.proofKeyThumbprint, requestMetadata)
+                      .pipe(
+                        Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })),
+                      );
+                  }
                   // Only plain pairing links renew. T3 Connect, CLI, desktop and peer sessions keep
                   // their own lifetimes, so unlinking Connect or rotating a credential still cuts off.
                   const renewable =

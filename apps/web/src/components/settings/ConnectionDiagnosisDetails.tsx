@@ -138,11 +138,13 @@ export function ConnectionDiagnosisPanel({
   diagnosis,
   onRetry,
   onAddRoute,
+  onOpenTeamSignIn = null,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
   readonly onAddRoute: (() => void) | null;
+  readonly onOpenTeamSignIn?: (() => void) | null;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -209,6 +211,11 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
+        {onOpenTeamSignIn ? (
+          <Button type="button" size="xs" variant="default" onClick={onOpenTeamSignIn}>
+            <T>Sign in to team</T>
+          </Button>
+        ) : null}
         <Button type="button" size="xs" variant="outline" onClick={onRetry}>
           <T>Retry now</T>
         </Button>

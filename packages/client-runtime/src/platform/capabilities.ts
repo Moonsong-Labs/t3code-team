@@ -102,6 +102,10 @@ export class SshEnvironmentGateway extends Context.Service<
       },
       ConnectionAttemptError
     >;
+    /** Resolves an SSH host/alias via `~/.ssh/config` to its effective hostname, username, and port. */
+    readonly resolveHost?: (
+      alias: string,
+    ) => Effect.Effect<DesktopSshEnvironmentTarget, ConnectionAttemptError>;
     readonly disconnect: (
       target: DesktopSshEnvironmentTarget,
     ) => Effect.Effect<void, ConnectionAttemptError>;

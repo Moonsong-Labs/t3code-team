@@ -110,6 +110,8 @@ function headline(
       return resolve(msg("This device is still loading its T3 Connect sign-in"));
     case "approval_pending":
       return resolve(msg`${{ host }} is waiting for someone to approve this device`);
+    case "team_sign_in_required":
+      return resolve(msg`${{ host }} is a Team Server. Sign in with a team link.`);
     case "outdated":
       return resolve(msg`${{ host }} runs an older T3 Code`);
     case "clock_skew":
@@ -195,6 +197,12 @@ function steps(
         ),
       ];
     }
+    case "team_sign_in_required":
+      return [
+        resolve(
+          msg`Sign in using your team invite, sign-in link, or team password for ${{ host }}.`,
+        ),
+      ];
     case "outdated":
       return [resolve(msg`Update T3 Code on ${{ host }}.`)];
     case "clock_skew":
@@ -292,6 +300,7 @@ function helpSection(
       return "the-clock-is-off";
     case "session_pending":
     case "approval_pending":
+    case "team_sign_in_required":
     case "not_linked":
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";

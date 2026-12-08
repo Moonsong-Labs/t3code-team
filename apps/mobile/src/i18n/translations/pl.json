@@ -14990,5 +14990,14 @@
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
-  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
+  "d648a340e350754d": [
+    ["host"],
+    " jest serwerem zespołu. Zaloguj się za pomocą linku zespołowego."
+  ],
+  "2fed5bacce44d0ef": [
+    "Zaloguj się za pomocą zaproszenia do zespołu, linku logowania lub hasła zespołu dla ",
+    ["host"],
+    "."
+  ]
 }

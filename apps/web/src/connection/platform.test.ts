@@ -60,6 +60,9 @@ function makeBridge(
     readonly failDescriptor?: boolean;
     readonly savedTokenRejected?: boolean;
     readonly savedTokenPermissions?: ReadonlyArray<string>;
+    readonly descriptorTeamConfigured?: boolean;
+    readonly sessionTeamConfigured?: boolean;
+    readonly sessionTeamName?: string;
   },
 ): DesktopBridge {
   return {
@@ -69,7 +72,7 @@ function makeBridge(
       target: DesktopSshEnvironmentTarget,
       ensureOptions?: { issuePairingToken?: boolean; claimTunnel?: boolean },
     ) => {
-      calls.push("ensure");
+      calls.push(ensureOptions?.issuePairingToken === true ? "ensure:pair" : "ensure");
       return {
         target,
         httpBaseUrl: "http://127.0.0.1:3201/",
@@ -89,6 +92,16 @@ function makeBridge(
       return {
         authenticated: options?.savedTokenRejected !== true,
         permissions: options?.savedTokenPermissions ?? AuthStandardClientScopes,
+        ...(options?.sessionTeamConfigured
+          ? {
+              auth: {
+                team: {
+                  configured: true,
+                  name: options.sessionTeamName ?? "Moonsong Labs",
+                },
+              },
+            }
+          : {}),
       };
     },
     fetchSshEnvironmentDescriptor: async () => {
@@ -104,6 +117,7 @@ function makeBridge(
           arch: "x64",
         },
         serverVersion: "0.0.0-test",
+        ...(options?.descriptorTeamConfigured ? { teamConfigured: true } : {}),
         capabilities: {
           repositoryIdentity: true,
         },
@@ -137,7 +151,7 @@ describe("desktop SSH pairing", () => {
         ).pipe(Effect.flip);
 
         expect(error).toMatchObject({ reason: "configuration" });
-        expect(calls).toEqual(["ensure", "descriptor", "release:claim"]);
+        expect(calls).toEqual(["ensure:pair", "descriptor", "release:claim"]);
       }),
   );
 
@@ -290,7 +304,14 @@ describe("desktop SSH pairing", () => {
       );
 
       expect(prepared.bearerToken).toBe("bearer-token");
-      expect(calls).toEqual(["ensure", "descriptor", "session", "ensure", "descriptor", "token"]);
+      expect(calls).toEqual([
+        "ensure",
+        "descriptor",
+        "session",
+        "ensure:pair",
+        "descriptor",
+        "token",
+      ]);
     }),
   );
 
@@ -310,7 +331,14 @@ describe("desktop SSH pairing", () => {
       );
 
       expect(prepared.bearerToken).toBe("bearer-token");
-      expect(calls).toEqual(["ensure", "descriptor", "session", "ensure", "descriptor", "token"]);
+      expect(calls).toEqual([
+        "ensure",
+        "descriptor",
+        "session",
+        "ensure:pair",
+        "descriptor",
+        "token",
+      ]);
     }),
   );
 
@@ -376,6 +404,102 @@ describe("desktop SSH pairing", () => {
       expect(missing).toMatchObject({ reason: "authentication" });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
     }),
+  );
+
+  it.effect(
+    "blocks cleanly without auto-re-pairing when a pre-migration SSH server becomes a Team Server",
+    () =>
+      Effect.gen(function* () {
+        // Case 1: Saved pre-migration token was revoked and /api/auth/session reports auth.team.configured.
+        const sessionCalls: string[] = [];
+        const fromSession = yield* prepareDesktopSshEnvironment(
+          makeBridge(sessionCalls, {
+            savedTokenRejected: true,
+            sessionTeamConfigured: true,
+            sessionTeamName: "Moonsong Labs",
+          }),
+          {
+            target: TARGET,
+            expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+            bearerToken: "revoked-pre-migration-token",
+          },
+        ).pipe(Effect.flip);
+
+        expect(fromSession).toBeInstanceOf(ConnectionBlockedError);
+        expect(fromSession).toMatchObject({
+          reason: "authentication",
+          hop: "server",
+          failureCause: "team_sign_in_required",
+        });
+        expect(fromSession.detail).toContain("Moonsong Labs");
+        expect(fromSession.detail).toContain("Team Server");
+        expect(sessionCalls).toEqual(["ensure", "descriptor", "session"]);
+
+        // Case 2: Imported pre-migration SSH connection with no saved token and descriptor.teamConfigured === true.
+        const noTokenCalls: string[] = [];
+        const fromDescriptor = yield* prepareDesktopSshEnvironment(
+          makeBridge(noTokenCalls, { descriptorTeamConfigured: true }),
+          {
+            target: TARGET,
+            expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+          },
+        ).pipe(Effect.flip);
+
+        expect(fromDescriptor).toBeInstanceOf(ConnectionBlockedError);
+        expect(fromDescriptor).toMatchObject({
+          reason: "authentication",
+          hop: "server",
+          failureCause: "team_sign_in_required",
+        });
+        expect(noTokenCalls).toEqual(["ensure", "descriptor"]);
+
+        // Case 3: Direct SSH provisioning against a Team Server blocks and releases tunnel claim without retrying.
+        const provisionCalls: string[] = [];
+        const provisionBlocked = yield* provisionDesktopSshEnvironment(
+          makeBridge(provisionCalls, { descriptorTeamConfigured: true }),
+          TARGET,
+          undefined,
+          true,
+        ).pipe(Effect.flip);
+
+        expect(provisionBlocked).toBeInstanceOf(ConnectionBlockedError);
+        expect(provisionBlocked).toMatchObject({
+          reason: "authentication",
+          failureCause: "team_sign_in_required",
+        });
+        expect(provisionCalls).toEqual(["ensure:pair", "descriptor", "release:claim"]);
+      }),
+  );
+
+  it.effect(
+    "classifies HTTP 401 during SSH pairing as team_sign_in_required only when the server reports a configured team",
+    () =>
+      Effect.gen(function* () {
+        const PAIRING_401 =
+          "[ssh_http:401] SSH remote API request failed during bootstrap-bearer-session.";
+
+        // Team Server (e.g. older Team Server without descriptor.teamConfigured, or team created mid-flight).
+        const teamBridge = makeBridge([], {
+          savedTokenRejected: true,
+          sessionTeamConfigured: true,
+          sessionTeamName: "Moonsong Labs",
+        });
+        vi.spyOn(teamBridge, "bootstrapSshBearerSession").mockRejectedValue(new Error(PAIRING_401));
+        const teamError = yield* provisionDesktopSshEnvironment(teamBridge, TARGET).pipe(
+          Effect.flip,
+        );
+        expect(teamError).toBeInstanceOf(ConnectionBlockedError);
+        expect(teamError).toMatchObject({
+          reason: "authentication",
+          hop: "server",
+          httpStatus: 401,
+          failureCause: "team_sign_in_required",
+        });
+
+        // Non-team SSH server returning 401 stays a transient error instead of misreporting a Team Server.
+        const nonTeamError = yield* failPairing(APP_VERSION, PAIRING_401);
+        expect(nonTeamError).toBeInstanceOf(ConnectionTransientError);
+      }),
   );
 });
 

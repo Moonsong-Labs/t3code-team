@@ -1233,21 +1233,25 @@ const redeemTeamInviteOverSsh = Effect.fn("clientRuntime.team.redeemInviteOverSs
               "This team server is already managed locally by this app and cannot be overwritten with a team invite.",
           });
         }
-        const provisionalProfile = new SshConnectionProfile({
-          connectionId,
-          environmentId: descriptor.environmentId,
-          label: descriptor.label,
-          target: opened.bootstrap.target,
-          teamMember: true,
-        });
-        yield* registry.assertKnownAddress({
-          target: new SshConnectionTarget({
-            environmentId: descriptor.environmentId,
-            label: descriptor.label,
-            connectionId,
-          }),
-          profile: Option.some(provisionalProfile),
-        });
+        yield* registry.assertKnownAddress(
+          {
+            target: new SshConnectionTarget({
+              environmentId: descriptor.environmentId,
+              label: descriptor.label,
+              connectionId,
+            }),
+            profile: Option.some(
+              new SshConnectionProfile({
+                connectionId,
+                environmentId: descriptor.environmentId,
+                label: descriptor.label,
+                target: opened.bootstrap.target,
+                teamMember: true,
+              }),
+            ),
+          },
+          { allowSshHostMatch: true },
+        );
 
         const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
         // Dynamic SSH loopback ports change across reconnects, so omit DPoP and request a Bearer token.
@@ -1301,6 +1305,7 @@ const redeemTeamInviteOverSsh = Effect.fn("clientRuntime.team.redeemInviteOverSs
         });
         const registered = yield* registry.register(registration, {
           knownAddressOnly: true,
+          replaceSshRoutes: true,
           ...(sshTunnelClaim === undefined ? {} : { sshTunnelClaim }),
         });
         if (!registered) {

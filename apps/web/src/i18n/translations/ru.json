@@ -3299,6 +3299,7 @@
   "061db4286660c980": "Это устройство не в сети",
   "7ada273df5553bca": "Это устройство ещё загружает вход в T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " ждёт, пока кто-нибудь подтвердит это устройство"],
+  "d648a340e350754d": [["host"], " — командный сервер. Войдите по ссылке команды."],
   "48914c27b7c236c1": ["На ", ["host"], " установлена старая версия T3 Code"],
   "1264a8595d7f54c0": "Часы на этом устройстве идут неверно",
   "7f1fbbeca06af652": [["host"], " не привязан к вашему аккаунту T3 Connect"],
@@ -3343,6 +3344,11 @@
     "Или выполните `t3 auth connect-device approve ",
     ["code"],
     "` на ",
+    ["host"],
+    "."
+  ],
+  "2fed5bacce44d0ef": [
+    "Войдите с помощью приглашения команды, ссылки для входа или пароля команды для ",
     ["host"],
     "."
   ],
@@ -9510,6 +9516,12 @@
   "536d19946cd9f550": "Текущие названия уже подходят этим тредам.",
   "086b6cef06dbbd41": "Эти названия уже подходят своим тредам.",
   "5bbacca51fb6de81": ["Не удалось подготовить SSH-окружение: ", ["message"]],
+  "64483192d74b271b": [
+    ["serverName"],
+    " теперь командный сервер. Войдите с помощью приглашения команды, ссылки для входа или пароля команды."
+  ],
+  "7c44fd12d67c0d5c": "Этот сервер теперь командный сервер. Войдите с помощью приглашения команды, ссылки для входа или пароля команды.",
+  "ae4de8b65738e1bf": "Срок действия вашей командной сессии истёк. Войдите снова по приглашению или ссылке для входа команды.",
   "7961921fa0027283": "SSH-окружение не выдало учётные данные для сопряжения.",
   "5f186df546f1f73c": [
     "Этот хост ведёт на ",
@@ -9529,7 +9541,6 @@
     ["appVersion"],
     ", и повторите попытку."
   ],
-  "3c33afbbcdbbfe1c": "Ваша сессия Team истекла. Войдите снова по ссылке-приглашению или ссылке повторного подключения команды.",
   "c491de1edb2de01a": "Войдите в T3 Connect, чтобы подключить это окружение.",
   "1ffd2114f5398807": "Сеанс T3 Connect недоступен.",
   "584160a2f4e6cbc8": ["Не удалось загрузить основные учётные данные десктопа: ", ["cause"]],
@@ -12687,6 +12698,7 @@
   "8ebd39a6456ca0d9": "Обновление сервера",
   "56f4a07d3a111330": "Повторить",
   "9d743826a077a1dd": "Отключить сервер",
+  "d0c9ccb0930af896": "Sign in to team",
   "ae38902a1e844e8a": "Не удалось переключить копию",
   "47858a23ae75e538": "Копия переключена, но тред не удалось обновить",
   "61538f025c25d18f": "Не удалось остановить фоновую работу.",
@@ -23646,9 +23658,26 @@
   "3faf68a922e0c7fa": "Не удалось сбросить пароль",
   "41e2219eed9b8247": "Сбросить пароль",
   "6f82feea67c390da": "Сброс пароля немедленно завершит сеансы этого участника на всех устройствах. Отправьте новый пароль отдельно.",
-  "871145a56d744670": "Ссылка для входа",
-  "ec18a43a7b972630": "Ссылка для входа в браузере",
+  "46fd71e0086fa165": "API буфера обмена недоступен при копировании ссылки для входа.",
+  "13373c4a0ba528a5": "Не удалось скопировать ссылку для входа в буфер обмена.",
+  "d3672a6c2608370f": "Общий SSH-хост",
+  "a6b2acceb7d9d328": "напр. t3@team.example.com",
   "485c6aa3f2f1ce47": "Ссылка для входа в приложение",
+  "ec18a43a7b972630": "Ссылка для входа в браузере",
+  "871145a56d744670": "Ссылка для входа",
+  "dea3d73a17344fe5": [
+    "Ваше подключение использует локальный SSH-алиас ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Коллегам может понадобиться доступный хост, например ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
   "ccb91065ab56ed98": "Показать только мои треды (сейчас: Вся команда)",
   "e200b4cf94ed5c2e": "Показать все треды команды",
   "cb903ac4ac6a7c4a": "Показать только мои треды (сейчас: Отслеживаемые)",
@@ -23726,8 +23755,12 @@
   "6d9a68014512f4d7": "Открыть среды команды",
   "88516c68e8bb86e0": "Локально",
   "b8bfbfef9a8e4d3c": "Default team",
+  "1dbce5b5c4fc2303": "Завершить настройку команды",
   "f163444816d15d96": "Подключите аккаунт GitHub",
+  "e35d1f8eef2cc62d": "Подключить Codex (необязательно)",
+  "d6dac084356472c8": "Подключите GitHub, чтобы отправлять код и работать с pull request, задачами и CI. При желании также можно подключить аккаунт ChatGPT Enterprise для Codex.",
   "1e361b2bc437119b": "Подключите GitHub для этой команды, чтобы отправлять код и работать с pull request, задачами и CI. Это можно сделать позже в настройках.",
+  "7f7c7a831b6e79d0": "Ваша команда разрешает индивидуальные аккаунты ChatGPT Enterprise для Codex. Подключите свой сейчас или пропустите, чтобы использовать другие провайдеры команды.",
   "a5cafd4049304491": "Повторно подключить GitHub",
   "f8ba3cbed8d414cb": "API буфера обмена недоступен при копировании URL обратного вызова.",
   "3cb7a2005bdc758d": "Не удалось скопировать URL обратного вызова GitHub OAuth.",
@@ -23871,7 +23904,7 @@
   "381435f0ee4f3c47": "URL API Enterprise и параметры автора Git",
   "a09d04e960f82de8": "Обновить учётную запись автоматизации",
   "8135a929e48bfbe8": "Сохранить учётную запись автоматизации",
-  "d0c9ccb0930af896": "Sign in to team",
+  "7137e9ff6a045eac": ["Выполнен вход в ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -23890,6 +23923,18 @@
   "1bba7ef774917846": "Присоединиться по приглашению",
   "c773838f626e2a9d": "Войти с паролем",
   "6923a51a1885d924": "Checking team invite…",
+  "7a9280043f0a31cf": [
+    "Войти как ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " в ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "98f35a6bcf0061ef": [
     "SSH: ",
     {
@@ -23914,8 +23959,29 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "Пароль",
+  "5ef6a0a3f2f7a150": "Вход…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
+  "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
+  "904f4f1e04c50d68": "Codex sign-in failed",
+  "fac329f2000f2fba": "Could not start Codex sign-in",
+  "cad994179cc3cb5c": "Disconnect your ChatGPT Enterprise account from Codex on this Team Server?",
+  "982972b9c095bab8": "Disconnected Codex account",
+  "a442f336d498b074": "Could not disconnect Codex account",
+  "8b0be4ca060f341a": "Your Codex account",
+  "259c99532fadfecf": "Connect ChatGPT account",
+  "1dd4dd5f05dbc0a7": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in your isolated Codex profile."
+  ],
+  "d803a3f735f4e573": "Signed in with your own isolated ChatGPT Codex profile.",
+  "5f5a30c0b8494aa6": "Open the verification link in your browser and enter this one-time code to connect your own ChatGPT Enterprise account:",
+  "c80c6ebac996cbd2": "Waiting for sign-in confirmation…",
+  "e590e07e9f878611": "Optional. Teammates without a ChatGPT Enterprise account can use all other configured Team Providers seamlessly.",
   "6125e54328db3e45": "Member role updated",
   "638e287c18a8ef28": [["pseudo"], " is now ", ["role"], "."],
   "e30538a6caf702a5": "Could not update member role",
@@ -24050,17 +24116,11 @@
   "ef940ff9fde07a23": "Team default",
   "7e695d38684f00a3": "Team Codex account connected for scheduled threads",
   "17076c42a24d45e4": "Team Codex sign-in failed",
-  "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
-  "904f4f1e04c50d68": "Codex sign-in failed",
   "42aeeaa30fee5e62": "Disable per-member Codex ChatGPT Enterprise accounts?",
   "57e3fd3be022bf14": "Every teammate's isolated Codex login and the team scheduled threads Codex account on this server will be signed out and deleted immediately.",
   "96e0bb3cfb27e491": "Per-member Codex accounts enabled",
   "a9a938a78ff6906f": "Per-member Codex accounts disabled",
   "b96a8ef7c930c904": "Could not update per-member Codex setting",
-  "fac329f2000f2fba": "Could not start Codex sign-in",
-  "cad994179cc3cb5c": "Disconnect your ChatGPT Enterprise account from Codex on this Team Server?",
-  "982972b9c095bab8": "Disconnected Codex account",
-  "a442f336d498b074": "Could not disconnect Codex account",
   "100ef820f1cccea6": "Could not start team Codex sign-in",
   "dc65635c7e6d948d": "Disconnect the team ChatGPT Enterprise account used by team scheduled threads?",
   "615524341159a5c0": "Disconnected team Codex account",
@@ -24103,20 +24163,6 @@
   "57966051aec16dd5": "Очистить сохранённые учётные данные",
   "7b197dfee5283967": "Save provider",
   "0c5f9085d94d2f4e": "Allow teammates to sign in with their own ChatGPT Enterprise account",
-  "8b0be4ca060f341a": "Your Codex account",
-  "259c99532fadfecf": "Connect ChatGPT account",
-  "1dd4dd5f05dbc0a7": [
-    "Signed in as ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " in your isolated Codex profile."
-  ],
-  "d803a3f735f4e573": "Signed in with your own isolated ChatGPT Codex profile.",
-  "5f5a30c0b8494aa6": "Open the verification link in your browser and enter this one-time code to connect your own ChatGPT Enterprise account:",
-  "c80c6ebac996cbd2": "Waiting for sign-in confirmation…",
-  "e590e07e9f878611": "Optional. Teammates without a ChatGPT Enterprise account can use all other configured Team Providers seamlessly.",
   "14ae412cfb324cd3": "Team scheduled threads Codex account",
   "ebc425de475a82e8": "Connect team ChatGPT account",
   "90aed038ee926d39": [
@@ -24418,6 +24464,22 @@
   "8a81a458c0baeedf": "Публичный URL сервера (HTTPS)",
   "466aa121ace0a7eb": "Этот адрес используется в ссылках-приглашениях. Вы отвечаете за настройку обратного прокси HTTPS/TLS, который перенаправляет HTTP- и WebSocket-трафик на ваш сервер T3.",
   "3759cf4c766bde53": "Создать приглашение",
+  "c979ef786e285815": "Общий SSH-хост для ссылок",
+  "c972603974c014e5": [
+    "Ваше подключение использует локальный SSH-алиас",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Укажите хост, доступный всем коллегам, например ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "4c15cb2dc5b4d11b": "Используется в создаваемых десктоп-ссылках приглашения и входа для этого сервера.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "Макс. использований",
