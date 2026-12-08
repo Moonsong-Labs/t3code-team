@@ -62,11 +62,23 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
       runner,
       `require(${JSON.stringify(helper)}).generatePreparedServerCache(${JSON.stringify(resources)}).then(()=>process.exit(0),e=>{console.error(e);process.exit(1)})`,
     );
-    result = spawnSync(executable, [runner], { env, encoding: "utf8", timeout: 120000 });
+    result = spawnSync(executable, [runner], {
+      env,
+      encoding: "utf8",
+      timeout: runsWithRosetta ? 60000 : 120000,
+    });
   } finally {
     fs.rmSync(state, { recursive: true, force: true });
   }
-  if (result.status !== 0)
+  if (result.status !== 0) {
+    if (runsWithRosetta && result.error && result.error.code === "ETIMEDOUT") {
+      fs.rmSync(path.join(resources, "server-compile-cache"), { recursive: true, force: true });
+      console.warn(
+        "[server-compile-cache] Rosetta bytecode generation timed out; shipping without prebuilt cache",
+      );
+      return;
+    }
     throw new Error(`Server compile cache generation failed: ${result.error || result.stderr}`);
+  }
   console.log("[server-compile-cache] Prepared server bytecode with packaged Electron");
 };

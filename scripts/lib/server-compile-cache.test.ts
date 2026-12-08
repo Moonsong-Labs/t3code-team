@@ -227,3 +227,41 @@ it.each(["app"])(
     }
   },
 );
+
+it("skips prebuilt cache cleanly when Rosetta bytecode generation times out", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hook-rosetta-timeout-")),
+  );
+  try {
+    const resources = NodePath.join(root, "Fixture.app/Contents/Resources");
+    const partialCache = NodePath.join(resources, "server-compile-cache");
+    NodeFS.mkdirSync(partialCache, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(partialCache, "partial"), "stale");
+    const hook = NodeURL.fileURLToPath(
+      new URL("../prepare-server-compile-cache.cjs", import.meta.url),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        `
+      const childProcess = require("node:child_process");
+      childProcess.spawnSync = () => ({ status: null, error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }), stderr: "" });
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      Object.defineProperty(process, "arch", { value: "arm64" });
+      require(${JSON.stringify(hook)})({
+        appOutDir: ${JSON.stringify(root)}, electronPlatformName: "darwin", arch: 1,
+        packager: { appInfo: { productFilename: "Fixture" }, executableName: "fixture" }
+      }).catch(error => { console.error(error); process.exitCode = 1; });
+    `,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Rosetta bytecode generation timed out");
+    expect(NodeFS.existsSync(partialCache)).toBe(false);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});
