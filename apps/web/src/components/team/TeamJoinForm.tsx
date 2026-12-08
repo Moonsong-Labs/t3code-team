@@ -44,6 +44,7 @@ export function TeamJoinForm({
   initialToken,
   initialPseudo,
   sameOriginOnly = false,
+  sshSupported = isElectron,
   onJoined,
   onCancel,
   onSubmittingChange,
@@ -53,6 +54,7 @@ export function TeamJoinForm({
   readonly initialToken: string;
   readonly initialPseudo: string | null;
   readonly sameOriginOnly?: boolean;
+  readonly sshSupported?: boolean;
   readonly onJoined: (result: TeamInviteJoinResult) => void;
   readonly onCancel?: () => void;
   readonly onSubmittingChange?: (submitting: boolean) => void;
@@ -60,15 +62,17 @@ export function TeamJoinForm({
   const gt = useGT();
   const trimmedInitialSshHost = initialSshHost?.trim() ?? "";
   const trimmedInitialServerUrl = initialServerUrl.trim();
-  const hasInitialUrlInvite = trimmedInitialServerUrl.length > 0 && initialToken.trim().length > 0;
+  const unsupportedInitialSsh = trimmedInitialSshHost.length > 0 && !sshSupported;
+  const hasInitialUrlInvite =
+    !unsupportedInitialSsh && trimmedInitialServerUrl.length > 0 && initialToken.trim().length > 0;
   const [transport, setTransport] = useState<"url" | "ssh">(
-    trimmedInitialSshHost.length > 0 && isElectron ? "ssh" : "url",
+    trimmedInitialSshHost.length > 0 && sshSupported ? "ssh" : "url",
   );
   const [serverUrl, setServerUrl] = useState(
     initialServerUrl || (!isElectron ? window.location.origin : ""),
   );
   const [sshHost, setSshHost] = useState(trimmedInitialSshHost);
-  const [token, setToken] = useState(initialToken);
+  const [token, setToken] = useState(unsupportedInitialSsh ? "" : initialToken);
   const [password, setPassword] = useState("");
   const [passwordMode, setPasswordMode] = useState(false);
   const [pseudo, setPseudo] = useState(initialPseudo ?? "");
@@ -76,9 +80,7 @@ export function TeamJoinForm({
   const [previewing, setPreviewing] = useState(hasInitialUrlInvite);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(
-    trimmedInitialSshHost.length > 0 && !isElectron
-      ? gt`SSH team invites require the T3 Code Team desktop app.`
-      : null,
+    unsupportedInitialSsh ? gt`SSH team invites require the T3 Code Team desktop app.` : null,
   );
   const sshPreviewAbortRef = useRef<AbortController | null>(null);
 
@@ -156,7 +158,7 @@ export function TeamJoinForm({
   };
 
   const handleCheckSshInvite = async () => {
-    if (!isElectron) {
+    if (!sshSupported) {
       setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
       return;
     }
@@ -206,7 +208,7 @@ export function TeamJoinForm({
     }
 
     if (transport === "ssh") {
-      if (!isElectron) {
+      if (!sshSupported) {
         setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
         return;
       }
@@ -382,7 +384,7 @@ export function TeamJoinForm({
 
       {trimmedInitialServerUrl.length === 0 || transport === "ssh" ? (
         <div className="space-y-2">
-          {isElectron &&
+          {sshSupported &&
           !sameOriginOnly &&
           trimmedInitialServerUrl.length === 0 &&
           trimmedInitialSshHost.length === 0 ? (
@@ -424,7 +426,7 @@ export function TeamJoinForm({
                 >
                   <T>SSH host</T>
                 </label>
-                {isElectron && !passwordMode && !preview ? (
+                {sshSupported && !passwordMode && !preview ? (
                   <Button
                     type="button"
                     size="xs"
@@ -482,7 +484,7 @@ export function TeamJoinForm({
         </div>
       ) : null}
 
-      {!passwordMode && initialToken.trim().length === 0 ? (
+      {!passwordMode && (initialToken.trim().length === 0 || unsupportedInitialSsh) ? (
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-foreground" htmlFor="team-join-token">
             <T>Invite token</T>
@@ -496,16 +498,17 @@ export function TeamJoinForm({
               const link = parseTeamJoinLink(value);
               cancelPendingSshPreview();
               setPreview(null);
+              if (link?.sshHost && !sshSupported) {
+                setToken("");
+                setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
+                return;
+              }
               setToken(link?.token ?? value.trim());
               if (link && !sameOriginOnly) {
                 if (link.sshHost) {
-                  if (isElectron) {
-                    setTransport("ssh");
-                    setSshHost(link.sshHost);
-                    setErrorMessage(null);
-                  } else {
-                    setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
-                  }
+                  setTransport("ssh");
+                  setSshHost(link.sshHost);
+                  setErrorMessage(null);
                 } else {
                   setTransport("url");
                   setServerUrl(link.serverUrl);

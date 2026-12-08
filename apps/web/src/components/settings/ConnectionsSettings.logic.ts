@@ -248,12 +248,20 @@ export function parseManualDesktopSshTarget(
   if (hostname.length === 0) {
     throw new Error(resolve(msg("SSH host or alias is required.")));
   }
-  if (hostname.startsWith("-") || SSH_UNSAFE_TARGET_CHARS_PATTERN.test(hostname)) {
+  if (
+    hostname.startsWith("-") ||
+    hostname.includes("[") ||
+    hostname.includes("]") ||
+    SSH_UNSAFE_TARGET_CHARS_PATTERN.test(hostname)
+  ) {
     throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
   }
   if (
     username !== null &&
-    (username.startsWith("-") || SSH_UNSAFE_TARGET_CHARS_PATTERN.test(username))
+    (username.startsWith("-") ||
+      username.includes("[") ||
+      username.includes("]") ||
+      SSH_UNSAFE_TARGET_CHARS_PATTERN.test(username))
   ) {
     throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
   }

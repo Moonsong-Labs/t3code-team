@@ -2317,7 +2317,9 @@ function isValidTeamJoinSshHost(raw: string): boolean {
       userPart.length === 0 ||
       userPart.startsWith("-") ||
       userPart.includes("@") ||
-      userPart.includes(":")
+      userPart.includes(":") ||
+      userPart.includes("[") ||
+      userPart.includes("]")
     ) {
       return false;
     }
@@ -2341,7 +2343,14 @@ function isValidTeamJoinSshHost(raw: string): boolean {
     }
   }
 
-  if (hostname.length === 0 || hostname.startsWith("-")) return false;
+  if (
+    hostname.length === 0 ||
+    hostname.startsWith("-") ||
+    hostname.includes("[") ||
+    hostname.includes("]")
+  ) {
+    return false;
+  }
   if (port !== null && (!Number.isInteger(port) || port <= 0 || port > 65_535)) return false;
   return true;
 }

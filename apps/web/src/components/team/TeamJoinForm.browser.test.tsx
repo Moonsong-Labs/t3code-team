@@ -199,3 +199,24 @@ it("aborts in-flight SSH preview when editing the SSH host", async () => {
   await screen.getByTestId("team-join-ssh-host-input").fill("other-host");
   expect(capturedSignal?.aborted).toBe(true);
 });
+
+it("never posts SSH invite tokens to HTTP origin when opened or pasted on Web", async () => {
+  setup("professional");
+  await using screen = await render(
+    <TeamJoinForm
+      sshSupported={false}
+      initialServerUrl="https://web.example.com"
+      initialSshHost="msl"
+      initialToken="t3team_secret_ssh_token"
+      initialPseudo="elois"
+      onJoined={vi.fn()}
+    />,
+  );
+  expect(mocks.preview).not.toHaveBeenCalled();
+  await expect.element(screen.getByTestId("team-join-error")).toBeVisible();
+  await screen
+    .getByLabelText("Invite token", { exact: true })
+    .fill("t3code-team://team/join?ssh=msl&token=t3team_pasted_secret");
+  expect(mocks.preview).not.toHaveBeenCalled();
+  await expect.element(screen.getByTestId("team-join-error")).toBeVisible();
+});

@@ -25,15 +25,17 @@ export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): str
   return target.port ? `${authority}:${target.port}` : authority;
 }
 
-/** Preserves ~/.ssh/config aliases (and their Port/IdentityFile/ProxyJump) instead of expanding to a resolved hostname without port. */
+/** Preserves ~/.ssh/config aliases (and their Port/IdentityFile/ProxyJump) and always brackets IPv6 literals for round-trip parsing. */
 export function formatTeamJoinSshTarget(target: DesktopSshEnvironmentTarget): string {
   const alias = target.alias.trim();
   const hostname = target.hostname.trim();
   if (alias.length > 0 && alias !== hostname) {
-    const host = target.port && alias.includes(":") ? `[${alias}]` : alias;
+    const host = alias.includes(":") ? `[${alias}]` : alias;
     return target.port ? `${host}:${target.port}` : host;
   }
-  return formatDesktopSshTarget(target);
+  const host = hostname.includes(":") ? `[${hostname}]` : hostname;
+  const authority = target.username ? `${target.username}@${host}` : host;
+  return target.port ? `${authority}:${target.port}` : authority;
 }
 
 export function environmentTransportLabel(

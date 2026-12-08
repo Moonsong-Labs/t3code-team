@@ -508,6 +508,15 @@ describe("team join links", () => {
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=ssh://user@host&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=host;id&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=host%20name&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=[]&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=[foo&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user[1]@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@[2001:db8::1]&token=abc")).toEqual({
+      serverUrl: "",
+      sshHost: "user@[2001:db8::1]",
+      token: "abc",
+      prefilledPseudo: null,
+    });
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=&token=abc")).toBeNull();
   });
 });
