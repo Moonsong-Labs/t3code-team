@@ -49,6 +49,26 @@ describe("resolveProviderSetupNavigationTarget", () => {
     });
   });
 
+  it("omits environmentId instead of targeting an unrelated team environment when the provider team is absent", () => {
+    const otherTeamEnvId = EnvironmentId.make("env-other-team");
+    const teamStates = new Map<EnvironmentId, TeamEnvironmentState>([
+      [otherTeamEnvId, makeTeamState({ id: TeamId.make("team-other"), teamType: "professional" })],
+    ]);
+    const instanceId = makeTeamProviderInstanceId(teamId, ProviderInstanceId.make("antigravity"));
+
+    expect(
+      resolveProviderSetupNavigationTarget({
+        environmentId: otherTeamEnvId,
+        instanceId,
+        teamStates,
+      }),
+    ).toEqual({
+      to: "/settings/teams",
+      search: { tab: "providers" },
+      hash: "teams-providers",
+    });
+  });
+
   it("routes to Team Settings when the active project is assigned to a professional team", () => {
     const teamState = makeTeamState({ id: teamId, teamType: "professional" });
     const teamStates = new Map<EnvironmentId, TeamEnvironmentState>([[teamEnvId, teamState]]);

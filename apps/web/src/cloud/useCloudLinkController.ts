@@ -53,8 +53,21 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
     : null;
 }
 
+export interface CloudLinkAuthSource {
+  readonly getToken: (options?: { readonly template?: string }) => Promise<string | null>;
+  readonly isSignedIn: boolean | undefined;
+}
+
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const { getToken, isSignedIn } = useAuth();
+  return useCloudLinkControllerWithAuth(environmentId, { getToken, isSignedIn });
+}
+
+export function useCloudLinkControllerWithAuth(
+  environmentId: EnvironmentId | null,
+  auth: CloudLinkAuthSource,
+) {
+  const { getToken, isSignedIn } = auth;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });

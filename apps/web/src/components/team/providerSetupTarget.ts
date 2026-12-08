@@ -26,7 +26,6 @@ export type ProviderSetupNavigationTarget =
     };
 
 function findTeamEnvironmentId(input: {
-  readonly environmentId: EnvironmentId;
   readonly teamId: string;
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
   readonly teamAssignment?: ResolvedProjectTeamAssignment | null | undefined;
@@ -38,9 +37,6 @@ function findTeamEnvironmentId(input: {
   }
   if (input.teamAssignment?.team.id === input.teamId) {
     return input.teamAssignment.teamEnvironmentId;
-  }
-  if (input.teamStates.get(input.environmentId)?.team != null) {
-    return input.environmentId;
   }
   return undefined;
 }
@@ -54,7 +50,6 @@ export function resolveProviderSetupNavigationTarget(input: {
   const parsedTeamProvider = parseTeamProviderInstanceId(input.instanceId);
   if (parsedTeamProvider !== null) {
     const teamEnvironmentId = findTeamEnvironmentId({
-      environmentId: input.environmentId,
       teamId: parsedTeamProvider.teamId,
       teamStates: input.teamStates,
       teamAssignment: input.teamAssignment,

@@ -236,9 +236,10 @@ interface AntigravityProviderOptions {
   readonly teamManaged?: boolean;
   readonly discoverModels?: (input: {
     readonly authenticated: boolean;
+    readonly authStatus: ServerProvider["auth"]["status"];
     readonly modelCount: number;
   }) => Effect.Effect<
-    | { readonly status: "discovered" | "skipped" }
+    | { readonly status: "discovered" | "skipped" | "unchanged" }
     | { readonly status: "failed"; readonly message: string; readonly authRejected?: boolean }
   >;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
@@ -456,11 +457,35 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const current = yield* SubscriptionRef.get(metadata);
       const discovered = yield* options.discoverModels({
         authenticated: current.draft.auth.status === "authenticated",
+        authStatus: current.draft.auth.status,
         modelCount: current.draft.models.length,
       });
       if (discovered.status === "discovered") {
         yield* refreshUsage(true);
         return yield* getSnapshot;
+      }
+      if (
+        discovered.status === "unchanged" &&
+        current.draft.status === "error" &&
+        current.draft.auth.status === "unauthenticated"
+      ) {
+        const unchangedAt = DateTime.formatIso(yield* DateTime.now);
+        const unchangedState = yield* SubscriptionRef.modifySome(metadata, (state) => {
+          if (state.authRevision !== before.authRevision) return [state, Option.none()];
+          const previousVersion =
+            initialized.invalidatedVersion === state.draft.version ? null : state.draft.version;
+          const nextState: AntigravityProviderState = {
+            ...state,
+            draft: {
+              ...state.draft,
+              installed: true,
+              version: version === "unknown" ? previousVersion : version || previousVersion,
+              checkedAt: unchangedAt,
+            },
+          };
+          return [nextState, Option.some(nextState)];
+        });
+        return yield* options.stampIdentity(unchangedState.draft);
       }
       if (discovered.status === "failed") {
         const failedAt = DateTime.formatIso(yield* DateTime.now);
@@ -579,7 +604,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ...(options.teamManaged
       ? {
           retryCheckSoon: (snapshot: ServerProvider) =>
-            snapshot.enabled && snapshot.installed && snapshot.auth.status !== "authenticated",
+            snapshot.enabled &&
+            snapshot.installed &&
+            snapshot.status === "error" &&
+            snapshot.auth.status !== "unauthenticated",
         }
       : {}),
     enrichSnapshot: ({ publishSnapshot }) =>

@@ -29,6 +29,8 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1455,10 +1457,13 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const proxyBase = "http://127.0.0.1:4444/api/team/provider-proxy/antigravity";
         const issued: Array<{ readonly sessionId: ProviderSessionId; readonly token: string }> = [];
         const revoked: Array<ProviderSessionId> = [];
+        const revokedQueue = yield* Queue.unbounded<ProviderSessionId>();
+        const providerChanges = yield* PubSub.unbounded<void>();
         let updatedAt = "2026-12-08T10:00:00.000Z";
         let counter = 0;
 
         const teamProviderManagerLayer = Layer.mock(TeamProviderManager.TeamProviderManager)({
+          streamVirtualProviderChanges: Stream.fromPubSub(providerChanges),
           getVirtualProviderUpdatedAt: (id) => Effect.succeed(id === virtualId ? updatedAt : null),
           issueInternalProxySessionToken: (input) =>
             Effect.sync(() => {
@@ -1470,7 +1475,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           revokeInternalProxySessionToken: (sessionId) =>
             Effect.sync(() => {
               revoked.push(sessionId);
-            }),
+            }).pipe(Effect.andThen(Queue.offer(revokedQueue, sessionId)), Effect.asVoid),
         });
 
         const h = yield* makeHarness({
@@ -1495,6 +1500,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "gemini-test-high",
         ]);
         expect(issued).toHaveLength(1);
+        expect(yield* Queue.take(revokedQueue)).toBe(issued[0]!.sessionId);
         expect(revoked).toEqual([issued[0]!.sessionId]);
         const firstLaunch = h.launches.find((launch) => launch.agent);
         expect(firstLaunch?.environment.GOOGLE_GEMINI_BASE_URL).toBe(proxyBase);
@@ -1506,26 +1512,60 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(second.status).toBe("ready");
         expect(issued).toHaveLength(1);
 
-        // Updating the Team Provider (secret/URL) bumps updatedAt and triggers authenticated re-discovery.
+        // Updating the Team Provider (secret/URL) emits streamVirtualProviderChanges and proactively re-discovers.
+        const workingExecutable = h.controls.selected;
         updatedAt = "2026-12-08T10:05:00.000Z";
-        const afterUpdate = yield* h.instance.snapshot.refresh;
-        expect(afterUpdate.status).toBe("ready");
-        expect(issued).toHaveLength(2);
-        expect(revoked).toEqual([issued[0]!.sessionId, issued[1]!.sessionId]);
-
-        // If updated credentials are rejected, surface a Team Provider error and still revoke the probe token.
-        updatedAt = "2026-12-08T10:10:00.000Z";
         h.controls.selected = yield* h.makeExecutable("team-auth-rejected", {
           loginRequired: true,
         });
-        const rejected = yield* h.instance.snapshot.refresh;
+        yield* PubSub.publish(providerChanges, undefined);
+        const rejected = yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.status === "error"),
+          Stream.runHead,
+          Effect.flatMap((option) =>
+            option._tag === "Some" ? Effect.succeed(option.value) : Effect.die("expected error"),
+          ),
+        );
         expect(rejected.status).toBe("error");
         expect(rejected.auth.status).toBe("unauthenticated");
         expect(rejected.models).toEqual([]);
         expect(rejected.message).toContain("Team Settings");
         expect(rejected.message).not.toContain("Connect with Gemini API key");
+        expect(issued).toHaveLength(2);
+        expect(yield* Queue.take(revokedQueue)).toBe(issued[1]!.sessionId);
+        expect(revoked).toEqual([issued[0]!.sessionId, issued[1]!.sessionId]);
+
+        // Unchanged rejected credentials do not re-spawn agy on subsequent periodic checks.
+        const stillRejected = yield* h.instance.snapshot.refresh;
+        expect(stillRejected.status).toBe("error");
+        expect(stillRejected.auth.status).toBe("unauthenticated");
+        expect(stillRejected.message).toContain("Team Settings");
+        expect(issued).toHaveLength(2);
+
+        // Fixing the Team Provider secret emits streamVirtualProviderChanges and proactively recovers to ready.
+        updatedAt = "2026-12-08T10:10:00.000Z";
+        h.controls.selected = workingExecutable;
+        yield* PubSub.publish(providerChanges, undefined);
+        const recovered = yield* h.instance.snapshot.streamChanges.pipe(
+          Stream.filter((snapshot) => snapshot.status === "ready"),
+          Stream.runHead,
+          Effect.flatMap((option) =>
+            option._tag === "Some" ? Effect.succeed(option.value) : Effect.die("expected ready"),
+          ),
+        );
+        expect(recovered.status).toBe("ready");
+        expect(recovered.auth.status).toBe("authenticated");
+        expect(recovered.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
         expect(issued).toHaveLength(3);
+        expect(yield* Queue.take(revokedQueue)).toBe(issued[2]!.sessionId);
         expect(revoked).toEqual([issued[0]!.sessionId, issued[1]!.sessionId, issued[2]!.sessionId]);
+        // Wait for the background refresh fiber to finish closing its process scope and verify no extra probe runs.
+        const settled = yield* h.instance.snapshot.refresh;
+        expect(settled.status).toBe("ready");
+        expect(issued).toHaveLength(3);
         yield* h.assertClosed;
       }),
   );
@@ -1544,6 +1584,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         let internalTokenCalls = 0;
 
         const teamProviderManagerLayer = Layer.mock(TeamProviderManager.TeamProviderManager)({
+          streamVirtualProviderChanges: Stream.empty,
           getVirtualProviderUpdatedAt: () => Effect.succeed("2026-12-08T10:00:00.000Z"),
           issueInternalProxySessionToken: () =>
             Effect.sync(() => {

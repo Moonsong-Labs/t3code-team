@@ -15,7 +15,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
 import { useDeferredElectronClerk } from "./deferredElectronClerk";
-import { useT3ConnectAccountPage } from "./T3ConnectAccountPages";
+import { useDeferredT3ConnectAccountPage, useT3ConnectAccountPage } from "./T3ConnectAccountPages";
 
 export function RemoveT3ConnectEnvironmentDialog(props: {
   readonly environmentLabel: string | null;
@@ -25,14 +25,19 @@ export function RemoveT3ConnectEnvironmentDialog(props: {
 }) {
   const { deferred } = useDeferredElectronClerk();
   if (deferred) {
-    return (
-      <RemoveT3ConnectEnvironmentDialogBody
-        {...props}
-        accountPage={{ open: null, portals: null }}
-      />
-    );
+    return <DeferredRemoveT3ConnectEnvironmentDialog {...props} />;
   }
   return <ConfiguredRemoveT3ConnectEnvironmentDialog {...props} />;
+}
+
+function DeferredRemoveT3ConnectEnvironmentDialog(props: {
+  readonly environmentLabel: string | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}) {
+  const accountPage = useDeferredT3ConnectAccountPage();
+  return <RemoveT3ConnectEnvironmentDialogBody {...props} accountPage={accountPage} />;
 }
 
 function ConfiguredRemoveT3ConnectEnvironmentDialog(props: {

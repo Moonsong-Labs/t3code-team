@@ -36,7 +36,7 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
-  const { deferred, requestSignIn } = useDeferredElectronClerk();
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
@@ -44,7 +44,11 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? (
           deferred ? (
-            <GuestLinksSignedOutRow onSignIn={requestSignIn} />
+            auth.isSignedIn ? (
+              <GuestLinksRow />
+            ) : (
+              <GuestLinksSignedOutRow onSignIn={requestSignIn} />
+            )
           ) : (
             <GuestLinksRowWithSignIn />
           )

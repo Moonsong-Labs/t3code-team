@@ -9,10 +9,7 @@ import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
-import {
-  DeferredElectronManagedAuthShell,
-  shouldDeferElectronClerkMount,
-} from "./components/clerk/deferredElectronClerk";
+import { shouldDeferElectronClerkMount } from "./components/clerk/deferredElectronClerk";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
@@ -64,9 +61,7 @@ export const startup = Promise.all([
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
         {deferElectronClerk && clerkPublishableKey ? (
-          <DeferredElectronManagedAuthShell publishableKey={clerkPublishableKey}>
-            {app}
-          </DeferredElectronManagedAuthShell>
+          <AppRoot router={router} deferredClerkPublishableKey={clerkPublishableKey} />
         ) : ManagedAuthShell && clerkPublishableKey ? (
           <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
         ) : (

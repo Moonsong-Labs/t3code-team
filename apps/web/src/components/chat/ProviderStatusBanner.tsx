@@ -198,7 +198,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  const isTeamManagedSetup =
+    resolveProviderSetupNavigationTarget({
+      environmentId,
+      instanceId: status.instanceId,
+      teamStates,
+    }).to === "/settings/teams";
+  const setup = canManageProviders && !isTeamManagedSetup ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -208,7 +214,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []
     ).filter((provider) => isManagedDriverAllowed(policy, provider.driver));
     const instanceId = status.instanceId;
-    if (!isTeamProviderInstanceId(instanceId) && welcomeGuidesInstance(allowed, instanceId)) {
+    if (!isTeamManagedSetup && welcomeGuidesInstance(allowed, instanceId)) {
       void navigate({
         to: "/welcome",
         search: { setup: instanceId },

@@ -218,14 +218,21 @@ export function TeamsSettings({
 
   const hashTargetId = locationHash.replace(/^#/, "");
   const hashTab = hashTargetId ? (TARGET_ID_TO_TAB[hashTargetId] ?? null) : null;
-  const requestedTab = hashTab ?? initialTab;
-  const [activeTab, setActiveTab] = useState<TeamsSettingsTab>(() => requestedTab ?? "overview");
-  const currentTabTarget = `${locationHash}\0${initialTab ?? ""}`;
-  const [lastSyncedTabTarget, setLastSyncedTabTarget] = useState(currentTabTarget);
-  if (currentTabTarget !== lastSyncedTabTarget) {
-    setLastSyncedTabTarget(currentTabTarget);
-    if (requestedTab !== null && requestedTab !== activeTab) {
-      setActiveTab(requestedTab);
+  const [activeTab, setActiveTab] = useState<TeamsSettingsTab>(
+    () => hashTab ?? initialTab ?? "overview",
+  );
+  const [lastSyncedHash, setLastSyncedHash] = useState(locationHash);
+  const [lastSyncedInitialTab, setLastSyncedInitialTab] = useState(initialTab);
+  if (locationHash !== lastSyncedHash) {
+    setLastSyncedHash(locationHash);
+    if (hashTab !== null && hashTab !== activeTab) {
+      setActiveTab(hashTab);
+    }
+  }
+  if (initialTab !== lastSyncedInitialTab) {
+    setLastSyncedInitialTab(initialTab);
+    if (initialTab !== null && hashTab === null && initialTab !== activeTab) {
+      setActiveTab(initialTab);
     }
   }
 

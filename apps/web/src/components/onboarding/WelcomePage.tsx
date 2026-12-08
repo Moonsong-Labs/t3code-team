@@ -1245,17 +1245,17 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
 }
 
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { deferred, requestSignIn } = useDeferredElectronClerk();
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
   if (deferred) {
     return (
-      <>
-        <p className="text-sm text-foreground">
-          <T>Sign in to T3 Connect here, then in the app with the same account.</T>
-        </p>
-        <Button variant="outline" size="xs" onClick={requestSignIn}>
-          <T>Sign in to T3 Connect</T>
-        </Button>
-      </>
+      <PhoneConnectLinkBody
+        environmentId={environmentId}
+        isLoaded
+        isSignedIn={auth.isLoaded ? auth.treatPendingIsSignedIn : false}
+        userId={auth.isLoaded ? auth.treatPendingUserId : null}
+        loadFailed={auth.loadFailed}
+        openAuthPrompt={requestSignIn}
+      />
     );
   }
   return <ConfiguredPhoneConnectLink environmentId={environmentId} />;
@@ -1263,9 +1263,36 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
 
 function ConfiguredPhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
-  const gt = useGT();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  return (
+    <PhoneConnectLinkBody
+      environmentId={environmentId}
+      isLoaded={isLoaded}
+      isSignedIn={isSignedIn}
+      userId={userId}
+      loadFailed={loadFailed}
+      openAuthPrompt={openAuthPrompt}
+    />
+  );
+}
+
+function PhoneConnectLinkBody({
+  environmentId,
+  isLoaded,
+  isSignedIn,
+  userId,
+  loadFailed,
+  openAuthPrompt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly isLoaded: boolean;
+  readonly isSignedIn: boolean | undefined;
+  readonly userId: string | null | undefined;
+  readonly loadFailed: boolean;
+  readonly openAuthPrompt: () => void;
+}) {
+  const gt = useGT();
   const linkState = useCloudLinkState(environmentId);
   const refreshLinkState = useEffectEvent(linkState.refresh);
   // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.

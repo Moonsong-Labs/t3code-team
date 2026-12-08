@@ -1007,19 +1007,25 @@ export const AntigravityDriver: ProviderDriver<
       const probeSessionId = ProviderSessionId.make(
         `team-probe-${yield* random.uuidV4().pipe(Effect.orDie)}`,
       );
-      const override = yield* manager.issueInternalProxySessionToken({
-        virtualInstanceId: instanceId,
-        providerSessionId: probeSessionId,
-        memberId: null,
-      });
-      if (override === null) {
-        return { ran: false as const };
-      }
-      const value = yield* task.pipe(
-        Effect.provideService(ProviderSessionEnvironmentOverride, override),
-        Effect.ensuring(manager.revokeInternalProxySessionToken(probeSessionId)),
+      return yield* Effect.acquireUseRelease(
+        manager.issueInternalProxySessionToken({
+          virtualInstanceId: instanceId,
+          providerSessionId: probeSessionId,
+          memberId: null,
+        }),
+        (override) =>
+          Effect.gen(function* () {
+            if (override === null) {
+              return { ran: false as const };
+            }
+            const value = yield* task.pipe(
+              Effect.provideService(ProviderSessionEnvironmentOverride, override),
+            );
+            return { ran: true as const, value };
+          }),
+        (override) =>
+          override === null ? Effect.void : manager.revokeInternalProxySessionToken(probeSessionId),
       );
-      return { ran: true as const, value };
     });
 
     const runModelCatalogProbe = Effect.fn("AntigravityDriver.runModelCatalogProbe")(
@@ -1058,22 +1064,28 @@ export const AntigravityDriver: ProviderDriver<
       },
     );
 
-    let lastDiscoveredProviderUpdatedAt: string | null | undefined;
+    let lastDiscoveryState:
+      | { readonly updatedAt: string | null; readonly outcome: "discovered" | "auth-rejected" }
+      | undefined;
     const discoverTeamModels = Effect.fn("AntigravityDriver.discoverTeamModels")(function* (input: {
       readonly authenticated: boolean;
+      readonly authStatus: "authenticated" | "unauthenticated" | "unknown";
       readonly modelCount: number;
     }): Effect.fn.Return<
-      | { readonly status: "discovered" | "skipped" }
+      | { readonly status: "discovered" | "skipped" | "unchanged" }
       | { readonly status: "failed"; readonly message: string; readonly authRejected?: boolean }
     > {
       const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
       if (
-        input.authenticated &&
-        input.modelCount > 0 &&
-        lastDiscoveredProviderUpdatedAt !== undefined &&
-        currentUpdatedAt === lastDiscoveredProviderUpdatedAt
+        lastDiscoveryState !== undefined &&
+        currentUpdatedAt === lastDiscoveryState.updatedAt &&
+        ((lastDiscoveryState.outcome === "discovered" &&
+          input.authenticated &&
+          input.modelCount > 0) ||
+          (lastDiscoveryState.outcome === "auth-rejected" &&
+            input.authStatus === "unauthenticated"))
       ) {
-        return { status: "skipped" as const };
+        return { status: "unchanged" as const };
       }
       const timeoutMs = resolveProviderProbeTimeoutMs(
         "antigravity",
@@ -1085,11 +1097,13 @@ export const AntigravityDriver: ProviderDriver<
         Effect.result,
       );
       if (outcome._tag === "Failure") {
-        lastDiscoveredProviderUpdatedAt = undefined;
         const cause = outcome.failure;
         const authRejected =
           isAntigravitySignInRequiredError(cause) ||
           (isAcpRequestError(cause) && cause.code === -32602);
+        lastDiscoveryState = authRejected
+          ? { updatedAt: currentUpdatedAt, outcome: "auth-rejected" }
+          : undefined;
         const message = authRejected
           ? TEAM_AUTH_REJECTED
           : cause._tag === "ProviderSetupError"
@@ -1100,13 +1114,13 @@ export const AntigravityDriver: ProviderDriver<
         return { status: "failed" as const, message, authRejected };
       }
       if (Option.isNone(outcome.success)) {
-        lastDiscoveredProviderUpdatedAt = undefined;
+        lastDiscoveryState = undefined;
         return { status: "failed" as const, message: TEAM_DISCOVERY_TIMED_OUT };
       }
       if (!outcome.success.value.ran) {
         return { status: "skipped" as const };
       }
-      lastDiscoveredProviderUpdatedAt = currentUpdatedAt;
+      lastDiscoveryState = { updatedAt: currentUpdatedAt, outcome: "discovered" };
       return { status: "discovered" as const };
     });
 
@@ -1317,6 +1331,29 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
+    // Proactive re-discovery when a Team Provider secret or upstream URL changes (its virtual config
+    // omits those fields, so registry reconciliation alone will not recreate or refresh the instance).
+    if (isTeamProxyProvider && Option.isSome(teamProviderManagerOption)) {
+      const teamProviderManager = teamProviderManagerOption.value;
+      yield* Effect.forkIn(
+        teamProviderManager.streamVirtualProviderChanges.pipe(
+          Stream.runForEach(() =>
+            Effect.gen(function* () {
+              const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
+              if (
+                lastDiscoveryState !== undefined &&
+                currentUpdatedAt === lastDiscoveryState.updatedAt
+              ) {
+                return;
+              }
+              yield* provider.snapshot.refresh.pipe(Effect.ignore);
+            }),
+          ),
+        ),
+        driverScope,
+      );
+    }
+
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
@@ -1346,7 +1383,7 @@ export const AntigravityDriver: ProviderDriver<
               ? readTeamProviderUpdatedAt().pipe(
                   Effect.tap((updatedAt) =>
                     Effect.sync(() => {
-                      lastDiscoveredProviderUpdatedAt = updatedAt;
+                      lastDiscoveryState = { updatedAt, outcome: "discovered" };
                     }),
                   ),
                   Effect.asVoid,
@@ -1385,7 +1422,10 @@ export const AntigravityDriver: ProviderDriver<
       function* () {
         const result = yield* runModelCatalogProbe();
         if (result.ran && isTeamProxyProvider) {
-          lastDiscoveredProviderUpdatedAt = yield* readTeamProviderUpdatedAt();
+          lastDiscoveryState = {
+            updatedAt: yield* readTeamProviderUpdatedAt(),
+            outcome: "discovered",
+          };
         }
       },
       Effect.timeoutOrElse({
