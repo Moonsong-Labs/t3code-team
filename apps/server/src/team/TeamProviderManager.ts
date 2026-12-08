@@ -1444,9 +1444,7 @@ const make = Effect.gen(function* () {
             : {}),
           instanceId: input.instanceId,
           ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
-          ...(input.isTeamAutomation === true || input.actingMemberId === null
-            ? { isTeamAutomation: true }
-            : {}),
+          ...(input.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
         });
       }
 

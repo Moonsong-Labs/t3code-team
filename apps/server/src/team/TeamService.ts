@@ -13254,15 +13254,21 @@ const make = Effect.gen(function* () {
           actorMemberId: actor.id,
           mode: input.payload.mode ?? "deviceCode",
           validateStillAuthorized: () =>
-            repository.getWorkspace().pipe(
+            Effect.all([
+              repository.getWorkspace().pipe(Effect.orElseSucceed(() => Option.none())),
+              repository.getMemberById(actor.id).pipe(Effect.orElseSucceed(() => Option.none())),
+            ]).pipe(
               Effect.map(
-                (wsOpt) =>
+                ([wsOpt, memberOpt]) =>
                   Option.isSome(wsOpt) &&
                   wsOpt.value.id === team.id &&
                   wsOpt.value.teamType === "professional" &&
-                  wsOpt.value.allowMemberCodexLogin === true,
+                  wsOpt.value.allowMemberCodexLogin === true &&
+                  Option.isSome(memberOpt) &&
+                  memberOpt.value.teamId === team.id &&
+                  memberOpt.value.status === "active" &&
+                  canManageTeamProviders(memberOpt.value.role),
               ),
-              Effect.orElseSucceed(() => false),
             ),
           onStatusChanged: (codexAuth) =>
             publish({

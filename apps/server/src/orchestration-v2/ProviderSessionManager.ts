@@ -4616,6 +4616,39 @@ export const layerWithOptions = (
                 new Map(current).set(input.threadId, effectiveProviderSessionId),
               );
               yield* dropReservation;
+              // Post-registration recheck closes any TOCTOU window where Codex credentials were
+              // disconnected or replaced while adapter.openSession was still spawning.
+              if (isMemberCodexSession && Option.isSome(teamProviderManagerOption)) {
+                const postOpenGen =
+                  yield* teamProviderManagerOption.value.getMemberCodexAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                const postOpenAuth = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveMemberCodexSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (postOpenGen !== memberCodexAuthGeneration || postOpenAuth._tag === "Failure") {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Codex credentials changed or were disconnected while the session was opening.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause:
+                      postOpenAuth._tag === "Failure"
+                        ? postOpenAuth.failure
+                        : "Codex credentials changed while the session was opening. Retry the turn.",
+                  });
+                }
+              }
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
               yield* withActivityError(

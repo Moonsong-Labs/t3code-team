@@ -750,6 +750,7 @@ const make = Effect.gen(function* () {
       readonly mode: TeamMemberCodexLoginMode;
       readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly readCurrentStatus: () => Effect.Effect<TeamMemberCodexAuthStatus | null>;
+      readonly onRejectedClear?: () => Effect.Effect<void>;
       readonly onAuthenticated: (info: {
         readonly accountLabel: string | null;
         readonly planType: string | null;
@@ -1005,19 +1006,38 @@ const make = Effect.gen(function* () {
                 });
                 return;
               }
+              const clearRejectedLogin = (errorMessage: string) =>
+                lock.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (yield* isStale()) {
+                      return;
+                    }
+                    yield* Effect.tryPromise({
+                      try: () =>
+                        NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
+                      catch: () => undefined,
+                    }).pipe(Effect.ignore);
+                    if (input.onRejectedClear) {
+                      yield* input.onRejectedClear().pipe(Effect.ignore);
+                    }
+                    yield* bumpAuthGeneration({
+                      teamId: input.teamId,
+                      memberId: input.memberId,
+                    });
+                    yield* updateFlow({
+                      status: "failed",
+                      error: errorMessage,
+                      scope: null,
+                      fiber: null,
+                    });
+                  }),
+                );
+
               const account = readResult.success.account;
               if (account.type !== "chatgpt") {
-                yield* Effect.tryPromise({
-                  try: () =>
-                    NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
-                  catch: () => undefined,
-                }).pipe(Effect.ignore);
-                yield* updateFlow({
-                  status: "failed",
-                  error: "Only ChatGPT accounts are supported for isolated Codex login.",
-                  scope: null,
-                  fiber: null,
-                });
+                yield* clearRejectedLogin(
+                  "Only ChatGPT accounts are supported for isolated Codex login.",
+                );
                 return;
               }
 
@@ -1034,17 +1054,7 @@ const make = Effect.gen(function* () {
               const accountLabel = account.email?.trim() || inspected.accountLabel;
               const planType = account.planType?.trim() || inspected.planType;
               if (!isAllowedOrganizationChatGptPlan(planType)) {
-                yield* Effect.tryPromise({
-                  try: () =>
-                    NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
-                  catch: () => undefined,
-                }).pipe(Effect.ignore);
-                yield* updateFlow({
-                  status: "failed",
-                  error: ORGANIZATION_PLAN_REQUIRED_DETAIL,
-                  scope: null,
-                  fiber: null,
-                });
+                yield* clearRejectedLogin(ORGANIZATION_PLAN_REQUIRED_DETAIL);
                 return;
               }
 
@@ -1114,7 +1124,28 @@ const make = Effect.gen(function* () {
             scope: flowScope,
             fiber: watcherFiber,
           };
-          yield* Ref.update(activeFlowsRef, (current) => new Map(current).set(key, flowRecord));
+          const published = yield* Ref.modify(activeFlowsRef, (current) => {
+            if (current.get(key)?.flowId !== flowId) {
+              return [false, current] as const;
+            }
+            const next = new Map(current);
+            next.set(key, flowRecord);
+            return [true, next] as const;
+          });
+          if (!published || (yield* isStale())) {
+            yield* Ref.update(activeFlowsRef, (current) => {
+              if (current.get(key)?.flowId !== flowId) return current;
+              const next = new Map(current);
+              next.delete(key);
+              return next;
+            });
+            yield* Fiber.interrupt(watcherFiber).pipe(Effect.ignore);
+            yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex sign-in was cancelled before starting.",
+            });
+          }
 
           const currentStatus = yield* input.readCurrentStatus();
           return {
@@ -1154,6 +1185,12 @@ const make = Effect.gen(function* () {
         ? {}
         : { validateStillAuthorized: input.validateStillAuthorized }),
       readCurrentStatus: () => getMemberCodexStatus(input.teamId, input.memberId),
+      onRejectedClear: () =>
+        deleteAuthRow(input.teamId, input.memberId).pipe(
+          Effect.andThen(
+            input.onStatusChanged ? input.onStatusChanged(null).pipe(Effect.ignore) : Effect.void,
+          ),
+        ),
       onAuthenticated: Effect.fnUntraced(function* ({ accountLabel, planType, nowIso }) {
         yield* upsertAuthRow({
           teamId: input.teamId,
@@ -1195,6 +1232,12 @@ const make = Effect.gen(function* () {
           ? {}
           : { validateStillAuthorized: input.validateStillAuthorized }),
         readCurrentStatus: () => getAutomationCodexStatus(input.teamId),
+        onRejectedClear: () =>
+          deleteAutomationAuthRow(input.teamId).pipe(
+            Effect.andThen(
+              input.onStatusChanged ? input.onStatusChanged(null).pipe(Effect.ignore) : Effect.void,
+            ),
+          ),
         onAuthenticated: Effect.fnUntraced(function* ({ accountLabel, planType, nowIso }) {
           yield* upsertAutomationAuthRow({
             teamId: input.teamId,

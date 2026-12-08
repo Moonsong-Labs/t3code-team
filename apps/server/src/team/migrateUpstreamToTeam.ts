@@ -657,6 +657,19 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
       continue;
     }
 
+    if (boundScheduledThreadIds.has(thread.thread_id)) {
+      const strippedScheduled =
+        prefixMatch !== null && prefixMatch.kind === "scheduled" ? prefixMatch.strippedTitle : null;
+      const nextTitle = strippedScheduled ?? thread.title;
+      directOwnershipByThreadId.set(thread.thread_id, {
+        ownership: { ownerKind: "team", pseudo: null, isScheduled: true },
+        source: "override",
+        nextTitle,
+        strippedPrefix: strippedScheduled !== null && nextTitle !== thread.title,
+      });
+      continue;
+    }
+
     if (prefixMatch !== null) {
       directOwnershipByThreadId.set(thread.thread_id, {
         ownership:
@@ -666,16 +679,6 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         source: "prefix",
         nextTitle: prefixMatch.strippedTitle,
         strippedPrefix: prefixMatch.strippedTitle !== thread.title,
-      });
-      continue;
-    }
-
-    if (boundScheduledThreadIds.has(thread.thread_id)) {
-      directOwnershipByThreadId.set(thread.thread_id, {
-        ownership: { ownerKind: "team", pseudo: null, isScheduled: true },
-        source: "override",
-        nextTitle: thread.title,
-        strippedPrefix: false,
       });
     }
   }
@@ -771,7 +774,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
 
     let remappedProviderFrom: string | null = null;
     let remappedProviderTo: string | null = null;
-    if (config.remapThreadProviders === true) {
+    if (config.remapThreadProviders === true && source !== "unmatched") {
       const payload = parseJsonObject(thread.payload_json);
       const modelSel =
         payload &&
