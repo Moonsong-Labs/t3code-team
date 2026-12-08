@@ -41,7 +41,6 @@ function useMemberSignInLinkAccess({
   const sshTarget =
     environmentProfile?._tag === "SshConnectionProfile" ? environmentProfile.target : null;
   const defaultSshHost = sshTarget !== null ? formatTeamJoinSshTarget(sshTarget) : null;
-  const resolvedSshHost = useResolvedShareableSshHost(sshTarget);
   const sshHost = resolveEffectiveShareableSshHost({
     publicServerUrl: teamState.team?.publicServerUrl,
     override: sshHostOverride,
@@ -63,7 +62,6 @@ function useMemberSignInLinkAccess({
     sshHostOverride,
     sshTarget,
     defaultSshHost,
-    resolvedSshHost,
     sshHost,
     httpUrl,
   };
@@ -103,10 +101,10 @@ export function MemberSignInLinkPanel({
     sshHostOverride,
     sshTarget,
     defaultSshHost,
-    resolvedSshHost,
     sshHost,
     httpUrl,
   } = useMemberSignInLinkAccess({ environmentId, actor, member });
+  const resolvedSshHost = useResolvedShareableSshHost(canIssue ? sshTarget : null);
   if (!canIssue) return null;
 
   const web = httpUrl

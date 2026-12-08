@@ -66,7 +66,24 @@ export function setShareableSshHostOverride(
   writeStoredOverrides(next);
 }
 
+const resolvedSshHostCache = new Map<string, Promise<DesktopSshEnvironmentTarget | null>>();
+
+function getCachedResolvedSshHost(
+  alias: string,
+  resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>,
+): Promise<DesktopSshEnvironmentTarget | null> {
+  const existing = resolvedSshHostCache.get(alias);
+  if (existing !== undefined) return existing;
+  const pending = resolveSshHost(alias).catch(() => {
+    resolvedSshHostCache.delete(alias);
+    return null;
+  });
+  resolvedSshHostCache.set(alias, pending);
+  return pending;
+}
+
 export function resetShareableSshHostOverrides(): void {
+  resolvedSshHostCache.clear();
   appAtomRegistry.set(shareableSshHostOverridesAtom, {});
   writeStoredOverrides({});
 }
@@ -112,25 +129,24 @@ export function useResolvedShareableSshHost(
     const resolveSshHost = window.desktopBridge?.resolveSshHost;
     if (typeof resolveSshHost !== "function") return;
     let cancelled = false;
-    void resolveSshHost(alias).then(
-      (resolved) => {
-        if (cancelled) return;
-        const effective: DesktopSshEnvironmentTarget = {
-          alias: resolved.alias,
-          hostname: resolved.hostname || targetHostname,
-          username: targetUsername ?? resolved.username,
-          port: resolved.port,
-        };
-        setResolvedState({
-          key: requestKey,
-          value: formatResolvedShareableSshTarget(effective),
-        });
-      },
-      () => {
-        if (cancelled) return;
+    void getCachedResolvedSshHost(alias, resolveSshHost).then((resolved) => {
+      if (cancelled) return;
+      if (resolved === null) {
         setResolvedState({ key: requestKey, value: null });
-      },
-    );
+        return;
+      }
+      const resolvedHost = resolved.hostname.trim();
+      const effective: DesktopSshEnvironmentTarget = {
+        alias: resolved.alias,
+        hostname: resolvedHost.length > 0 && resolvedHost !== alias ? resolvedHost : targetHostname,
+        username: targetUsername ?? resolved.username,
+        port: resolved.port,
+      };
+      setResolvedState({
+        key: requestKey,
+        value: formatResolvedShareableSshTarget(effective),
+      });
+    });
     return () => {
       cancelled = true;
     };

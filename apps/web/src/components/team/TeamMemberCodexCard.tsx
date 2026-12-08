@@ -147,10 +147,11 @@ export function TeamMemberCodexCard({
     const confirmed = await confirmTeamDestructiveAction(
       gt`Disconnect your ChatGPT Enterprise account from Codex on this Team Server?`,
     );
-    if (!confirmed) return;
+    if (!confirmed || !mountedRef.current) return;
     stopPolling();
     setDisconnectingCodex(true);
     const result = await runDisconnectMyCodex({ environmentId, input: {} });
+    if (!mountedRef.current) return;
     setDisconnectingCodex(false);
     if (result._tag === "Success") {
       setCodexLoginFlow(null);

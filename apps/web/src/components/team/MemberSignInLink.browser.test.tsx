@@ -117,6 +117,9 @@ describe("MemberSignInLink shareable SSH host", () => {
         </RegistryContext.Provider>,
       );
 
+      // Opening the members list without expanding a sign-in panel must not spawn ssh -G.
+      expect(resolveSshHost).not.toHaveBeenCalled();
+
       await screen.getByTestId("member-sign-in-link-bob").click();
 
       const desktopInput = screen.getByTestId("member-sign-in-desktop-link-bob");
@@ -124,9 +127,10 @@ describe("MemberSignInLink shareable SSH host", () => {
         .element(desktopInput)
         .toHaveValue("t3code-team://team/join?ssh=team-box&reconnect=t3team_reconnect_bob999");
 
-      // 1-click button resolves SSH-config Port 2222 and switches from personal alias to user@host:port.
+      // 1-click button resolves SSH-config Port 2222 once and switches from personal alias to user@host:port.
       const useResolvedButton = screen.getByTestId("member-sign-in-use-resolved-ssh-bob");
       await expect.element(useResolvedButton).toHaveTextContent("Use t3@203.0.113.10:2222");
+      expect(resolveSshHost).toHaveBeenCalledTimes(1);
       await useResolvedButton.click();
       await expect
         .element(desktopInput)

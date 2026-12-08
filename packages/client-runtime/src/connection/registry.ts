@@ -63,31 +63,35 @@ import {
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
-function matchesSameSshHost(
-  a: DesktopSshEnvironmentTarget,
-  b: DesktopSshEnvironmentTarget,
-): boolean {
-  const hostA = a.hostname.trim().toLowerCase();
-  const hostB = b.hostname.trim().toLowerCase();
-  if (hostA.length === 0 || hostA !== hostB) return false;
-  return a.port === null || b.port === null || a.port === b.port;
+interface EffectiveSshEndpoint {
+  readonly hostname: string;
+  readonly username: string | null;
+  readonly port: number;
 }
 
-/**
- * True when two saved SSH targets can resolve via `ssh -G` to the same `targetConnectionKey`
- * (alias/hostname, resolved hostname, username, and port where `null` inherits SSH config).
- */
-function mayShareSshTunnel(
-  a: DesktopSshEnvironmentTarget,
-  b: DesktopSshEnvironmentTarget,
-): boolean {
-  const aliasA = a.alias.trim() || a.hostname.trim();
-  const aliasB = b.alias.trim() || b.hostname.trim();
-  if (aliasA !== aliasB) return false;
-  if (a.hostname.trim().toLowerCase() !== b.hostname.trim().toLowerCase()) return false;
-  if (a.username !== null && b.username !== null && a.username !== b.username) return false;
-  if (a.port !== null && b.port !== null && a.port !== b.port) return false;
-  return true;
+function buildEffectiveSshEndpoint(
+  target: DesktopSshEnvironmentTarget,
+  resolved: DesktopSshEnvironmentTarget | null,
+): EffectiveSshEndpoint {
+  const alias = target.alias.trim();
+  const resolvedHost = resolved?.hostname.trim() ?? "";
+  const hostname = (
+    resolvedHost.length > 0 && resolvedHost !== alias ? resolvedHost : target.hostname
+  )
+    .trim()
+    .toLowerCase();
+  const username = target.username ?? resolved?.username ?? null;
+  const port = target.port ?? resolved?.port ?? 22;
+  return { hostname, username, port };
+}
+
+function sameEffectiveSshEndpoint(a: EffectiveSshEndpoint, b: EffectiveSshEndpoint): boolean {
+  return (
+    a.hostname.length > 0 &&
+    a.hostname === b.hostname &&
+    a.username === b.username &&
+    a.port === b.port
+  );
 }
 
 function unsupportedState(
@@ -604,6 +608,23 @@ export const make = Effect.gen(function* () {
     return { entry: rest, addressesChanged: true };
   };
 
+  const resolveEffectiveSshEndpoint = Effect.fn("EnvironmentRegistry.resolveEffectiveSshEndpoint")(
+    function* (target: DesktopSshEnvironmentTarget) {
+      if (
+        (target.port !== null && target.username !== null) ||
+        typeof ssh.resolveHost !== "function"
+      ) {
+        return buildEffectiveSshEndpoint(target, null);
+      }
+      const lookup = target.alias.trim() || target.hostname.trim();
+      if (lookup.length === 0) {
+        return buildEffectiveSshEndpoint(target, null);
+      }
+      const resolved = yield* ssh.resolveHost(lookup).pipe(Effect.orElseSucceed(() => null));
+      return buildEffectiveSshEndpoint(target, resolved);
+    },
+  );
+
   const assertKnownAddress = Effect.fn("EnvironmentRegistry.assertKnownAddress")(function* (
     route: ConnectionRoute,
     options?: { readonly allowSshHostMatch?: boolean },
@@ -618,17 +639,18 @@ export const make = Effect.gen(function* () {
     if (
       options?.allowSshHostMatch === true &&
       incomingProfile !== null &&
-      isSshConnectionProfile(incomingProfile) &&
-      savedRoutes.some((existing) => {
-        const existingProfile = Option.getOrNull(existing.profile);
-        return (
-          existingProfile !== null &&
-          isSshConnectionProfile(existingProfile) &&
-          matchesSameSshHost(existingProfile.target, incomingProfile.target)
-        );
-      })
+      isSshConnectionProfile(incomingProfile)
     ) {
-      return;
+      const incomingEndpoint = yield* resolveEffectiveSshEndpoint(incomingProfile.target);
+      for (const existing of savedRoutes) {
+        const existingProfile = Option.getOrNull(existing.profile);
+        if (existingProfile !== null && isSshConnectionProfile(existingProfile)) {
+          const existingEndpoint = yield* resolveEffectiveSshEndpoint(existingProfile.target);
+          if (sameEffectiveSshEndpoint(existingEndpoint, incomingEndpoint)) {
+            return;
+          }
+        }
+      }
     }
     return yield* new ConnectionBlockedError({
       reason: "configuration",
@@ -679,7 +701,6 @@ export const make = Effect.gen(function* () {
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
-        let replacedSshProfiles: ReadonlyArray<SshConnectionProfile> = [];
         if (previous !== undefined) {
           const existing = connectionRoutes(previous);
           const sameAddress = findRouteToSameAddress(existing, incoming);
@@ -690,33 +711,31 @@ export const make = Effect.gen(function* () {
             isSshConnectionProfile(incoming.profile.value)
               ? incoming.profile.value
               : null;
-          if (incomingSshProfile !== null) {
-            replacedSshProfiles = existing.flatMap((route) => {
+          const incomingEndpoint =
+            incomingSshProfile !== null
+              ? yield* resolveEffectiveSshEndpoint(incomingSshProfile.target)
+              : null;
+          const routes: Array<ConnectionRoute> = [];
+          for (const route of existing) {
+            if (incomingEndpoint !== null && route.target._tag === "SshConnectionTarget") {
               const profile = Option.getOrNull(route.profile);
-              return profile !== null &&
-                isSshConnectionProfile(profile) &&
-                matchesSameSshHost(profile.target, incomingSshProfile.target) &&
-                !mayShareSshTunnel(profile.target, incomingSshProfile.target)
-                ? [profile]
-                : [];
-            });
-          }
-          const routes = existing.filter((route) => {
-            if (incomingSshProfile !== null && route.target._tag === "SshConnectionTarget") {
-              const profile = Option.getOrNull(route.profile);
-              if (
-                profile !== null &&
-                isSshConnectionProfile(profile) &&
-                matchesSameSshHost(profile.target, incomingSshProfile.target)
-              ) {
-                return connectionRouteId(route.target) === connectionRouteId(incoming.target);
+              if (profile !== null && isSshConnectionProfile(profile)) {
+                const existingEndpoint = yield* resolveEffectiveSshEndpoint(profile.target);
+                if (sameEffectiveSshEndpoint(existingEndpoint, incomingEndpoint)) {
+                  if (connectionRouteId(route.target) === connectionRouteId(incoming.target)) {
+                    routes.push(route);
+                  }
+                  continue;
+                }
               }
             }
-            return (
+            if (
               route !== sameAddress ||
               connectionRouteId(route.target) === connectionRouteId(incoming.target)
-            );
-          });
+            ) {
+              routes.push(route);
+            }
+          }
           const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
@@ -732,9 +751,6 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* installEntryLocked(entry);
-        for (const profile of replacedSshProfiles) {
-          yield* disconnectSsh(environmentId, profile);
-        }
         return true;
       }),
     );

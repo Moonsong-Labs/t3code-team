@@ -564,7 +564,7 @@ export function TeamJoinForm({
         </div>
       ) : null}
 
-      {passwordMode || !token.startsWith("t3team_reconnect_") ? (
+      {passwordMode || !isReconnect ? (
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-foreground" htmlFor="team-join-pseudo">
             <T>Your pseudo</T>

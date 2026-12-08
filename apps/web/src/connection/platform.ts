@@ -574,6 +574,19 @@ const layerCapabilities = Layer.effectContext(
         }
         return yield* openDesktopSshTunnel(bridge, target, options?.claimTunnel === true);
       }),
+      resolveHost: Effect.fn("web.connectionPlatform.ssh.resolveHost")(function* (alias) {
+        const bridge = window.desktopBridge;
+        if (bridge === undefined) {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: m(msg("SSH environments are only available in the desktop app.")),
+          });
+        }
+        return yield* Effect.tryPromise({
+          try: () => bridge.resolveSshHost(alias),
+          catch: sshPreparationError,
+        });
+      }),
       disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target) {
         const bridge = window.desktopBridge;
         if (bridge === undefined) {

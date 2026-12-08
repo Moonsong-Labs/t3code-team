@@ -2053,7 +2053,7 @@ describe("EnvironmentRegistry routes", () => {
   );
 
   it.effect(
-    "replaceSshRoutes upgrades a pre-migration SSH alias in place, preserves shared tunnels across explicit vs inherited ports, and rejects mismatched hosts",
+    "replaceSshRoutes upgrades matching SSH host/user/port aliases in place without stopping remote servers and rejects mismatched hosts, users, or ports",
     () =>
       Effect.gen(function* () {
         const envId = EnvironmentId.make("env-ssh-upgrade");
@@ -2075,7 +2075,19 @@ describe("EnvironmentRegistry routes", () => {
           username: "t3",
           port: null,
         };
-        const spoofedTarget: DesktopSshEnvironmentTarget = {
+        const crossUserTarget: DesktopSshEnvironmentTarget = {
+          alias: "203.0.113.10",
+          hostname: "203.0.113.10",
+          username: "attacker",
+          port: 22,
+        };
+        const differentPortTarget: DesktopSshEnvironmentTarget = {
+          alias: "203.0.113.10",
+          hostname: "203.0.113.10",
+          username: "t3",
+          port: 2222,
+        };
+        const spoofedHostTarget: DesktopSshEnvironmentTarget = {
           alias: "evil.example",
           hostname: "evil.example",
           username: "attacker",
@@ -2105,7 +2117,7 @@ describe("EnvironmentRegistry routes", () => {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
           yield* registry.start;
 
-          // 1. Replacing a different SSH alias on the same resolved host drops the old route and disconnects the old alias tunnel.
+          // 1. Replacing a different SSH alias on the same resolved host+user+port drops the old route without invoking disconnectSsh/stopRemoteServer.
           const upgraded = new SshConnectionRegistration({
             target: new SshConnectionTarget({
               environmentId: envId,
@@ -2134,9 +2146,9 @@ describe("EnvironmentRegistry routes", () => {
           expect(Option.getOrNull(entryAfterAliasUpgrade?.profile ?? Option.none())).toEqual(
             upgraded.profile,
           );
-          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([oldTarget]);
+          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([]);
 
-          // 2. Upgrading explicit port 22 -> inherited port null shares the resolved tunnel and must NOT disconnect it.
+          // 2. Upgrading explicit port 22 -> inherited port null (effective port 22) succeeds without disconnecting.
           const inheritedPortUpgrade = new SshConnectionRegistration({
             target: new SshConnectionTarget({
               environmentId: envId,
@@ -2158,35 +2170,37 @@ describe("EnvironmentRegistry routes", () => {
               replaceSshRoutes: true,
             }),
           ).toBe(true);
-          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([oldTarget]);
+          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([]);
           expect(
             (yield* Ref.get(harness.storedCredentials)).get(inheritedPortConnectionId),
           ).toEqual(inheritedPortUpgrade.credential);
 
-          // 3. A spoofed SSH host claiming the same environmentId is rejected by knownAddressOnly.
-          const spoofed = new SshConnectionRegistration({
-            target: new SshConnectionTarget({
-              environmentId: envId,
-              label: "Evil Server",
-              connectionId: "ssh:env-ssh-upgrade:evil",
-            }),
-            profile: new SshConnectionProfile({
-              connectionId: "ssh:env-ssh-upgrade:evil",
-              environmentId: envId,
-              label: "Evil Server",
-              target: spoofedTarget,
-              teamMember: true,
-            }),
-            credential: new BearerConnectionCredential({ token: "attacker-token" }),
-          });
-          const spoofError = yield* Effect.flip(
-            registry.register(spoofed, {
-              knownAddressOnly: true,
-              replaceSshRoutes: true,
-            }),
-          );
-          expect(spoofError).toBeInstanceOf(ConnectionBlockedError);
-          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([oldTarget]);
+          // 3. Mismatched OS username, port, or hostname claiming the same environmentId are all rejected.
+          for (const rejectedTarget of [crossUserTarget, differentPortTarget, spoofedHostTarget]) {
+            const rejected = new SshConnectionRegistration({
+              target: new SshConnectionTarget({
+                environmentId: envId,
+                label: "Rejected Server",
+                connectionId: `ssh:env-ssh-upgrade:rejected:${rejectedTarget.username}:${rejectedTarget.port}`,
+              }),
+              profile: new SshConnectionProfile({
+                connectionId: `ssh:env-ssh-upgrade:rejected:${rejectedTarget.username}:${rejectedTarget.port}`,
+                environmentId: envId,
+                label: "Rejected Server",
+                target: rejectedTarget,
+                teamMember: true,
+              }),
+              credential: new BearerConnectionCredential({ token: "attacker-token" }),
+            });
+            const err = yield* Effect.flip(
+              registry.register(rejected, {
+                knownAddressOnly: true,
+                replaceSshRoutes: true,
+              }),
+            );
+            expect(err).toBeInstanceOf(ConnectionBlockedError);
+          }
+          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([]);
           expect((yield* SubscriptionRef.get(registry.entries)).get(envId)?.target).toEqual(
             inheritedPortUpgrade.target,
           );
