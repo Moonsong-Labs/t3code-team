@@ -10,7 +10,7 @@
           "name": "Text",
           "position": {
             "scale": 8.5,
-            "translation-in-points": [0, -34]
+            "translation-in-points": [0, 0]
           }
         }
       ],
@@ -30,8 +30,8 @@
           "image-name": "team-badge.svg",
           "name": "Team Badge",
           "position": {
-            "scale": 1,
-            "translation-in-points": [0, 354]
+            "scale": 0.82,
+            "translation-in-points": [0, 378]
           }
         }
       ],

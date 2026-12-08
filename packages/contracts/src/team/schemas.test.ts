@@ -475,6 +475,50 @@ describe("team join links", () => {
     ).toBeNull();
     expect(parseTeamJoinLink("https://app.t3.codes/team/join?server=https://x.test")).toBeNull();
   });
+
+  it("round-trips desktop SSH team join and reconnect deep links and rejects unsafe ssh hosts", () => {
+    const deepLink = buildTeamJoinDeepLink({
+      sshHost: "user@45.143.198.196:2222",
+      token: "t3team_ssh123",
+      prefilledPseudo: "elois",
+    });
+    expect(deepLink).toContain("t3code-team://team/join?");
+    expect(parseTeamJoinLink(deepLink)).toEqual({
+      serverUrl: "",
+      sshHost: "user@45.143.198.196:2222",
+      token: "t3team_ssh123",
+      prefilledPseudo: "elois",
+    });
+    expect(
+      parseTeamJoinLink("t3code-team://team/join?ssh=msl&reconnect=t3team_reconnect_abc"),
+    ).toEqual({
+      serverUrl: "",
+      sshHost: "msl",
+      token: "t3team_reconnect_abc",
+      prefilledPseudo: null,
+    });
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=-oProxyCommand=id&token=abc")).toBeNull();
+    expect(
+      parseTeamJoinLink("t3code-team://team/join?ssh=user@-oProxyCommand=id&token=abc"),
+    ).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=-u@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host:99999&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=ssh://user@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host;id&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host%20name&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=[]&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=[foo&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user[1]@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@[2001:db8::1]&token=abc")).toEqual({
+      serverUrl: "",
+      sshHost: "user@[2001:db8::1]",
+      token: "abc",
+      prefilledPseudo: null,
+    });
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=&token=abc")).toBeNull();
+  });
 });
 
 describe("shouldNotifyTeamMemberForThread", () => {

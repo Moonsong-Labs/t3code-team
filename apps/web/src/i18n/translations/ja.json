@@ -8221,6 +8221,7 @@
     ["appVersion"],
     " を実行してから、再試行してください。"
   ],
+  "3c33afbbcdbbfe1c": "Team セッションの有効期限が切れました。チームの招待リンクまたは再接続リンクで再度サインインしてください。",
   "c491de1edb2de01a": "この環境を接続するには T3 Connect にサインインしてください。",
   "1ffd2114f5398807": "T3 Connect のセッションを利用できません。",
   "584160a2f4e6cbc8": ["デスクトップのプライマリ資格情報を読み込めませんでした: ", ["cause"]],
@@ -15684,6 +15685,7 @@
   "44493efcb69fb407": ["更新 ", ["version"], " があります"],
   "bc180ba81f137d59": "更新があります",
   "9cbd84a5ede57a8d": "SSH ホストまたはエイリアスは必須です。",
+  "c523fa9ad57edb3c": "有効な SSH ホストまたはエイリアスを入力してください。",
   "f3e39020b6a86231": "SSH ポートは 1 から 65535 の範囲で指定してください。",
   "55db22de95835682": "バックエンドのホストを入力してください。",
   "c6acf88eaa6bb6a3": "ペアリングコードを入力してください。",
@@ -21461,17 +21463,27 @@
   "8135a929e48bfbe8": "自動化アカウントを保存",
   "7e93db46be187236": "Join team",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
+  "b3b9bfb2df67b374": "SSH チーム招待には T3 Code Team デスクトップアプリが必要です。",
   "1875d3c6bd812e4f": "Could not verify this team invite.",
-  "68a888a53ad73ab4": "Enter a team server URL.",
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
+  "a351e9451f40e30b": "このチームに参加するには招待パスワードを入力してください。",
   "313fd0d353dfb925": "Could not join the team.",
+  "68a888a53ad73ab4": "Enter a team server URL.",
   "f607a294b664d774": "個人チーム",
+  "3805c0e527339847": "user@host または SSH 設定エイリアス",
   "560530fc66b0b1b9": "e.g. alice",
   "2cecd3d30ebda99c": [["pseudo"], " としてサインイン"],
   "1bba7ef774917846": "招待で参加",
   "c773838f626e2a9d": "パスワードでサインイン",
   "6923a51a1885d924": "Checking team invite…",
+  "98f35a6bcf0061ef": [
+    "SSH: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "ff46346682b0f8d3": [
     "Server: ",
     {
@@ -21479,6 +21491,10 @@
       "v": "v"
     }
   ],
+  "e5488a0b908ed876": "サーバー URL",
+  "acad070c396e04c5": "SSH ホスト",
+  "6214608a4c61d772": "招待を確認",
+  "db7da6669b5a984c": "接続前に SSH ホストまたはローカルエイリアスを確認してください。T3 Code は確認または参加を実行したときにのみ SSH トンネルを開きます。",
   "74c669e3e9bcdb5e": "Team server URL",
   "5cb0307b828e961a": "Invite token",
   "1b6665c536e85d5b": "Your pseudo",
@@ -21949,6 +21965,7 @@
     " to confirm"
   ],
   "54a20570364a9c48": "チームを完全に削除",
+  "5a323fc8469d3dc6": "インポートが完了しました。保存されていたアップストリームのリモート接続は復号できなかったため、手動で再追加できます。再起動しています…",
   "51761762febf1ecb": [
     "Import complete. ",
     ["count"],

@@ -89,7 +89,19 @@ export class SshEnvironmentGateway extends Context.Service<
       readonly expectedEnvironmentId: EnvironmentId;
       readonly target: DesktopSshEnvironmentTarget;
       readonly bearerToken?: string;
+      readonly teamMember?: boolean;
     }) => Effect.Effect<PreparedSshEnvironment, ConnectionAttemptError>;
+    /** Opens or reuses the loopback SSH tunnel without minting a pairing token. */
+    readonly openTunnel?: (
+      target: DesktopSshEnvironmentTarget,
+      options?: { readonly claimTunnel?: boolean },
+    ) => Effect.Effect<
+      {
+        readonly bootstrap: DesktopSshEnvironmentBootstrap;
+        readonly finishTunnelClaim?: (retain: boolean) => Effect.Effect<void>;
+      },
+      ConnectionAttemptError
+    >;
     readonly disconnect: (
       target: DesktopSshEnvironmentTarget,
     ) => Effect.Effect<void, ConnectionAttemptError>;

@@ -20,6 +20,7 @@ import {
   type TeamRole,
 } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
+import * as Option from "effect/Option";
 import { msg, T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,
@@ -58,6 +59,7 @@ import {
 } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatExpiresInLabel } from "~/timestampFormat";
+import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -171,6 +173,7 @@ interface GeneratedInviteBanner {
   readonly password?: string;
   readonly environmentId: EnvironmentId;
   readonly serverBaseUrl: string;
+  readonly sshHost?: string | null;
   readonly result: TeamInviteCreatedResult;
 }
 
@@ -235,6 +238,13 @@ export function TeamsSettings({
   const selectedEnvironmentId = selectedEnvironment?.environmentId ?? null;
   const teamState = useTeamEnvironmentState(selectedEnvironmentId);
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(selectedEnvironmentId);
+  const selectedEnvironmentProfile = selectedEnvironment?.entry?.profile
+    ? Option.getOrNull(selectedEnvironment.entry.profile)
+    : null;
+  const selectedEnvironmentSshHost =
+    selectedEnvironmentProfile?._tag === "SshConnectionProfile"
+      ? formatTeamJoinSshTarget(selectedEnvironmentProfile.target)
+      : null;
   const serverBaseUrl =
     environmentHttpBaseUrl ??
     selectedEnvironment?.displayUrl ??
@@ -425,7 +435,10 @@ export function TeamsSettings({
     event.preventDefault();
     if (selectedEnvironmentId === null) return;
     const targetEnvironmentId = selectedEnvironmentId;
-    const targetServerBaseUrl = teamState.team?.publicServerUrl ?? serverBaseUrl;
+    const targetSshHost = teamState.team?.publicServerUrl ? null : selectedEnvironmentSshHost;
+    const targetServerBaseUrl = targetSshHost
+      ? ""
+      : (teamState.team?.publicServerUrl ?? serverBaseUrl);
     const trimmedPseudo = invitePseudo.trim();
     const parsedMaxUses =
       teamState.team?.teamType === "personal" ? 1 : Number.parseInt(inviteMaxUsesInput, 10);
@@ -454,6 +467,7 @@ export function TeamsSettings({
       setLatestInvite({
         environmentId: targetEnvironmentId,
         serverBaseUrl: targetServerBaseUrl,
+        sshHost: targetSshHost,
         ...(teamState.team?.teamType === "personal" ? { password: invitePassword } : {}),
         result: result.value,
       });
@@ -600,6 +614,7 @@ export function TeamsSettings({
     setJoinLinkInput("");
     openTeamJoinDialog({
       serverUrl: parsed.serverUrl,
+      sshHost: parsed.sshHost ?? null,
       token: parsed.token,
       prefilledPseudo: parsed.prefilledPseudo,
     });
@@ -608,30 +623,40 @@ export function TeamsSettings({
   const activeLatestInvite =
     latestInvite !== null &&
     latestInvite.environmentId === selectedEnvironmentId &&
-    latestInvite.serverBaseUrl.length > 0
+    (latestInvite.serverBaseUrl.length > 0 || (latestInvite.sshHost?.length ?? 0) > 0)
       ? latestInvite
       : null;
 
   const latestDeepLink = activeLatestInvite
-    ? buildTeamJoinDeepLink({
-        serverUrl: activeLatestInvite.serverBaseUrl,
-        token: activeLatestInvite.result.token,
-        ...(activeLatestInvite.result.invite.prefilledPseudo
-          ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
-          : {}),
-      })
+    ? activeLatestInvite.sshHost
+      ? buildTeamJoinDeepLink({
+          sshHost: activeLatestInvite.sshHost,
+          token: activeLatestInvite.result.token,
+          ...(activeLatestInvite.result.invite.prefilledPseudo
+            ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
+            : {}),
+        })
+      : buildTeamJoinDeepLink({
+          serverUrl: activeLatestInvite.serverBaseUrl,
+          token: activeLatestInvite.result.token,
+          ...(activeLatestInvite.result.invite.prefilledPseudo
+            ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
+            : {}),
+        })
     : null;
 
-  const latestWebLink = activeLatestInvite
-    ? buildTeamJoinWebUrl({
-        appBaseUrl: teamState.team?.publicServerUrl ?? resolveShareableWebAppBaseUrl(serverBaseUrl),
-        serverUrl: activeLatestInvite.serverBaseUrl,
-        token: activeLatestInvite.result.token,
-        ...(activeLatestInvite.result.invite.prefilledPseudo
-          ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
-          : {}),
-      })
-    : null;
+  const latestWebLink =
+    activeLatestInvite && activeLatestInvite.serverBaseUrl.length > 0
+      ? buildTeamJoinWebUrl({
+          appBaseUrl:
+            teamState.team?.publicServerUrl ?? resolveShareableWebAppBaseUrl(serverBaseUrl),
+          serverUrl: activeLatestInvite.serverBaseUrl,
+          token: activeLatestInvite.result.token,
+          ...(activeLatestInvite.result.invite.prefilledPseudo
+            ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
+            : {}),
+        })
+      : null;
 
   const tabs: ReadonlyArray<{
     readonly id: TeamsSettingsTab;
@@ -1270,6 +1295,7 @@ export function TeamsSettings({
                           </div>
                         )}
                         {activeLatestInvite &&
+                          activeLatestInvite.serverBaseUrl.length > 0 &&
                           teamState.team?.teamType === "personal" &&
                           (() => {
                             const url = new URL(activeLatestInvite.serverBaseUrl);

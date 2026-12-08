@@ -263,9 +263,43 @@ it("keeps existing Team catalogs and refuses modern upstream catalogs unless pre
   await expect(completeUpstreamSetup(f.paths, "unified", true)).rejects.toThrow(
     "must be decrypted",
   );
+  const skipped = await completeUpstreamSetup(f.paths, "unified", true, {
+    remoteEnvironmentsNeedingReauth: 0,
+    skippedEncryptedCatalog: true,
+  });
+  expect(skipped.imported).toBe(true);
+  expect(skipped.skippedEncryptedConnectionCatalog).toBe(true);
   expect(
     NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"), "utf8"),
   ).toContain("team");
+});
+
+it("does not copy stale upstream saved-environments.json when skipping an undecryptable modern catalog on a fresh install", async () => {
+  using f = fixture();
+  f.write("settings.json", { theme: "dark" });
+  f.write("connection-catalog.json", { version: 1, encryptedCatalog: "foreign" });
+  f.write("saved-environments.json", {
+    records: [
+      {
+        environmentId: "stale-remote",
+        encryptedBearerToken: "stale-token",
+        desktopSsh: { alias: "old-box", hostname: "old-box", username: null, port: null },
+      },
+    ],
+  });
+  const result = await completeUpstreamSetup(f.paths, "unified", false, {
+    remoteEnvironmentsNeedingReauth: 0,
+    skippedEncryptedCatalog: true,
+  });
+  expect(result.imported).toBe(true);
+  expect(result.skippedEncryptedConnectionCatalog).toBe(true);
+  expect(result.remoteEnvironmentsNeedingReauth).toBe(0);
+  expect(NodeFS.existsSync(NodePath.join(f.paths.targetPath, "saved-environments.json"))).toBe(
+    false,
+  );
+  expect(NodeFS.existsSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"))).toBe(
+    false,
+  );
 });
 
 it("requires confirmation for v2 threads and local Team state and reports imports unavailable for custom homes", async () => {

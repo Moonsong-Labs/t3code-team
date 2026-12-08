@@ -178,6 +178,8 @@ export function formatAccessTimestamp(value: string, timestampFormat: TimestampF
   return formatDateTimeTimestamp(value, timestampFormat) || value;
 }
 
+const SSH_UNSAFE_TARGET_CHARS_PATTERN = /[\s"'`$;|&<>(){}\\?*!#%\u0000-\u001f\u007f]/u;
+
 export function parseManualDesktopSshTarget(
   input: {
     readonly host: string;
@@ -190,16 +192,30 @@ export function parseManualDesktopSshTarget(
   if (rawHost.length === 0) {
     throw new Error(resolve(msg("SSH host or alias is required.")));
   }
+  if (
+    rawHost.length > 255 ||
+    rawHost.includes("://") ||
+    SSH_UNSAFE_TARGET_CHARS_PATTERN.test(rawHost)
+  ) {
+    throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
+  }
 
   let hostname = rawHost;
   let username = input.username.trim() || null;
   let port: number | null = null;
 
   const atIndex = hostname.lastIndexOf("@");
-  if (atIndex > 0) {
+  if (atIndex !== -1) {
     const inlineUsername = hostname.slice(0, atIndex).trim();
     hostname = hostname.slice(atIndex + 1).trim();
-    if (!username && inlineUsername.length > 0) {
+    if (
+      inlineUsername.length === 0 ||
+      inlineUsername.includes("@") ||
+      inlineUsername.includes(":")
+    ) {
+      throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
+    }
+    if (!username) {
       username = inlineUsername;
     }
   }
@@ -212,7 +228,13 @@ export function parseManualDesktopSshTarget(
     }
   } else {
     const colonSegments = hostname.split(":");
-    if (colonSegments.length === 2 && /^\d+$/u.test(colonSegments[1] ?? "")) {
+    if (colonSegments.length > 2) {
+      throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
+    }
+    if (colonSegments.length === 2) {
+      if (!/^\d+$/u.test(colonSegments[1] ?? "")) {
+        throw new Error(resolve(msg("SSH port must be between 1 and 65535.")));
+      }
       hostname = colonSegments[0]!.trim();
       port = Number.parseInt(colonSegments[1]!, 10);
     }
@@ -225,6 +247,23 @@ export function parseManualDesktopSshTarget(
 
   if (hostname.length === 0) {
     throw new Error(resolve(msg("SSH host or alias is required.")));
+  }
+  if (
+    hostname.startsWith("-") ||
+    hostname.includes("[") ||
+    hostname.includes("]") ||
+    SSH_UNSAFE_TARGET_CHARS_PATTERN.test(hostname)
+  ) {
+    throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
+  }
+  if (
+    username !== null &&
+    (username.startsWith("-") ||
+      username.includes("[") ||
+      username.includes("]") ||
+      SSH_UNSAFE_TARGET_CHARS_PATTERN.test(username))
+  ) {
+    throw new Error(resolve(msg("Enter a valid SSH host or alias.")));
   }
 
   if (port !== null && (!Number.isInteger(port) || port <= 0 || port > 65_535)) {

@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import type { UpstreamMigrationStatus, CompleteUpstreamSetupResult } from "@t3tools/contracts";
+import type { PreparedMigrationConnections } from "./DesktopUpstreamConnections.ts";
 
 export interface MigrationPaths {
   readonly upstreamPath: string;
@@ -209,10 +210,7 @@ export async function completeUpstreamSetup(
   paths: MigrationPaths,
   mode: "separate" | "unified",
   allowOverwrite = false,
-  connections?: {
-    readonly document: { readonly version: number; readonly encryptedCatalog: string };
-    readonly remoteEnvironmentsNeedingReauth: number;
-  },
+  connections?: PreparedMigrationConnections,
 ): Promise<CompleteUpstreamSetupResult> {
   assertMigrationAllowed(paths, mode, allowOverwrite);
   NodeFS.mkdirSync(NodePath.dirname(paths.targetPath), { recursive: true });
@@ -231,13 +229,18 @@ export async function completeUpstreamSetup(
         filter: copyable,
       });
     if (mode === "unified") {
-      if (
-        NodeFS.existsSync(NodePath.join(paths.upstreamPath, "connection-catalog.json")) &&
-        !connections
-      )
+      const upstreamHasModernCatalog = NodeFS.existsSync(
+        NodePath.join(paths.upstreamPath, "connection-catalog.json"),
+      );
+      if (upstreamHasModernCatalog && !connections)
         throw new Error("The upstream connection catalog must be decrypted before importing.");
+      const skipLegacySavedEnvironments =
+        upstreamHasModernCatalog || connections?.skippedEncryptedCatalog === true;
       for (const name of dataNames.filter(
-        (name) => name !== "statev2.sqlite" && name !== "connection-catalog.json",
+        (name) =>
+          name !== "statev2.sqlite" &&
+          name !== "connection-catalog.json" &&
+          (!skipLegacySavedEnvironments || name !== "saved-environments.json"),
       )) {
         const source = NodePath.join(paths.upstreamPath, name);
         if (!NodeFS.existsSync(source)) continue;
@@ -276,25 +279,27 @@ export async function completeUpstreamSetup(
         }
       }
 
-      const registry = NodePath.join(stage, "saved-environments.json");
-      const document = NodeFS.existsSync(
-        NodePath.join(paths.upstreamPath, "saved-environments.json"),
-      )
-        ? readDocument(registry)
-        : {};
-      if (Array.isArray(document.records)) {
-        document.records = document.records.map((record: unknown) => {
-          if (typeof record !== "object" || record === null) return record;
-          const clean = { ...record } as Record<string, unknown>;
-          if (clean.encryptedBearerToken || clean.bearerToken) remoteEnvironmentsNeedingReauth++;
-          delete clean.encryptedBearerToken;
-          delete clean.bearerToken;
-          return clean;
-        });
-        writeDocument(registry, document);
+      if (!skipLegacySavedEnvironments) {
+        const registry = NodePath.join(stage, "saved-environments.json");
+        const document = NodeFS.existsSync(
+          NodePath.join(paths.upstreamPath, "saved-environments.json"),
+        )
+          ? readDocument(registry)
+          : {};
+        if (Array.isArray(document.records)) {
+          document.records = document.records.map((record: unknown) => {
+            if (typeof record !== "object" || record === null) return record;
+            const clean = { ...record } as Record<string, unknown>;
+            if (clean.encryptedBearerToken || clean.bearerToken) remoteEnvironmentsNeedingReauth++;
+            delete clean.encryptedBearerToken;
+            delete clean.bearerToken;
+            return clean;
+          });
+          writeDocument(registry, document);
+        }
       }
     }
-    if (mode === "unified" && connections) {
+    if (mode === "unified" && connections?.document) {
       writeDocument(NodePath.join(stage, "connection-catalog.json"), connections.document);
       remoteEnvironmentsNeedingReauth = connections.remoteEnvironmentsNeedingReauth;
     }
@@ -351,7 +356,15 @@ export async function completeUpstreamSetup(
     }
     if (moved && mode === "separate") NodeFS.rmSync(previous, { recursive: true, force: true });
     // Keep the previous Team state as a recovery backup for imports.
-    return { mode, imported: mode === "unified", remoteEnvironmentsNeedingReauth, restarted: true };
+    return {
+      mode,
+      imported: mode === "unified",
+      remoteEnvironmentsNeedingReauth,
+      ...(connections?.skippedEncryptedCatalog === true
+        ? { skippedEncryptedConnectionCatalog: true }
+        : {}),
+      restarted: true,
+    };
   } finally {
     NodeFS.rmSync(stage, { recursive: true, force: true });
   }

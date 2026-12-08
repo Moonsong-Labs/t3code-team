@@ -67,7 +67,9 @@ function UpstreamSetup({
       });
       setError(
         result.imported
-          ? gt`Import complete. ${{ count: result.remoteEnvironmentsNeedingReauth }} remote environments need re-authentication. Restarting…`
+          ? result.skippedEncryptedConnectionCatalog
+            ? gt`Import complete. Saved upstream remote connections could not be decrypted and can be re-added manually. Restarting…`
+            : gt`Import complete. ${{ count: result.remoteEnvironmentsNeedingReauth }} remote environments need re-authentication. Restarting…`
           : gt`Setup complete. Restarting…`,
       );
     } catch (cause) {

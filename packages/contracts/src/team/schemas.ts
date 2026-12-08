@@ -2295,19 +2295,87 @@ export class TeamOperationError extends Schema.TaggedError<TeamOperationError>()
 
 export interface TeamJoinLinkTarget {
   readonly serverUrl: string;
+  readonly sshHost?: string | null;
   readonly token: string;
   readonly prefilledPseudo: string | null;
 }
 
 const TEAM_JOIN_DEEP_LINK_SCHEMES = new Set(["t3code-team:", "t3code-team-dev:"]);
 
-export function buildTeamJoinDeepLink(input: {
-  readonly serverUrl: string;
-  readonly token: string;
-  readonly prefilledPseudo?: string | null;
-}): string {
+const SSH_UNSAFE_CHARS_PATTERN = /[\s"'`$;|&<>(){}\\?*!#%\u0000-\u001f\u007f]/u;
+
+function isValidTeamJoinSshHost(raw: string): boolean {
+  if (raw.length === 0 || raw.length > 255) return false;
+  if (SSH_UNSAFE_CHARS_PATTERN.test(raw) || raw.includes("://")) return false;
+
+  let hostPart = raw;
+  const atIndex = raw.lastIndexOf("@");
+  if (atIndex !== -1) {
+    const userPart = raw.slice(0, atIndex);
+    hostPart = raw.slice(atIndex + 1);
+    if (
+      userPart.length === 0 ||
+      userPart.startsWith("-") ||
+      userPart.includes("@") ||
+      userPart.includes(":") ||
+      userPart.includes("[") ||
+      userPart.includes("]")
+    ) {
+      return false;
+    }
+  }
+
+  let hostname = hostPart;
+  let port: number | null = null;
+  const bracketMatch = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostPart);
+  if (bracketMatch) {
+    hostname = bracketMatch[1] ?? "";
+    if (bracketMatch[2] !== undefined) {
+      port = Number.parseInt(bracketMatch[2], 10);
+    }
+  } else {
+    const colonSegments = hostPart.split(":");
+    if (colonSegments.length > 2) return false;
+    if (colonSegments.length === 2) {
+      if (!/^\d+$/u.test(colonSegments[1] ?? "")) return false;
+      hostname = colonSegments[0] ?? "";
+      port = Number.parseInt(colonSegments[1]!, 10);
+    }
+  }
+
+  if (
+    hostname.length === 0 ||
+    hostname.startsWith("-") ||
+    hostname.includes("[") ||
+    hostname.includes("]")
+  ) {
+    return false;
+  }
+  if (port !== null && (!Number.isInteger(port) || port <= 0 || port > 65_535)) return false;
+  return true;
+}
+
+export type BuildTeamJoinDeepLinkInput =
+  | {
+      readonly serverUrl: string;
+      readonly sshHost?: undefined;
+      readonly token: string;
+      readonly prefilledPseudo?: string | null;
+    }
+  | {
+      readonly serverUrl?: undefined;
+      readonly sshHost: string;
+      readonly token: string;
+      readonly prefilledPseudo?: string | null;
+    };
+
+export function buildTeamJoinDeepLink(input: BuildTeamJoinDeepLinkInput): string {
   const url = new URL("t3code-team://team/join");
-  url.searchParams.set("server", input.serverUrl.trim());
+  if (input.sshHost !== undefined) {
+    url.searchParams.set("ssh", input.sshHost.trim());
+  } else {
+    url.searchParams.set("server", input.serverUrl.trim());
+  }
   url.searchParams.set("token", input.token.trim());
   const pseudo = input.prefilledPseudo?.trim();
   if (pseudo) {
@@ -2357,11 +2425,6 @@ export function parseTeamJoinLink(rawUrl: string): TeamJoinLinkTarget | null {
   if (!isDesktopScheme && !isWebJoinRoute) return null;
 
   const fragmentParams = new URLSearchParams(parsed.hash.replace(/^#/, ""));
-  const serverUrl = (
-    parsed.searchParams.get("server") ??
-    fragmentParams.get("server") ??
-    (isWebJoinRoute ? parsed.origin : "")
-  ).trim();
   const token = (
     fragmentParams.get("reconnect") ??
     parsed.searchParams.get("reconnect") ??
@@ -2374,8 +2437,26 @@ export function parseTeamJoinLink(rawUrl: string): TeamJoinLinkTarget | null {
     parsed.searchParams.get("pseudo") ??
     ""
   ).trim();
+  if (!token) return null;
 
-  if (!serverUrl || !token || !URL.canParse(serverUrl)) return null;
+  if (isDesktopScheme && (parsed.searchParams.has("ssh") || fragmentParams.has("ssh"))) {
+    const sshHost = (parsed.searchParams.get("ssh") ?? fragmentParams.get("ssh") ?? "").trim();
+    if (!isValidTeamJoinSshHost(sshHost)) return null;
+    return {
+      serverUrl: "",
+      sshHost,
+      token,
+      prefilledPseudo: rawPseudo.length > 0 ? rawPseudo : null,
+    };
+  }
+
+  const serverUrl = (
+    parsed.searchParams.get("server") ??
+    fragmentParams.get("server") ??
+    (isWebJoinRoute ? parsed.origin : "")
+  ).trim();
+
+  if (!serverUrl || !URL.canParse(serverUrl)) return null;
   const serverProtocol = new URL(serverUrl).protocol;
   if (serverProtocol !== "http:" && serverProtocol !== "https:") return null;
 

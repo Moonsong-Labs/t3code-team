@@ -37,6 +37,8 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
   {
     ...ConnectionProfileBase,
     target: DesktopSshEnvironmentTargetSchema,
+    /** Set when the saved token came from a Team invite/login so reconnects never mint a non-member SSH pairing token. */
+    teamMember: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 

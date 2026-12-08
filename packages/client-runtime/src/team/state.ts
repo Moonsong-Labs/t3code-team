@@ -1,6 +1,7 @@
 import {
   EnvironmentHttpApi,
   TEAM_WS_METHODS,
+  type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   type ProjectId,
   type ScheduledTaskId,
@@ -31,6 +32,7 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -42,10 +44,17 @@ import {
   BearerConnectionProfile,
   BearerConnectionRegistration,
   DpopConnectionCredential,
+  SshConnectionProfile,
+  SshConnectionRegistration,
 } from "../connection/catalog.ts";
 import { mapRemoteEnvironmentError } from "../connection/errors.ts";
-import { BearerConnectionTarget, ConnectionBlockedError } from "../connection/model.ts";
+import {
+  BearerConnectionTarget,
+  ConnectionBlockedError,
+  SshConnectionTarget,
+} from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
+import { sshTargetKey } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import {
   deriveWsBaseUrl,
@@ -1035,6 +1044,7 @@ export function createTeamEnvironmentAtoms<R, E>(
 
 export interface TeamInvitePreviewInput {
   readonly serverUrl: string;
+  readonly sshTarget?: DesktopSshEnvironmentTarget;
   readonly token: string;
 }
 
@@ -1042,6 +1052,7 @@ export interface TeamInviteJoinInput {
   readonly password?: string;
   readonly signInWithPassword?: boolean;
   readonly serverUrl: string;
+  readonly sshTarget?: DesktopSshEnvironmentTarget;
   readonly token: string;
   readonly pseudo: string;
   readonly establishBrowserSession?: boolean;
@@ -1063,31 +1074,205 @@ const normalizeTeamServerUrl = (serverUrl: string) =>
       }),
   });
 
+const openTeamSshTunnel = Effect.fn("clientRuntime.team.openSshTunnel")(function* (
+  target: DesktopSshEnvironmentTarget,
+) {
+  const ssh = yield* Effect.serviceOption(ClientCapabilities.SshEnvironmentGateway);
+  if (Option.isNone(ssh) || ssh.value.openTunnel === undefined) {
+    return yield* new ConnectionBlockedError({
+      reason: "unsupported",
+      detail: "SSH team invites are only available in the desktop app.",
+    });
+  }
+  return yield* ssh.value.openTunnel(target, { claimTunnel: true });
+});
+
+const previewTeamInviteAtBaseUrl = Effect.fn("clientRuntime.team.previewInviteAtBaseUrl")(
+  function* (httpBaseUrl: string, token: string) {
+    const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
+    const trimmedToken = token.trim();
+    if (trimmedToken.startsWith("t3team_reconnect_")) {
+      const result = yield* client.team.previewReconnect({ payload: { token: trimmedToken } });
+      return {
+        ...result,
+        prefilledPseudo: result.memberPseudo,
+        teamId: undefined,
+        reconnect: true as const,
+        teamType: "professional" as const,
+        requiresPassword: false,
+      };
+    }
+    return yield* client.team.previewInvite({ payload: { token: trimmedToken } });
+  },
+);
+
 export const previewTeamInviteEffect = Effect.fn("clientRuntime.team.previewInvite")(function* (
   input: TeamInvitePreviewInput,
 ) {
-  const httpBaseUrl = yield* normalizeTeamServerUrl(input.serverUrl);
-  const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
-  if (input.token.trim().startsWith("t3team_reconnect_")) {
-    const result = yield* client.team.previewReconnect({ payload: { token: input.token.trim() } });
-    return {
-      ...result,
-      prefilledPseudo: result.memberPseudo,
-      teamId: undefined,
-      reconnect: true as const,
-      teamType: "professional" as const,
-      requiresPassword: false,
-    };
+  if (input.sshTarget !== undefined) {
+    const sshTarget = input.sshTarget;
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const opened = yield* restore(openTeamSshTunnel(sshTarget));
+        return yield* restore(
+          previewTeamInviteAtBaseUrl(opened.bootstrap.httpBaseUrl, input.token),
+        ).pipe(Effect.ensuring(opened.finishTunnelClaim?.(false) ?? Effect.void));
+      }),
+    );
   }
-  return yield* client.team.previewInvite({ payload: { token: input.token.trim() } });
+  const httpBaseUrl = yield* normalizeTeamServerUrl(input.serverUrl);
+  return yield* previewTeamInviteAtBaseUrl(httpBaseUrl, input.token);
 });
 
 function teamBearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
   return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
 }
 
+function teamSshConnectionId(
+  environmentId: EnvironmentId,
+  target: DesktopSshEnvironmentTarget,
+): string {
+  return `ssh:${environmentId}:${sshTargetKey(target)}`;
+}
+
+const redeemTeamInviteOverSsh = Effect.fn("clientRuntime.team.redeemInviteOverSsh")(function* (
+  input: TeamInviteJoinInput & { readonly sshTarget: DesktopSshEnvironmentTarget },
+) {
+  if (input.establishBrowserSession) {
+    return yield* new ConnectionBlockedError({
+      reason: "unsupported",
+      detail: "SSH team invites are only available in the desktop app.",
+    });
+  }
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const opened = yield* restore(openTeamSshTunnel(input.sshTarget));
+      const httpBaseUrl = opened.bootstrap.httpBaseUrl;
+      const sshTunnelClaim = opened.bootstrap.tunnelClaim;
+      const outcome = yield* Effect.gen(function* () {
+        const descriptor = yield* restore(
+          fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
+            Effect.mapError(mapRemoteEnvironmentError),
+          ),
+        );
+        const connectionId = teamSshConnectionId(descriptor.environmentId, opened.bootstrap.target);
+        const existingEntry = (yield* SubscriptionRef.get(registry.entries)).get(
+          descriptor.environmentId,
+        );
+        if (
+          existingEntry !== undefined &&
+          existingEntry.target._tag === "PrimaryConnectionTarget"
+        ) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail:
+              "This team server is already managed locally by this app and cannot be overwritten with a team invite.",
+          });
+        }
+        const provisionalProfile = new SshConnectionProfile({
+          connectionId,
+          environmentId: descriptor.environmentId,
+          label: descriptor.label,
+          target: opened.bootstrap.target,
+          teamMember: true,
+        });
+        yield* registry.assertKnownAddress({
+          target: new SshConnectionTarget({
+            environmentId: descriptor.environmentId,
+            label: descriptor.label,
+            connectionId,
+          }),
+          profile: Option.some(provisionalProfile),
+        });
+
+        const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
+        // Dynamic SSH loopback ports change across reconnects, so omit DPoP and request a Bearer token.
+        const request = {
+          headers: {},
+          payload: {
+            token: input.token.trim(),
+            pseudo: input.pseudo.trim(),
+            ...(input.password !== undefined ? { password: input.password } : {}),
+            ...(presentation.metadata.label ? { clientLabel: presentation.metadata.label } : {}),
+            ...(presentation.metadata.deviceType
+              ? { clientDeviceType: presentation.metadata.deviceType }
+              : {}),
+            ...(presentation.metadata.os ? { clientOs: presentation.metadata.os } : {}),
+          },
+        };
+        const redeemed = yield* restore(
+          input.signInWithPassword
+            ? client.team.passwordLogin({
+                ...request,
+                payload: { ...request.payload, password: input.password ?? "" },
+              })
+            : input.token.trim().startsWith("t3team_reconnect_")
+              ? client.team.redeemReconnect(request)
+              : client.team.redeemInvite(request),
+        );
+
+        if (!redeemed.accessToken) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail: "The server did not issue an access token.",
+          });
+        }
+        const label = redeemed.team.name || descriptor.label;
+        const registration = new SshConnectionRegistration({
+          target: new SshConnectionTarget({
+            environmentId: descriptor.environmentId,
+            label,
+            connectionId,
+          }),
+          profile: new SshConnectionProfile({
+            connectionId,
+            environmentId: descriptor.environmentId,
+            label,
+            target: opened.bootstrap.target,
+            teamMember: true,
+          }),
+          credential: new BearerConnectionCredential({
+            token: redeemed.accessToken,
+          }),
+        });
+        const registered = yield* registry.register(registration, {
+          knownAddressOnly: true,
+          ...(sshTunnelClaim === undefined ? {} : { sshTunnelClaim }),
+        });
+        if (!registered) {
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail:
+              "This team server is already managed locally by this app and cannot be overwritten with a team invite.",
+          });
+        }
+        return {
+          environmentId: descriptor.environmentId,
+          team: redeemed.team,
+          member: redeemed.member,
+        };
+      }).pipe(
+        Effect.onExit((exit) => opened.finishTunnelClaim?.(Exit.isSuccess(exit)) ?? Effect.void),
+      );
+
+      yield* registry.setCompatibility(outcome.environmentId, null);
+      yield* registry
+        .setEnabled(outcome.environmentId, true)
+        .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+
+      return outcome;
+    }),
+  );
+});
+
 export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.redeemInvite")(
   function* (input: TeamInviteJoinInput) {
+    if (input.sshTarget !== undefined) {
+      return yield* redeemTeamInviteOverSsh({ ...input, sshTarget: input.sshTarget });
+    }
     const httpBaseUrl = yield* normalizeTeamServerUrl(input.serverUrl);
     const presentation = yield* ClientCapabilities.ClientPresentation;
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({

@@ -358,4 +358,68 @@ describe("ConnectionResolver", () => {
         expect(yield* permissions.get(entry)).toBe(scenario === "changed" ? "off" : "read-write");
       }),
   );
+
+  it.effect("forwards and preserves teamMember on SSH reconnects", () =>
+    Effect.gen(function* () {
+      const target = new SshConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Team SSH",
+        connectionId: "ssh:team-1",
+      });
+      const profile = new SshConnectionProfile({
+        connectionId: target.connectionId,
+        environmentId: ENVIRONMENT_ID,
+        label: "Team SSH",
+        target: SSH_TARGET,
+        teamMember: true,
+      });
+      const entry = catalogEntry(target, Option.some(profile));
+      const permissions = yield* makePullRequestRoutingPermissions({
+        read: Effect.succeed([]),
+        write: () => Effect.void,
+      });
+      let preparedInput:
+        | Parameters<ClientCapabilities.SshEnvironmentGateway["Service"]["prepare"]>[0]
+        | null = null;
+      let savedProfile: ConnectionProfile = profile;
+      const layerBroker = yield* makeDependencies({
+        credentials: [
+          [target.connectionId, new BearerConnectionCredential({ token: "member-token" })],
+        ],
+        profileStore: {
+          get: () => Effect.sync(() => Option.some(savedProfile)),
+          put: (value) =>
+            Effect.sync(() => {
+              savedProfile = value;
+            }),
+          remove: () => Effect.die("unused"),
+        },
+        prepareSsh: (input) =>
+          Effect.sync(() => {
+            preparedInput = input;
+            return {
+              bootstrap: {
+                target: { ...SSH_TARGET, port: null },
+                httpBaseUrl: "http://127.0.0.1:4010",
+                wsBaseUrl: "ws://127.0.0.1:4010",
+                pairingToken: null,
+              },
+              bearerToken: "member-token",
+            };
+          }),
+      });
+      const broker = yield* ConnectionResolver.ConnectionResolver.pipe(Effect.provide(layerBroker));
+      yield* broker
+        .prepare(entry)
+        .pipe(Effect.provideService(PullRequestRoutingPermissions, permissions));
+      expect(preparedInput).toMatchObject({
+        bearerToken: "member-token",
+        teamMember: true,
+      });
+      expect(savedProfile).toMatchObject({
+        _tag: "SshConnectionProfile",
+        teamMember: true,
+      });
+    }),
+  );
 });

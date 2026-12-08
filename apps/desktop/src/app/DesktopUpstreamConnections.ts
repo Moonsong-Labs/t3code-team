@@ -32,6 +32,65 @@ export class UpstreamConnectionCatalogError extends Schema.TaggedError<UpstreamC
   }
 }
 
+export type PreparedMigrationConnections =
+  | {
+      readonly document: { readonly version: number; readonly encryptedCatalog: string };
+      readonly remoteEnvironmentsNeedingReauth: number;
+      readonly skippedEncryptedCatalog?: false;
+    }
+  | {
+      readonly document?: undefined;
+      readonly remoteEnvironmentsNeedingReauth: 0;
+      readonly skippedEncryptedCatalog: true;
+    };
+
+const mergeAndEncryptCatalog = Effect.fn("desktop.upstreamConnections.mergeAndEncrypt")(function* (
+  current: ConnectionCatalogDocument,
+  incoming: ConnectionCatalogDocument,
+) {
+  const storage = yield* ElectronSafeStorage;
+  const existingEnvironments = new Set(current.targets.map((target) => target.environmentId));
+  const existingConnections = new Set(current.profiles.map((profile) => profile.connectionId));
+  const blockedEnvironments = new Set(
+    incoming.profiles
+      .filter((profile) => existingConnections.has(profile.connectionId))
+      .map((profile) => profile.environmentId),
+  );
+  const targets = incoming.targets.filter(
+    (target) =>
+      !existingEnvironments.has(target.environmentId) &&
+      !blockedEnvironments.has(target.environmentId),
+  );
+  const importedIds = new Set(targets.map((target) => target.environmentId));
+  // Keep Team credentials and grants; upstream tokens and device-bound authorizations never cross installs.
+  const merged: ConnectionCatalogDocument = {
+    ...current,
+    targets: [...current.targets, ...targets],
+    profiles: [
+      ...current.profiles,
+      ...incoming.profiles.filter((profile) => importedIds.has(profile.environmentId)),
+    ],
+    disabledEnvironmentIds: [
+      ...current.disabledEnvironmentIds,
+      ...incoming.disabledEnvironmentIds.filter((id) => importedIds.has(id)),
+    ],
+  };
+  const encoded = yield* Schema.encodeEffect(catalogJson)(merged).pipe(
+    Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause })),
+  );
+  return {
+    document: {
+      version: 1,
+      encryptedCatalog: Base64.encode(
+        yield* storage
+          .encryptString(encoded)
+          .pipe(Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause }))),
+      ),
+    },
+    remoteEnvironmentsNeedingReauth: importedIds.size,
+  } satisfies PreparedMigrationConnections;
+});
+
 export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnections.prepare")(
   function* (upstreamPath: string, currentJson: string | null) {
     const fs = yield* FileSystem.FileSystem;
@@ -44,17 +103,34 @@ export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnection
     const current =
       currentJson === null
         ? EMPTY_CONNECTION_CATALOG_DOCUMENT
-        : yield* Schema.decodeEffect(catalogJson)(currentJson);
-    const incoming = yield* Effect.gen(function* () {
-      if (modern) {
-        if (!(yield* storage.isEncryptionAvailable))
-          return yield* new UpstreamConnectionCatalogError({ cause: "Secure storage unavailable" });
+        : yield* Schema.decodeEffect(catalogJson)(currentJson).pipe(
+            Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause })),
+          );
+    if (modern) {
+      const decryptedModern = yield* Effect.gen(function* () {
+        if (!(yield* storage.isEncryptionAvailable)) {
+          return yield* Effect.fail("Secure storage unavailable");
+        }
         const envelope = yield* Schema.decodeEffect(encryptedJson)(
           yield* fs.readFileString(modernPath),
         );
         const bytes = yield* Effect.fromResult(Base64.decode(envelope.encryptedCatalog));
         return yield* Schema.decodeEffect(catalogJson)(yield* storage.decryptString(bytes));
+      }).pipe(Effect.result);
+      if (decryptedModern._tag === "Failure") {
+        // Upstream safeStorage uses a separate OS keychain entry on macOS; skip undecryptable remote targets without blocking local data import.
+        yield* Effect.logWarning(
+          "Skipping undecryptable upstream connection catalog during unified import; preserving existing Team connections.",
+          { cause: String(decryptedModern.failure) },
+        );
+        return {
+          remoteEnvironmentsNeedingReauth: 0,
+          skippedEncryptedCatalog: true,
+        } satisfies PreparedMigrationConnections;
       }
+      return yield* mergeAndEncryptCatalog(current, decryptedModern.success);
+    }
+    const incoming = yield* Effect.gen(function* () {
       const legacy = yield* Schema.decodeEffect(legacyJson)(yield* fs.readFileString(legacyPath));
       return yield* migrateSavedEnvironmentRecords(
         legacy.records,
@@ -62,42 +138,9 @@ export const prepareMigrationConnections = Effect.fn("desktop.upstreamConnection
         modernPath,
       );
     }).pipe(Effect.mapError((cause) => new UpstreamConnectionCatalogError({ cause })));
-    if (!modern && incoming.targets.length === 0) return undefined;
+    if (incoming.targets.length === 0) return undefined;
     if (!(yield* storage.isEncryptionAvailable))
       return yield* new UpstreamConnectionCatalogError({ cause: "Secure storage unavailable" });
-    const existingEnvironments = new Set(current.targets.map((target) => target.environmentId));
-    const existingConnections = new Set(current.profiles.map((profile) => profile.connectionId));
-    const blockedEnvironments = new Set(
-      incoming.profiles
-        .filter((profile) => existingConnections.has(profile.connectionId))
-        .map((profile) => profile.environmentId),
-    );
-    const targets = incoming.targets.filter(
-      (target) =>
-        !existingEnvironments.has(target.environmentId) &&
-        !blockedEnvironments.has(target.environmentId),
-    );
-    const importedIds = new Set(targets.map((target) => target.environmentId));
-    // Keep Team credentials and grants; upstream tokens and device-bound authorizations never cross installs.
-    const merged: ConnectionCatalogDocument = {
-      ...current,
-      targets: [...current.targets, ...targets],
-      profiles: [
-        ...current.profiles,
-        ...incoming.profiles.filter((profile) => importedIds.has(profile.environmentId)),
-      ],
-      disabledEnvironmentIds: [
-        ...current.disabledEnvironmentIds,
-        ...incoming.disabledEnvironmentIds.filter((id) => importedIds.has(id)),
-      ],
-    };
-    const encoded = yield* Schema.encodeEffect(catalogJson)(merged);
-    return {
-      document: {
-        version: 1,
-        encryptedCatalog: Base64.encode(yield* storage.encryptString(encoded)),
-      },
-      remoteEnvironmentsNeedingReauth: importedIds.size,
-    };
+    return yield* mergeAndEncryptCatalog(current, incoming);
   },
 );
