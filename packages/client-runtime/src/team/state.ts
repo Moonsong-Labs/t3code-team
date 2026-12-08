@@ -5,12 +5,14 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ScheduledTaskId,
+  type TeamAutomationCodexAuthStatus,
   type TeamAutomationGitHubIdentity,
   type TeamEnvironment,
   type TeamGitHubAppConfig,
   type TeamGitHubIdentity,
   type TeamInvite,
   type TeamMember,
+  type TeamMemberCodexAuthStatus,
   type TeamMemberId,
   type TeamPreprompt,
   type TeamProjectAssignment,
@@ -93,6 +95,8 @@ export interface TeamEnvironmentState {
   readonly preprompts: ReadonlyArray<TeamPreprompt>;
   readonly assetsRevision: number;
   readonly myGitHubIdentity: TeamGitHubIdentity | null;
+  readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
+  readonly automationCodexAuth?: TeamAutomationCodexAuthStatus | null;
   readonly automationGitHubIdentity: TeamAutomationGitHubIdentity | null;
   readonly githubAppConfig: TeamGitHubAppConfig | null;
   readonly scheduledTaskMetas: ReadonlyArray<TeamScheduledTaskMeta>;
@@ -127,6 +131,8 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   assetsRevision: 0,
   singleAccountMode: false,
   myGitHubIdentity: null,
+  myCodexAuth: null,
+  automationCodexAuth: null,
   automationGitHubIdentity: null,
   githubAppConfig: null,
   scheduledTaskMetas: [],
@@ -237,6 +243,8 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     assetsRevision: snapshot.assetsRevision ?? 0,
     singleAccountMode: snapshot.singleAccountMode ?? false,
     myGitHubIdentity: snapshot.myGitHubIdentity ?? null,
+    myCodexAuth: snapshot.myCodexAuth ?? null,
+    automationCodexAuth: snapshot.automationCodexAuth ?? null,
     automationGitHubIdentity: snapshot.automationGitHubIdentity ?? null,
     githubAppConfig: snapshot.githubAppConfig ?? null,
     scheduledTaskMetas,
@@ -684,6 +692,23 @@ export function applyTeamStreamEvent(
       };
     }
 
+    case "myCodexAuthUpdated": {
+      if (current.currentMember?.id !== event.payload.memberId) {
+        return current;
+      }
+      return {
+        ...current,
+        myCodexAuth: event.payload.codexAuth,
+      };
+    }
+
+    case "automationCodexAuthUpdated": {
+      return {
+        ...current,
+        automationCodexAuth: event.payload,
+      };
+    }
+
     case "automationGitHubIdentityUpdated": {
       return {
         ...current,
@@ -934,6 +959,42 @@ export function createTeamEnvironmentAtoms<R, E>(
     listProviderUsage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:list-provider-usage",
       tag: TEAM_WS_METHODS.teamListProviderUsage,
+    }),
+    setAllowMemberCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:set-allow-member-codex-login",
+      tag: TEAM_WS_METHODS.teamSetAllowMemberCodexLogin,
+    }),
+    startMyCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-my-codex-login",
+      tag: TEAM_WS_METHODS.teamStartMyCodexLogin,
+    }),
+    getMyCodexLoginStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-my-codex-login-status",
+      tag: TEAM_WS_METHODS.teamGetMyCodexLoginStatus,
+    }),
+    cancelMyCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-my-codex-login",
+      tag: TEAM_WS_METHODS.teamCancelMyCodexLogin,
+    }),
+    disconnectMyCodex: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-my-codex",
+      tag: TEAM_WS_METHODS.teamDisconnectMyCodex,
+    }),
+    startAutomationCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-automation-codex-login",
+      tag: TEAM_WS_METHODS.teamStartAutomationCodexLogin,
+    }),
+    getAutomationCodexLoginStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-automation-codex-login-status",
+      tag: TEAM_WS_METHODS.teamGetAutomationCodexLoginStatus,
+    }),
+    cancelAutomationCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-automation-codex-login",
+      tag: TEAM_WS_METHODS.teamCancelAutomationCodexLogin,
+    }),
+    disconnectAutomationCodex: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-automation-codex",
+      tag: TEAM_WS_METHODS.teamDisconnectAutomationCodex,
     }),
     upsertSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:upsert-skill",

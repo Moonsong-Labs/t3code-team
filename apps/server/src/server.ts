@@ -275,6 +275,7 @@ import * as RunnerScheduledTaskHttp from "./team/runnerScheduledTaskHttp.ts";
 import * as TeamGitHubRepository from "./team/TeamGitHubRepository.ts";
 import * as TeamHttp from "./team/http.ts";
 import * as TeamProviderManager from "./team/TeamProviderManager.ts";
+import * as TeamMemberCodexService from "./team/TeamMemberCodexService.ts";
 import * as TeamProviderProxyHttp from "./team/providerProxyHttp.ts";
 import * as TeamRepository from "./team/TeamRepository.ts";
 import * as TeamService from "./team/TeamService.ts";
@@ -903,6 +904,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
     TeamService.layer.pipe(Layer.provide(layerServerEnvironment), Layer.provide(layerPersistence)),
   ),
   Layer.provideMerge(TeamProviderManager.layer),
+  Layer.provideMerge(TeamMemberCodexService.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(
     Layer.mergeAll(
       TeamRepository.layer,

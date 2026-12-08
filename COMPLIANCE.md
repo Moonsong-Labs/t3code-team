@@ -80,6 +80,17 @@ Personal consumer subscriptions cannot be used to power Professional Team orches
 
 An API-based integration does not automatically authorize every feature. Available capabilities remain subject to the applicable provider's terms, permissions, and usage policies.
 
+#### Per-Member Isolated ChatGPT Enterprise Login for Codex (Single-Account Professional Teams)
+
+On a **Single-Account (Trusted Team)** Professional Team server, a team owner or admin may optionally opt in to **Per-member Codex (ChatGPT Enterprise)** (`allowMemberCodexLogin`, disabled by default). This feature strictly preserves the **"share knowledge, not subscriptions"** invariant:
+
+- **Individual accounts only:** Each participating teammate signs in with their **own** ChatGPT Enterprise account into a dedicated per-member isolated `CODEX_HOME` (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`).
+- **Zero credential sharing or proxying:** Member Codex OAuth tokens are never shared across teammates, never proxied or leased to colleagues, attached runners, or local environments, and never fall back to host-ambient `~/.codex/auth.json`.
+- **Strict acting-member binding (fail closed):** Every Codex turn and MCP delegation binds execution exclusively to the acting `memberId`'s own isolated Codex profile and fails closed if that member has not signed in. One teammate can never trigger Codex inference on another teammate's or thread creator's ChatGPT account.
+- **Dedicated team automation account for team scheduled threads:** Team-owned scheduled tasks (`owner_kind = 'team'`) never use any teammate's personal Codex profile. When an owner or admin configures a dedicated **Team scheduled threads Codex account** (stored separately in `<stateDir>/team-automation-profiles/<teamId>/codex/`), team-owned scheduled threads on the shared server run strictly against that dedicated automation profile, and interactive human turns can never access or fall back to it. If no team automation Codex account is connected, team-owned scheduled tasks fail closed on Codex and must use an authorized API-based Team Provider.
+- **Graceful partial adoption:** Members without a ChatGPT Enterprise account continue using all configured API-based Team Providers (`antigravity` via Gemini API key proxy, `claudeAgent`, `codex` API proxy, `opencode`, `pi`) without friction.
+- **Immediate credential purge:** Disconnecting Codex, suspending or removing a member, leaving the team, disabling the setting, or deleting the team immediately cancels any pending sign-in flow and purges the affected isolated Codex profile(s) (including the team automation Codex profile when the setting is disabled or the team is deleted).
+
 ### Supported Provider Integrations
 
 T3Code Team is designed to use authorized authentication mechanisms and supported provider interfaces.

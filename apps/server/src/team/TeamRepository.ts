@@ -231,6 +231,7 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 
 interface WorkspaceRow {
   readonly public_server_url: string | null;
+  readonly allow_member_codex_login: number;
   readonly team_type: TeamWorkspace["teamType"];
   readonly creator_member_id: string | null;
   readonly icon_json: string | null;
@@ -392,6 +393,7 @@ const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
 const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
   publicServerUrl: row.public_server_url,
+  allowMemberCodexLogin: row.allow_member_codex_login === 1,
   teamType: row.team_type,
   creatorMemberId: row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
   id: TeamId.make(row.id),
@@ -656,6 +658,11 @@ export class TeamRepository extends Context.Service<
       teamId: TeamId,
       url: string | null,
     ) => Effect.Effect<void, TeamRepositoryError>;
+    readonly setAllowMemberCodexLogin: (input: {
+      readonly teamId: TeamId;
+      readonly allowMemberCodexLogin: boolean;
+      readonly updatedAt: string;
+    }) => Effect.Effect<void, TeamRepositoryError>;
     readonly getWorkspace: () => Effect.Effect<Option.Option<TeamWorkspace>, TeamRepositoryError>;
     readonly initializeWorkspace: (input: {
       readonly team: TeamWorkspace;
@@ -1332,11 +1339,24 @@ const make = Effect.gen(function* () {
         sql`UPDATE team_workspaces SET public_server_url = ${url} WHERE id = ${teamId}`,
       );
     }),
+    setAllowMemberCodexLogin: Effect.fn("TeamRepository.setAllowMemberCodexLogin")(
+      function* (input) {
+        yield* runSql(
+          "setAllowMemberCodexLogin",
+          sql`
+            UPDATE team_workspaces
+            SET allow_member_codex_login = ${input.allowMemberCodexLogin ? 1 : 0},
+                updated_at = ${input.updatedAt}
+            WHERE id = ${input.teamId}
+          `,
+        );
+      },
+    ),
     getWorkspace: Effect.fn("TeamRepository.getWorkspace")(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json, public_server_url
+          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json, public_server_url, allow_member_codex_login
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1

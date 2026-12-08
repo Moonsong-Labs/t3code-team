@@ -1,4 +1,4 @@
-import { canMemberReadTeamView } from "@t3tools/contracts";
+import { canMemberReadTeamView, isTeamMemberCodexInstanceId } from "@t3tools/contracts";
 import {
   AuthSessionId,
   OrchestratorMcpFailure,
@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as TeamService from "./TeamService.ts";
 import { TeamRepository } from "./TeamRepository.ts";
+import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as RunnerBinding from "./RunnerBinding.ts";
 
@@ -339,6 +340,58 @@ const resolveTeamMcpCaller = Effect.fn("TeamMcpAccess.resolveTeamMcpCaller")(fun
     });
   }
   return yield* forbiddenFailure("This MCP caller is not bound to an active team member.");
+});
+
+export const resolveTeamMcpPrincipal = Effect.fn("TeamMcpAccess.resolveTeamMcpPrincipal")(
+  function* (): Effect.fn.Return<
+    Option.Option<{
+      readonly actingMemberId: TeamMemberId | null;
+      readonly isTeamAutomation: boolean;
+    }>,
+    OrchestratorMcpFailure
+  > {
+    const callerOpt = yield* resolveTeamMcpCaller();
+    if (Option.isNone(callerOpt)) return Option.none();
+    return Option.some({
+      actingMemberId: callerOpt.value.memberId,
+      isTeamAutomation: callerOpt.value.teamAutomation !== null,
+    });
+  },
+);
+
+const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCallerUseMemberCodex")(
+  function* (teamId: import("@t3tools/contracts").TeamId) {
+    const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(callerOpt)) return false;
+    const codexOpt = yield* Effect.serviceOption(TeamMemberCodexService.TeamMemberCodexService);
+    if (Option.isNone(codexOpt)) return false;
+    if (callerOpt.value.teamAutomation !== null) {
+      return yield* codexOpt.value
+        .isAutomationCodexConnected(teamId)
+        .pipe(Effect.orElseSucceed(() => false));
+    }
+    if (callerOpt.value.memberId === null) {
+      return false;
+    }
+    return yield* codexOpt.value
+      .isMemberCodexConnected(teamId, callerOpt.value.memberId)
+      .pipe(Effect.orElseSucceed(() => false));
+  },
+);
+
+export const filterTeamProvidersForMcpCaller = Effect.fn(
+  "TeamMcpAccess.filterTeamProvidersForMcpCaller",
+)(function* <T extends { readonly instanceId: import("@t3tools/contracts").ProviderInstanceId }>(
+  teamId: import("@t3tools/contracts").TeamId,
+  providers: ReadonlyArray<T>,
+): Effect.fn.Return<ReadonlyArray<T>> {
+  const hasMemberCodex = providers.some((provider) =>
+    isTeamMemberCodexInstanceId(provider.instanceId, teamId),
+  );
+  if (!hasMemberCodex) return providers;
+  const allowed = yield* canTeamMcpCallerUseMemberCodex(teamId);
+  if (allowed) return providers;
+  return providers.filter((provider) => !isTeamMemberCodexInstanceId(provider.instanceId, teamId));
 });
 
 const runnerMcpScope = Effect.fn("TeamMcpAccess.runnerMcpScope")(function* () {

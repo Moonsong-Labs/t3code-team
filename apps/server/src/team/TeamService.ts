@@ -56,8 +56,11 @@ import {
   EnvironmentId,
   formatAcceptedTeamNoteForPrompt,
   isTeamOwnedThreadAttribution,
+  isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
+  isTeamProxyProviderDriver,
+  TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID,
   parseTeamProviderInstanceId,
   isValidTeamPseudo,
   normalizeTeamPseudo,
@@ -98,9 +101,11 @@ import {
   type TeamAccessRule,
   type TeamAssignProjectInput,
   type TeamAttachEnvironmentInput,
+  type TeamAutomationCodexAuthStatus,
   type TeamAutomationGitHubIdentity,
   type TeamCancelGitHubDeviceFlowInput,
   type TeamCancelGitHubDeviceFlowResult,
+  type TeamCancelMyCodexLoginResult,
   type TeamClearAutomationGitHubResult,
   type TeamClearGitHubAppConfigResult,
   type TeamCompleteGitHubOAuthInput,
@@ -126,6 +131,7 @@ import {
   type TeamDeleteViewResult,
   type TeamDetachEnvironmentInput,
   type TeamDetachEnvironmentResult,
+  type TeamDisconnectMyCodexResult,
   type TeamDisconnectMyGitHubResult,
   type TeamEditThreadNoteInput,
   type TeamEnvironment,
@@ -143,6 +149,8 @@ import {
   type TeamLeaveResult,
   type TeamListThreadNotesInput,
   type TeamMember,
+  type TeamMemberCodexAuthStatus,
+  type TeamMemberCodexLoginStatusResult,
   type TeamMobilePairingLinkSummary,
   type TeamPollGitHubDeviceFlowInput,
   type TeamPollGitHubDeviceFlowResult,
@@ -165,6 +173,7 @@ import {
   type TeamScheduledTaskMcpAccessLevel,
   type TeamScheduledTaskMeta,
   type TeamScheduledTaskAction,
+  type TeamSetAllowMemberCodexLoginInput,
   type TeamSetAutomationGitHubInput,
   type TeamSetGitHubAppConfigInput,
   type TeamSetThreadLockedInput,
@@ -174,6 +183,7 @@ import {
   type TeamStartGitHubDeviceFlowResult,
   type TeamStartGitHubOAuthInput,
   type TeamStartGitHubOAuthResult,
+  type TeamStartMyCodexLoginInput,
   type TeamStateSnapshot,
   type TeamStateStreamEvent,
   type TeamSyncLocalThreadInput,
@@ -247,6 +257,7 @@ import type * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts"
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
+import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import {
   localSyncMirroredMessageId,
   localSyncMirroredRunId,
@@ -1302,6 +1313,36 @@ export class TeamService extends Context.Service<
     readonly listProviderUsage: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<ReadonlyArray<TeamProviderUsageSummary>, TeamOperationError>;
+    readonly setAllowMemberCodexLogin: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSetAllowMemberCodexLoginInput;
+    }) => Effect.Effect<TeamWorkspace, TeamOperationError>;
+    readonly startMyCodexLogin: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamStartMyCodexLoginInput;
+    }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly getMyCodexLoginStatus: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly cancelMyCodexLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamCancelMyCodexLoginResult, TeamOperationError>;
+    readonly disconnectMyCodex: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamDisconnectMyCodexResult, TeamOperationError>;
+    readonly startAutomationCodexLogin: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamStartMyCodexLoginInput;
+    }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly getAutomationCodexLoginStatus: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly cancelAutomationCodexLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamCancelMyCodexLoginResult, TeamOperationError>;
+    readonly disconnectAutomationCodex: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamDisconnectMyCodexResult, TeamOperationError>;
     readonly upsertSkill: (input: {
       readonly sessionId: AuthSessionId;
       readonly payload: TeamUpsertSkillInput;
@@ -1466,6 +1507,9 @@ const make = Effect.gen(function* () {
   const pairingGrantStoreOption = yield* Effect.serviceOption(PairingGrantStore.PairingGrantStore);
   const providerManagerOption = yield* Effect.serviceOption(
     TeamProviderManager.TeamProviderManager,
+  );
+  const memberCodexServiceOption = yield* Effect.serviceOption(
+    TeamMemberCodexService.TeamMemberCodexService,
   );
   const githubOAuthFlowStore = TeamGitHubOAuth.createGitHubOAuthFlowStore();
   const eventsPubSub = yield* PubSub.unbounded<TeamStateStreamEvent>();
@@ -2026,6 +2070,8 @@ const make = Effect.gen(function* () {
       preprompts,
       assetsRevision,
       myGitHubIdentity,
+      myCodexAuth,
+      automationCodexAuth,
       automationGitHubIdentity,
       githubAppConfig,
     ] = yield* Effect.all([
@@ -2084,6 +2130,24 @@ const make = Effect.gen(function* () {
             Effect.mapError(toInternalError),
           )
         : Effect.succeed<TeamGitHubIdentity | null>(null),
+      // Strictly scoped to `currentMember` on Professional Teams with per-member Codex enabled.
+      currentMember !== null &&
+      currentMember.status === "active" &&
+      team.teamType === "professional" &&
+      team.allowMemberCodexLogin === true &&
+      singleAccountMode &&
+      Option.isSome(memberCodexServiceOption)
+        ? memberCodexServiceOption.value.getMemberCodexStatus(team.id, currentMember.id)
+        : Effect.succeed<TeamMemberCodexAuthStatus | null>(null),
+      // Dedicated team automation Codex account status visible to active members for team scheduled tasks.
+      currentMember !== null &&
+      currentMember.status === "active" &&
+      team.teamType === "professional" &&
+      team.allowMemberCodexLogin === true &&
+      singleAccountMode &&
+      Option.isSome(memberCodexServiceOption)
+        ? memberCodexServiceOption.value.getAutomationCodexStatus(team.id)
+        : Effect.succeed<TeamAutomationCodexAuthStatus | null>(null),
       currentMember !== null &&
       currentMember.status === "active" &&
       team.teamType !== "personal" &&
@@ -2152,6 +2216,8 @@ const make = Effect.gen(function* () {
       preprompts,
       assetsRevision: NonNegativeInt.make(Math.max(0, assetsRevision)),
       myGitHubIdentity,
+      myCodexAuth,
+      automationCodexAuth,
       automationGitHubIdentity,
       githubAppConfig,
       scheduledTaskMetas: visibleScheduledTaskMetas,
@@ -2315,13 +2381,27 @@ const make = Effect.gen(function* () {
                   event.type === "prepromptDeleted" ||
                   event.type === "assetsUpdated" ||
                   (event.type === "myGitHubIdentityUpdated" &&
-                    currentMember?.id !== currentTeam.creatorMemberId))
+                    currentMember?.id !== currentTeam.creatorMemberId) ||
+                  event.type === "myCodexAuthUpdated" ||
+                  event.type === "automationCodexAuthUpdated")
               )
                 return Option.none<TeamStateStreamEvent>();
               if (event.type === "myGitHubIdentityUpdated") {
                 return currentMember !== null &&
                   currentMember.status === "active" &&
                   event.payload.memberId === currentMember.id
+                  ? Option.some<TeamStateStreamEvent>(event)
+                  : Option.none<TeamStateStreamEvent>();
+              }
+              if (event.type === "myCodexAuthUpdated") {
+                return currentMember !== null &&
+                  currentMember.status === "active" &&
+                  event.payload.memberId === currentMember.id
+                  ? Option.some<TeamStateStreamEvent>(event)
+                  : Option.none<TeamStateStreamEvent>();
+              }
+              if (event.type === "automationCodexAuthUpdated") {
+                return currentMember !== null && currentMember.status === "active"
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
               }
@@ -3096,6 +3176,11 @@ const make = Effect.gen(function* () {
           .revokeLocalSyncTokensForMember(updatedMember.id, updatedAt)
           .pipe(Effect.ignore);
       }
+      if (Option.isSome(memberCodexServiceOption)) {
+        yield* memberCodexServiceOption.value
+          .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
+          .pipe(Effect.ignore);
+      }
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         team.id,
         updatedMember.id,
@@ -3295,6 +3380,11 @@ const make = Effect.gen(function* () {
           if (Option.isSome(assetsRepositoryOption)) {
             yield* assetsRepositoryOption.value
               .revokeLocalSyncTokensForMember(updatedMember.id, updatedAt)
+              .pipe(Effect.ignore);
+          }
+          if (Option.isSome(memberCodexServiceOption)) {
+            yield* memberCodexServiceOption.value
+              .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
               .pipe(Effect.ignore);
           }
           yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
@@ -3651,6 +3741,9 @@ const make = Effect.gen(function* () {
             teamId: team.id,
             memberId: member.id,
           });
+        }
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
         }
         yield* notifyGitHubCredentialChanged({
           kind: "automation",
@@ -7398,6 +7491,27 @@ const make = Effect.gen(function* () {
       !isTeamProviderInstanceIdForTeam(args.input.modelSelection.instanceId, team.id)
     ) {
       return yield* teamPostAuthError("This scheduled task must use a team provider.");
+    }
+    if (isTeamMemberCodexInstanceId(args.input.modelSelection.instanceId, team.id)) {
+      if (
+        args.attachedRunner === true ||
+        !singleAccountMode ||
+        team.allowMemberCodexLogin !== true
+      ) {
+        return yield* teamPostAuthError(
+          "Remote or non-Single-Account scheduled tasks cannot use server Codex accounts. Select an API-based Team Provider.",
+        );
+      }
+      if (ownerKind === "team") {
+        const automationConnected = Option.isSome(memberCodexServiceOption)
+          ? yield* memberCodexServiceOption.value.isAutomationCodexConnected(team.id)
+          : false;
+        if (!automationConnected) {
+          return yield* teamPostAuthError(
+            "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before using Codex for team scheduled tasks, or select an API-based Team Provider.",
+          );
+        }
+      }
     }
 
     if (boundThreadId !== null && boundThreadId !== args.existingTask?.threadId) {
@@ -12726,10 +12840,13 @@ const make = Effect.gen(function* () {
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const id = existing?.id ?? TeamProviderId.make(yield* random.uuidV4().pipe(Effect.orDie));
 
-    if (
-      deliveryStrategy !== "proxy" ||
-      !["codex", "claudeAgent", "opencode", "pi"].includes(input.payload.driver)
-    ) {
+    if (input.payload.providerInstanceId === TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Provider instance ID "${TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID}" is reserved for per-member Codex accounts.`,
+      });
+    }
+    if (deliveryStrategy !== "proxy" || !isTeamProxyProviderDriver(input.payload.driver)) {
       return yield* new TeamOperationError({
         code: "invalid_input",
         message:
@@ -12874,6 +12991,324 @@ const make = Effect.gen(function* () {
     return yield* assetsRepo
       .listProviderUsageSummary(team.id)
       .pipe(Effect.mapError(toInternalError));
+  });
+
+  const requireMemberCodexService = () =>
+    Effect.fromOption(memberCodexServiceOption).pipe(
+      Effect.mapError(
+        () =>
+          new TeamOperationError({
+            code: "internal",
+            message: "Per-member Codex service is unavailable on this server.",
+          }),
+      ),
+    );
+
+  const setAllowMemberCodexLogin = Effect.fn("TeamService.setAllowMemberCodexLogin")(
+    function* (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSetAllowMemberCodexLoginInput;
+    }) {
+      const team = yield* requireWorkspace();
+      if (team.teamType === "personal") {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Per-member server Codex login is available only on Professional Team servers.",
+        });
+      }
+      if (!singleAccountMode) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message:
+            "Per-member Codex login is only supported on Single-Account Professional Team servers (not --team-hub-only hubs).",
+        });
+      }
+      const actor = yield* requireActiveMember(input.sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can change per-member Codex login settings.",
+        });
+      }
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* repository
+        .setAllowMemberCodexLogin({
+          teamId: team.id,
+          allowMemberCodexLogin: input.payload.allowMemberCodexLogin,
+          updatedAt,
+        })
+        .pipe(Effect.mapError(toInternalError));
+      if (!input.payload.allowMemberCodexLogin) {
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
+        }
+        const members = yield* repository
+          .listMembers(team.id)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
+        for (const member of members) {
+          yield* publish({
+            version: 1,
+            type: "myCodexAuthUpdated",
+            payload: { memberId: member.id, codexAuth: null },
+          });
+        }
+        yield* publish({
+          version: 1,
+          type: "automationCodexAuthUpdated",
+          payload: null,
+        });
+        yield* publishAccessChange({ type: "workspace" });
+      }
+      const refreshed = yield* requireWorkspace();
+      yield* publish({ version: 1, type: "teamUpdated", payload: refreshed });
+      yield* notifyProviderManagerChanged();
+      return refreshed;
+    },
+  );
+
+  const startMyCodexLogin = Effect.fn("TeamService.startMyCodexLogin")(function* (input: {
+    readonly sessionId: AuthSessionId;
+    readonly payload: TeamStartMyCodexLoginInput;
+  }) {
+    const team = yield* requireWorkspace();
+    if (
+      team.teamType !== "professional" ||
+      team.allowMemberCodexLogin !== true ||
+      !singleAccountMode
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Per-member Codex ChatGPT Enterprise login is not enabled for this team.",
+      });
+    }
+    const actor = yield* requireActiveMember(input.sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    const codexService = yield* requireMemberCodexService();
+    return yield* codexService
+      .startMemberLogin({
+        teamId: team.id,
+        memberId: actor.id,
+        mode: input.payload.mode ?? "deviceCode",
+        onStatusChanged: (codexAuth) =>
+          publish({
+            version: 1,
+            type: "myCodexAuthUpdated",
+            payload: { memberId: actor.id, codexAuth },
+          }),
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new TeamOperationError({
+              code: "invalid_input",
+              message: error.message,
+            }),
+        ),
+      );
+  });
+
+  const getMyCodexLoginStatus = Effect.fn("TeamService.getMyCodexLoginStatus")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    if (
+      team.teamType !== "professional" ||
+      team.allowMemberCodexLogin !== true ||
+      !singleAccountMode
+    ) {
+      return {
+        flowId: null,
+        status: "idle" as const,
+        mode: null,
+        verificationUrl: null,
+        userCode: null,
+        error: null,
+        codexAuth: null,
+      } satisfies TeamMemberCodexLoginStatusResult;
+    }
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    const codexService = yield* requireMemberCodexService();
+    return yield* codexService.getMemberLoginStatus({
+      teamId: team.id,
+      memberId: actor.id,
+    });
+  });
+
+  const cancelMyCodexLogin = Effect.fn("TeamService.cancelMyCodexLogin")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    if (Option.isNone(memberCodexServiceOption)) {
+      return { cancelled: false } satisfies TeamCancelMyCodexLoginResult;
+    }
+    const cancelled = yield* memberCodexServiceOption.value.cancelMemberLogin({
+      teamId: team.id,
+      memberId: actor.id,
+    });
+    return { cancelled } satisfies TeamCancelMyCodexLoginResult;
+  });
+
+  const disconnectMyCodex = Effect.fn("TeamService.disconnectMyCodex")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    const codexService = yield* requireMemberCodexService();
+    const disconnected = yield* codexService.disconnectMember({
+      teamId: team.id,
+      memberId: actor.id,
+    });
+    yield* publish({
+      version: 1,
+      type: "myCodexAuthUpdated",
+      payload: { memberId: actor.id, codexAuth: null },
+    });
+    yield* publishAccessChange({ type: "member", memberId: actor.id });
+    return { disconnected } satisfies TeamDisconnectMyCodexResult;
+  });
+
+  const startAutomationCodexLogin = Effect.fn("TeamService.startAutomationCodexLogin")(
+    function* (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamStartMyCodexLoginInput;
+    }) {
+      const team = yield* requireWorkspace();
+      if (
+        team.teamType !== "professional" ||
+        team.allowMemberCodexLogin !== true ||
+        !singleAccountMode
+      ) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Per-member Codex ChatGPT Enterprise login is not enabled for this team.",
+        });
+      }
+      const actor = yield* requireActiveMember(input.sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can configure the team Codex account.",
+        });
+      }
+      const codexService = yield* requireMemberCodexService();
+      return yield* codexService
+        .startAutomationLogin({
+          teamId: team.id,
+          actorMemberId: actor.id,
+          mode: input.payload.mode ?? "deviceCode",
+          onStatusChanged: (codexAuth) =>
+            publish({
+              version: 1,
+              type: "automationCodexAuthUpdated",
+              payload: codexAuth,
+            }),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamOperationError({
+                code: "invalid_input",
+                message: error.message,
+              }),
+          ),
+        );
+    },
+  );
+
+  const getAutomationCodexLoginStatus = Effect.fn("TeamService.getAutomationCodexLoginStatus")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      if (
+        team.teamType !== "professional" ||
+        team.allowMemberCodexLogin !== true ||
+        !singleAccountMode
+      ) {
+        return {
+          flowId: null,
+          status: "idle" as const,
+          mode: null,
+          verificationUrl: null,
+          userCode: null,
+          error: null,
+          codexAuth: null,
+        } satisfies TeamMemberCodexLoginStatusResult;
+      }
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Codex account.",
+        });
+      }
+      const codexService = yield* requireMemberCodexService();
+      return yield* codexService.getAutomationLoginStatus({ teamId: team.id });
+    },
+  );
+
+  const cancelAutomationCodexLogin = Effect.fn("TeamService.cancelAutomationCodexLogin")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Only team owners and admins can manage the team Codex account.",
+      });
+    }
+    if (Option.isNone(memberCodexServiceOption)) {
+      return { cancelled: false } satisfies TeamCancelMyCodexLoginResult;
+    }
+    const cancelled = yield* memberCodexServiceOption.value.cancelAutomationLogin({
+      teamId: team.id,
+    });
+    return { cancelled } satisfies TeamCancelMyCodexLoginResult;
+  });
+
+  const disconnectAutomationCodex = Effect.fn("TeamService.disconnectAutomationCodex")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Only team owners and admins can manage the team Codex account.",
+      });
+    }
+    const codexService = yield* requireMemberCodexService();
+    const disconnected = yield* codexService.disconnectAutomation({ teamId: team.id });
+    yield* publish({
+      version: 1,
+      type: "automationCodexAuthUpdated",
+      payload: null,
+    });
+    yield* publishAccessChange({ type: "workspace" });
+    return { disconnected } satisfies TeamDisconnectMyCodexResult;
   });
 
   const upsertSkill = Effect.fn("TeamService.upsertSkill")(function* (input: {
@@ -15210,6 +15645,15 @@ const make = Effect.gen(function* () {
     upsertProvider,
     deleteProvider,
     listProviderUsage,
+    setAllowMemberCodexLogin,
+    startMyCodexLogin,
+    getMyCodexLoginStatus,
+    cancelMyCodexLogin,
+    disconnectMyCodex,
+    startAutomationCodexLogin,
+    getAutomationCodexLoginStatus,
+    cancelAutomationCodexLogin,
+    disconnectAutomationCodex,
     upsertSkill,
     deleteSkill,
     upsertPreprompt,

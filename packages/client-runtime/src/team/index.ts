@@ -33,6 +33,7 @@ export {
   hasActiveTeamEnvironment,
   isDuplicateMirroredLocalTeamThread,
   isFollowingTeamThread,
+  isMemberCodexConnectAvailable,
   isTeamColleagueThread,
   isTeamHubOnlyServerConfig,
   isTeamOwnedThread,

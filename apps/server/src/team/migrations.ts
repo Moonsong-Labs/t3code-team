@@ -967,6 +967,45 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       yield* sql`UPDATE team_invites SET role = 'regular' WHERE team_id IN (SELECT id FROM team_workspaces WHERE team_type = 'personal')`;
     }),
   },
+  {
+    id: 23,
+    name: "TeamMemberCodexLogin",
+    up: Effect.fn("TeamMigrations.TeamMemberCodexLogin")(function* (sql: SqlClient.SqlClient) {
+      const workspaceColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_workspaces)
+      `;
+      if (!workspaceColumns.some((column) => column.name === "allow_member_codex_login")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN allow_member_codex_login INTEGER NOT NULL DEFAULT 0 CHECK (allow_member_codex_login IN (0, 1))
+        `;
+      }
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_member_codex_auth (
+          member_id TEXT PRIMARY KEY REFERENCES team_members(id) ON DELETE CASCADE,
+          team_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+          account_label TEXT,
+          plan_type TEXT,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS idx_team_member_codex_auth_team
+          ON team_member_codex_auth (team_id)
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_automation_codex_auth (
+          team_id TEXT PRIMARY KEY REFERENCES team_workspaces(id) ON DELETE CASCADE,
+          account_label TEXT,
+          plan_type TEXT,
+          updated_by_member_id TEXT REFERENCES team_members(id) ON DELETE SET NULL,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

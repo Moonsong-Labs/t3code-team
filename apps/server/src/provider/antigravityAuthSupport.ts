@@ -1,7 +1,11 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  TEAM_SERVER_SESSION_TOKEN_PENDING,
+  type AntigravityAuthMethod,
+  type ProviderInstanceId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
@@ -204,14 +208,28 @@ function antigravityEnvironment(
   auth: AntigravityAuthConfig,
 ) {
   const environment: NodeJS.ProcessEnv = {};
+  let baseGeminiApiKey: string | undefined;
   for (const [key, value] of Object.entries(baseEnv)) {
+    const upper = key.toUpperCase();
+    if (
+      upper === "GEMINI_API_KEY" &&
+      typeof value === "string" &&
+      value.length > 0 &&
+      value !== TEAM_SERVER_SESSION_TOKEN_PENDING
+    ) {
+      baseGeminiApiKey = value;
+    }
     // Windows treats environment keys as case-insensitive. Remove aliases too.
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+    if (!removedEnvironmentKeys.has(upper)) environment[key] = value;
   }
+  const effectiveGeminiApiKey =
+    auth.apiKey === TEAM_SERVER_SESSION_TOKEN_PENDING && baseGeminiApiKey !== undefined
+      ? baseGeminiApiKey
+      : auth.apiKey;
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
-    auth.authMethod === "gemini-api-key" && auth.apiKey
-      ? { GEMINI_API_KEY: auth.apiKey }
+    auth.authMethod === "gemini-api-key" && effectiveGeminiApiKey
+      ? { GEMINI_API_KEY: effectiveGeminiApiKey }
       : auth.authMethod === "agent-platform" && auth.apiKey
         ? { GOOGLE_API_KEY: auth.apiKey }
         : {};

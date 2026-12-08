@@ -2409,12 +2409,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           resolvedRuntime?.environment ?? adapterOptions.environment,
           input.sessionEnvironmentOverride,
         );
+        const baseSettings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const overrideCodexHome = input.sessionEnvironmentOverride?.CODEX_HOME?.trim();
+        const sessionSettings =
+          overrideCodexHome && overrideCodexHome.length > 0
+            ? { ...baseSettings, homePath: overrideCodexHome }
+            : baseSettings;
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          settings: sessionSettings,
           environment: sessionEnvironment,
           ...(resolvedRuntime?.sandboxBinds === undefined
             ? {}

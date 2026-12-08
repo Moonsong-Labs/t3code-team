@@ -342,11 +342,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               projectOpt.value.repositoryIdentity?.canonicalKey ??
               null)
             : null;
+          const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
           yield* teamProviderManagerOpt.value
             .assertProviderAllowedForProject({
               projectId: thread.projectId,
               repoIdentityKey,
               instanceId: modelSelection.instanceId,
+              ...(Option.isSome(principalOpt)
+                ? {
+                    actingMemberId: principalOpt.value.actingMemberId,
+                    isTeamAutomation: principalOpt.value.isTeamAutomation,
+                  }
+                : {}),
             })
             .pipe(
               Effect.mapError(

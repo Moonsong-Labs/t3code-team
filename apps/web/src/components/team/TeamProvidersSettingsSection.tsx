@@ -7,25 +7,32 @@ import {
 import {
   canManageTeamProviders,
   defaultTeamProviderDeliveryStrategy,
+  isTeamProxyProviderDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   type EnvironmentId,
+  type TeamAutomationCodexAuthStatus,
   type TeamMember,
+  type TeamMemberCodexAuthStatus,
+  type TeamMemberCodexLoginStatusResult,
   type TeamMemberId,
   type TeamProvider,
   type TeamProviderDeliveryStrategy,
   type TeamProviderUsageSummary,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import {
+  CheckCircle2Icon,
   CloudIcon,
+  ExternalLinkIcon,
   KeyRoundIcon,
+  LogOutIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldAlertIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { m } from "~/i18n/messages";
 import { teamEnvironment } from "~/state/team";
@@ -47,6 +54,35 @@ import {
 
 const DELIVERY_STRATEGY_OPTIONS: ReadonlyArray<TeamProviderDeliveryStrategy> = ["proxy"];
 
+interface DriverProxyDefaults {
+  readonly upstreamBaseUrl: string;
+  readonly apiKeyHeader: string;
+  readonly apiKeyPrefix: string;
+}
+
+const DRIVER_PROXY_DEFAULTS: Readonly<Record<string, DriverProxyDefaults>> = {
+  antigravity: {
+    upstreamBaseUrl: "https://generativelanguage.googleapis.com",
+    apiKeyHeader: "x-goog-api-key",
+    apiKeyPrefix: "",
+  },
+  claudeAgent: {
+    upstreamBaseUrl: "https://api.anthropic.com",
+    apiKeyHeader: "x-api-key",
+    apiKeyPrefix: "",
+  },
+  codex: {
+    upstreamBaseUrl: "https://api.openai.com/v1",
+    apiKeyHeader: "Authorization",
+    apiKeyPrefix: "Bearer ",
+  },
+};
+
+function matchesAnyDriverProxyDefault(field: keyof DriverProxyDefaults, value: string): boolean {
+  if (value.trim().length === 0) return true;
+  return Object.values(DRIVER_PROXY_DEFAULTS).some((preset) => preset[field] === value);
+}
+
 function strategyBadgeVariant(
   strategy: TeamProviderDeliveryStrategy,
 ): "info" | "success" | "warning" {
@@ -60,11 +96,19 @@ export function TeamProvidersSettingsSection({
   currentMember,
   memberById,
   providers,
+  singleAccountMode = false,
+  allowMemberCodexLogin = false,
+  myCodexAuth = null,
+  automationCodexAuth = null,
 }: {
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly memberById: ReadonlyMap<TeamMemberId, TeamMember>;
   readonly providers: ReadonlyArray<TeamProvider>;
+  readonly singleAccountMode?: boolean;
+  readonly allowMemberCodexLogin?: boolean;
+  readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
+  readonly automationCodexAuth?: TeamAutomationCodexAuthStatus | null;
 }) {
   const gt = useGT();
 
@@ -84,6 +128,36 @@ export function TeamProvidersSettingsSection({
   const runListUsage = useAtomCommand(teamEnvironment.listProviderUsage, {
     reportFailure: false,
   });
+  const runSetAllowMemberCodexLogin = useAtomCommand(teamEnvironment.setAllowMemberCodexLogin, {
+    reportFailure: false,
+  });
+  const runStartMyCodexLogin = useAtomCommand(teamEnvironment.startMyCodexLogin, {
+    reportFailure: false,
+  });
+  const runGetMyCodexLoginStatus = useAtomCommand(teamEnvironment.getMyCodexLoginStatus, {
+    reportFailure: false,
+  });
+  const runCancelMyCodexLogin = useAtomCommand(teamEnvironment.cancelMyCodexLogin, {
+    reportFailure: false,
+  });
+  const runDisconnectMyCodex = useAtomCommand(teamEnvironment.disconnectMyCodex, {
+    reportFailure: false,
+  });
+  const runStartAutomationCodexLogin = useAtomCommand(teamEnvironment.startAutomationCodexLogin, {
+    reportFailure: false,
+  });
+  const runGetAutomationCodexLoginStatus = useAtomCommand(
+    teamEnvironment.getAutomationCodexLoginStatus,
+    {
+      reportFailure: false,
+    },
+  );
+  const runCancelAutomationCodexLogin = useAtomCommand(teamEnvironment.cancelAutomationCodexLogin, {
+    reportFailure: false,
+  });
+  const runDisconnectAutomationCodex = useAtomCommand(teamEnvironment.disconnectAutomationCodex, {
+    reportFailure: false,
+  });
 
   const [showForm, setShowForm] = useState(false);
   const [editingProviderId, setEditingProviderId] = useState<ProviderInstanceId | null>(null);
@@ -95,15 +169,259 @@ export function TeamProvidersSettingsSection({
   const [strategyInput, setStrategyInput] = useState<TeamProviderDeliveryStrategy>(
     defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent")),
   );
-  const [upstreamBaseUrlInput, setUpstreamBaseUrlInput] = useState("");
-  const [apiKeyHeaderInput, setApiKeyHeaderInput] = useState("");
-  const [apiKeyPrefixInput, setApiKeyPrefixInput] = useState("");
+  const [upstreamBaseUrlInput, setUpstreamBaseUrlInput] = useState(
+    DRIVER_PROXY_DEFAULTS.claudeAgent!.upstreamBaseUrl,
+  );
+  const [apiKeyHeaderInput, setApiKeyHeaderInput] = useState(
+    DRIVER_PROXY_DEFAULTS.claudeAgent!.apiKeyHeader,
+  );
+  const [apiKeyPrefixInput, setApiKeyPrefixInput] = useState(
+    DRIVER_PROXY_DEFAULTS.claudeAgent!.apiKeyPrefix,
+  );
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [enabledInput, setEnabledInput] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [usageRows, setUsageRows] = useState<ReadonlyArray<TeamProviderUsageSummary> | null>(null);
   const [loadingUsage, setLoadingUsage] = useState(false);
+  const [togglingMemberCodex, setTogglingMemberCodex] = useState(false);
+  const [codexLoginFlow, setCodexLoginFlow] = useState<TeamMemberCodexLoginStatusResult | null>(
+    null,
+  );
+  const [startingCodexLogin, setStartingCodexLogin] = useState(false);
+  const [disconnectingCodex, setDisconnectingCodex] = useState(false);
+  const codexPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [automationCodexLoginFlow, setAutomationCodexLoginFlow] =
+    useState<TeamMemberCodexLoginStatusResult | null>(null);
+  const [startingAutomationCodexLogin, setStartingAutomationCodexLogin] = useState(false);
+  const [disconnectingAutomationCodex, setDisconnectingAutomationCodex] = useState(false);
+  const automationCodexPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const stopCodexLoginPolling = () => {
+    if (codexPollTimerRef.current !== null) {
+      clearTimeout(codexPollTimerRef.current);
+      codexPollTimerRef.current = null;
+    }
+  };
+
+  const stopAutomationCodexLoginPolling = () => {
+    if (automationCodexPollTimerRef.current !== null) {
+      clearTimeout(automationCodexPollTimerRef.current);
+      automationCodexPollTimerRef.current = null;
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears active login polling timers when unmounting
+  useEffect(() => {
+    return () => {
+      if (codexPollTimerRef.current !== null) {
+        clearTimeout(codexPollTimerRef.current);
+        codexPollTimerRef.current = null;
+      }
+      if (automationCodexPollTimerRef.current !== null) {
+        clearTimeout(automationCodexPollTimerRef.current);
+        automationCodexPollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const pollAutomationCodexLoginOnce = async () => {
+    const result = await runGetAutomationCodexLoginStatus({ environmentId, input: {} });
+    if (result._tag !== "Success") {
+      stopAutomationCodexLoginPolling();
+      return;
+    }
+    const status = result.value;
+    setAutomationCodexLoginFlow(status);
+    if (status.status === "pending") {
+      automationCodexPollTimerRef.current = setTimeout(() => {
+        void pollAutomationCodexLoginOnce();
+      }, 2_000);
+      return;
+    }
+    stopAutomationCodexLoginPolling();
+    if (status.status === "completed") {
+      toastManager.add({
+        type: "success",
+        title: gt`Team Codex account connected for scheduled threads`,
+      });
+    } else if (status.status === "failed" && status.error) {
+      reportError(gt`Team Codex sign-in failed`, new Error(status.error));
+    }
+  };
+
+  const pollCodexLoginOnce = async () => {
+    const result = await runGetMyCodexLoginStatus({ environmentId, input: {} });
+    if (result._tag !== "Success") {
+      stopCodexLoginPolling();
+      return;
+    }
+    const status = result.value;
+    setCodexLoginFlow(status);
+    if (status.status === "pending") {
+      codexPollTimerRef.current = setTimeout(() => {
+        void pollCodexLoginOnce();
+      }, 2_000);
+      return;
+    }
+    stopCodexLoginPolling();
+    if (status.status === "completed") {
+      toastManager.add({
+        type: "success",
+        title: gt`ChatGPT Enterprise account connected for Codex`,
+      });
+    } else if (status.status === "failed" && status.error) {
+      reportError(gt`Codex sign-in failed`, new Error(status.error));
+    }
+  };
+
+  const handleToggleAllowMemberCodexLogin = async (enabled: boolean) => {
+    if (!enabled) {
+      const confirmed = await confirmTeamDestructiveAction(
+        [
+          gt`Disable per-member Codex ChatGPT Enterprise accounts?`,
+          gt`Every teammate's isolated Codex login on this server will be signed out and deleted immediately.`,
+        ].join("\n"),
+      );
+      if (!confirmed) return;
+    }
+    setTogglingMemberCodex(true);
+    const result = await runSetAllowMemberCodexLogin({
+      environmentId,
+      input: { allowMemberCodexLogin: enabled },
+    });
+    setTogglingMemberCodex(false);
+    if (result._tag === "Success") {
+      if (!enabled) {
+        stopCodexLoginPolling();
+        setCodexLoginFlow(null);
+        stopAutomationCodexLoginPolling();
+        setAutomationCodexLoginFlow(null);
+      }
+      toastManager.add({
+        type: "success",
+        title: enabled
+          ? gt`Per-member Codex accounts enabled`
+          : gt`Per-member Codex accounts disabled`,
+      });
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      reportError(gt`Could not update per-member Codex setting`, squashAtomCommandFailure(result));
+    }
+  };
+
+  const handleStartMyCodexLogin = async () => {
+    stopCodexLoginPolling();
+    setStartingCodexLogin(true);
+    const result = await runStartMyCodexLogin({
+      environmentId,
+      input: { mode: "deviceCode" },
+    });
+    setStartingCodexLogin(false);
+    if (result._tag === "Success") {
+      setCodexLoginFlow(result.value);
+      if (result.value.status === "pending") {
+        codexPollTimerRef.current = setTimeout(() => {
+          void pollCodexLoginOnce();
+        }, 2_000);
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      reportError(gt`Could not start Codex sign-in`, squashAtomCommandFailure(result));
+    }
+  };
+
+  const handleCancelMyCodexLogin = async () => {
+    stopCodexLoginPolling();
+    await runCancelMyCodexLogin({ environmentId, input: {} });
+    setCodexLoginFlow(null);
+  };
+
+  const handleDisconnectMyCodex = async () => {
+    const confirmed = await confirmTeamDestructiveAction(
+      gt`Disconnect your ChatGPT Enterprise account from Codex on this Team Server?`,
+    );
+    if (!confirmed) return;
+    stopCodexLoginPolling();
+    setDisconnectingCodex(true);
+    const result = await runDisconnectMyCodex({ environmentId, input: {} });
+    setDisconnectingCodex(false);
+    if (result._tag === "Success") {
+      setCodexLoginFlow(null);
+      toastManager.add({
+        type: "success",
+        title: gt`Disconnected Codex account`,
+      });
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      reportError(gt`Could not disconnect Codex account`, squashAtomCommandFailure(result));
+    }
+  };
+
+  const handleStartAutomationCodexLogin = async () => {
+    stopAutomationCodexLoginPolling();
+    setStartingAutomationCodexLogin(true);
+    const result = await runStartAutomationCodexLogin({
+      environmentId,
+      input: { mode: "deviceCode" },
+    });
+    setStartingAutomationCodexLogin(false);
+    if (result._tag === "Success") {
+      setAutomationCodexLoginFlow(result.value);
+      if (result.value.status === "pending") {
+        automationCodexPollTimerRef.current = setTimeout(() => {
+          void pollAutomationCodexLoginOnce();
+        }, 2_000);
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      reportError(gt`Could not start team Codex sign-in`, squashAtomCommandFailure(result));
+    }
+  };
+
+  const handleCancelAutomationCodexLogin = async () => {
+    stopAutomationCodexLoginPolling();
+    await runCancelAutomationCodexLogin({ environmentId, input: {} });
+    setAutomationCodexLoginFlow(null);
+  };
+
+  const handleDisconnectAutomationCodex = async () => {
+    const confirmed = await confirmTeamDestructiveAction(
+      gt`Disconnect the team ChatGPT Enterprise account used by team scheduled threads?`,
+    );
+    if (!confirmed) return;
+    stopAutomationCodexLoginPolling();
+    setDisconnectingAutomationCodex(true);
+    const result = await runDisconnectAutomationCodex({ environmentId, input: {} });
+    setDisconnectingAutomationCodex(false);
+    if (result._tag === "Success") {
+      setAutomationCodexLoginFlow(null);
+      toastManager.add({
+        type: "success",
+        title: gt`Disconnected team Codex account`,
+      });
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      reportError(gt`Could not disconnect team Codex account`, squashAtomCommandFailure(result));
+    }
+  };
+
+  const effectiveCodexAuth = myCodexAuth ?? codexLoginFlow?.codexAuth ?? null;
+  const isMemberCodexConnected = effectiveCodexAuth?.connected === true;
+  const isCodexLoginPending = !isMemberCodexConnected && codexLoginFlow?.status === "pending";
+  const effectiveAutomationCodexAuth =
+    automationCodexAuth ?? automationCodexLoginFlow?.codexAuth ?? null;
+  const isAutomationCodexConnected = effectiveAutomationCodexAuth?.connected === true;
+  const isAutomationCodexLoginPending =
+    !isAutomationCodexConnected && automationCodexLoginFlow?.status === "pending";
+  const automationCodexUpdaterPseudo = automationCodexAuth?.updatedByMemberId
+    ? (memberById.get(automationCodexAuth.updatedByMemberId)?.pseudo ?? null)
+    : null;
 
   const reportError = (title: string, error: unknown) => {
     toastManager.add({
@@ -114,14 +432,17 @@ export function TeamProvidersSettingsSection({
   };
 
   const resetForm = (closeForm = true) => {
+    const defaults = DRIVER_PROXY_DEFAULTS.claudeAgent!;
     setEditingProviderId(null);
     setEditingHasSecret(false);
     setClearSecretInput(false);
     setInstanceIdInput("");
+    setDriverInput("claudeAgent");
+    setStrategyInput(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent")));
     setDisplayNameInput("");
-    setUpstreamBaseUrlInput("");
-    setApiKeyHeaderInput("");
-    setApiKeyPrefixInput("");
+    setUpstreamBaseUrlInput(defaults.upstreamBaseUrl);
+    setApiKeyHeaderInput(defaults.apiKeyHeader);
+    setApiKeyPrefixInput(defaults.apiKeyPrefix);
     setApiKeyInput("");
     setEnabledInput(true);
     if (closeForm) setShowForm(false);
@@ -170,7 +491,12 @@ export function TeamProvidersSettingsSection({
         deliveryStrategy: strategyInput,
         upstreamBaseUrl: upstreamBaseUrlInput.trim() || null,
         apiKeyHeader: apiKeyHeaderInput.trim() || null,
-        apiKeyPrefix: apiKeyPrefixInput.length > 0 ? apiKeyPrefixInput : null,
+        apiKeyPrefix:
+          apiKeyPrefixInput.length > 0
+            ? apiKeyPrefixInput
+            : apiKeyHeaderInput.trim().length > 0
+              ? ""
+              : null,
         enabled: enabledInput,
         ...(clearSecretInput ? { clearSecret: true } : {}),
 
@@ -414,6 +740,20 @@ export function TeamProvidersSettingsSection({
                     setStrategyInput(
                       defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make(value)),
                     );
+                    if (editingProviderId === null) {
+                      const preset = DRIVER_PROXY_DEFAULTS[value];
+                      if (preset !== undefined) {
+                        if (matchesAnyDriverProxyDefault("upstreamBaseUrl", upstreamBaseUrlInput)) {
+                          setUpstreamBaseUrlInput(preset.upstreamBaseUrl);
+                        }
+                        if (matchesAnyDriverProxyDefault("apiKeyHeader", apiKeyHeaderInput)) {
+                          setApiKeyHeaderInput(preset.apiKeyHeader);
+                        }
+                        if (matchesAnyDriverProxyDefault("apiKeyPrefix", apiKeyPrefixInput)) {
+                          setApiKeyPrefixInput(preset.apiKeyPrefix);
+                        }
+                      }
+                    }
                   }}
                 >
                   <SelectTrigger
@@ -424,7 +764,7 @@ export function TeamProvidersSettingsSection({
                   </SelectTrigger>
                   <SelectPopup>
                     {TEAM_PROVIDER_DRIVER_OPTIONS.filter((option) =>
-                      ["codex", "claudeAgent", "opencode", "pi"].includes(option.value),
+                      isTeamProxyProviderDriver(option.value),
                     ).map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
@@ -580,6 +920,316 @@ export function TeamProvidersSettingsSection({
               </div>
             </div>
           </form>
+        </SettingsRow>
+      ) : null}
+
+      {singleAccountMode && (canManage || allowMemberCodexLogin) ? (
+        <SettingsRow
+          title={gt`Per-member Codex (ChatGPT Enterprise)`}
+          description={gt`Optional per-member isolated ChatGPT Enterprise login for Codex. Teammates use their own isolated account for interactive chats, and admins can optionally configure a dedicated team ChatGPT Enterprise account for team scheduled threads.`}
+        >
+          <div className="mt-2 space-y-3 pb-3" data-testid="team-member-codex-section">
+            {canManage ? (
+              <label className="flex items-center gap-2 text-xs text-foreground">
+                <Switch
+                  checked={allowMemberCodexLogin}
+                  disabled={togglingMemberCodex}
+                  onCheckedChange={(checked) => void handleToggleAllowMemberCodexLogin(checked)}
+                  data-testid="team-member-codex-toggle"
+                />
+                <span>
+                  <T>Allow teammates to sign in with their own ChatGPT Enterprise account</T>
+                </span>
+              </label>
+            ) : null}
+
+            {allowMemberCodexLogin &&
+            currentMember !== null &&
+            currentMember.status === "active" ? (
+              <div
+                className="space-y-2 rounded-lg border border-border/70 px-3 py-2.5"
+                data-testid="team-member-codex-card"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-medium">
+                      <T>Your Codex account</T>
+                    </span>
+                    {isMemberCodexConnected ? (
+                      <Badge variant="success" size="sm" data-testid="team-member-codex-connected">
+                        <CheckCircle2Icon className="mr-1 size-3" />
+                        <T>Connected</T>
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        size="sm"
+                        data-testid="team-member-codex-not-connected"
+                      >
+                        <T>Not connected</T>
+                      </Badge>
+                    )}
+                    {isMemberCodexConnected && effectiveCodexAuth?.planType ? (
+                      <Badge variant="secondary" size="sm">
+                        {effectiveCodexAuth.planType}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {isMemberCodexConnected ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={disconnectingCodex}
+                        onClick={() => void handleDisconnectMyCodex()}
+                        data-testid="team-member-codex-disconnect"
+                      >
+                        {disconnectingCodex ? <Spinner className="size-3" /> : <LogOutIcon />}
+                        <T>Disconnect</T>
+                      </Button>
+                    ) : isCodexLoginPending ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => void handleCancelMyCodexLogin()}
+                        data-testid="team-member-codex-cancel"
+                      >
+                        <T>Cancel</T>
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={startingCodexLogin}
+                        onClick={() => void handleStartMyCodexLogin()}
+                        data-testid="team-member-codex-connect"
+                      >
+                        {startingCodexLogin ? <Spinner className="size-3" /> : <KeyRoundIcon />}
+                        <T>Connect ChatGPT account</T>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {isMemberCodexConnected ? (
+                  <p className="text-xs text-muted-foreground">
+                    {effectiveCodexAuth?.accountLabel ? (
+                      <T>
+                        Signed in as <Var>{effectiveCodexAuth.accountLabel}</Var> in your isolated
+                        Codex profile.
+                      </T>
+                    ) : (
+                      <T>Signed in with your own isolated ChatGPT Codex profile.</T>
+                    )}
+                  </p>
+                ) : isCodexLoginPending && codexLoginFlow?.verificationUrl ? (
+                  <div
+                    className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-2.5 text-xs"
+                    data-testid="team-member-codex-device-flow"
+                  >
+                    <p className="text-muted-foreground">
+                      <T>
+                        Open the verification link in your browser and enter this one-time code to
+                        connect your own ChatGPT Enterprise account:
+                      </T>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {codexLoginFlow.userCode ? (
+                        <code
+                          className="rounded border border-border bg-background px-2 py-1 font-mono text-sm font-semibold tracking-wider text-foreground"
+                          data-testid="team-member-codex-user-code"
+                        >
+                          {codexLoginFlow.userCode}
+                        </code>
+                      ) : null}
+                      <a
+                        href={codexLoginFlow.verificationUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2"
+                      >
+                        <span>{codexLoginFlow.verificationUrl}</span>
+                        <ExternalLinkIcon className="size-3" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Spinner className="size-3" />
+                      <span>
+                        <T>Waiting for sign-in confirmation…</T>
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Optional. Teammates without a ChatGPT Enterprise account can use all other
+                      configured Team Providers seamlessly.
+                    </T>
+                  </p>
+                )}
+              </div>
+            ) : null}
+
+            {allowMemberCodexLogin &&
+            currentMember !== null &&
+            currentMember.status === "active" ? (
+              <div
+                className="space-y-2 rounded-lg border border-border/70 px-3 py-2.5"
+                data-testid="team-automation-codex-card"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-medium">
+                      <T>Team scheduled threads Codex account</T>
+                    </span>
+                    {isAutomationCodexConnected ? (
+                      <Badge
+                        variant="success"
+                        size="sm"
+                        data-testid="team-automation-codex-connected"
+                      >
+                        <CheckCircle2Icon className="mr-1 size-3" />
+                        <T>Connected</T>
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        size="sm"
+                        data-testid="team-automation-codex-not-connected"
+                      >
+                        <T>Not connected</T>
+                      </Badge>
+                    )}
+                    {isAutomationCodexConnected && effectiveAutomationCodexAuth?.planType ? (
+                      <Badge variant="secondary" size="sm">
+                        {effectiveAutomationCodexAuth.planType}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {canManage ? (
+                    <div className="flex items-center gap-1.5">
+                      {isAutomationCodexConnected ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={disconnectingAutomationCodex}
+                          onClick={() => void handleDisconnectAutomationCodex()}
+                          data-testid="team-automation-codex-disconnect"
+                        >
+                          {disconnectingAutomationCodex ? (
+                            <Spinner className="size-3" />
+                          ) : (
+                            <LogOutIcon />
+                          )}
+                          <T>Disconnect</T>
+                        </Button>
+                      ) : isAutomationCodexLoginPending ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => void handleCancelAutomationCodexLogin()}
+                          data-testid="team-automation-codex-cancel"
+                        >
+                          <T>Cancel</T>
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={startingAutomationCodexLogin}
+                          onClick={() => void handleStartAutomationCodexLogin()}
+                          data-testid="team-automation-codex-connect"
+                        >
+                          {startingAutomationCodexLogin ? (
+                            <Spinner className="size-3" />
+                          ) : (
+                            <KeyRoundIcon />
+                          )}
+                          <T>Connect team ChatGPT account</T>
+                        </Button>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+
+                {isAutomationCodexConnected ? (
+                  <p className="text-xs text-muted-foreground">
+                    {effectiveAutomationCodexAuth?.accountLabel ? (
+                      automationCodexUpdaterPseudo ? (
+                        <T>
+                          Signed in as <Var>{effectiveAutomationCodexAuth.accountLabel}</Var>{" "}
+                          (configured by <Var>{automationCodexUpdaterPseudo}</Var>). Used
+                          exclusively by team-owned scheduled threads running on this server.
+                        </T>
+                      ) : (
+                        <T>
+                          Signed in as <Var>{effectiveAutomationCodexAuth.accountLabel}</Var>. Used
+                          exclusively by team-owned scheduled threads running on this server.
+                        </T>
+                      )
+                    ) : (
+                      <T>
+                        Connected in an isolated team automation profile. Used exclusively by
+                        team-owned scheduled threads running on this server.
+                      </T>
+                    )}
+                  </p>
+                ) : canManage &&
+                  isAutomationCodexLoginPending &&
+                  automationCodexLoginFlow?.verificationUrl ? (
+                  <div
+                    className="space-y-2 rounded-md border border-border/60 bg-muted/30 p-2.5 text-xs"
+                    data-testid="team-automation-codex-device-flow"
+                  >
+                    <p className="text-muted-foreground">
+                      <T>
+                        Open the verification link in your browser and enter this one-time code to
+                        connect a dedicated team ChatGPT Enterprise account for scheduled threads:
+                      </T>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {automationCodexLoginFlow.userCode ? (
+                        <code
+                          className="rounded border border-border bg-background px-2 py-1 font-mono text-sm font-semibold tracking-wider text-foreground"
+                          data-testid="team-automation-codex-user-code"
+                        >
+                          {automationCodexLoginFlow.userCode}
+                        </code>
+                      ) : null}
+                      <a
+                        href={automationCodexLoginFlow.verificationUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2"
+                      >
+                        <span>{automationCodexLoginFlow.verificationUrl}</span>
+                        <ExternalLinkIcon className="size-3" />
+                      </a>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-muted-foreground">
+                      <Spinner className="size-3" />
+                      <span>
+                        <T>Waiting for sign-in confirmation…</T>
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    <T>
+                      Dedicated ChatGPT Enterprise account used only by team-owned scheduled threads
+                      running on this shared server. Never usable by interactive member chats.
+                    </T>
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
         </SettingsRow>
       ) : null}
 

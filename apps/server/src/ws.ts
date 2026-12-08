@@ -2380,11 +2380,15 @@ export const layerWsRpc = (
             projectOpt.value.repositoryIdentity?.canonicalKey ??
             null)
           : null;
+        const actingMemberOpt = yield* teamService
+          .resolveMemberIdForSession(currentSession.sessionId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
         yield* teamProviderManagerOption.value
           .assertProviderAllowedForProject({
             projectId,
             repoIdentityKey,
             instanceId,
+            ...(Option.isSome(actingMemberOpt) ? { actingMemberId: actingMemberOpt.value } : {}),
           })
           .pipe(
             Effect.mapError(

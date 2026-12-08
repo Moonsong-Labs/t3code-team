@@ -1087,6 +1087,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const {
     providerInstanceEntries,
     remoteOnlyTeamProviders,
+    memberCodexConnectAvailable,
     selectedProviderEntry,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
@@ -2976,6 +2977,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         lockedContinuationGroupKey={lockedContinuationGroupKey}
         providerInstanceEntries={providerInstanceEntries}
         remoteOnlyTeamProviders={remoteOnlyTeamProviders}
+        memberCodexConnectAvailable={memberCodexConnectAvailable}
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}

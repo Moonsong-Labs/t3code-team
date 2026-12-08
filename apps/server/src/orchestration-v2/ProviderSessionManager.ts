@@ -5,6 +5,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
+  isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -4126,14 +4127,20 @@ export const layerWithOptions = (
                 hasExplicitTeamPrincipal &&
                 baseEntry !== undefined &&
                 hasOtherMember(baseEntry, nextAuthor, nextAutomationKey);
+              const isMemberCodexSession = isTeamMemberCodexInstanceId(
+                input.modelSelection.instanceId,
+              );
               // Isolate multi-thread sessions per thread when bwrap sandboxing is active (each
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
+              // Per-member Codex sessions ALWAYS isolate by principal so two members never share a CODEX_HOME process.
               let effectiveProviderSessionId =
                 teamBwrapSandbox || processSandbox.enabled
                   ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
                   : principalSessionId !== undefined &&
-                      (existingPrincipalEntry !== undefined || baseOccupiedByOtherMember)
+                      (isMemberCodexSession ||
+                        existingPrincipalEntry !== undefined ||
+                        baseOccupiedByOtherMember)
                     ? principalSessionId
                     : baseSessionId;
               // Never re-attach to a busy multi-thread session carrying a stale GitHub credential generation.
@@ -4250,11 +4257,71 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const memberCodexSessionEnv =
+                isMemberCodexSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value
+                      .resolveMemberCodexSessionEnvironment({
+                        virtualInstanceId: input.modelSelection.instanceId,
+                        actingMemberId: input.actingMemberId ?? null,
+                        ...(input.teamAutomation !== undefined && input.teamAutomation !== null
+                          ? { isTeamAutomation: true }
+                          : {}),
+                      })
+                      .pipe(
+                        Effect.onError(() =>
+                          dropReservation.pipe(
+                            Effect.andThen(
+                              prepared.issued
+                                ? clearMcpSession(input.threadId, mcpCredentialId)
+                                : Effect.void,
+                            ),
+                            Effect.ensuring(
+                              closeScopeWithin(sessionScope, {
+                                providerSessionId: effectiveProviderSessionId,
+                                reason: "open_failed",
+                              }),
+                            ),
+                          ),
+                        ),
+                        Effect.mapError(
+                          (cause) =>
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause,
+                            }),
+                        ),
+                      )
+                  : isMemberCodexSession
+                    ? yield* dropReservation.pipe(
+                        Effect.andThen(
+                          prepared.issued
+                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            : Effect.void,
+                        ),
+                        Effect.ensuring(
+                          closeScopeWithin(sessionScope, {
+                            providerSessionId: effectiveProviderSessionId,
+                            reason: "open_failed",
+                          }),
+                        ),
+                        Effect.andThen(
+                          Effect.fail(
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause: "Per-member Codex requires TeamProviderManager.",
+                            }),
+                          ),
+                        ),
+                      )
+                    : null;
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
                   : Option.isSome(teamProviderManagerOption) &&
-                      isTeamProviderInstanceId(input.modelSelection.instanceId)
+                      isTeamProviderInstanceId(input.modelSelection.instanceId) &&
+                      !isMemberCodexSession
                     ? yield* teamProviderManagerOption.value
                         .issueInternalProxySessionToken({
                           virtualInstanceId: input.modelSelection.instanceId,
@@ -4316,11 +4383,14 @@ export const layerWithOptions = (
                       )
                   : null;
               const mergedSessionEnvOverride: Readonly<Record<string, string>> | null =
-                teamProxySessionEnv === null && teamGitHubSessionEnv === null
+                teamProxySessionEnv === null &&
+                teamGitHubSessionEnv === null &&
+                memberCodexSessionEnv === null
                   ? null
                   : Object.assign(
                       {} as Record<string, string>,
                       teamProxySessionEnv,
+                      memberCodexSessionEnv,
                       teamGitHubSessionEnv,
                     );
               const runtime = yield* installationGate

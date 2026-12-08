@@ -4,7 +4,11 @@ import {
   teamScheduledTaskActions,
 } from "../team/TeamScheduledTaskControls";
 import { scheduledTaskEnvironment, taskRunsOnEnvironment } from "../team/scheduledTaskEnvironment";
-import { isTeamProviderInstanceIdForTeam, type TeamThreadOwnerKind } from "@t3tools/contracts";
+import {
+  isTeamMemberCodexInstanceId,
+  isTeamProviderInstanceIdForTeam,
+  type TeamThreadOwnerKind,
+} from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -1847,13 +1851,31 @@ function ScheduledTaskEditorForm({
     ? resolveProjectTeamAssignment({ project: selectedProject, teamStates })
     : null;
   const teamId = teamState?.team?.id;
+  const allowTeamScheduledCodex =
+    teamState?.team?.allowMemberCodexLogin === true &&
+    singleAccountMode &&
+    rpcEnvironmentId === environmentId &&
+    (ownerKind === "team"
+      ? teamState.automationCodexAuth?.connected === true
+      : teamState.myCodexAuth?.connected === true);
   const providers =
     teamId && (singleAccountMode || ownerKind === "member" || rpcEnvironmentId !== environmentId)
-      ? allProviders.filter(({ instanceId }) => isTeamProviderInstanceIdForTeam(instanceId, teamId))
+      ? allProviders.filter(
+          ({ instanceId }) =>
+            isTeamProviderInstanceIdForTeam(instanceId, teamId) &&
+            !(isTeamMemberCodexInstanceId(instanceId, teamId) && !allowTeamScheduledCodex),
+        )
       : filterProviderEntriesForTeamProject({
           entries: allProviders,
           teamAssignment: selectedTeamAssignment,
-        });
+        }).filter(
+          ({ instanceId }) =>
+            !(
+              teamId &&
+              isTeamMemberCodexInstanceId(instanceId, teamId) &&
+              !allowTeamScheduledCodex
+            ),
+        );
   const automaticBaseRef =
     draft.workspaceMode === "worktree" && !trimAsciiWhitespace(draft.baseRef);
   const automaticBaseRefs = usePaginatedBranches({

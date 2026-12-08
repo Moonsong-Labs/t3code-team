@@ -263,6 +263,7 @@ export type TeamType = typeof TeamType.Type;
 
 export const TeamWorkspace = Schema.Struct({
   publicServerUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  allowMemberCodexLogin: Schema.optionalKey(Schema.Boolean),
   creatorMemberId: Schema.NullOr(TeamMemberId),
   teamType: TeamType,
   id: TeamId,
@@ -1027,6 +1028,34 @@ export const TeamThreadNoteDeletedPayload = Schema.Struct({
 });
 export type TeamThreadNoteDeletedPayload = typeof TeamThreadNoteDeletedPayload.Type;
 
+export const TEAM_SERVER_SESSION_TOKEN_PENDING = "team-server-session-token-pending";
+
+export const TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID = ProviderInstanceId.make("member-codex");
+
+export function makeTeamMemberCodexInstanceId(teamId: TeamId): ProviderInstanceId {
+  return makeTeamProviderInstanceId(teamId, TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID);
+}
+
+export function isTeamMemberCodexInstanceId(instanceId: string, teamId?: TeamId): boolean {
+  const parsed = parseTeamProviderInstanceId(instanceId);
+  if (parsed === null) return false;
+  if (parsed.sourceInstanceId !== TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID) return false;
+  return teamId === undefined || parsed.teamId === teamId;
+}
+
+const TEAM_PROXY_PROVIDER_DRIVERS = [
+  "antigravity",
+  "codex",
+  "claudeAgent",
+  "opencode",
+  "pi",
+] as const;
+export type TeamProxyProviderDriver = (typeof TEAM_PROXY_PROVIDER_DRIVERS)[number];
+
+export function isTeamProxyProviderDriver(driver: string): driver is TeamProxyProviderDriver {
+  return (TEAM_PROXY_PROVIDER_DRIVERS as ReadonlyArray<string>).includes(driver);
+}
+
 export const TeamProviderDeliveryStrategy = Schema.Literals(["proxy", "remote-only"]);
 export type TeamProviderDeliveryStrategy = typeof TeamProviderDeliveryStrategy.Type;
 
@@ -1038,7 +1067,7 @@ export function defaultTeamProviderDeliveryStrategy(
   driver: ProviderDriverKind,
   options?: { readonly hasUpstreamBaseUrl?: boolean },
 ): TeamProviderDeliveryStrategy {
-  if (options?.hasUpstreamBaseUrl || ["codex", "claudeAgent", "opencode", "pi"].includes(driver)) {
+  if (options?.hasUpstreamBaseUrl || isTeamProxyProviderDriver(driver)) {
     return "proxy";
   }
 
@@ -1083,6 +1112,68 @@ export const TeamListProviderUsageResult = Schema.Struct({
   usage: Schema.Array(TeamProviderUsageSummary),
 });
 export type TeamListProviderUsageResult = typeof TeamListProviderUsageResult.Type;
+
+export const TeamMemberCodexAuthStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  accountLabel: Schema.NullOr(TrimmedNonEmptyString),
+  planType: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  connectedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type TeamMemberCodexAuthStatus = typeof TeamMemberCodexAuthStatus.Type;
+
+export const TeamSetAllowMemberCodexLoginInput = Schema.Struct({
+  allowMemberCodexLogin: Schema.Boolean,
+});
+export type TeamSetAllowMemberCodexLoginInput = typeof TeamSetAllowMemberCodexLoginInput.Type;
+
+export const TeamAutomationCodexAuthStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  accountLabel: Schema.NullOr(TrimmedNonEmptyString),
+  planType: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  updatedByMemberId: Schema.optionalKey(Schema.NullOr(TeamMemberId)),
+  connectedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type TeamAutomationCodexAuthStatus = typeof TeamAutomationCodexAuthStatus.Type;
+
+export const TeamMemberCodexLoginMode = Schema.Literals(["deviceCode", "browser"]);
+export type TeamMemberCodexLoginMode = typeof TeamMemberCodexLoginMode.Type;
+
+export const TeamStartMyCodexLoginInput = Schema.Struct({
+  mode: Schema.optionalKey(TeamMemberCodexLoginMode),
+});
+export type TeamStartMyCodexLoginInput = typeof TeamStartMyCodexLoginInput.Type;
+
+export const TeamMemberCodexLoginFlowState = Schema.Literals([
+  "idle",
+  "pending",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type TeamMemberCodexLoginFlowState = typeof TeamMemberCodexLoginFlowState.Type;
+
+export const TeamMemberCodexLoginStatusResult = Schema.Struct({
+  flowId: Schema.NullOr(TrimmedNonEmptyString),
+  status: TeamMemberCodexLoginFlowState,
+  mode: Schema.NullOr(TeamMemberCodexLoginMode),
+  verificationUrl: Schema.NullOr(TrimmedNonEmptyString),
+  userCode: Schema.NullOr(TrimmedNonEmptyString),
+  error: Schema.NullOr(Schema.String),
+  codexAuth: Schema.NullOr(TeamMemberCodexAuthStatus),
+});
+export type TeamMemberCodexLoginStatusResult = typeof TeamMemberCodexLoginStatusResult.Type;
+
+export const TeamCancelMyCodexLoginResult = Schema.Struct({
+  cancelled: Schema.Boolean,
+});
+export type TeamCancelMyCodexLoginResult = typeof TeamCancelMyCodexLoginResult.Type;
+
+export const TeamDisconnectMyCodexResult = Schema.Struct({
+  disconnected: Schema.Boolean,
+});
+export type TeamDisconnectMyCodexResult = typeof TeamDisconnectMyCodexResult.Type;
 
 const TEAM_SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const TeamSkillSlug = TrimmedNonEmptyString.check(Schema.isPattern(TEAM_SKILL_SLUG_PATTERN));
@@ -1495,6 +1586,10 @@ export const TeamStateSnapshot = Schema.Struct({
   assetsRevision: Schema.optionalKey(NonNegativeInt),
   /** Strictly scoped to `currentMember` — never populated for other members. */
   myGitHubIdentity: Schema.optionalKey(Schema.NullOr(TeamGitHubIdentity)),
+  /** Strictly scoped to `currentMember` — never populated for other members. */
+  myCodexAuth: Schema.optionalKey(Schema.NullOr(TeamMemberCodexAuthStatus)),
+  /** Dedicated team automation Codex (ChatGPT Enterprise) account used only for team scheduled tasks. */
+  automationCodexAuth: Schema.optionalKey(Schema.NullOr(TeamAutomationCodexAuthStatus)),
   /** Visible only to `owner`/`admin` — null for `modo`/`regular`. */
   automationGitHubIdentity: Schema.optionalKey(Schema.NullOr(TeamAutomationGitHubIdentity)),
   /** Safe team-level GitHub OAuth / GitHub App configuration (never includes `clientSecret`). */
@@ -1674,6 +1769,19 @@ export const TeamStateStreamEvent = Schema.Union([
     version: Schema.Literal(1),
     type: Schema.Literal("queuedMessageNotification"),
     payload: TeamQueuedMessageNotification,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("myCodexAuthUpdated"),
+    payload: Schema.Struct({
+      memberId: TeamMemberId,
+      codexAuth: Schema.NullOr(TeamMemberCodexAuthStatus),
+    }),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("automationCodexAuthUpdated"),
+    payload: Schema.NullOr(TeamAutomationCodexAuthStatus),
   }),
 ]);
 export type TeamStateStreamEvent = typeof TeamStateStreamEvent.Type;
@@ -1859,6 +1967,9 @@ export const TeamCreateMemberReconnectLinkResult = Schema.Struct({
 export const TeamReconnectRequest = Schema.Struct({
   token: TrimmedNonEmptyString,
   establishBrowserSession: Schema.optionalKey(Schema.Boolean),
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  clientDeviceType: Schema.optionalKey(AuthClientMetadataDeviceType),
+  clientOs: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export const TeamReconnectPreview = Schema.Struct({
   teamName: TrimmedNonEmptyString,

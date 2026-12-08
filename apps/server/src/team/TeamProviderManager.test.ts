@@ -7,10 +7,14 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  TEAM_SERVER_SESSION_TOKEN_PENDING,
   TeamId,
   TeamMemberId,
   TeamProviderId,
   TeamPrepromptId,
+  TeamSkillId,
+  TeamSkillSlug,
+  makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   type TeamProvider,
 } from "@t3tools/contracts";
@@ -29,7 +33,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import {
+  antigravityAuthConfigIssue,
+  buildAntigravityAcpSpawnInput,
+} from "../provider/antigravityAuthSupport.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
+import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 
@@ -42,13 +51,19 @@ const makeTestLayer = () => {
   const secrets = ServerSecretStore.layer.pipe(Layer.provide(config));
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
   const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
+  const memberCodex = TeamMemberCodexService.layer.pipe(
+    Layer.provideMerge(assetsRepo),
+    Layer.provideMerge(persistence),
+    Layer.provideMerge(config),
+  );
   const manager = TeamProviderManager.layer.pipe(
+    Layer.provideMerge(memberCodex),
     Layer.provideMerge(assetsRepo),
     Layer.provideMerge(teamRepo),
     Layer.provideMerge(secrets),
     Layer.provideMerge(config),
   );
-  return Layer.mergeAll(manager, assetsRepo, teamRepo, secrets, config, persistence);
+  return Layer.mergeAll(manager, memberCodex, assetsRepo, teamRepo, secrets, config, persistence);
 };
 
 const makeTeamProvider = (
@@ -546,5 +561,363 @@ describe("TeamProviderManager compliance", () => {
       expect(yield* fs.exists(tokenFile)).toBe(false);
       expect(yield* sql`SELECT * FROM team_retired_provider_profiles`).toEqual([]);
     }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "provisions antigravity proxy with ephemeral GEMINI_API_KEY precedence and strips ambient ANTHROPIC_AUTH_TOKEN",
+    () =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const teamId = TeamId.make("team-proxy-env");
+        const ownerId = TeamMemberId.make("member-owner");
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+
+        yield* teamRepo.initializeWorkspace({
+          team: {
+            id: teamId,
+            name: "Acme",
+            teamType: "professional",
+            creatorMemberId: ownerId,
+            defaultViewId: TeamViewId.make("view-default"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          owner: {
+            id: ownerId,
+            teamId,
+            pseudo: "alice",
+            role: "owner",
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
+          ownerSessionId: "sess-owner" as never,
+        });
+
+        yield* assetsRepo.upsertProvider({
+          id: TeamProviderId.make("tp-agy"),
+          teamId,
+          providerInstanceId: ProviderInstanceId.make("team-gemini"),
+          driver: ProviderDriverKind.make("antigravity"),
+          displayName: "Team Antigravity",
+          deliveryStrategy: "proxy",
+          upstreamBaseUrl: "https://generativelanguage.googleapis.com",
+          apiKeyHeader: "x-goog-api-key",
+          apiKeyPrefix: "",
+          secretKey: "team-secret-agy",
+          config: {},
+          enabled: true,
+          updatedByMemberId: ownerId,
+          now,
+        });
+        yield* assetsRepo.upsertProvider({
+          id: TeamProviderId.make("tp-claude"),
+          teamId,
+          providerInstanceId: ProviderInstanceId.make("team-claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Team Claude",
+          deliveryStrategy: "proxy",
+          upstreamBaseUrl: "https://train.msldev.io",
+          apiKeyHeader: "Authorization",
+          apiKeyPrefix: "Bearer ",
+          secretKey: "team-secret-claude",
+          config: {},
+          enabled: true,
+          updatedByMemberId: ownerId,
+          now,
+        });
+
+        const virtualConfigs = yield* manager.getVirtualProviderConfigs;
+        const agyId = makeTeamProviderInstanceId(teamId, ProviderInstanceId.make("team-gemini"));
+        const claudeId = makeTeamProviderInstanceId(teamId, ProviderInstanceId.make("team-claude"));
+        const agyConfig = virtualConfigs[agyId];
+        const claudeConfig = virtualConfigs[claudeId];
+        expect(agyConfig).toBeDefined();
+        expect(claudeConfig).toBeDefined();
+
+        // Ambient ANTHROPIC_AUTH_TOKEN is explicitly stripped to empty string.
+        const claudeAuthTokenEnv = claudeConfig!.environment?.find(
+          (entry) => entry.name === "ANTHROPIC_AUTH_TOKEN",
+        );
+        expect(claudeAuthTokenEnv).toEqual({
+          name: "ANTHROPIC_AUTH_TOKEN",
+          value: "",
+          sensitive: false,
+        });
+
+        // Antigravity placeholder satisfies antigravityAuthConfigIssue, while an ephemeral session
+        // GEMINI_API_KEY + GOOGLE_GEMINI_BASE_URL always win over the pending placeholder.
+        const agyRawConfig = (agyConfig!.config ?? {}) as Record<string, unknown>;
+        expect(agyRawConfig.authMethod).toBe("gemini-api-key");
+        expect(agyRawConfig.apiKey).toBe(TEAM_SERVER_SESSION_TOKEN_PENDING);
+        const agyAuth = {
+          authMethod: "gemini-api-key" as const,
+          apiKey: String(agyRawConfig.apiKey),
+          gcpProject: "",
+          gcpLocation: "",
+        };
+        expect(antigravityAuthConfigIssue(agyAuth)).toBeNull();
+
+        const proxyUrl = agyConfig!.environment?.find(
+          (entry) => entry.name === "GOOGLE_GEMINI_BASE_URL",
+        )?.value;
+        expect(proxyUrl).toContain("/api/team/provider-proxy/team-gemini");
+        if (typeof proxyUrl !== "string") {
+          throw new Error("Expected string GOOGLE_GEMINI_BASE_URL on antigravity virtual config");
+        }
+
+        const spawn = buildAntigravityAcpSpawnInput({
+          installation: { executablePath: "/usr/bin/agy" },
+          profile: {
+            platform: "linux",
+            geminiHome: "/tmp/gemini-home",
+            acpDirectory: "/tmp/gemini-home/antigravity-acp",
+            tokenPath: "/tmp/gemini-home/antigravity-acp/acp_token.json",
+            browserCommand: "'/usr/bin/node' -e ''",
+          },
+          cwd: "/tmp/work",
+          baseEnv: {
+            GOOGLE_GEMINI_BASE_URL: proxyUrl,
+            GEMINI_API_KEY: "t3teamint_ephemeral_token_123",
+          },
+          auth: agyAuth,
+        });
+        expect(spawn.env?.GEMINI_API_KEY).toBe("t3teamint_ephemeral_token_123");
+        expect(spawn.env?.GOOGLE_GEMINI_BASE_URL).toBe(proxyUrl);
+
+        // Personal explicit API key still overrides any ambient GEMINI_API_KEY.
+        const personalSpawn = buildAntigravityAcpSpawnInput({
+          installation: { executablePath: "/usr/bin/agy" },
+          profile: {
+            platform: "linux",
+            geminiHome: "/tmp/gemini-home",
+            acpDirectory: "/tmp/gemini-home/antigravity-acp",
+            tokenPath: "/tmp/gemini-home/antigravity-acp/acp_token.json",
+            browserCommand: "'/usr/bin/node' -e ''",
+          },
+          cwd: "/tmp/work",
+          baseEnv: { GEMINI_API_KEY: "ambient-should-not-win" },
+          auth: {
+            authMethod: "gemini-api-key",
+            apiKey: "explicit-personal-key",
+            gcpProject: "",
+            gcpLocation: "",
+          },
+        });
+        expect(personalSpawn.env?.GEMINI_API_KEY).toBe("explicit-personal-key");
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "enforces strict per-member Codex isolation, graceful partial adoption, team-automation denial, and credential purge",
+    () =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const memberCodex = yield* TeamMemberCodexService.TeamMemberCodexService;
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const teamId = TeamId.make("team-member-codex");
+        const aliceId = TeamMemberId.make("member-alice");
+        const bobId = TeamMemberId.make("member-bob");
+        const projectId = ProjectId.make("proj-1");
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+
+        yield* teamRepo.initializeWorkspace({
+          team: {
+            id: teamId,
+            name: "Acme",
+            teamType: "professional",
+            creatorMemberId: aliceId,
+            defaultViewId: TeamViewId.make("view-default"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          owner: {
+            id: aliceId,
+            teamId,
+            pseudo: "alice",
+            role: "owner",
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
+          ownerSessionId: "sess-alice" as never,
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at)
+          VALUES (${bobId}, ${teamId}, 'bob', 'regular', 'active', ${now}, ${now})
+        `;
+        yield* teamRepo.setAllowMemberCodexLogin({
+          teamId,
+          allowMemberCodexLogin: true,
+          updatedAt: now,
+        });
+        yield* assetsRepo.upsertProvider({
+          id: TeamProviderId.make("tp-claude"),
+          teamId,
+          providerInstanceId: ProviderInstanceId.make("company-claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+          displayName: "Company Claude",
+          deliveryStrategy: "proxy",
+          upstreamBaseUrl: "https://train.msldev.io",
+          apiKeyHeader: "Authorization",
+          apiKeyPrefix: "Bearer ",
+          secretKey: "team-secret-claude",
+          config: {},
+          enabled: true,
+          updatedByMemberId: aliceId,
+          now,
+        });
+        yield* assetsRepo.upsertSkill({
+          id: TeamSkillId.make("skill-codex-1"),
+          teamId,
+          slug: TeamSkillSlug.make("team-codex-rule"),
+          providerDriver: ProviderDriverKind.make("codex"),
+          skillMd: "---\nname: team-codex-rule\ndescription: Team rule\n---\n# Team rule\n",
+          references: [],
+          enabled: true,
+          contentHash: "hash-1",
+          updatedByMemberId: aliceId,
+          now,
+        });
+        yield* assetsRepo.upsertPreprompt({
+          id: TeamPrepromptId.make("pp-codex-1"),
+          teamId,
+          name: "Codex Standards",
+          providerDriver: ProviderDriverKind.make("codex"),
+          injectionScope: "thread",
+          content: "Always run tests before merging.",
+          enabled: true,
+          contentHash: "hash-pp-1",
+          updatedByMemberId: aliceId,
+          now,
+        });
+
+        const memberCodexId = makeTeamMemberCodexInstanceId(teamId);
+        const claudeId = makeTeamProviderInstanceId(
+          teamId,
+          ProviderInstanceId.make("company-claude"),
+        );
+
+        // Virtual provider config appears when enabled on the Professional Team server.
+        const virtualConfigs = yield* manager.getVirtualProviderConfigs;
+        expect(virtualConfigs[memberCodexId]).toBeDefined();
+        expect(virtualConfigs[memberCodexId]!.driver).toBe("codex");
+
+        // Write valid isolated ChatGPT Enterprise auth.json ONLY for Alice (not Bob).
+        const aliceCodexHome = memberCodex.resolveMemberCodexHome(teamId, aliceId);
+        const bobCodexHome = memberCodex.resolveMemberCodexHome(teamId, bobId);
+        expect(aliceCodexHome).not.toBe(bobCodexHome);
+        yield* fs.makeDirectory(aliceCodexHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(aliceCodexHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: { access_token: "alice-chatgpt-access-token" },
+          }),
+        );
+
+        // Alice can run on member-codex and receives strictly Alice's isolated CODEX_HOME with team assets.
+        const aliceEnv = yield* manager.resolveMemberCodexSessionEnvironment({
+          virtualInstanceId: memberCodexId,
+          actingMemberId: aliceId,
+        });
+        expect(aliceEnv?.CODEX_HOME).toBe(aliceCodexHome);
+        expect(aliceEnv?.OPENAI_API_KEY).toBe("");
+        expect(yield* fs.exists(path.join(aliceCodexHome, "AGENTS.md"))).toBe(true);
+        expect(
+          yield* fs.exists(path.join(aliceCodexHome, "skills", "team-codex-rule", "SKILL.md")),
+        ).toBe(true);
+
+        // Bob (not connected to Codex) CANNOT execute on member-codex (fails closed, never uses Alice's auth).
+        const bobCodexResult = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: bobId,
+          }),
+        );
+        expect(bobCodexResult._tag).toBe("Failure");
+
+        // Graceful partial adoption: Bob CAN still use other Team Providers (e.g. company-claude).
+        yield* manager.assertProviderAllowedForProject({
+          projectId,
+          instanceId: claudeId,
+          actingMemberId: bobId,
+        });
+
+        // Team-owned scheduled tasks CANNOT use per-member Codex auth when no team automation Codex account is connected.
+        const automationResultBefore = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: null,
+            isTeamAutomation: true,
+          }),
+        );
+        expect(automationResultBefore._tag).toBe("Failure");
+
+        // Configuring a dedicated Team Automation Codex account enables team-owned scheduled threads
+        // in their own isolated CODEX_HOME while STILL blocking disconnected human members (Bob).
+        const automationCodexHome = memberCodex.resolveAutomationCodexHome(teamId);
+        expect(automationCodexHome).not.toBe(aliceCodexHome);
+        expect(automationCodexHome).not.toBe(bobCodexHome);
+        yield* fs.makeDirectory(automationCodexHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(automationCodexHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: { access_token: "team-automation-chatgpt-access-token" },
+          }),
+        );
+        const automationEnv = yield* manager.resolveMemberCodexSessionEnvironment({
+          virtualInstanceId: memberCodexId,
+          actingMemberId: null,
+          isTeamAutomation: true,
+        });
+        expect(automationEnv?.CODEX_HOME).toBe(automationCodexHome);
+        expect(automationEnv?.OPENAI_API_KEY).toBe("");
+        expect(yield* fs.exists(path.join(automationCodexHome, "AGENTS.md"))).toBe(true);
+        expect(
+          yield* fs.exists(path.join(automationCodexHome, "skills", "team-codex-rule", "SKILL.md")),
+        ).toBe(true);
+
+        // Bob (disconnected human member) STILL cannot use the team automation Codex account!
+        const bobStillBlocked = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: bobId,
+          }),
+        );
+        expect(bobStillBlocked._tag).toBe("Failure");
+
+        // Disconnecting team automation Codex purges its isolated profile and blocks team scheduled tasks again.
+        const disconnectedAutomation = yield* memberCodex.disconnectAutomation({ teamId });
+        expect(disconnectedAutomation).toBe(true);
+        expect(yield* fs.exists(path.join(automationCodexHome, "auth.json"))).toBe(false);
+        const automationAfterDisconnect = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: null,
+            isTeamAutomation: true,
+          }),
+        );
+        expect(automationAfterDisconnect._tag).toBe("Failure");
+
+        // Disconnecting Alice purges her isolated Codex profile and immediately blocks execution.
+        const disconnected = yield* memberCodex.disconnectMember({ teamId, memberId: aliceId });
+        expect(disconnected).toBe(true);
+        expect(yield* fs.exists(path.join(aliceCodexHome, "auth.json"))).toBe(false);
+        const aliceAfterDisconnect = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: aliceId,
+          }),
+        );
+        expect(aliceAfterDisconnect._tag).toBe("Failure");
+      }).pipe(Effect.provide(makeTestLayer())),
   );
 });

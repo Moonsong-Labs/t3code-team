@@ -700,4 +700,180 @@ describe("TeamProviderProxyHttp", () => {
     // Missing peer socket address fails closed.
     expect(TeamProviderProxyHttp.isLocalInternalProxyRequest(makeFakeRequest({}))).toBe(false);
   });
+
+  it.live(
+    "proxies antigravity Gemini SSE (?alt=sse, x-goog-api-key without Bearer prefix, ?key= stripping) and claudeAgent enterprise gateway auth headers",
+    () =>
+      Effect.gen(function* () {
+        const receivedRequests: Array<{
+          readonly url: string;
+          readonly headers: Record<string, string | string[] | undefined>;
+        }> = [];
+        const upstreamServer = NodeHttp.createServer((req, res) => {
+          receivedRequests.push({ url: req.url ?? "", headers: { ...req.headers } });
+          if ((req.url ?? "").includes("alt=sse")) {
+            res.writeHead(200, { "content-type": "text/event-stream" });
+            res.write('data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}\n\n');
+            res.end();
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              upstreamServer.listen(0, "127.0.0.1", () => resolve());
+            }),
+        );
+        const address = upstreamServer.address();
+        if (!address || typeof address === "string") {
+          throw new Error("Expected ephemeral port for mock upstream server");
+        }
+        const upstreamOrigin = `http://127.0.0.1:${address.port}`;
+
+        try {
+          const teamService = yield* TeamService.TeamService;
+          const sessions = yield* SessionStore.SessionStore;
+          const ownerSession = yield* sessions.issue({ subject: "owner-proxy-test" });
+          yield* teamService.initializeTeam({
+            sessionId: ownerSession.sessionId,
+            payload: {
+              teamType: "professional",
+              name: "Gateway Team",
+              ownerPseudo: "alice",
+            },
+          });
+
+          // 1. Register antigravity proxy provider with x-goog-api-key and empty prefix.
+          yield* teamService.upsertProvider({
+            sessionId: ownerSession.sessionId,
+            payload: {
+              providerInstanceId: ProviderInstanceId.make("company-gemini"),
+              driver: ProviderDriverKind.make("antigravity"),
+              displayName: "Company Gemini",
+              deliveryStrategy: "proxy",
+              upstreamBaseUrl: upstreamOrigin,
+              apiKeyHeader: "x-goog-api-key",
+              apiKeyPrefix: "",
+              apiKey: "AIzaRealCompanyGeminiSecret",
+              enabled: true,
+            },
+          });
+
+          // 2. Register claudeAgent enterprise gateway with Authorization: Bearer <token>.
+          yield* teamService.upsertProvider({
+            sessionId: ownerSession.sessionId,
+            payload: {
+              providerInstanceId: ProviderInstanceId.make("company-claude"),
+              driver: ProviderDriverKind.make("claudeAgent"),
+              displayName: "Company Claude Gateway",
+              deliveryStrategy: "proxy",
+              upstreamBaseUrl: upstreamOrigin,
+              apiKeyHeader: "Authorization",
+              apiKeyPrefix: "Bearer ",
+              apiKey: "gateway-bearer-secret",
+              enabled: true,
+            },
+          });
+
+          const syncToken = yield* teamService.issueLocalSyncToken(ownerSession.sessionId);
+          const env = yield* Effect.context<
+            | TeamRepository.TeamRepository
+            | TeamAssetsRepository.TeamAssetsRepository
+            | EnvironmentAuth.EnvironmentAuth
+            | ServerSecretStore.ServerSecretStore
+            | HttpClient.HttpClient
+            | SecureRandom.SecureRandom
+            | AuthSessions.AuthSessionRepository
+            | TeamProviderManager.TeamProviderManager
+          >();
+          const routerLayer = TeamProviderProxyHttp.layer.pipe(
+            Layer.provideMerge(Layer.succeedContext(env)),
+          );
+          const { handler, dispose } = HttpRouter.toWebHandler(routerLayer, {
+            disableLogger: true,
+          });
+
+          try {
+            // Gemini SSE with x-goog-api-key header.
+            const geminiSse = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  "http://team.local/api/team/provider-proxy/company-gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+                  {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-goog-api-key": syncToken.token,
+                    },
+                    body: JSON.stringify({ contents: [] }),
+                  },
+                ),
+              ),
+            );
+            expect(geminiSse.status).toBe(200);
+            expect(geminiSse.headers.get("content-type")).toContain("text/event-stream");
+            const sseBody = yield* Effect.promise(() => geminiSse.text());
+            expect(sseBody).toContain('"text":"hi"');
+            expect(receivedRequests[0]?.url).toBe(
+              "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            );
+            expect(receivedRequests[0]?.headers["x-goog-api-key"]).toBe(
+              "AIzaRealCompanyGeminiSecret",
+            );
+
+            // Gemini SSE with ?key=<token> query auth -> stripped before forwarding!
+            const geminiQueryKey = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  `http://team.local/api/team/provider-proxy/company-gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse&key=${encodeURIComponent(syncToken.token)}`,
+                  {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ contents: [] }),
+                  },
+                ),
+              ),
+            );
+            expect(geminiQueryKey.status).toBe(200);
+            expect(receivedRequests[1]?.url).toBe(
+              "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            );
+            expect(receivedRequests[1]?.headers["x-goog-api-key"]).toBe(
+              "AIzaRealCompanyGeminiSecret",
+            );
+
+            // Claude enterprise gateway with x-api-key inbound -> Authorization: Bearer outbound!
+            const claudeRes = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  "http://team.local/api/team/provider-proxy/company-claude/v1/messages",
+                  {
+                    method: "POST",
+                    headers: {
+                      "content-type": "application/json",
+                      "x-api-key": syncToken.token,
+                      "anthropic-version": "2023-06-01",
+                    },
+                    body: JSON.stringify({ model: "claude-sonnet-4-6", messages: [] }),
+                  },
+                ),
+              ),
+            );
+            expect(claudeRes.status).toBe(200);
+            expect(receivedRequests[2]?.url).toBe("/v1/messages");
+            expect(receivedRequests[2]?.headers.authorization).toBe("Bearer gateway-bearer-secret");
+            expect(receivedRequests[2]?.headers["x-api-key"]).toBeUndefined();
+            expect(receivedRequests[2]?.headers["anthropic-version"]).toBe("2023-06-01");
+          } finally {
+            yield* Effect.promise(() => dispose());
+          }
+        } finally {
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => upstreamServer.close(() => resolve())),
+          );
+        }
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

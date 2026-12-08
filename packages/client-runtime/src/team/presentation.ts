@@ -19,6 +19,7 @@ import {
   isTeamAdminRole,
   isTeamOwnedThreadAttribution,
   TEAM_SCHEDULED_THREAD_PREFIX,
+  isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   parseTeamProviderInstanceId,
@@ -937,6 +938,13 @@ export function resolveTeamForkModelSelection(input: {
       return isLocalTarget && !isTeamProviderInstanceId(entry.instanceId);
     const parsed = parseTeamProviderInstanceId(entry.instanceId);
     if (parsed?.teamId !== teamId) return false;
+    if (isTeamMemberCodexInstanceId(entry.instanceId, teamId)) {
+      return (
+        !isLocalTarget &&
+        teamState.team!.allowMemberCodexLogin === true &&
+        teamState.myCodexAuth?.connected === true
+      );
+    }
     const meta = providerMetaBySourceId.get(parsed.sourceInstanceId);
     if (isLocalTarget) return meta?.enabled === true && meta.deliveryStrategy !== "remote-only";
     return meta?.enabled !== false;
@@ -1114,14 +1122,35 @@ export function filterProviderEntriesForTeamProject<
 >(input: {
   readonly entries: ReadonlyArray<T>;
   readonly teamAssignment: ResolvedProjectTeamAssignment | null | undefined;
+  readonly includeDisconnectedMemberCodex?: boolean;
 }): ReadonlyArray<T> {
   if (input.teamAssignment != null && input.teamAssignment.team.teamType === "professional") {
     const teamId = input.teamAssignment.team.id;
-    return input.entries.filter((entry) =>
-      isTeamProviderInstanceIdForTeam(entry.instanceId, teamId),
-    );
+    const memberCodexConnected = input.teamAssignment.teamState.myCodexAuth?.connected === true;
+    return input.entries.filter((entry) => {
+      if (!isTeamProviderInstanceIdForTeam(entry.instanceId, teamId)) return false;
+      if (
+        !input.includeDisconnectedMemberCodex &&
+        !memberCodexConnected &&
+        isTeamMemberCodexInstanceId(entry.instanceId, teamId)
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
   return input.entries.filter((entry) => !isTeamProviderInstanceId(entry.instanceId));
+}
+
+export function isMemberCodexConnectAvailable(
+  teamAssignment: ResolvedProjectTeamAssignment | null | undefined,
+): boolean {
+  if (teamAssignment == null || teamAssignment.team.teamType !== "professional") return false;
+  return (
+    teamAssignment.team.allowMemberCodexLogin === true &&
+    teamAssignment.teamState.singleAccountMode === true &&
+    teamAssignment.teamState.myCodexAuth?.connected !== true
+  );
 }
 
 export function listRemoteOnlyTeamProviders(

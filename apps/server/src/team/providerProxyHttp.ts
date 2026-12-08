@@ -123,8 +123,18 @@ function hashToken(raw: string): string {
   return NodeCrypto.createHash("sha256").update(raw.trim(), "utf8").digest("hex");
 }
 
+function stripQueryAuthKey(search: string): string {
+  if (!search || !search.includes("key=")) return search;
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  if (!params.has("key")) return search;
+  params.delete("key");
+  const next = params.toString();
+  return next.length > 0 ? `?${next}` : "";
+}
+
 function extractPresentedBearerLikeToken(
   request: HttpServerRequest.HttpServerRequest,
+  url?: URL,
 ): string | null {
   const auth = request.headers.authorization;
   if (typeof auth === "string") {
@@ -138,6 +148,10 @@ function extractPresentedBearerLikeToken(
   const xGoogKey = request.headers["x-goog-api-key"];
   if (typeof xGoogKey === "string" && xGoogKey.trim().length > 0) {
     return xGoogKey.trim();
+  }
+  const queryKey = url?.searchParams.get("key")?.trim();
+  if (queryKey && queryKey.length > 0) {
+    return queryKey;
   }
   return null;
 }
@@ -217,6 +231,7 @@ const authenticateTeamMemberHttpRequest = Effect.fn("TeamProviderProxyHttp.authe
     options?: {
       readonly allowInternalProxyToken?: boolean;
       readonly providerInstanceId?: ProviderInstanceId;
+      readonly requestUrl?: URL;
     },
   ): Effect.fn.Return<
     TeamHttpAuthOutcome,
@@ -246,7 +261,7 @@ const authenticateTeamMemberHttpRequest = Effect.fn("TeamProviderProxyHttp.authe
     }
     const team = workspaceOpt.value;
 
-    const presentedToken = extractPresentedBearerLikeToken(request);
+    const presentedToken = extractPresentedBearerLikeToken(request, options?.requestUrl);
     if (presentedToken !== null) {
       if (
         options?.allowInternalProxyToken === true &&
@@ -415,6 +430,7 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
 
   const auth = yield* authenticateTeamMemberHttpRequest(request, {
     allowInternalProxyToken: true,
+    requestUrl: urlOpt.value,
     ...(rawInstanceId ? { providerInstanceId: ProviderInstanceId.make(rawInstanceId) } : {}),
   });
   if (!auth.ok) {
@@ -457,7 +473,11 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
     );
   }
 
-  const targetUrl = resolveSafeUpstreamUrl(provider.upstreamBaseUrl, subpath, urlOpt.value.search);
+  const targetUrl = resolveSafeUpstreamUrl(
+    provider.upstreamBaseUrl,
+    subpath,
+    stripQueryAuthKey(urlOpt.value.search),
+  );
   if (targetUrl === null) {
     return jsonErrorResponse(400, "invalid_input", "Invalid proxy subpath for upstream provider.");
   }
@@ -489,7 +509,8 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
   }
   if (storedSecret?.apiKey) {
     const headerName = provider.apiKeyHeader ?? "authorization";
-    const headerPrefix = provider.apiKeyPrefix ?? "Bearer ";
+    const defaultPrefix = headerName.trim().toLowerCase() === "authorization" ? "Bearer " : "";
+    const headerPrefix = provider.apiKeyPrefix ?? defaultPrefix;
     outbound = HttpClientRequest.setHeader(
       outbound,
       headerName,
