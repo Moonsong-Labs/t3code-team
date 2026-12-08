@@ -495,15 +495,23 @@ export function TeamJoinForm({
             value={token}
             onChange={(event) => {
               const value = event.currentTarget.value;
+              const trimmed = value.trim();
               const link = parseTeamJoinLink(value);
               cancelPendingSshPreview();
               setPreview(null);
-              if (link?.sshHost && !sshSupported) {
+              if (link === null && /^[a-z][a-z\d+.-]*:\/\//iu.test(trimmed)) {
+                setToken("");
+                setErrorMessage(
+                  gt`Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).`,
+                );
+                return;
+              }
+              if (link?.sshHost && (!sshSupported || sameOriginOnly)) {
                 setToken("");
                 setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
                 return;
               }
-              setToken(link?.token ?? value.trim());
+              setToken(link?.token ?? trimmed);
               if (link && !sameOriginOnly) {
                 if (link.sshHost) {
                   setTransport("ssh");

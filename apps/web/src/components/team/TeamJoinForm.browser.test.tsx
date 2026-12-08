@@ -219,4 +219,9 @@ it("never posts SSH invite tokens to HTTP origin when opened or pasted on Web", 
     .fill("t3code-team://team/join?ssh=msl&token=t3team_pasted_secret");
   expect(mocks.preview).not.toHaveBeenCalled();
   await expect.element(screen.getByTestId("team-join-error")).toBeVisible();
+  await screen
+    .getByLabelText("Invite token", { exact: true })
+    .fill("t3code-team://team/join?ssh=foo[&token=t3team_reconnect_secret");
+  expect(mocks.preview).not.toHaveBeenCalled();
+  await expect.element(screen.getByTestId("team-join-error")).toBeVisible();
 });
