@@ -498,6 +498,15 @@ describe("team join links", () => {
       prefilledPseudo: null,
     });
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=-oProxyCommand=id&token=abc")).toBeNull();
+    expect(
+      parseTeamJoinLink("t3code-team://team/join?ssh=user@-oProxyCommand=id&token=abc"),
+    ).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=-u@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host:99999&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=ssh://user@host&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host;id&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=host%20name&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=&token=abc")).toBeNull();
   });

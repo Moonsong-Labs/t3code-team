@@ -59,7 +59,7 @@ import {
 } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatExpiresInLabel } from "~/timestampFormat";
-import { formatDesktopSshTarget } from "../settings/EnvironmentRow";
+import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -243,7 +243,7 @@ export function TeamsSettings({
     : null;
   const selectedEnvironmentSshHost =
     selectedEnvironmentProfile?._tag === "SshConnectionProfile"
-      ? formatDesktopSshTarget(selectedEnvironmentProfile.target)
+      ? formatTeamJoinSshTarget(selectedEnvironmentProfile.target)
       : null;
   const serverBaseUrl =
     environmentHttpBaseUrl ??

@@ -77,8 +77,11 @@ it.effect(
       const before = NodeFS.readFileSync(file, "utf8");
       const result = yield* prepare(f.root, JSON.stringify(catalog("team")));
       expect(result?.remoteEnvironmentsNeedingReauth).toBe(1);
+      if (!result || !("document" in result) || !result.document) {
+        throw new Error("Expected encrypted catalog document");
+      }
       const decrypted = decoder
-        .decode(Buffer.from(result!.document!.encryptedCatalog, "base64"))
+        .decode(Buffer.from(result.document.encryptedCatalog, "base64"))
         .slice(5);
       const merged = decodeCatalog(decrypted);
       expect(merged.targets.map((target) => target.environmentId)).toEqual(["team", "upstream"]);
@@ -133,7 +136,10 @@ it.effect("merges legacy SSH targets and leaves colliding Team connections autho
       }),
     );
     const result = yield* prepare(f.root, JSON.stringify(catalog("team")));
-    const json = decoder.decode(Buffer.from(result!.document!.encryptedCatalog, "base64")).slice(5);
+    if (!result || !("document" in result) || !result.document) {
+      throw new Error("Expected encrypted catalog document");
+    }
+    const json = decoder.decode(Buffer.from(result.document.encryptedCatalog, "base64")).slice(5);
     const merged = decodeCatalog(json);
     expect(merged.targets.map((target) => target.environmentId)).toEqual(["team", "ssh"]);
     expect(merged.profiles.find((profile) => profile._tag === "SshConnectionProfile")?.label).toBe(

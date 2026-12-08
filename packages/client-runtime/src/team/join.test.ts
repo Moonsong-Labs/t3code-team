@@ -307,3 +307,80 @@ it.effect("previews and joins a team server over a desktop SSH tunnel without DP
     expect(new Headers(redeemRequest.init.headers).get("dpop")).toBeNull();
   }),
 );
+
+it.effect("releases the SSH tunnel claim when preview or redeem fails", () =>
+  Effect.gen(function* () {
+    const sshTarget: DesktopSshEnvironmentTarget = {
+      alias: "msl",
+      hostname: "45.143.198.196",
+      username: "user",
+      port: 22,
+    };
+    const claimOutcomes: boolean[] = [];
+    const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+      new Map(),
+    );
+    const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
+    const http = layerRemoteHttpClient((input) => {
+      const url = String(input);
+      if (url.endsWith("/.well-known/t3/environment")) {
+        return Promise.resolve(
+          Response.json({
+            environmentId: "env-msl",
+            label: "msl-host",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.1.0",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            capabilities: { repositoryIdentity: true },
+          }),
+        );
+      }
+      return Promise.resolve(new Response("Unauthorized", { status: 401 }));
+    });
+
+    const layer = Layer.mergeAll(
+      http,
+      Layer.succeed(ClientPresentation, {
+        metadata: { deviceType: "desktop", label: "T3 Code Team" },
+      }),
+      Layer.mock(SshEnvironmentGateway)({
+        openTunnel: (target) =>
+          Effect.succeed({
+            bootstrap: {
+              target,
+              httpBaseUrl: "http://127.0.0.1:41234/",
+              wsBaseUrl: "ws://127.0.0.1:41234/",
+              pairingToken: null,
+              tunnelClaim: "ssh-claim-fail",
+            },
+            finishTunnelClaim: (retain) =>
+              Effect.sync(() => {
+                claimOutcomes.push(retain);
+              }),
+          }),
+      }),
+      Layer.mock(EnvironmentRegistry)({
+        entries,
+        networkStatus,
+        assertKnownAddress: () => Effect.fail({ _tag: "ConnectionBlockedError" } as never),
+        register: () => Effect.succeed(true),
+        setCompatibility: () => Effect.void,
+        setEnabled: () => Effect.void,
+      }),
+    );
+
+    yield* previewTeamInviteEffect({
+      serverUrl: "",
+      sshTarget,
+      token: "t3team_bad",
+    }).pipe(Effect.flip, Effect.provide(layer));
+    yield* redeemTeamInviteAndConnectEffect({
+      serverUrl: "",
+      sshTarget,
+      token: "t3team_bad",
+      pseudo: "elois",
+    }).pipe(Effect.flip, Effect.provide(layer));
+
+    expect(claimOutcomes).toEqual([false, false]);
+  }),
+);

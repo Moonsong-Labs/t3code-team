@@ -382,8 +382,9 @@ Quit upstream T3 Code first; use **Check again** after quitting.
 Import copies the database, settings, secrets, attachments and providers. It leaves
 upstream data and Electron profiles untouched. Existing worktrees and projects stay
 where they are so absolute paths continue to work. Saved remote environments and
-SSH targets are retained, but remote environments need re-authentication because
-upstream Keychain credentials cannot be decrypted by Team.
+SSH targets are retained when the upstream connection catalog can be decrypted, and
+imported remote environments need re-authentication because upstream Keychain
+credentials cannot be decrypted by Team.
 
 Settings → Teams shows the current mode, lets you toggle the personal workspace,
 and offers a later import. Replacing existing local data requires confirmation;

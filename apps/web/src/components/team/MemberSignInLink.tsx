@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useEnvironment, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { teamEnvironment, useTeamEnvironmentState } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatDesktopSshTarget } from "../settings/EnvironmentRow";
+import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -34,7 +34,7 @@ export function MemberSignInLink({
     : null;
   const sshHost =
     !teamState.team?.publicServerUrl && environmentProfile?._tag === "SshConnectionProfile"
-      ? formatDesktopSshTarget(environmentProfile.target)
+      ? formatTeamJoinSshTarget(environmentProfile.target)
       : null;
   const httpUrl = sshHost ? null : (teamState.team?.publicServerUrl ?? baseUrl);
   if (

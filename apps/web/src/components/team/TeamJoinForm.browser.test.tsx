@@ -94,7 +94,7 @@ it("omits password controls for a Professional Team invite", async () => {
   ).toBeNull();
 });
 
-it("previews and joins a team invite over SSH on desktop", async () => {
+it("does not auto-connect on SSH deep link open, allows editing host, and checks or joins on explicit click", async () => {
   setup("professional");
   const joined = vi.fn();
   await using screen = await render(
@@ -106,17 +106,24 @@ it("previews and joins a team invite over SSH on desktop", async () => {
       onJoined={joined}
     />,
   );
+  // Must never open an SSH connection before explicit user action.
+  expect(mocks.preview).not.toHaveBeenCalled();
+  await expect.element(screen.getByTestId("team-join-ssh-host-input")).toBeVisible();
+  await screen.getByTestId("team-join-check-ssh").click();
   await expect.element(screen.getByTestId("team-join-preview")).toBeVisible();
-  expect(mocks.preview).toHaveBeenCalledWith({
-    serverUrl: "",
-    sshTarget: {
-      alias: "45.143.198.196",
-      hostname: "45.143.198.196",
-      username: "user",
-      port: 2222,
+  expect(mocks.preview).toHaveBeenCalledWith(
+    {
+      serverUrl: "",
+      sshTarget: {
+        alias: "45.143.198.196",
+        hostname: "45.143.198.196",
+        username: "user",
+        port: 2222,
+      },
+      token: "t3team_ssh_invite",
     },
-    token: "t3team_ssh_invite",
-  });
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
   await expect.element(screen.getByText("SSH: user@45.143.198.196:2222")).toBeVisible();
   await screen.getByRole("button", { name: "Join team", exact: true }).click();
   expect(mocks.redeem).toHaveBeenLastCalledWith({
@@ -135,8 +142,8 @@ it("previews and joins a team invite over SSH on desktop", async () => {
   expect(joined).toHaveBeenCalledTimes(1);
 });
 
-it("lets desktop users switch to manual SSH host entry", async () => {
-  setup("professional");
+it("lets desktop users join a password-protected Personal Team manually over SSH without burning the token", async () => {
+  setup("personal");
   const joined = vi.fn();
   await using screen = await render(
     <TeamJoinForm initialServerUrl="" initialToken="" initialPseudo={null} onJoined={joined} />,
@@ -146,6 +153,13 @@ it("lets desktop users switch to manual SSH host entry", async () => {
   await screen.getByLabelText("Invite token", { exact: true }).fill("t3team_manual_ssh");
   await screen.getByTestId("team-join-pseudo-input").fill("elois");
   expect(mocks.preview).not.toHaveBeenCalled();
+
+  await screen.getByRole("button", { name: "Join team", exact: true }).click();
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+  expect(mocks.redeem).not.toHaveBeenCalled();
+  await expect.element(screen.getByLabelText("Password", { exact: true })).toBeVisible();
+
+  await screen.getByLabelText("Password", { exact: true }).fill("secret-pw");
   await screen.getByRole("button", { name: "Join team", exact: true }).click();
   expect(mocks.redeem).toHaveBeenLastCalledWith({
     serverUrl: "",
@@ -157,8 +171,31 @@ it("lets desktop users switch to manual SSH host entry", async () => {
     },
     token: "t3team_manual_ssh",
     pseudo: "elois",
+    password: "secret-pw",
     signInWithPassword: false,
     establishBrowserSession: false,
   });
   expect(joined).toHaveBeenCalledTimes(1);
+});
+
+it("aborts in-flight SSH preview when editing the SSH host", async () => {
+  setup("professional");
+  let capturedSignal: AbortSignal | undefined;
+  mocks.preview.mockImplementation((_input, call?: { readonly signal?: AbortSignal }) => {
+    capturedSignal = call?.signal;
+    return new Promise(() => {});
+  });
+  await using screen = await render(
+    <TeamJoinForm
+      initialServerUrl=""
+      initialSshHost="msl"
+      initialToken="t3team_ssh_invite"
+      initialPseudo="elois"
+      onJoined={vi.fn()}
+    />,
+  );
+  await screen.getByTestId("team-join-check-ssh").click();
+  expect(capturedSignal?.aborted).toBe(false);
+  await screen.getByTestId("team-join-ssh-host-input").fill("other-host");
+  expect(capturedSignal?.aborted).toBe(true);
 });

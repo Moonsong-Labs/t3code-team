@@ -2302,13 +2302,47 @@ export interface TeamJoinLinkTarget {
 
 const TEAM_JOIN_DEEP_LINK_SCHEMES = new Set(["t3code-team:", "t3code-team-dev:"]);
 
+const SSH_UNSAFE_CHARS_PATTERN = /[\s"'`$;|&<>(){}\\?*!#%\u0000-\u001f\u007f]/u;
+
 function isValidTeamJoinSshHost(raw: string): boolean {
   if (raw.length === 0 || raw.length > 255) return false;
-  if (raw.startsWith("-")) return false;
-  for (let i = 0; i < raw.length; i += 1) {
-    const code = raw.charCodeAt(i);
-    if (code <= 0x20 || code === 0x7f) return false;
+  if (SSH_UNSAFE_CHARS_PATTERN.test(raw) || raw.includes("://")) return false;
+
+  let hostPart = raw;
+  const atIndex = raw.lastIndexOf("@");
+  if (atIndex !== -1) {
+    const userPart = raw.slice(0, atIndex);
+    hostPart = raw.slice(atIndex + 1);
+    if (
+      userPart.length === 0 ||
+      userPart.startsWith("-") ||
+      userPart.includes("@") ||
+      userPart.includes(":")
+    ) {
+      return false;
+    }
   }
+
+  let hostname = hostPart;
+  let port: number | null = null;
+  const bracketMatch = /^\[([^\]]+)\](?::(\d+))?$/u.exec(hostPart);
+  if (bracketMatch) {
+    hostname = bracketMatch[1] ?? "";
+    if (bracketMatch[2] !== undefined) {
+      port = Number.parseInt(bracketMatch[2], 10);
+    }
+  } else {
+    const colonSegments = hostPart.split(":");
+    if (colonSegments.length > 2) return false;
+    if (colonSegments.length === 2) {
+      if (!/^\d+$/u.test(colonSegments[1] ?? "")) return false;
+      hostname = colonSegments[0] ?? "";
+      port = Number.parseInt(colonSegments[1]!, 10);
+    }
+  }
+
+  if (hostname.length === 0 || hostname.startsWith("-")) return false;
+  if (port !== null && (!Number.isInteger(port) || port <= 0 || port > 65_535)) return false;
   return true;
 }
 
