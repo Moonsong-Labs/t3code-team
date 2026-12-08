@@ -1032,10 +1032,25 @@ export const withTeamShellAccessUpdates = <E, R>(
   options?: { readonly upstreamCompat?: boolean },
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> => {
   const filteredStream = stream.pipe(
-    Stream.mapEffect((item) =>
-      filterShellStreamItemForSession(teamService, sessionId, item, options),
+    // Preserve rechunked replay+synchronized chunks for downstream shell wire compaction.
+    Stream.mapAccumArrayEffect(
+      () => undefined,
+      (
+        _,
+        items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+      ): Effect.Effect<readonly [undefined, ReadonlyArray<OrchestrationV2ShellStreamItem>]> =>
+        Effect.forEach(items, (item) =>
+          filterShellStreamItemForSession(teamService, sessionId, item, options),
+        ).pipe(
+          Effect.map(
+            (filtered) =>
+              [
+                undefined,
+                filtered.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
+              ] as const,
+          ),
+        ),
     ),
-    Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
   );
   const accessSnapshots: Stream.Stream<OrchestrationV2ShellStreamItem, E, R> = teamService
     .subscribeAccessChanges()

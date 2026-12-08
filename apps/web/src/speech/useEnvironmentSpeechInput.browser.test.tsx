@@ -77,6 +77,9 @@ vi.mock("../state/session", () => ({
     return Option.some(prepared);
   },
 }));
+vi.mock("../state/team", () => ({
+  useCanManageTeamServerSetting: () => true,
+}));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
   useEnvironment: (environmentId: string | null) =>

@@ -7049,6 +7049,20 @@ it.effect(
         text,
         streaming: true,
       });
+      const makeMessage = (text: string, updatedAt: DateTime.Utc) => ({
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "assistant" as const,
+        text,
+        attachments: [],
+        streaming: true,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        createdAt: now,
+        updatedAt,
+      });
       const makeReply = (text: string, updatedAt: DateTime.Utc) => ({
         id: replyItemId,
         type: "assistant_message" as const,
@@ -7076,16 +7090,26 @@ it.effect(
           payload: makeReasoning("PRIVATE_REASONING_PART_1", now),
         }),
         stored(2, {
+          type: "message.updated",
+          occurredAt: now,
+          payload: makeMessage("SHARED_HELLO", now),
+        }),
+        stored(3, {
           type: "turn-item.updated",
           occurredAt: now,
           payload: makeReply("SHARED_HELLO", now),
         }),
-        stored(3, {
+        stored(4, {
           type: "turn-item.updated",
           occurredAt: later,
           payload: makeReasoning("PRIVATE_REASONING_PART_1_AND_PART_2", later),
         }),
-        stored(4, {
+        stored(5, {
+          type: "message.updated",
+          occurredAt: later,
+          payload: makeMessage("SHARED_HELLO_WORLD", later),
+        }),
+        stored(6, {
           type: "turn-item.updated",
           occurredAt: later,
           payload: makeReply("SHARED_HELLO_WORLD", later),
@@ -7124,6 +7148,14 @@ it.effect(
       const serialized = JSON.stringify(items);
       assert.isFalse(serialized.includes("PRIVATE_REASONING"));
       assert.isTrue(serialized.includes("SHARED_HELLO"));
-      assert.isTrue(items.some((item) => item.kind === "text-delta" && item.chunk === "_WORLD"));
+      assert.isTrue(
+        items.some(
+          (item) =>
+            item.kind === "text-delta" &&
+            item.target === "message" &&
+            item.mirrorItemId === replyItemId &&
+            item.chunk === "_WORLD",
+        ),
+      );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

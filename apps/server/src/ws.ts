@@ -1510,8 +1510,36 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         );
       return teamSession
         ? base.pipe(
-            Stream.mapEffect(adaptEventItem),
-            Stream.filter((item): item is OrchestrationV2ThreadStreamItem => item !== null),
+            // Preserve coalesced chunk boundaries so paired message+turn-item updates fuse into one mirrorItemId delta.
+            Stream.mapAccumArrayEffect(
+              () => undefined,
+              (
+                _,
+                items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
+              ): Effect.Effect<
+                readonly [undefined, ReadonlyArray<OrchestrationV2ThreadStreamItem>]
+              > =>
+                teamSession.teamService
+                  .isTeamConfigured()
+                  .pipe(
+                    Effect.flatMap((configured) =>
+                      configured
+                        ? Effect.forEach(items, adaptEventItem).pipe(
+                            Effect.map(
+                              (adapted) =>
+                                [
+                                  undefined,
+                                  adapted.filter(
+                                    (item): item is OrchestrationV2ThreadStreamItem =>
+                                      item !== null,
+                                  ),
+                                ] as const,
+                            ),
+                          )
+                        : Effect.succeed([undefined, items] as const),
+                    ),
+                  ),
+            ),
           )
         : base;
     };
