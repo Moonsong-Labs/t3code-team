@@ -31,6 +31,7 @@ import {
   PrimaryConnectionRegistration,
   RelayConnectionRegistration,
   SshConnectionProfile,
+  SshConnectionRegistration,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
@@ -2047,6 +2048,87 @@ describe("EnvironmentRegistry routes", () => {
 
           yield* registry.remove(SECOND_TARGET.environmentId);
           expect(yield* Ref.get(harness.storedPinned)).toEqual(new Set());
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "replaceSshRoutes upgrades a pre-migration SSH alias in place, disconnects the old tunnel, and keeps same-address tunnels open",
+    () =>
+      Effect.gen(function* () {
+        const envId = EnvironmentId.make("env-ssh-upgrade");
+        const oldTarget: DesktopSshEnvironmentTarget = {
+          alias: "solana-srv",
+          hostname: "45.143.196.104",
+          username: "t3",
+          port: 22,
+        };
+        const newTarget: DesktopSshEnvironmentTarget = {
+          alias: "45.143.196.104",
+          hostname: "45.143.196.104",
+          username: "t3",
+          port: 22,
+        };
+        const oldConnectionId = "ssh:env-ssh-upgrade:old";
+        const newConnectionId = "ssh:env-ssh-upgrade:new";
+        const oldRouteTarget = new SshConnectionTarget({
+          environmentId: envId,
+          label: "Shared Server",
+          connectionId: oldConnectionId,
+        });
+        const oldProfile = new SshConnectionProfile({
+          connectionId: oldConnectionId,
+          environmentId: envId,
+          label: "Shared Server",
+          target: oldTarget,
+        });
+        const harness = yield* makeHarness(
+          [oldRouteTarget],
+          [oldProfile],
+          [[oldConnectionId, new BearerConnectionCredential({ token: "revoked-token" })]],
+        );
+
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+
+          // 1. Replacing a different SSH alias drops the old route and disconnects the old SSH target.
+          const upgraded = new SshConnectionRegistration({
+            target: new SshConnectionTarget({
+              environmentId: envId,
+              label: "Moonsong Labs",
+              connectionId: newConnectionId,
+            }),
+            profile: new SshConnectionProfile({
+              connectionId: newConnectionId,
+              environmentId: envId,
+              label: "Moonsong Labs",
+              target: newTarget,
+              teamMember: true,
+            }),
+            credential: new BearerConnectionCredential({ token: "team-member-token-1" }),
+          });
+          expect(yield* registry.register(upgraded, { replaceSshRoutes: true })).toBe(true);
+
+          const entryAfterAliasUpgrade = (yield* SubscriptionRef.get(registry.entries)).get(envId);
+          expect(entryAfterAliasUpgrade?.alternateRoutes).toBeUndefined();
+          expect(entryAfterAliasUpgrade?.target).toEqual(upgraded.target);
+          expect(Option.getOrNull(entryAfterAliasUpgrade?.profile ?? Option.none())).toEqual(
+            upgraded.profile,
+          );
+          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([oldTarget]);
+
+          // 2. Re-authenticating over the same SSH address upgrades credentials without disconnecting the tunnel.
+          const refreshed = new SshConnectionRegistration({
+            target: upgraded.target,
+            profile: upgraded.profile,
+            credential: new BearerConnectionCredential({ token: "team-member-token-2" }),
+          });
+          expect(yield* registry.register(refreshed, { replaceSshRoutes: true })).toBe(true);
+          expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([oldTarget]);
+          expect((yield* Ref.get(harness.storedCredentials)).get(newConnectionId)).toEqual(
+            refreshed.credential,
+          );
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );

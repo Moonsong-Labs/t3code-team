@@ -60,6 +60,13 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatExpiresInLabel } from "~/timestampFormat";
 import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
+import {
+  formatResolvedShareableSshTarget,
+  isPersonalSshAlias,
+  resolveEffectiveShareableSshHost,
+  setShareableSshHostOverride,
+  useShareableSshHostOverride,
+} from "./shareableSshHost";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -241,10 +248,24 @@ export function TeamsSettings({
   const selectedEnvironmentProfile = selectedEnvironment?.entry?.profile
     ? Option.getOrNull(selectedEnvironment.entry.profile)
     : null;
-  const selectedEnvironmentSshHost =
+  const selectedEnvironmentSshTarget =
     selectedEnvironmentProfile?._tag === "SshConnectionProfile"
-      ? formatTeamJoinSshTarget(selectedEnvironmentProfile.target)
+      ? selectedEnvironmentProfile.target
       : null;
+  const defaultShareableSshHost =
+    selectedEnvironmentSshTarget !== null
+      ? formatTeamJoinSshTarget(selectedEnvironmentSshTarget)
+      : null;
+  const resolvedShareableSshHost =
+    selectedEnvironmentSshTarget !== null
+      ? formatResolvedShareableSshTarget(selectedEnvironmentSshTarget)
+      : null;
+  const shareableSshHostOverride = useShareableSshHostOverride(selectedEnvironmentId);
+  const effectiveShareableSshHost = resolveEffectiveShareableSshHost({
+    publicServerUrl: teamState.team?.publicServerUrl,
+    override: shareableSshHostOverride,
+    sshTarget: selectedEnvironmentSshTarget,
+  });
   const serverBaseUrl =
     environmentHttpBaseUrl ??
     selectedEnvironment?.displayUrl ??
@@ -300,6 +321,10 @@ export function TeamsSettings({
   const [inviteRole, setInviteRole] = useState<TeamRole>("regular");
   const [invitePassword, setInvitePassword] = useState("");
   const [publicUrlDraft, setPublicUrlDraft] = useState<{
+    environmentId: EnvironmentId;
+    value: string;
+  } | null>(null);
+  const [sshHostDraft, setSshHostDraft] = useState<{
     environmentId: EnvironmentId;
     value: string;
   } | null>(null);
@@ -435,7 +460,7 @@ export function TeamsSettings({
     event.preventDefault();
     if (selectedEnvironmentId === null) return;
     const targetEnvironmentId = selectedEnvironmentId;
-    const targetSshHost = teamState.team?.publicServerUrl ? null : selectedEnvironmentSshHost;
+    const targetSshHost = effectiveShareableSshHost;
     const targetServerBaseUrl = targetSshHost
       ? ""
       : (teamState.team?.publicServerUrl ?? serverBaseUrl);
@@ -623,14 +648,20 @@ export function TeamsSettings({
   const activeLatestInvite =
     latestInvite !== null &&
     latestInvite.environmentId === selectedEnvironmentId &&
-    (latestInvite.serverBaseUrl.length > 0 || (latestInvite.sshHost?.length ?? 0) > 0)
+    (latestInvite.serverBaseUrl.length > 0 ||
+      (effectiveShareableSshHost ?? latestInvite.sshHost ?? "").length > 0)
       ? latestInvite
       : null;
 
+  const activeLatestInviteSshHost =
+    activeLatestInvite !== null
+      ? (effectiveShareableSshHost ?? activeLatestInvite.sshHost ?? null)
+      : null;
+
   const latestDeepLink = activeLatestInvite
-    ? activeLatestInvite.sshHost
+    ? activeLatestInviteSshHost
       ? buildTeamJoinDeepLink({
-          sshHost: activeLatestInvite.sshHost,
+          sshHost: activeLatestInviteSshHost,
           token: activeLatestInvite.result.token,
           ...(activeLatestInvite.result.invite.prefilledPseudo
             ? { prefilledPseudo: activeLatestInvite.result.invite.prefilledPseudo }
@@ -1121,6 +1152,98 @@ export function TeamsSettings({
                         className="mt-3 space-y-3 pb-3"
                         onSubmit={(event) => void handleCreateInvite(event)}
                       >
+                        {!personal &&
+                          !teamState.team?.publicServerUrl &&
+                          selectedEnvironmentId !== null &&
+                          (selectedEnvironmentSshTarget !== null ||
+                            effectiveShareableSshHost !== null) && (
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <label
+                                  className="block text-xs font-medium text-foreground"
+                                  htmlFor="team-invite-ssh-host"
+                                >
+                                  <T>Shareable SSH host for links</T>
+                                </label>
+                                {selectedEnvironmentSshTarget !== null &&
+                                isPersonalSshAlias(selectedEnvironmentSshTarget) &&
+                                resolvedShareableSshHost !== null &&
+                                effectiveShareableSshHost === defaultShareableSshHost ? (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="outline"
+                                    data-testid="team-invite-use-resolved-ssh"
+                                    onClick={() => {
+                                      setSshHostDraft(null);
+                                      setShareableSshHostOverride(
+                                        selectedEnvironmentId,
+                                        resolvedShareableSshHost,
+                                      );
+                                    }}
+                                  >
+                                    <T>
+                                      Use <Var>{resolvedShareableSshHost}</Var>
+                                    </T>
+                                  </Button>
+                                ) : null}
+                              </div>
+                              <Input
+                                id="team-invite-ssh-host"
+                                data-testid="team-invite-ssh-host-input"
+                                value={
+                                  (sshHostDraft?.environmentId === selectedEnvironmentId
+                                    ? sshHostDraft.value
+                                    : null) ??
+                                  shareableSshHostOverride ??
+                                  defaultShareableSshHost ??
+                                  ""
+                                }
+                                onChange={(event) => {
+                                  const next = event.currentTarget.value;
+                                  setSshHostDraft({
+                                    environmentId: selectedEnvironmentId,
+                                    value: next,
+                                  });
+                                  const trimmed = next.trim();
+                                  if (trimmed.length > 0) {
+                                    setShareableSshHostOverride(
+                                      selectedEnvironmentId,
+                                      trimmed === (defaultShareableSshHost ?? "") ? null : trimmed,
+                                    );
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (
+                                    sshHostDraft?.environmentId === selectedEnvironmentId &&
+                                    sshHostDraft.value.trim().length === 0
+                                  ) {
+                                    setShareableSshHostOverride(selectedEnvironmentId, null);
+                                  }
+                                  setSshHostDraft(null);
+                                }}
+                                placeholder={gt`e.g. t3@45.143.196.104`}
+                                disabled={creatingInvite || !canCreateInviteScope}
+                              />
+                              <p className="text-xs text-muted-foreground">
+                                {selectedEnvironmentSshTarget !== null &&
+                                isPersonalSshAlias(selectedEnvironmentSshTarget) &&
+                                resolvedShareableSshHost !== null &&
+                                effectiveShareableSshHost === defaultShareableSshHost ? (
+                                  <T>
+                                    Your connection uses local SSH alias{" "}
+                                    <Var>{defaultShareableSshHost}</Var>. Use a host every teammate
+                                    can reach, such as <Var>{resolvedShareableSshHost}</Var>.
+                                  </T>
+                                ) : (
+                                  <T>
+                                    Used in generated desktop invite and sign-in links for this
+                                    server.
+                                  </T>
+                                )}
+                              </p>
+                            </div>
+                          )}
                         {teamState.team?.teamType === "personal" && (
                           <MemberPasswordInput
                             value={invitePassword}

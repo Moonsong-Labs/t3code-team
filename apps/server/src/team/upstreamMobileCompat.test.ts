@@ -56,11 +56,24 @@ import {
   stripUpstreamCompatThreadTitlePrefix,
 } from "./upstreamMobileCompat.ts";
 
-const makeTestLayer = () => {
+const makeTestLayer = (configOverrides?: Partial<ServerConfig.ServerConfig["Service"]>) => {
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const configLayer = ServerConfig.layerTest(process.cwd(), {
+  const baseConfigLayer = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-team-mobile-compat-",
   }).pipe(Layer.provideMerge(platform));
+  const configLayer =
+    configOverrides === undefined
+      ? baseConfigLayer
+      : Layer.effect(
+          ServerConfig.ServerConfig,
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            return {
+              ...config,
+              ...configOverrides,
+            };
+          }),
+        ).pipe(Layer.provideMerge(baseConfigLayer));
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provideMerge(configLayer));
   const secretsAndPolicy = Layer.mergeAll(
     ServerSecretStore.layer,
@@ -1218,5 +1231,107 @@ describe("upstreamMobileCompat integration", () => {
           [teamThreadId, "scheduled: Daily triage"],
         ]);
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "blocks unbound CLI/SSH pairing links once a team is configured while keeping pre-team pairing, desktop-bootstrap, and member-bound mobile pairing working",
+    () =>
+      Effect.gen(function* () {
+        const teamService = yield* TeamService.TeamService;
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+
+        // 1. Before a team is configured, standard CLI/SSH pairing works normally.
+        const preTeamCliLink = yield* serverAuth.createPairingLink({
+          scopes: AuthStandardClientScopes,
+          subject: "one-time-token",
+        });
+        const preTeamToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          preTeamCliLink.credential,
+          undefined,
+          desktopClientMeta,
+        );
+        expect(preTeamToken.access_token.length).toBeGreaterThan(0);
+
+        const preTeamBrowserLink = yield* serverAuth.createPairingLink({
+          scopes: AuthStandardClientScopes,
+          subject: "one-time-token",
+        });
+        const preTeamBrowser = yield* serverAuth.createBrowserSession(
+          preTeamBrowserLink.credential,
+          desktopClientMeta,
+        );
+        expect(preTeamBrowser.response.authenticated).toBe(true);
+
+        // 2. Initialize a team on this server.
+        const ownerSession = yield* sessions.issue({
+          method: "browser-session-cookie",
+          subject: "cutover-owner",
+          scopes: AuthStandardClientScopes,
+          client: desktopClientMeta,
+        });
+        const init = yield* teamService.initializeTeam({
+          sessionId: ownerSession.sessionId,
+          payload: {
+            teamType: "professional" as const,
+            name: "Cutover Team",
+            ownerPseudo: "alice",
+          },
+        });
+
+        // 3. Unbound CLI/SSH pairing links (no team_pairing_meta) fail closed on both token exchange and browser session.
+        const unboundSshLink = yield* serverAuth.createPairingLink({
+          scopes: AuthStandardClientScopes,
+          subject: "one-time-token",
+        });
+        const sshError = yield* Effect.flip(
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            unboundSshLink.credential,
+            undefined,
+            desktopClientMeta,
+          ),
+        );
+        expect(sshError._tag).toBe("ServerAuthInvalidCredentialError");
+        if (sshError._tag === "ServerAuthInvalidCredentialError") {
+          expect(sshError.diagnostic).toContain("Team Server");
+        }
+
+        const unboundBrowserLink = yield* serverAuth.createPairingLink({
+          scopes: AuthStandardClientScopes,
+          subject: "one-time-token",
+        });
+        const browserError = yield* Effect.flip(
+          serverAuth.createBrowserSession(unboundBrowserLink.credential, desktopClientMeta),
+        );
+        expect(browserError._tag).toBe("ServerAuthInvalidCredentialError");
+        if (browserError._tag === "ServerAuthInvalidCredentialError") {
+          expect(browserError.diagnostic).toContain("Team Server");
+        }
+
+        // 4. Local desktop primary bootstrap (no pairingLinkId) still works on a configured Team Server.
+        const desktopBootstrap = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          undefined,
+          desktopClientMeta,
+        );
+        expect(desktopBootstrap.access_token.length).toBeGreaterThan(0);
+
+        // 5. Member-bound mobile pairing links (with team_pairing_meta) still work and bind the member.
+        const mobileLink = yield* teamService.createMobilePairingLink({
+          sessionId: ownerSession.sessionId,
+          callerScopes: ownerSession.scopes,
+          payload: { label: "Alice iPhone" },
+          serverAuth,
+        });
+        const mobileToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          mobileLink.credential,
+          undefined,
+          clientMeta,
+        );
+        const mobileSession = yield* sessions.verify(mobileToken.access_token);
+        expect(
+          Option.getOrNull(yield* teamService.resolveMemberIdForSession(mobileSession.sessionId)),
+        ).toBe(init.owner.id);
+      }).pipe(Effect.provide(makeTestLayer({ desktopBootstrapToken: "desktop-bootstrap-token" }))),
   );
 });

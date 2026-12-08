@@ -18,6 +18,7 @@ import {
   DialogPanel,
 } from "../ui/dialog";
 import { TeamGitHubSettingsSection } from "./TeamGitHubSettingsSection";
+import { TeamMemberCodexCard } from "./TeamMemberCodexCard";
 import { closeTeamGitHubOnboarding, teamGitHubOnboardingAtom } from "./teamGitHubOnboardingState";
 
 export function TeamGitHubOnboardingDialog() {
@@ -29,10 +30,15 @@ export function TeamGitHubOnboardingDialog() {
   const usage = useClientSettings();
   const workspaces = useWorkspaceTeams();
   const pendingJoin = useAtomValue(teamJoinDialogRequestAtom);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending join request when the live GitHub snapshot confirms successful authentication
+  const needsGitHub = state.myGitHubIdentity === null;
+  const codexOnboardingOptional =
+    state.singleAccountMode === true &&
+    state.team?.allowMemberCodexLogin === true &&
+    state.myCodexAuth?.connected !== true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending join request once GitHub and optional Codex onboarding are both complete
   useEffect(() => {
-    if (state.myGitHubIdentity !== null) closeTeamGitHubOnboarding();
-  }, [state.myGitHubIdentity]);
+    if (!needsGitHub && !codexOnboardingOptional) closeTeamGitHubOnboarding();
+  }, [needsGitHub, codexOnboardingOptional]);
   if (
     (!directTeamWeb && usage.usageModeConfiguredAt === null) ||
     (!usage.personalWorkspaceEnabled && workspaces.length === 0) ||
@@ -40,9 +46,21 @@ export function TeamGitHubOnboardingDialog() {
     environmentId === null ||
     state.currentMember === null ||
     !canCurrentMemberExecuteOnTeamHost(state) ||
-    state.myGitHubIdentity !== null
+    (!needsGitHub && !codexOnboardingOptional)
   )
     return null;
+  const dialogTitle =
+    needsGitHub && codexOnboardingOptional
+      ? gt`Finish team setup`
+      : needsGitHub
+        ? gt`Connect your GitHub account`
+        : gt`Connect Codex (optional)`;
+  const dialogDescription =
+    needsGitHub && codexOnboardingOptional
+      ? gt`Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.`
+      : needsGitHub
+        ? gt`Connect GitHub for this team to push code and work with pull requests, issues, and CI. You can also do this later in Settings.`
+        : gt`Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.`;
   return (
     <Dialog
       open
@@ -52,24 +70,34 @@ export function TeamGitHubOnboardingDialog() {
     >
       <DialogPopup className="max-w-xl" data-testid="team-github-onboarding">
         <DialogHeader>
-          <DialogTitle>{gt`Connect your GitHub account`}</DialogTitle>
-          <DialogDescription>
-            {gt`Connect GitHub for this team to push code and work with pull requests, issues, and CI. You can also do this later in Settings.`}
-          </DialogDescription>
+          <DialogTitle>{dialogTitle}</DialogTitle>
+          <DialogDescription>{dialogDescription}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <TeamGitHubSettingsSection
-            memberOnly
-            singleAccountMode={state.singleAccountMode ?? false}
-            {...(state.team ? { teamId: state.team.id } : {})}
-            environmentId={environmentId}
-            serverBaseUrl={serverBaseUrl ?? ""}
-            currentMember={state.currentMember}
-            memberById={state.memberById}
-            myGitHubIdentity={state.myGitHubIdentity}
-            automationGitHubIdentity={state.automationGitHubIdentity}
-            githubAppConfig={state.githubAppConfig}
-          />
+          <div className="space-y-4">
+            {needsGitHub ? (
+              <TeamGitHubSettingsSection
+                memberOnly
+                singleAccountMode={state.singleAccountMode ?? false}
+                {...(state.team ? { teamId: state.team.id } : {})}
+                environmentId={environmentId}
+                serverBaseUrl={serverBaseUrl ?? ""}
+                currentMember={state.currentMember}
+                memberById={state.memberById}
+                myGitHubIdentity={state.myGitHubIdentity}
+                automationGitHubIdentity={state.automationGitHubIdentity}
+                githubAppConfig={state.githubAppConfig}
+              />
+            ) : null}
+            {codexOnboardingOptional ? (
+              <div className="space-y-2" data-testid="team-onboarding-codex">
+                <TeamMemberCodexCard
+                  environmentId={environmentId}
+                  myCodexAuth={state.myCodexAuth ?? null}
+                />
+              </div>
+            ) : null}
+          </div>
           <div className="flex justify-end pt-4">
             <Button
               variant="outline"

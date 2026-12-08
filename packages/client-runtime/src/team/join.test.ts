@@ -1,14 +1,19 @@
 import { it, expect } from "@effect/vitest";
 import {
+  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import type { NetworkStatus } from "../connection/model.ts";
+import { SshConnectionProfile, type ConnectionCatalogEntry } from "../connection/catalog.ts";
+import {
+  PrimaryConnectionTarget,
+  SshConnectionTarget,
+  type NetworkStatus,
+} from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { ClientPresentation, SshEnvironmentGateway } from "../platform/capabilities.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
@@ -299,7 +304,7 @@ it.effect("previews and joins a team server over a desktop SSH tunnel without DP
         },
       },
       options: {
-        knownAddressOnly: true,
+        replaceSshRoutes: true,
         sshTunnelClaim: "ssh-claim-1",
       },
     });
@@ -383,4 +388,240 @@ it.effect("releases the SSH tunnel claim when preview or redeem fails", () =>
 
     expect(claimOutcomes).toEqual([false, false]);
   }),
+);
+
+it.effect(
+  "upgrades an existing pre-migration SSH connection on reconnect link for both matching and renamed SSH aliases while protecting PrimaryConnectionTarget",
+  () =>
+    Effect.gen(function* () {
+      const envId = EnvironmentId.make("env-shared-prod");
+      const canonicalTarget: DesktopSshEnvironmentTarget = {
+        alias: "45.143.196.104",
+        hostname: "45.143.196.104",
+        username: "t3",
+        port: 22,
+      };
+      const personalAliasTarget: DesktopSshEnvironmentTarget = {
+        alias: "solana-srv",
+        hostname: "45.143.196.104",
+        username: "t3",
+        port: 22,
+      };
+      const timestamp = "2026-01-01T00:00:00.000Z";
+
+      for (const existingTarget of [canonicalTarget, personalAliasTarget]) {
+        const existingConnectionId = `ssh:${envId}:${existingTarget.alias}`;
+        const existingEntry: ConnectionCatalogEntry = {
+          target: new SshConnectionTarget({
+            environmentId: envId,
+            label: "Shared Server",
+            connectionId: existingConnectionId,
+          }),
+          profile: Option.some(
+            new SshConnectionProfile({
+              connectionId: existingConnectionId,
+              environmentId: envId,
+              label: "Shared Server",
+              target: existingTarget,
+            }),
+          ),
+          enabled: true,
+        };
+        const entries = yield* SubscriptionRef.make<
+          ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+        >(new Map([[envId, existingEntry]]));
+        const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
+        const registrations: Array<{
+          registration: Parameters<EnvironmentRegistry["Service"]["register"]>[0];
+          options: Parameters<EnvironmentRegistry["Service"]["register"]>[1];
+        }> = [];
+        const http = layerRemoteHttpClient((input) => {
+          const url = String(input);
+          if (url.endsWith("/.well-known/t3/environment")) {
+            return Promise.resolve(
+              Response.json({
+                environmentId: envId,
+                label: "Shared Server",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.1.15-team.1",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                teamConfigured: true,
+                capabilities: { repositoryIdentity: true },
+              }),
+            );
+          }
+          if (url.endsWith("/api/team/reconnect/redeem")) {
+            return Promise.resolve(
+              Response.json({
+                team: {
+                  id: "team-msl",
+                  name: "Moonsong Labs",
+                  teamType: "professional",
+                  creatorMemberId: "owner-1",
+                  defaultViewId: "view-default",
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                },
+                member: {
+                  id: "bob-1",
+                  teamId: "team-msl",
+                  pseudo: "bob",
+                  role: "regular",
+                  status: "active",
+                  hasPassword: false,
+                  createdAt: timestamp,
+                  updatedAt: timestamp,
+                },
+                accessToken: "fresh-team-bearer",
+                tokenType: "Bearer",
+                expiresIn: 3600,
+                scopes: ["orchestration:read"],
+              }),
+            );
+          }
+          return Promise.reject(new Error(`Unexpected request: ${url}`));
+        });
+
+        const joined = yield* redeemTeamInviteAndConnectEffect({
+          serverUrl: "",
+          sshTarget: canonicalTarget,
+          token: "t3team_reconnect_bob123",
+          pseudo: "",
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              http,
+              Layer.succeed(ClientPresentation, {
+                metadata: { deviceType: "desktop", label: "T3 Code Team" },
+              }),
+              Layer.mock(SshEnvironmentGateway)({
+                openTunnel: (target) =>
+                  Effect.succeed({
+                    bootstrap: {
+                      target,
+                      httpBaseUrl: "http://127.0.0.1:41234/",
+                      wsBaseUrl: "ws://127.0.0.1:41234/",
+                      pairingToken: null,
+                      tunnelClaim: "upgrade-claim",
+                    },
+                  }),
+              }),
+              Layer.mock(EnvironmentRegistry)({
+                entries,
+                networkStatus,
+                assertKnownAddress: () =>
+                  Effect.die("must not reject pre-migration SSH alias upgrades"),
+                register: (registration, options) =>
+                  Effect.sync(() => {
+                    registrations.push({ registration, options });
+                    return true;
+                  }),
+                setCompatibility: () => Effect.void,
+                setEnabled: () => Effect.void,
+              }),
+            ),
+          ),
+        );
+
+        expect(joined.environmentId).toBe(envId);
+        expect(joined.member.pseudo).toBe("bob");
+        expect(registrations).toHaveLength(1);
+        expect(registrations[0]).toMatchObject({
+          registration: {
+            _tag: "SshConnectionRegistration",
+            profile: {
+              _tag: "SshConnectionProfile",
+              target: canonicalTarget,
+              teamMember: true,
+            },
+            credential: {
+              _tag: "BearerConnectionCredential",
+              token: "fresh-team-bearer",
+            },
+          },
+          options: {
+            replaceSshRoutes: true,
+            sshTunnelClaim: "upgrade-claim",
+          },
+        });
+      }
+
+      // PrimaryConnectionTarget must never be overwritten, and must reject before redeeming the token.
+      let redeemCalled = false;
+      const primaryEntries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(
+        new Map([
+          [
+            envId,
+            {
+              target: new PrimaryConnectionTarget({
+                environmentId: envId,
+                label: "Local Primary",
+                httpBaseUrl: "http://127.0.0.1:3774/",
+                wsBaseUrl: "ws://127.0.0.1:3774/",
+              }),
+              profile: Option.none(),
+              enabled: true,
+            },
+          ],
+        ]),
+      );
+      const primaryError = yield* redeemTeamInviteAndConnectEffect({
+        serverUrl: "",
+        sshTarget: canonicalTarget,
+        token: "t3team_reconnect_bob123",
+        pseudo: "",
+      }).pipe(
+        Effect.flip,
+        Effect.provide(
+          Layer.mergeAll(
+            layerRemoteHttpClient((input) => {
+              const url = String(input);
+              if (url.endsWith("/.well-known/t3/environment")) {
+                return Promise.resolve(
+                  Response.json({
+                    environmentId: envId,
+                    label: "Local Primary",
+                    platform: { os: "linux", arch: "x64" },
+                    serverVersion: "0.1.15-team.1",
+                    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    capabilities: { repositoryIdentity: true },
+                  }),
+                );
+              }
+              redeemCalled = true;
+              return Promise.reject(new Error(`Should not call ${url}`));
+            }),
+            Layer.succeed(ClientPresentation, {
+              metadata: { deviceType: "desktop", label: "T3 Code Team" },
+            }),
+            Layer.mock(SshEnvironmentGateway)({
+              openTunnel: (target) =>
+                Effect.succeed({
+                  bootstrap: {
+                    target,
+                    httpBaseUrl: "http://127.0.0.1:41234/",
+                    wsBaseUrl: "ws://127.0.0.1:41234/",
+                    pairingToken: null,
+                  },
+                }),
+            }),
+            Layer.mock(EnvironmentRegistry)({
+              entries: primaryEntries,
+              networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
+              assertKnownAddress: () => Effect.void,
+              register: () => Effect.succeed(false),
+              setCompatibility: () => Effect.void,
+              setEnabled: () => Effect.void,
+            }),
+          ),
+        ),
+      );
+      expect(primaryError).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "configuration",
+      });
+      expect(redeemCalled).toBe(false);
+    }),
 );

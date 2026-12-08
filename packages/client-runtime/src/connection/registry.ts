@@ -57,6 +57,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesWithLabel,
+  sshTargetKey,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -114,6 +115,8 @@ export class EnvironmentRegistry extends Context.Service<
       registration: ConnectionRegistration,
       options?: {
         readonly knownAddressOnly?: boolean;
+        /** Replaces any saved SSH routes for this environment (e.g. upgrading a pre-migration SSH alias on team sign-in). */
+        readonly replaceSshRoutes?: boolean;
         readonly sshTunnelClaim?: string;
         readonly adopt?: number;
       },
@@ -598,6 +601,7 @@ export const make = Effect.gen(function* () {
     registration: ConnectionRegistration,
     options?: {
       readonly knownAddressOnly?: boolean;
+      readonly replaceSshRoutes?: boolean;
       readonly sshTunnelClaim?: string;
       readonly adopt?: number;
     },
@@ -627,14 +631,37 @@ export const make = Effect.gen(function* () {
         }
         const pinned = (yield* Ref.get(pinnedEnvironmentIds)).has(environmentId);
         let entry: ConnectionCatalogEntry = pinned ? { ...registered, pinned: true } : registered;
+        let replacedSshProfiles: ReadonlyArray<SshConnectionProfile> = [];
         if (previous !== undefined) {
           const existing = connectionRoutes(previous);
           const sameAddress = findRouteToSameAddress(existing, incoming);
-          const routes = existing.filter(
-            (existing) =>
-              existing !== sameAddress ||
-              connectionRouteId(existing.target) === connectionRouteId(incoming.target),
-          );
+          const replaceSsh =
+            options?.replaceSshRoutes === true && incoming.target._tag === "SshConnectionTarget";
+          const incomingSshKey =
+            replaceSsh &&
+            Option.isSome(incoming.profile) &&
+            isSshConnectionProfile(incoming.profile.value)
+              ? sshTargetKey(incoming.profile.value.target)
+              : null;
+          if (replaceSsh) {
+            replacedSshProfiles = existing.flatMap((route) => {
+              const profile = Option.getOrNull(route.profile);
+              return profile !== null &&
+                isSshConnectionProfile(profile) &&
+                sshTargetKey(profile.target) !== incomingSshKey
+                ? [profile]
+                : [];
+            });
+          }
+          const routes = existing.filter((route) => {
+            if (replaceSsh && route.target._tag === "SshConnectionTarget") {
+              return connectionRouteId(route.target) === connectionRouteId(incoming.target);
+            }
+            return (
+              route !== sameAddress ||
+              connectionRouteId(route.target) === connectionRouteId(incoming.target)
+            );
+          });
           const next = withRoutes(previous, upsertRoute(routes, incoming));
           if (next.addressesChanged) {
             yield* forgetRoutingTrust(environmentId, "register-connection");
@@ -650,6 +677,9 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* installEntryLocked(entry);
+        for (const profile of replacedSshProfiles) {
+          yield* disconnectSsh(environmentId, profile);
+        }
         return true;
       }),
     );

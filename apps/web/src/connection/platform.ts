@@ -308,6 +308,32 @@ export const provisionDesktopSshEnvironment = Effect.fn(
   );
 });
 
+function teamServerSignInRequiredError(serverName?: string) {
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    detail: serverName
+      ? m(
+          msg`${{ serverName }} is now a Team Server. Open the invite or sign-in link from your team admin to sign in.`,
+        )
+      : m(
+          msg(
+            "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
+          ),
+        ),
+    hop: "server",
+    failureCause: "team_sign_in_required",
+  });
+}
+
+function teamSessionExpiredError() {
+  return new ConnectionBlockedError({
+    reason: "authentication",
+    detail: m(msg("Your Team session expired. Sign in again with a team invite or sign-in link.")),
+    hop: "server",
+    failureCause: "team_sign_in_required",
+  });
+}
+
 const authenticateDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.authenticateDesktop",
 )(function* (
@@ -334,17 +360,30 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       ),
     });
   }
+  if (descriptor.teamConfigured === true) {
+    return yield* teamServerSignInRequiredError(descriptor.label);
+  }
   const access = yield* Effect.tryPromise({
     try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
     catch: (cause) => {
       const error = sshPreparationError(cause);
+      if (error._tag === "ConnectionBlockedError") {
+        return error;
+      }
+      if (error.detail.includes("[ssh_http:401]")) {
+        return new ConnectionBlockedError({
+          reason: "authentication",
+          detail: m(
+            msg`${{ label: descriptor.label }} rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin.`,
+          ),
+          hop: "server",
+          httpStatus: 401,
+          failureCause: "team_sign_in_required",
+        });
+      }
       // A reused remote server on another build can fail to decode the grant
       // the desktop's runner just minted, and answers 500 on every retry.
-      if (
-        error._tag === "ConnectionBlockedError" ||
-        descriptor.serverVersion === APP_VERSION ||
-        !error.detail.includes("[ssh_http:500]")
-      ) {
+      if (descriptor.serverVersion === APP_VERSION || !error.detail.includes("[ssh_http:500]")) {
         return error;
       }
       return new ConnectionBlockedError({
@@ -376,31 +415,26 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   ) {
     const bearerToken = input.bearerToken;
     if (input.teamMember === true && bearerToken === undefined) {
+      return yield* teamSessionExpiredError();
+    }
+    const bootstrap = yield* Effect.tryPromise({
+      try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
+      catch: sshPreparationError,
+    });
+    // Check identity and Team Server status before sending saved credentials or pairing.
+    const descriptor = yield* Effect.tryPromise({
+      try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
+      catch: sshPreparationError,
+    });
+    if (descriptor.environmentId !== input.expectedEnvironmentId) {
       return yield* new ConnectionBlockedError({
-        reason: "authentication",
+        reason: "configuration",
         detail: m(
-          msg("Your Team session expired. Sign in again with a team invite or reconnect link."),
+          msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
         ),
       });
     }
     if (bearerToken !== undefined) {
-      const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
-        catch: sshPreparationError,
-      });
-      // Check identity before sending saved credentials or pairing.
-      const descriptor = yield* Effect.tryPromise({
-        try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),
-        catch: sshPreparationError,
-      });
-      if (descriptor.environmentId !== input.expectedEnvironmentId) {
-        return yield* new ConnectionBlockedError({
-          reason: "configuration",
-          detail: m(
-            msg`That host reaches ${{ label: descriptor.label }}, a different machine. Add it as its own environment instead.`,
-          ),
-        });
-      }
       const session = yield* Effect.tryPromise({
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
         catch: sshPreparationError,
@@ -409,12 +443,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         if (session.authenticated) {
           return { bootstrap, bearerToken };
         }
-        return yield* new ConnectionBlockedError({
-          reason: "authentication",
-          detail: m(
-            msg("Your Team session expired. Sign in again with a team invite or reconnect link."),
-          ),
-        });
+        return yield* teamSessionExpiredError();
       }
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
       const granted = session.permissions ?? session.scopes ?? [];
@@ -424,6 +453,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       ) {
         return { bootstrap, bearerToken };
       }
+      if (descriptor.teamConfigured === true || session.auth?.team?.configured === true) {
+        return yield* teamServerSignInRequiredError(session.auth?.team?.name ?? descriptor.label);
+      }
+    } else if (descriptor.teamConfigured === true) {
+      return yield* teamServerSignInRequiredError(descriptor.label);
     }
     const provisioned = yield* provisionDesktopSshEnvironment(
       bridge,

@@ -3364,6 +3364,7 @@
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
+  "d648a340e350754d": [["host"], " is a Team Server. Sign in with a team link."],
   "48914c27b7c236c1": [["host"], " ma starszą wersję T3 Code"],
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
   "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
@@ -3408,6 +3409,11 @@
     "Albo uruchom `t3 auth connect-device approve ",
     ["code"],
     "` na ",
+    ["host"],
+    "."
+  ],
+  "a67750921d5a4439": [
+    "Open the invite or sign-in link from your team admin to sign in to ",
     ["host"],
     "."
   ],
@@ -9590,11 +9596,21 @@
   "536d19946cd9f550": "Bieżące tytuły już pasują do tych wątków.",
   "086b6cef06dbbd41": "Te tytuły już pasują do swoich wątków.",
   "5bbacca51fb6de81": ["Nie udało się przygotować środowiska SSH: ", ["message"]],
+  "ac03fb5987609105": [
+    ["serverName"],
+    " is now a Team Server. Open the invite or sign-in link from your team admin to sign in."
+  ],
+  "3aa1a96601cb6d45": "This server is now a Team Server. Open the invite or sign-in link from your team admin to sign in.",
+  "ae4de8b65738e1bf": "Your Team session expired. Sign in again with a team invite or sign-in link.",
   "7961921fa0027283": "Środowisko SSH nie wydało poświadczenia parowania.",
   "5f186df546f1f73c": [
     "Ten host dociera do ",
     ["label"],
     ", innego komputera. Dodaj go zamiast tego jako osobne środowisko."
+  ],
+  "828eb49e1636386d": [
+    ["label"],
+    " rejected SSH pairing. If this server is a Team Server, open the invite or sign-in link from your team admin."
   ],
   "5931f5f876e1383d": [
     ["label"],
@@ -9608,7 +9624,6 @@
     ["appVersion"],
     ", a następnie ponów."
   ],
-  "3c33afbbcdbbfe1c": "Twoja sesja Team wygasła. Zaloguj się ponownie za pomocą linku zaproszenia lub ponownego połączenia zespołu.",
   "c491de1edb2de01a": "Zaloguj się do T3 Connect, aby połączyć to środowisko.",
   "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
   "584160a2f4e6cbc8": ["Nie udało się wczytać podstawowego poświadczenia desktopa: ", ["cause"]],
@@ -12763,6 +12778,7 @@
   "8ebd39a6456ca0d9": "Aktualizowanie serwera",
   "56f4a07d3a111330": "Ponów",
   "9d743826a077a1dd": "Rozłącz serwer",
+  "d0c9ccb0930af896": "Sign in to team",
   "ae38902a1e844e8a": "Nie udało się przełączyć checkoutu",
   "47858a23ae75e538": "Checkout przełączony, ale nie udało się zaktualizować wątku",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
@@ -23825,9 +23841,26 @@
   "3faf68a922e0c7fa": "Could not reset password",
   "41e2219eed9b8247": "Reset password",
   "6f82feea67c390da": "Resetting the password immediately signs this member out on all devices. Send the new password separately.",
+  "46fd71e0086fa165": "Clipboard API is unavailable while copying sign-in link.",
+  "13373c4a0ba528a5": "Failed to copy sign-in link to the clipboard.",
   "871145a56d744670": "Sign-in link",
-  "ec18a43a7b972630": "Web sign-in link",
+  "d3672a6c2608370f": "Shareable SSH host",
+  "247b0d276442bf37": "e.g. t3@45.143.196.104",
   "485c6aa3f2f1ce47": "Desktop sign-in link",
+  "ec18a43a7b972630": "Web sign-in link",
+  "dea3d73a17344fe5": [
+    "Your connection uses local SSH alias ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Teammates may need a reachable host like ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
   "ccb91065ab56ed98": "Show my threads only (currently: All team)",
   "e200b4cf94ed5c2e": "Show all team threads",
   "cb903ac4ac6a7c4a": "Show my threads only (currently: Followed)",
@@ -23905,8 +23938,12 @@
   "6d9a68014512f4d7": "View team environments",
   "88516c68e8bb86e0": "Local",
   "b8bfbfef9a8e4d3c": "Default team",
+  "1dbce5b5c4fc2303": "Finish team setup",
   "f163444816d15d96": "Connect your GitHub account",
+  "e35d1f8eef2cc62d": "Connect Codex (optional)",
+  "d6dac084356472c8": "Connect GitHub to push code and work with pull requests, issues, and CI. You can also optionally connect your ChatGPT Enterprise account for Codex.",
   "1e361b2bc437119b": "Connect GitHub for this team to push code and work with pull requests, issues, and CI. You can also do this later in Settings.",
+  "7f7c7a831b6e79d0": "Your team allows per-member ChatGPT Enterprise accounts for Codex. Connect yours now or skip to use the team's other configured providers.",
   "a5cafd4049304491": "Reconnect with GitHub",
   "f8ba3cbed8d414cb": "Clipboard API is unavailable while copying the callback URL.",
   "3cb7a2005bdc758d": "Failed to copy the GitHub OAuth callback URL.",
@@ -24042,7 +24079,7 @@
   "381435f0ee4f3c47": "Enterprise API URL & git author options",
   "a09d04e960f82de8": "Update automation account",
   "8135a929e48bfbe8": "Save automation account",
-  "d0c9ccb0930af896": "Sign in to team",
+  "7137e9ff6a045eac": ["Signed in to ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
@@ -24061,6 +24098,18 @@
   "1bba7ef774917846": "Join with invite",
   "c773838f626e2a9d": "Sign in with password",
   "6923a51a1885d924": "Checking team invite…",
+  "7a9280043f0a31cf": [
+    "Sign in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "98f35a6bcf0061ef": [
     "SSH: ",
     {
@@ -24085,8 +24134,29 @@
   "1b6665c536e85d5b": "Your pseudo",
   "1919fb31d4aaed11": "Threads you start on this team server appear with your pseudo prefix (for example, alice: Fix login bug).",
   "81f4dd9973774d67": "Password",
+  "5ef6a0a3f2f7a150": "Signing in…",
   "ca0801059c6c9172": "Joining…",
   "1c6e54b5fdb8e8a9": ["New note from ", ["author"]],
+  "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
+  "904f4f1e04c50d68": "Codex sign-in failed",
+  "fac329f2000f2fba": "Could not start Codex sign-in",
+  "cad994179cc3cb5c": "Disconnect your ChatGPT Enterprise account from Codex on this Team Server?",
+  "982972b9c095bab8": "Disconnected Codex account",
+  "a442f336d498b074": "Could not disconnect Codex account",
+  "8b0be4ca060f341a": "Your Codex account",
+  "259c99532fadfecf": "Connect ChatGPT account",
+  "1dd4dd5f05dbc0a7": [
+    "Signed in as ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in your isolated Codex profile."
+  ],
+  "d803a3f735f4e573": "Signed in with your own isolated ChatGPT Codex profile.",
+  "5f5a30c0b8494aa6": "Open the verification link in your browser and enter this one-time code to connect your own ChatGPT Enterprise account:",
+  "c80c6ebac996cbd2": "Waiting for sign-in confirmation…",
+  "e590e07e9f878611": "Optional. Teammates without a ChatGPT Enterprise account can use all other configured Team Providers seamlessly.",
   "6125e54328db3e45": "Member role updated",
   "638e287c18a8ef28": [["pseudo"], " is now ", ["role"], "."],
   "e30538a6caf702a5": "Could not update member role",
@@ -24221,17 +24291,11 @@
   "ef940ff9fde07a23": "Team default",
   "7e695d38684f00a3": "Team Codex account connected for scheduled threads",
   "17076c42a24d45e4": "Team Codex sign-in failed",
-  "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
-  "904f4f1e04c50d68": "Codex sign-in failed",
   "42aeeaa30fee5e62": "Disable per-member Codex ChatGPT Enterprise accounts?",
   "57e3fd3be022bf14": "Every teammate's isolated Codex login and the team scheduled threads Codex account on this server will be signed out and deleted immediately.",
   "96e0bb3cfb27e491": "Per-member Codex accounts enabled",
   "a9a938a78ff6906f": "Per-member Codex accounts disabled",
   "b96a8ef7c930c904": "Could not update per-member Codex setting",
-  "fac329f2000f2fba": "Could not start Codex sign-in",
-  "cad994179cc3cb5c": "Disconnect your ChatGPT Enterprise account from Codex on this Team Server?",
-  "982972b9c095bab8": "Disconnected Codex account",
-  "a442f336d498b074": "Could not disconnect Codex account",
   "100ef820f1cccea6": "Could not start team Codex sign-in",
   "dc65635c7e6d948d": "Disconnect the team ChatGPT Enterprise account used by team scheduled threads?",
   "615524341159a5c0": "Disconnected team Codex account",
@@ -24274,20 +24338,6 @@
   "57966051aec16dd5": "Clear stored credentials",
   "7b197dfee5283967": "Save provider",
   "0c5f9085d94d2f4e": "Allow teammates to sign in with their own ChatGPT Enterprise account",
-  "8b0be4ca060f341a": "Your Codex account",
-  "259c99532fadfecf": "Connect ChatGPT account",
-  "1dd4dd5f05dbc0a7": [
-    "Signed in as ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " in your isolated Codex profile."
-  ],
-  "d803a3f735f4e573": "Signed in with your own isolated ChatGPT Codex profile.",
-  "5f5a30c0b8494aa6": "Open the verification link in your browser and enter this one-time code to connect your own ChatGPT Enterprise account:",
-  "c80c6ebac996cbd2": "Waiting for sign-in confirmation…",
-  "e590e07e9f878611": "Optional. Teammates without a ChatGPT Enterprise account can use all other configured Team Providers seamlessly.",
   "14ae412cfb324cd3": "Team scheduled threads Codex account",
   "ebc425de475a82e8": "Connect team ChatGPT account",
   "90aed038ee926d39": [
@@ -24581,6 +24631,22 @@
   "8a81a458c0baeedf": "Public server URL (HTTPS)",
   "466aa121ace0a7eb": "Invite links use this address. You are responsible for an HTTPS/TLS reverse proxy forwarding HTTP and WebSocket traffic to your T3 server.",
   "3759cf4c766bde53": "Create invite",
+  "c979ef786e285815": "Shareable SSH host for links",
+  "c972603974c014e5": [
+    "Your connection uses local SSH alias",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Use a host every teammate can reach, such as ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "."
+  ],
+  "4c15cb2dc5b4d11b": "Used in generated desktop invite and sign-in links for this server.",
   "882899ce03a4baa3": "Role",
   "8f8d4320914865f3": "Prefilled pseudo (optional)",
   "4d04442d19f2113f": "Max uses",

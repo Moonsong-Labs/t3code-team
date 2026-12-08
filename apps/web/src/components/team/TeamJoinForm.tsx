@@ -23,6 +23,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { openTeamGitHubOnboarding } from "./teamGitHubOnboardingState";
+import { selectSidebarWorkspace } from "./TeamWorkspaceBar";
 import { Spinner } from "../ui/spinner";
 
 export function formatTeamRoleLabel(role: TeamRole, gt: ReturnType<typeof useGT>): string {
@@ -274,6 +275,7 @@ export function TeamJoinForm({
       onSubmittingChange?.(false);
 
       if (result._tag === "Success") {
+        selectSidebarWorkspace(result.value.team.id);
         openTeamGitHubOnboarding(result.value.environmentId);
         onJoined(result.value);
         return;
@@ -309,6 +311,7 @@ export function TeamJoinForm({
     onSubmittingChange?.(false);
 
     if (result._tag === "Success") {
+      selectSidebarWorkspace(result.value.team.id);
       openTeamGitHubOnboarding(result.value.environmentId);
       onJoined(result.value);
       if (sameOrigin) window.location.assign("/");
@@ -318,6 +321,8 @@ export function TeamJoinForm({
     const error = squashAtomCommandFailure(result);
     setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not join the team.`);
   };
+
+  const isReconnect = !passwordMode && token.trim().startsWith("t3team_reconnect_");
 
   return (
     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -363,7 +368,15 @@ export function TeamJoinForm({
           data-testid="team-join-preview"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-medium text-foreground">{preview.teamName}</span>
+            <span className="text-sm font-medium text-foreground">
+              {isReconnect && preview.prefilledPseudo ? (
+                <T>
+                  Sign in as <Var>{preview.prefilledPseudo}</Var> to <Var>{preview.teamName}</Var>
+                </T>
+              ) : (
+                preview.teamName
+              )}
+            </span>
             <Badge variant="secondary" size="sm">
               {preview.teamType === "personal"
                 ? gt`Personal Team`
@@ -609,7 +622,7 @@ export function TeamJoinForm({
           {submitting ? (
             <>
               <Spinner />
-              <T>Joining…</T>
+              {isReconnect || passwordMode ? <T>Signing in…</T> : <T>Joining…</T>}
             </>
           ) : token.startsWith("t3team_reconnect_") ? (
             preview?.prefilledPseudo ? (

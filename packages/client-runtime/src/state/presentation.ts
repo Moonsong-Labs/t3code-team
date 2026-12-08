@@ -81,7 +81,9 @@ function sameConnection(
     left.phase === right.phase &&
     left.generation === right.generation &&
     left.error === right.error &&
-    left.traceId === right.traceId
+    left.traceId === right.traceId &&
+    left.awaitingApproval === right.awaitingApproval &&
+    left.teamSignInRequired === right.teamSignInRequired
   );
 }
 

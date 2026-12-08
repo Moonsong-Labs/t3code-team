@@ -14175,6 +14175,20 @@ const make = Effect.gen(function* () {
             ),
           );
         if (Option.isNone(metaOption)) {
+          const workspaceOption = yield* repository
+            .getWorkspace()
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EnvironmentAuth.ServerAuthBootstrapCredentialValidationError({ cause }),
+              ),
+            );
+          if (Option.isSome(workspaceOption)) {
+            return yield* new EnvironmentAuth.ServerAuthInvalidCredentialError({
+              diagnostic:
+                "This server is a Team Server. Join or sign in using a team invite or sign-in link.",
+            });
+          }
           return null;
         }
         const meta = metaOption.value;

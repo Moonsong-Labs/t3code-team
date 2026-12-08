@@ -58,11 +58,13 @@ export function TeamJoinDialogHost() {
             onCancel={closeTeamJoinDialog}
             onJoined={(result) => {
               closeTeamJoinDialog();
-              if (result.team.teamType === "personal" && window.location.pathname === "/team/join")
+              if (window.location.pathname === "/team/join")
                 void navigate({ to: "/", replace: true });
               toastManager.add({
                 type: "success",
-                title: gt`Joined ${{ teamName: result.team.name }}`,
+                title: isReconnect
+                  ? gt`Signed in to ${{ teamName: result.team.name }}`
+                  : gt`Joined ${{ teamName: result.team.name }}`,
                 description: gt`Connected as ${{ pseudo: result.member.pseudo }}.`,
               });
             }}

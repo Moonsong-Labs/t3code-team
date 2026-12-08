@@ -55,6 +55,9 @@ vi.mock("~/state/environments", () => ({
 vi.mock("./TeamGitHubSettingsSection", () => ({
   TeamGitHubSettingsSection: () => <div>Shared GitHub authentication form</div>,
 }));
+vi.mock("./TeamMemberCodexCard", () => ({
+  TeamMemberCodexCard: () => <div>Optional Codex Enterprise card</div>,
+}));
 
 const fixture = () => (
   <RegistryContext.Provider value={appAtomRegistry}>
@@ -208,6 +211,63 @@ describe("Team GitHub onboarding", () => {
         m,
       ),
     ).toBeNull();
+  });
+
+  it("surfaces optional Codex Enterprise login when enabled on the team and not yet connected", async () => {
+    using _reset = reset();
+    const now = "2026-01-01T00:00:00.000Z";
+    state = {
+      ...state,
+      singleAccountMode: true,
+      currentMember: member,
+      team: {
+        id: member.teamId,
+        name: "Moonsong Labs",
+        teamType: "professional",
+        creatorMemberId: null,
+        defaultViewId: TeamViewId.make("default"),
+        allowMemberCodexLogin: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      myCodexAuth: null,
+    };
+    openTeamGitHubOnboarding(environmentId);
+    await using screen = await render(fixture());
+    await expect.element(page.getByTestId("team-github-onboarding")).toBeVisible();
+    await expect.element(page.getByTestId("team-onboarding-codex")).toBeVisible();
+    await expect.element(page.getByText("Finish team setup")).toBeVisible();
+
+    // Even once GitHub is connected, optional Codex login remains offered until connected or skipped.
+    state = {
+      ...state,
+      myGitHubIdentity: {
+        githubLogin: "alice",
+        githubName: "Alice",
+        githubEmail: "alice@example.com",
+        apiBaseUrl: "https://api.github.com",
+        authMethod: "pat",
+        connectedAt: now,
+        updatedAt: now,
+      },
+    };
+    await screen.rerender(fixture());
+    await expect.element(page.getByText("Connect Codex (optional)")).toBeVisible();
+    await expect.element(page.getByTestId("team-onboarding-codex")).toBeVisible();
+
+    // Once Codex is connected too, the onboarding dialog closes automatically.
+    state = {
+      ...state,
+      myCodexAuth: {
+        connected: true,
+        accountLabel: "alice@moonsong.xyz",
+        planType: "enterprise",
+        connectedAt: now,
+        updatedAt: now,
+      },
+    };
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-github-onboarding")).not.toBeInTheDocument();
   });
 });
 
