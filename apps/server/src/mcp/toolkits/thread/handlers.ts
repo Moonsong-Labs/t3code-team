@@ -353,7 +353,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                     actingMemberId: principalOpt.value.actingMemberId,
                     isTeamAutomation: principalOpt.value.isTeamAutomation,
                   }
-                : {}),
+                : { actingMemberId: null }),
             })
             .pipe(
               Effect.mapError(

@@ -22474,7 +22474,7 @@
   "a08e1296f290d43a": "ChatGPT Enterprise account connected for Codex",
   "904f4f1e04c50d68": "Codex sign-in failed",
   "42aeeaa30fee5e62": "Disable per-member Codex ChatGPT Enterprise accounts?",
-  "8819fd516da5358b": "Every teammate's isolated Codex login on this server will be signed out and deleted immediately.",
+  "57e3fd3be022bf14": "Every teammate's isolated Codex login and the team scheduled threads Codex account on this server will be signed out and deleted immediately.",
   "96e0bb3cfb27e491": "Per-member Codex accounts enabled",
   "a9a938a78ff6906f": "Per-member Codex accounts disabled",
   "b96a8ef7c930c904": "Could not update per-member Codex setting",

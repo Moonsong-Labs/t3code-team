@@ -218,11 +218,12 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const isMemberCodexVirtual = isTeamMemberCodexInstanceId(instanceId);
     const stampIdentity: typeof stampInstance = (draft) => ({
       ...stampInstance(draft),
       // The vendor installer puts `codex` on PATH, so it cannot fill a custom binary path.
       setup: {
-        canAuthenticate: true,
+        canAuthenticate: !isMemberCodexVirtual,
         canInstall: ["", "codex"].includes(config.binaryPath.trim()),
       },
     });
@@ -293,7 +294,7 @@ export const CodexDriver: ProviderDriver<
 
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
-    const memberCodexManagedAuth = isTeamMemberCodexInstanceId(instanceId)
+    const memberCodexManagedAuth = isMemberCodexVirtual
       ? ({
           status: "authenticated",
           type: "chatgpt",
@@ -334,7 +335,7 @@ export const CodexDriver: ProviderDriver<
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
         ),
       checkProvider,
-      checkUsageLimits,
+      ...(isMemberCodexVirtual ? {} : { checkUsageLimits }),
       awaitEnrichmentOnRefresh: true,
       enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
@@ -361,20 +362,22 @@ export const CodexDriver: ProviderDriver<
     // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
     // conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const auth = yield* makeCodexCliAuth({
-      instanceId,
-      credentialKey: `codex:${accountKey}`,
-      launch: {
-        binaryPath: effectiveConfig.binaryPath,
-        homePath: effectiveConfig.homePath,
-        launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
-        environment: processEnv,
-      },
-      onChanged: codexHelper.invalidateAll.pipe(
-        Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
-      ),
-    }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+    const auth = isMemberCodexVirtual
+      ? undefined
+      : yield* makeCodexCliAuth({
+          instanceId,
+          credentialKey: `codex:${accountKey}`,
+          launch: {
+            binaryPath: effectiveConfig.binaryPath,
+            homePath: effectiveConfig.homePath,
+            launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+            environment: processEnv,
+          },
+          onChanged: codexHelper.invalidateAll.pipe(
+            Effect.andThen(snapshot.refresh),
+            Effect.ignoreCause({ log: true }),
+          ),
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
       processEnv,
@@ -515,8 +518,8 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
-      consumeResetCredit,
-      auth,
+      ...(isMemberCodexVirtual ? {} : { consumeResetCredit }),
+      ...(auth === undefined ? {} : { auth }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

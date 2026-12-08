@@ -241,6 +241,7 @@ export function TeamProvidersSettingsSection({
     }
     stopAutomationCodexLoginPolling();
     if (status.status === "completed") {
+      setAutomationCodexLoginFlow(null);
       toastManager.add({
         type: "success",
         title: gt`Team Codex account connected for scheduled threads`,
@@ -266,6 +267,7 @@ export function TeamProvidersSettingsSection({
     }
     stopCodexLoginPolling();
     if (status.status === "completed") {
+      setCodexLoginFlow(null);
       toastManager.add({
         type: "success",
         title: gt`ChatGPT Enterprise account connected for Codex`,
@@ -280,7 +282,7 @@ export function TeamProvidersSettingsSection({
       const confirmed = await confirmTeamDestructiveAction(
         [
           gt`Disable per-member Codex ChatGPT Enterprise accounts?`,
-          gt`Every teammate's isolated Codex login on this server will be signed out and deleted immediately.`,
+          gt`Every teammate's isolated Codex login and the team scheduled threads Codex account on this server will be signed out and deleted immediately.`,
         ].join("\n"),
       );
       if (!confirmed) return;
@@ -411,11 +413,10 @@ export function TeamProvidersSettingsSection({
     }
   };
 
-  const effectiveCodexAuth = myCodexAuth ?? codexLoginFlow?.codexAuth ?? null;
+  const effectiveCodexAuth = myCodexAuth ?? null;
   const isMemberCodexConnected = effectiveCodexAuth?.connected === true;
   const isCodexLoginPending = !isMemberCodexConnected && codexLoginFlow?.status === "pending";
-  const effectiveAutomationCodexAuth =
-    automationCodexAuth ?? automationCodexLoginFlow?.codexAuth ?? null;
+  const effectiveAutomationCodexAuth = automationCodexAuth ?? null;
   const isAutomationCodexConnected = effectiveAutomationCodexAuth?.connected === true;
   const isAutomationCodexLoginPending =
     !isAutomationCodexConnected && automationCodexLoginFlow?.status === "pending";

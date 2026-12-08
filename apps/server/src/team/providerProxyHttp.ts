@@ -124,7 +124,7 @@ function hashToken(raw: string): string {
 }
 
 function stripQueryAuthKey(search: string): string {
-  if (!search || !search.includes("key=")) return search;
+  if (!search) return search;
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   if (!params.has("key")) return search;
   params.delete("key");

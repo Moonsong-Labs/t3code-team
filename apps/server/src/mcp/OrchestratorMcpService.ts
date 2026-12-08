@@ -1554,7 +1554,7 @@ const make = Effect.gen(function* () {
               actingMemberId: principalOpt.value.actingMemberId,
               isTeamAutomation: principalOpt.value.isTeamAutomation,
             }
-          : {}),
+          : { actingMemberId: null }),
       })
       .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
   });

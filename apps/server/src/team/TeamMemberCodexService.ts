@@ -14,6 +14,7 @@ import {
   type TeamMemberCodexLoginStatusResult,
   type TeamMemberId,
 } from "@t3tools/contracts";
+import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,10 +25,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -50,6 +54,21 @@ const DEVICE_CODE_DISABLED =
 const DEVICE_CODE_DISABLED_DETAIL =
   "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or contact your workspace admin.";
 const LOGIN_FLOW_TIMEOUT = "10 minutes";
+const ALLOWED_ORGANIZATION_CHATGPT_PLANS = new Set(["enterprise", "business", "team", "edu"]);
+const ORGANIZATION_PLAN_REQUIRED_DETAIL =
+  "Only organization ChatGPT plans (Enterprise, Business, Team, or Edu) are supported. Personal consumer plans are not permitted.";
+
+function isAllowedOrganizationChatGptPlan(planType: string | null | undefined): boolean {
+  return (
+    typeof planType === "string" &&
+    ALLOWED_ORGANIZATION_CHATGPT_PLANS.has(planType.trim().toLowerCase())
+  );
+}
+
+export interface TeamMemberCodexInvalidationEvent {
+  readonly teamId: TeamId;
+  readonly memberId: TeamMemberId | null | "*";
+}
 
 const isCodexSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 const isCodexRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
@@ -203,6 +222,9 @@ function extractChatGptAccountFromAuthJson(parsed: unknown): InspectedCodexAuthF
     authClaims.chatgpt_plan_type.trim().length > 0
       ? authClaims.chatgpt_plan_type.trim()
       : null;
+  if (!isAllowedOrganizationChatGptPlan(planType)) {
+    return { connected: false, accountLabel: null, planType: null };
+  }
   return {
     connected: true,
     accountLabel: email,
@@ -260,12 +282,14 @@ export class TeamMemberCodexService extends Context.Service<
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
       readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly onStatusChanged?: (status: TeamMemberCodexAuthStatus | null) => Effect.Effect<void>;
     }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamMemberCodexError>;
     readonly startAutomationLogin: (input: {
       readonly teamId: TeamId;
       readonly actorMemberId: TeamMemberId;
       readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly onStatusChanged?: (
         status: TeamAutomationCodexAuthStatus | null,
       ) => Effect.Effect<void>;
@@ -295,6 +319,12 @@ export class TeamMemberCodexService extends Context.Service<
     readonly prepareAutomationCodexHomeForTurn: (input: {
       readonly teamId: TeamId;
     }) => Effect.Effect<{ readonly codexHome: string }, TeamMemberCodexError>;
+    readonly getAuthGeneration: (input: {
+      readonly teamId: TeamId;
+      readonly memberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<number>;
+    readonly subscribeAuthInvalidations: () => Stream.Stream<TeamMemberCodexInvalidationEvent>;
     readonly rematerializeConnectedMembersForTeam: (teamId: TeamId) => Effect.Effect<void>;
   }
 >()("t3/team/TeamMemberCodexService") {}
@@ -313,10 +343,95 @@ const make = Effect.gen(function* () {
   yield* runTeamMigrations().pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
 
   const activeFlowsRef = yield* Ref.make<ReadonlyMap<string, ActiveLoginFlow>>(new Map());
+  const flowEpochRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const teamPurgeEpochRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const authGenerationRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const teamAuthGenerationRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+  const invalidationsPubSub = yield* PubSub.unbounded<TeamMemberCodexInvalidationEvent>();
+  const flowLocks = new Map<string, Semaphore.Semaphore>();
+  const getFlowLock = (key: string): Semaphore.Semaphore => {
+    let lock = flowLocks.get(key);
+    if (!lock) {
+      lock = Semaphore.makeUnsafe(1);
+      flowLocks.set(key, lock);
+    }
+    return lock;
+  };
   const serviceScope = yield* Effect.scope;
 
   const memberFlowKey = (teamId: TeamId, memberId: TeamMemberId) => `${teamId}:member:${memberId}`;
   const automationFlowKey = (teamId: TeamId) => `${teamId}:automation`;
+
+  const bumpFlowEpoch = (key: string) =>
+    Ref.modify(flowEpochRef, (current) => {
+      const nextValue = (current.get(key) ?? 0) + 1;
+      const next = new Map(current);
+      next.set(key, nextValue);
+      return [nextValue, next] as const;
+    });
+
+  const bumpTeamPurgeEpoch = (teamId: TeamId) =>
+    Ref.modify(teamPurgeEpochRef, (current) => {
+      const nextValue = (current.get(teamId) ?? 0) + 1;
+      const next = new Map(current);
+      next.set(teamId, nextValue);
+      return [nextValue, next] as const;
+    });
+
+  const readEpochs = (key: string, teamId: TeamId) =>
+    Effect.all([Ref.get(flowEpochRef), Ref.get(teamPurgeEpochRef)]).pipe(
+      Effect.map(([flowMap, teamMap]) => ({
+        flowEpoch: flowMap.get(key) ?? 0,
+        teamEpoch: teamMap.get(teamId) ?? 0,
+      })),
+    );
+
+  const bumpAuthGeneration = Effect.fn("TeamMemberCodexService.bumpAuthGeneration")(function* (
+    event: TeamMemberCodexInvalidationEvent,
+  ) {
+    if (event.memberId === "*") {
+      yield* Ref.update(teamAuthGenerationRef, (current) => {
+        const next = new Map(current);
+        next.set(event.teamId, (current.get(event.teamId) ?? 0) + 1);
+        return next;
+      });
+    } else {
+      const key =
+        event.memberId === null
+          ? automationFlowKey(event.teamId)
+          : memberFlowKey(event.teamId, event.memberId);
+      yield* Ref.update(authGenerationRef, (current) => {
+        const next = new Map(current);
+        next.set(key, (current.get(key) ?? 0) + 1);
+        return next;
+      });
+    }
+    yield* PubSub.publish(invalidationsPubSub, event).pipe(Effect.ignore);
+  });
+
+  const getAuthGeneration = Effect.fn("TeamMemberCodexService.getAuthGeneration")(
+    function* (input: {
+      readonly teamId: TeamId;
+      readonly memberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) {
+      const [keyMap, teamMap] = yield* Effect.all([
+        Ref.get(authGenerationRef),
+        Ref.get(teamAuthGenerationRef),
+      ]);
+      const teamGen = teamMap.get(input.teamId) ?? 0;
+      const key =
+        input.isTeamAutomation === true
+          ? automationFlowKey(input.teamId)
+          : input.memberId != null
+            ? memberFlowKey(input.teamId, input.memberId)
+            : null;
+      const keyGen = key === null ? 0 : (keyMap.get(key) ?? 0);
+      return teamGen * 1_000_000 + keyGen;
+    },
+  );
+
+  const subscribeAuthInvalidations = () => Stream.fromPubSub(invalidationsPubSub);
 
   const resolveMemberCodexHome = (teamId: TeamId, memberId: TeamMemberId) =>
     resolveTeamMemberCodexHomePath({ stateDir: config.stateDir, teamId, memberId });
@@ -600,6 +715,7 @@ const make = Effect.gen(function* () {
   const cancelFlowByKey = Effect.fn("TeamMemberCodexService.cancelFlowByKey")(function* (
     key: string,
   ) {
+    yield* bumpFlowEpoch(key);
     const existing = yield* Ref.modify(activeFlowsRef, (current) => {
       const found = current.get(key) ?? null;
       if (found === null) return [null, current] as const;
@@ -632,6 +748,7 @@ const make = Effect.gen(function* () {
       readonly flowKey: string;
       readonly codexHome: string;
       readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly readCurrentStatus: () => Effect.Effect<TeamMemberCodexAuthStatus | null>;
       readonly onAuthenticated: (info: {
         readonly accountLabel: string | null;
@@ -639,259 +756,378 @@ const make = Effect.gen(function* () {
         readonly nowIso: string;
       }) => Effect.Effect<void>;
     }): Effect.fn.Return<TeamMemberCodexLoginStatusResult, TeamMemberCodexError> {
-      yield* cancelFlowByKey(input.flowKey);
-
-      yield* Effect.tryPromise({
-        try: async () => {
-          await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
-          if (platform !== "win32") {
-            await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
-          }
-        },
-        catch: (cause) =>
-          new TeamMemberCodexError({
-            operation: input.operation,
-            detail: "Could not create isolated Codex directory.",
-            cause,
-          }),
-      });
-
-      const flowId = yield* random.uuidV4();
-      const flowScope = yield* Scope.fork(serviceScope);
-      const isolatedEnv = buildIsolatedCodexLoginEnvironment(hostEnv, input.codexHome);
-      const clientHandleResult = yield* Effect.result(
-        withCodexAppServerClient({
-          binaryPath: "codex",
-          homePath: input.codexHome,
-          cwd: config.stateDir,
-          environment: isolatedEnv,
-        }).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provideService(Scope.Scope, flowScope),
-        ),
-      );
-      if (clientHandleResult._tag === "Failure") {
-        yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
-        const cause = clientHandleResult.failure;
-        return yield* new TeamMemberCodexError({
-          operation: input.operation,
-          detail: isCodexSpawnError(cause)
-            ? "Codex CLI is not installed on the Team Server."
-            : "Could not start Codex sign-in on the Team Server.",
-          cause,
-        });
-      }
-
-      const client = clientHandleResult.success.client;
-      const completions = yield* Queue.unbounded<LoginCompleted>();
-      yield* client
-        .handleServerNotification("account/login/completed", (notification) =>
-          Queue.offer(completions, notification).pipe(Effect.asVoid),
-        )
-        .pipe(Effect.provideService(Scope.Scope, flowScope));
-
-      const startedResult = yield* Effect.result(
-        client.request(
-          "account/login/start",
-          input.mode === "browser" ? { type: "chatgpt" } : { type: "chatgptDeviceCode" },
-        ),
-      );
-      if (startedResult._tag === "Failure") {
-        yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
-        const cause = startedResult.failure;
-        const msg = isCodexRequestError(cause) ? cause.errorMessage : null;
-        return yield* new TeamMemberCodexError({
-          operation: input.operation,
-          detail:
-            msg && DEVICE_CODE_DISABLED.test(msg)
-              ? DEVICE_CODE_DISABLED_DETAIL
-              : "Codex could not start ChatGPT sign-in. Try again.",
-          cause,
-        });
-      }
-
-      const started = startedResult.success;
-      if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode") {
-        yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
-        return yield* new TeamMemberCodexError({
-          operation: input.operation,
-          detail: "Codex returned an unexpected sign-in response.",
-        });
-      }
-
-      const verificationUrl =
-        started.type === "chatgpt" ? started.authUrl : started.verificationUrl;
-      if (!SIGN_IN_URL_PATTERN.test(verificationUrl)) {
-        yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
-        return yield* new TeamMemberCodexError({
-          operation: input.operation,
-          detail: "Codex returned an invalid sign-in URL.",
-        });
-      }
-      const userCode = started.type === "chatgptDeviceCode" ? started.userCode.trim() : null;
-      if (started.type === "chatgptDeviceCode" && (!userCode || userCode.length > 256)) {
-        yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
-        return yield* new TeamMemberCodexError({
-          operation: input.operation,
-          detail: "Codex returned an invalid device code.",
-        });
-      }
-
-      const key = input.flowKey;
-      const updateFlow = (patch: Partial<ActiveLoginFlow>) =>
-        Ref.update(activeFlowsRef, (current) => {
-          const existing = current.get(key);
-          if (!existing || existing.flowId !== flowId) return current;
-          const next = new Map(current);
-          next.set(key, { ...existing, ...patch });
-          return next;
-        });
-
-      const awaitCompletion = Effect.gen(function* () {
-        while (true) {
-          const notification = yield* Queue.take(completions);
-          if (notification.loginId === started.loginId) return notification;
-        }
-      });
-
-      const watcherFiber = yield* Effect.forkIn(
+      const lock = getFlowLock(input.flowKey);
+      return yield* lock.withPermits(1)(
         Effect.gen(function* () {
-          const completedResult = yield* Effect.result(
-            Effect.raceFirst(
-              awaitCompletion,
-              client.awaitTermination.pipe(
-                Effect.flatMap(() =>
-                  Effect.fail(
-                    new TeamMemberCodexError({
-                      operation: "awaitLogin",
-                      detail: "Codex stopped before sign-in completed. Try again.",
-                    }),
-                  ),
-                ),
+          yield* cancelFlowByKey(input.flowKey);
+          const startEpochs = yield* readEpochs(input.flowKey, input.teamId);
+          const isStale = () =>
+            readEpochs(input.flowKey, input.teamId).pipe(
+              Effect.map(
+                (now) =>
+                  now.flowEpoch !== startEpochs.flowEpoch ||
+                  now.teamEpoch !== startEpochs.teamEpoch,
               ),
-            ).pipe(
-              Effect.timeoutOrElse({
-                duration: LOGIN_FLOW_TIMEOUT,
-                orElse: () =>
-                  Effect.fail(
-                    new TeamMemberCodexError({
-                      operation: "awaitLogin",
-                      detail: "Codex sign-in timed out. Start sign-in again.",
-                    }),
-                  ),
-              }),
+            );
+
+          const flowId = yield* random.uuidV4();
+          const flowScope = yield* Scope.fork(serviceScope);
+          const reservation: ActiveLoginFlow = {
+            flowId,
+            teamId: input.teamId,
+            memberId: input.memberId,
+            mode: input.mode,
+            status: "pending",
+            verificationUrl: null,
+            userCode: null,
+            error: null,
+            scope: flowScope,
+            fiber: null,
+          };
+          yield* Ref.update(activeFlowsRef, (current) =>
+            new Map(current).set(input.flowKey, reservation),
+          );
+
+          const cleanupFailedStart = Effect.gen(function* () {
+            yield* Ref.update(activeFlowsRef, (current) => {
+              if (current.get(input.flowKey)?.flowId !== flowId) return current;
+              const next = new Map(current);
+              next.delete(input.flowKey);
+              return next;
+            });
+            yield* Scope.close(flowScope, Exit.void).pipe(Effect.ignore);
+          });
+
+          const mkdirResult = yield* Effect.result(
+            Effect.tryPromise({
+              try: async () => {
+                await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
+                if (platform !== "win32") {
+                  await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
+                }
+              },
+              catch: (cause) =>
+                new TeamMemberCodexError({
+                  operation: input.operation,
+                  detail: "Could not create isolated Codex directory.",
+                  cause,
+                }),
+            }),
+          );
+          if (mkdirResult._tag === "Failure") {
+            yield* cleanupFailedStart;
+            return yield* mkdirResult.failure;
+          }
+          if (yield* isStale()) {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex sign-in was cancelled before starting.",
+            });
+          }
+
+          const envWithVendorCli = yield* withVendorCliInstallPath(hostEnv).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.orElseSucceed(() => hostEnv),
+          );
+          const isolatedEnv = buildIsolatedCodexLoginEnvironment(envWithVendorCli, input.codexHome);
+          const clientHandleResult = yield* Effect.result(
+            withCodexAppServerClient({
+              binaryPath: "codex",
+              homePath: input.codexHome,
+              cwd: config.stateDir,
+              environment: isolatedEnv,
+            }).pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(Scope.Scope, flowScope),
             ),
           );
-
-          if (completedResult._tag === "Failure") {
-            yield* updateFlow({
-              status: "failed",
-              error: completedResult.failure.message,
-              scope: null,
-              fiber: null,
+          if (clientHandleResult._tag === "Failure") {
+            yield* cleanupFailedStart;
+            const cause = clientHandleResult.failure;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: isCodexSpawnError(cause)
+                ? "Codex CLI is not installed on the Team Server."
+                : "Could not start Codex sign-in on the Team Server.",
+              cause,
             });
-            return;
           }
-          const completed = completedResult.success;
-          if (!completed.success) {
-            yield* updateFlow({
-              status: "failed",
-              error:
-                completed.error && DEVICE_CODE_DISABLED.test(completed.error)
+          if (yield* isStale()) {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex sign-in was cancelled before starting.",
+            });
+          }
+
+          const client = clientHandleResult.success.client;
+          const completions = yield* Queue.unbounded<LoginCompleted>();
+          yield* client
+            .handleServerNotification("account/login/completed", (notification) =>
+              Queue.offer(completions, notification).pipe(Effect.asVoid),
+            )
+            .pipe(Effect.provideService(Scope.Scope, flowScope));
+
+          const startedResult = yield* Effect.result(
+            client.request(
+              "account/login/start",
+              input.mode === "browser" ? { type: "chatgpt" } : { type: "chatgptDeviceCode" },
+            ),
+          );
+          if (startedResult._tag === "Failure") {
+            yield* cleanupFailedStart;
+            const cause = startedResult.failure;
+            const msg = isCodexRequestError(cause) ? cause.errorMessage : null;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail:
+                msg && DEVICE_CODE_DISABLED.test(msg)
                   ? DEVICE_CODE_DISABLED_DETAIL
-                  : completed.error || "Codex sign-in did not complete.",
-              scope: null,
-              fiber: null,
+                  : "Codex could not start ChatGPT sign-in. Try again.",
+              cause,
             });
-            return;
           }
 
-          const readResult = yield* Effect.result(
-            client.request("account/read", { refreshToken: false }),
-          );
-          if (readResult._tag === "Failure" || !readResult.success.account) {
-            yield* updateFlow({
-              status: "failed",
-              error: "Codex did not report a signed-in ChatGPT account. Try again.",
-              scope: null,
-              fiber: null,
+          const started = startedResult.success;
+          if (started.type !== "chatgpt" && started.type !== "chatgptDeviceCode") {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex returned an unexpected sign-in response.",
             });
-            return;
-          }
-          const account = readResult.success.account;
-          if (account.type !== "chatgpt") {
-            yield* Effect.tryPromise({
-              try: () => NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
-              catch: () => undefined,
-            }).pipe(Effect.ignore);
-            yield* updateFlow({
-              status: "failed",
-              error: "Only ChatGPT accounts are supported for isolated Codex login.",
-              scope: null,
-              fiber: null,
-            });
-            return;
           }
 
-          if (platform !== "win32") {
-            yield* Effect.tryPromise({
-              try: () => NodeFSP.chmod(NodePath.join(input.codexHome, "auth.json"), 0o600),
-              catch: () => undefined,
-            }).pipe(Effect.ignore);
+          const verificationUrl =
+            started.type === "chatgpt" ? started.authUrl : started.verificationUrl;
+          if (!SIGN_IN_URL_PATTERN.test(verificationUrl)) {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex returned an invalid sign-in URL.",
+            });
+          }
+          const userCode = started.type === "chatgptDeviceCode" ? started.userCode.trim() : null;
+          if (started.type === "chatgptDeviceCode" && (!userCode || userCode.length > 256)) {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex returned an invalid device code.",
+            });
+          }
+          if (yield* isStale()) {
+            yield* cleanupFailedStart;
+            return yield* new TeamMemberCodexError({
+              operation: input.operation,
+              detail: "Codex sign-in was cancelled before starting.",
+            });
           }
 
-          const nowIso = DateTime.formatIso(yield* DateTime.now);
-          const inspected = yield* Effect.tryPromise({
-            try: () => inspectMemberCodexAuthFile(input.codexHome),
-            catch: () => ({ connected: true, accountLabel: null, planType: null }),
-          }).pipe(
-            Effect.orElseSucceed((): InspectedCodexAuthFile => ({
-              connected: true,
-              accountLabel: null,
-              planType: null,
-            })),
-          );
-          const accountLabel = account.email?.trim() || inspected.accountLabel;
-          const planType = account.planType?.trim() || inspected.planType;
-          yield* materializeAssetsIntoCodexHome(input.teamId, input.codexHome);
-          yield* input.onAuthenticated({ accountLabel, planType, nowIso });
-          yield* updateFlow({
-            status: "completed",
-            error: null,
-            scope: null,
-            fiber: null,
+          const key = input.flowKey;
+          const updateFlow = (patch: Partial<ActiveLoginFlow>) =>
+            Ref.update(activeFlowsRef, (current) => {
+              const existing = current.get(key);
+              if (!existing || existing.flowId !== flowId) return current;
+              const next = new Map(current);
+              next.set(key, { ...existing, ...patch });
+              return next;
+            });
+
+          const awaitCompletion = Effect.gen(function* () {
+            while (true) {
+              const notification = yield* Queue.take(completions);
+              if (notification.loginId === started.loginId) return notification;
+            }
           });
-        }).pipe(
-          Effect.ensuring(Scope.close(flowScope, Exit.void).pipe(Effect.ignore)),
-          Effect.ignoreCause,
-        ),
-        serviceScope,
+
+          const watcherFiber = yield* Effect.forkIn(
+            Effect.gen(function* () {
+              const completedResult = yield* Effect.result(
+                Effect.raceFirst(
+                  awaitCompletion,
+                  client.awaitTermination.pipe(
+                    Effect.flatMap(() =>
+                      Effect.fail(
+                        new TeamMemberCodexError({
+                          operation: "awaitLogin",
+                          detail: "Codex stopped before sign-in completed. Try again.",
+                        }),
+                      ),
+                    ),
+                  ),
+                ).pipe(
+                  Effect.timeoutOrElse({
+                    duration: LOGIN_FLOW_TIMEOUT,
+                    orElse: () =>
+                      Effect.fail(
+                        new TeamMemberCodexError({
+                          operation: "awaitLogin",
+                          detail: "Codex sign-in timed out. Start sign-in again.",
+                        }),
+                      ),
+                  }),
+                ),
+              );
+
+              if (completedResult._tag === "Failure") {
+                yield* updateFlow({
+                  status: "failed",
+                  error: completedResult.failure.message,
+                  scope: null,
+                  fiber: null,
+                });
+                return;
+              }
+              const completed = completedResult.success;
+              if (!completed.success) {
+                yield* updateFlow({
+                  status: "failed",
+                  error:
+                    completed.error && DEVICE_CODE_DISABLED.test(completed.error)
+                      ? DEVICE_CODE_DISABLED_DETAIL
+                      : completed.error || "Codex sign-in did not complete.",
+                  scope: null,
+                  fiber: null,
+                });
+                return;
+              }
+
+              const readResult = yield* Effect.result(
+                client.request("account/read", { refreshToken: false }),
+              );
+              if (readResult._tag === "Failure" || !readResult.success.account) {
+                yield* updateFlow({
+                  status: "failed",
+                  error: "Codex did not report a signed-in ChatGPT account. Try again.",
+                  scope: null,
+                  fiber: null,
+                });
+                return;
+              }
+              const account = readResult.success.account;
+              if (account.type !== "chatgpt") {
+                yield* Effect.tryPromise({
+                  try: () =>
+                    NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
+                  catch: () => undefined,
+                }).pipe(Effect.ignore);
+                yield* updateFlow({
+                  status: "failed",
+                  error: "Only ChatGPT accounts are supported for isolated Codex login.",
+                  scope: null,
+                  fiber: null,
+                });
+                return;
+              }
+
+              const inspected = yield* Effect.tryPromise({
+                try: () => inspectMemberCodexAuthFile(input.codexHome),
+                catch: () => ({ connected: false, accountLabel: null, planType: null }),
+              }).pipe(
+                Effect.orElseSucceed((): InspectedCodexAuthFile => ({
+                  connected: false,
+                  accountLabel: null,
+                  planType: null,
+                })),
+              );
+              const accountLabel = account.email?.trim() || inspected.accountLabel;
+              const planType = account.planType?.trim() || inspected.planType;
+              if (!isAllowedOrganizationChatGptPlan(planType)) {
+                yield* Effect.tryPromise({
+                  try: () =>
+                    NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
+                  catch: () => undefined,
+                }).pipe(Effect.ignore);
+                yield* updateFlow({
+                  status: "failed",
+                  error: ORGANIZATION_PLAN_REQUIRED_DETAIL,
+                  scope: null,
+                  fiber: null,
+                });
+                return;
+              }
+
+              // Serialize completion with any concurrent cancel / disconnect / suspend / purge.
+              yield* lock.withPermits(1)(
+                Effect.gen(function* () {
+                  const staleNow = yield* isStale();
+                  const stillAuthorized =
+                    !staleNow &&
+                    (input.validateStillAuthorized === undefined ||
+                      (yield* input
+                        .validateStillAuthorized()
+                        .pipe(Effect.orElseSucceed(() => false))));
+                  if (!stillAuthorized) {
+                    yield* Effect.tryPromise({
+                      try: () =>
+                        NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
+                      catch: () => undefined,
+                    }).pipe(Effect.ignore);
+                    yield* updateFlow({
+                      status: "cancelled",
+                      error: null,
+                      scope: null,
+                      fiber: null,
+                    });
+                    return;
+                  }
+
+                  if (platform !== "win32") {
+                    yield* Effect.tryPromise({
+                      try: () => NodeFSP.chmod(NodePath.join(input.codexHome, "auth.json"), 0o600),
+                      catch: () => undefined,
+                    }).pipe(Effect.ignore);
+                  }
+
+                  const nowIso = DateTime.formatIso(yield* DateTime.now);
+                  yield* materializeAssetsIntoCodexHome(input.teamId, input.codexHome);
+                  yield* input.onAuthenticated({ accountLabel, planType, nowIso });
+                  yield* bumpAuthGeneration({
+                    teamId: input.teamId,
+                    memberId: input.memberId,
+                  });
+                  yield* updateFlow({
+                    status: "completed",
+                    error: null,
+                    scope: null,
+                    fiber: null,
+                  });
+                }),
+              );
+            }).pipe(
+              Effect.ensuring(Scope.close(flowScope, Exit.void).pipe(Effect.ignore)),
+              Effect.ignoreCause,
+            ),
+            serviceScope,
+          );
+
+          const flowRecord: ActiveLoginFlow = {
+            flowId,
+            teamId: input.teamId,
+            memberId: input.memberId,
+            mode: input.mode,
+            status: "pending",
+            verificationUrl,
+            userCode,
+            error: null,
+            scope: flowScope,
+            fiber: watcherFiber,
+          };
+          yield* Ref.update(activeFlowsRef, (current) => new Map(current).set(key, flowRecord));
+
+          const currentStatus = yield* input.readCurrentStatus();
+          return {
+            flowId,
+            status: "pending" as const,
+            mode: input.mode,
+            verificationUrl,
+            userCode,
+            error: null,
+            codexAuth: currentStatus,
+          };
+        }),
       );
-
-      const flowRecord: ActiveLoginFlow = {
-        flowId,
-        teamId: input.teamId,
-        memberId: input.memberId,
-        mode: input.mode,
-        status: "pending",
-        verificationUrl,
-        userCode,
-        error: null,
-        scope: flowScope,
-        fiber: watcherFiber,
-      };
-      yield* Ref.update(activeFlowsRef, (current) => new Map(current).set(key, flowRecord));
-
-      const currentStatus = yield* input.readCurrentStatus();
-      return {
-        flowId,
-        status: "pending",
-        mode: input.mode,
-        verificationUrl,
-        userCode,
-        error: null,
-        codexAuth: currentStatus,
-      };
     },
   );
 
@@ -899,6 +1135,7 @@ const make = Effect.gen(function* () {
     readonly teamId: TeamId;
     readonly memberId: TeamMemberId;
     readonly mode: TeamMemberCodexLoginMode;
+    readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
     readonly onStatusChanged?: (status: TeamMemberCodexAuthStatus | null) => Effect.Effect<void>;
   }): Effect.fn.Return<TeamMemberCodexLoginStatusResult, TeamMemberCodexError> {
     const codexHome = yield* resolveMemberCodexHomeEffect(
@@ -913,6 +1150,9 @@ const make = Effect.gen(function* () {
       flowKey: memberFlowKey(input.teamId, input.memberId),
       codexHome,
       mode: input.mode,
+      ...(input.validateStillAuthorized === undefined
+        ? {}
+        : { validateStillAuthorized: input.validateStillAuthorized }),
       readCurrentStatus: () => getMemberCodexStatus(input.teamId, input.memberId),
       onAuthenticated: Effect.fnUntraced(function* ({ accountLabel, planType, nowIso }) {
         yield* upsertAuthRow({
@@ -935,6 +1175,7 @@ const make = Effect.gen(function* () {
       readonly teamId: TeamId;
       readonly actorMemberId: TeamMemberId;
       readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly onStatusChanged?: (
         status: TeamAutomationCodexAuthStatus | null,
       ) => Effect.Effect<void>;
@@ -950,6 +1191,9 @@ const make = Effect.gen(function* () {
         flowKey: automationFlowKey(input.teamId),
         codexHome,
         mode: input.mode,
+        ...(input.validateStillAuthorized === undefined
+          ? {}
+          : { validateStillAuthorized: input.validateStillAuthorized }),
         readCurrentStatus: () => getAutomationCodexStatus(input.teamId),
         onAuthenticated: Effect.fnUntraced(function* ({ accountLabel, planType, nowIso }) {
           yield* upsertAutomationAuthRow({
@@ -1028,89 +1272,104 @@ const make = Effect.gen(function* () {
     readonly teamId: TeamId;
     readonly memberId: TeamMemberId;
   }) {
-    yield* cancelMemberLogin(input);
-    const hadRow = Option.isSome(yield* readAuthRow(input.teamId, input.memberId));
-    yield* deleteAuthRow(input.teamId, input.memberId);
-    const memberDirOption = yield* Effect.option(
-      Effect.try({
-        try: () => {
-          const profilesRoot = NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME);
-          const safeTeam = assertSafePathSegment("teamId", input.teamId);
-          const safeMember = assertSafePathSegment("memberId", input.memberId);
-          return assertContainedPath(
-            profilesRoot,
-            NodePath.join(profilesRoot, safeTeam, safeMember),
-          );
-        },
-        catch: (cause) =>
-          new TeamMemberCodexError({
-            operation: "disconnectMember",
-            detail: "Invalid team or member identifier for isolated Codex profile.",
-            cause,
+    const key = memberFlowKey(input.teamId, input.memberId);
+    yield* bumpFlowEpoch(key);
+    return yield* getFlowLock(key).withPermits(1)(
+      Effect.gen(function* () {
+        yield* cancelMemberLogin(input);
+        const hadRow = Option.isSome(yield* readAuthRow(input.teamId, input.memberId));
+        yield* deleteAuthRow(input.teamId, input.memberId);
+        const memberDirOption = yield* Effect.option(
+          Effect.try({
+            try: () => {
+              const profilesRoot = NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME);
+              const safeTeam = assertSafePathSegment("teamId", input.teamId);
+              const safeMember = assertSafePathSegment("memberId", input.memberId);
+              return assertContainedPath(
+                profilesRoot,
+                NodePath.join(profilesRoot, safeTeam, safeMember),
+              );
+            },
+            catch: (cause) =>
+              new TeamMemberCodexError({
+                operation: "disconnectMember",
+                detail: "Invalid team or member identifier for isolated Codex profile.",
+                cause,
+              }),
           }),
+        );
+        const hadFiles = Option.isSome(memberDirOption)
+          ? yield* Effect.tryPromise({
+              try: async () => {
+                const exists = await NodeFSP.lstat(memberDirOption.value)
+                  .then(() => true)
+                  .catch(() => false);
+                if (exists) {
+                  await NodeFSP.rm(memberDirOption.value, { recursive: true, force: true });
+                }
+                return exists;
+              },
+              catch: () => false,
+            }).pipe(Effect.orElseSucceed(() => false))
+          : false;
+        yield* bumpAuthGeneration({ teamId: input.teamId, memberId: input.memberId });
+        return hadRow || hadFiles;
       }),
     );
-    const hadFiles = Option.isSome(memberDirOption)
-      ? yield* Effect.tryPromise({
-          try: async () => {
-            const exists = await NodeFSP.lstat(memberDirOption.value)
-              .then(() => true)
-              .catch(() => false);
-            if (exists) {
-              await NodeFSP.rm(memberDirOption.value, { recursive: true, force: true });
-            }
-            return exists;
-          },
-          catch: () => false,
-        }).pipe(Effect.orElseSucceed(() => false))
-      : false;
-    return hadRow || hadFiles;
   });
 
   const disconnectAutomation = Effect.fn("TeamMemberCodexService.disconnectAutomation")(
     function* (input: { readonly teamId: TeamId }) {
-      yield* cancelAutomationLogin(input);
-      const hadRow = Option.isSome(yield* readAutomationAuthRow(input.teamId));
-      yield* deleteAutomationAuthRow(input.teamId);
-      const teamDirOption = yield* Effect.option(
-        Effect.try({
-          try: () => {
-            const profilesRoot = NodePath.resolve(
-              config.stateDir,
-              TEAM_AUTOMATION_PROFILES_DIRNAME,
-            );
-            const safeTeam = assertSafePathSegment("teamId", input.teamId);
-            return assertContainedPath(profilesRoot, NodePath.join(profilesRoot, safeTeam));
-          },
-          catch: (cause) =>
-            new TeamMemberCodexError({
-              operation: "disconnectAutomation",
-              detail: "Invalid team identifier for isolated automation Codex profile.",
-              cause,
+      const key = automationFlowKey(input.teamId);
+      yield* bumpFlowEpoch(key);
+      return yield* getFlowLock(key).withPermits(1)(
+        Effect.gen(function* () {
+          yield* cancelAutomationLogin(input);
+          const hadRow = Option.isSome(yield* readAutomationAuthRow(input.teamId));
+          yield* deleteAutomationAuthRow(input.teamId);
+          const teamDirOption = yield* Effect.option(
+            Effect.try({
+              try: () => {
+                const profilesRoot = NodePath.resolve(
+                  config.stateDir,
+                  TEAM_AUTOMATION_PROFILES_DIRNAME,
+                );
+                const safeTeam = assertSafePathSegment("teamId", input.teamId);
+                return assertContainedPath(profilesRoot, NodePath.join(profilesRoot, safeTeam));
+              },
+              catch: (cause) =>
+                new TeamMemberCodexError({
+                  operation: "disconnectAutomation",
+                  detail: "Invalid team identifier for isolated automation Codex profile.",
+                  cause,
+                }),
             }),
+          );
+          const hadFiles = Option.isSome(teamDirOption)
+            ? yield* Effect.tryPromise({
+                try: async () => {
+                  const exists = await NodeFSP.lstat(teamDirOption.value)
+                    .then(() => true)
+                    .catch(() => false);
+                  if (exists) {
+                    await NodeFSP.rm(teamDirOption.value, { recursive: true, force: true });
+                  }
+                  return exists;
+                },
+                catch: () => false,
+              }).pipe(Effect.orElseSucceed(() => false))
+            : false;
+          yield* bumpAuthGeneration({ teamId: input.teamId, memberId: null });
+          return hadRow || hadFiles;
         }),
       );
-      const hadFiles = Option.isSome(teamDirOption)
-        ? yield* Effect.tryPromise({
-            try: async () => {
-              const exists = await NodeFSP.lstat(teamDirOption.value)
-                .then(() => true)
-                .catch(() => false);
-              if (exists) {
-                await NodeFSP.rm(teamDirOption.value, { recursive: true, force: true });
-              }
-              return exists;
-            },
-            catch: () => false,
-          }).pipe(Effect.orElseSucceed(() => false))
-        : false;
-      return hadRow || hadFiles;
     },
   );
 
   const purgeTeamMembers = Effect.fn("TeamMemberCodexService.purgeTeamMembers")(function* (
     teamId: TeamId,
   ) {
+    yield* bumpTeamPurgeEpoch(teamId);
     const flowsToClose = yield* Ref.modify(activeFlowsRef, (current) => {
       const matching: Array<ActiveLoginFlow> = [];
       const next = new Map(current);
@@ -1156,6 +1415,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.ignore);
       }
     }
+    yield* bumpAuthGeneration({ teamId, memberId: "*" });
   });
 
   const prepareMemberCodexHomeForTurn = Effect.fn(
@@ -1269,6 +1529,8 @@ const make = Effect.gen(function* () {
     purgeTeamMembers,
     prepareMemberCodexHomeForTurn,
     prepareAutomationCodexHomeForTurn,
+    getAuthGeneration,
+    subscribeAuthInvalidations,
     rematerializeConnectedMembersForTeam,
   });
 });

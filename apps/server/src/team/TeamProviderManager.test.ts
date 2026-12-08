@@ -809,6 +809,9 @@ describe("TeamProviderManager compliance", () => {
         expect(virtualConfigs[memberCodexId]).toBeDefined();
         expect(virtualConfigs[memberCodexId]!.driver).toBe("codex");
 
+        const makeFakeJwt = (claims: Record<string, unknown>) =>
+          `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify(claims), "utf8").toString("base64url")}.sig`;
+
         // Write valid isolated ChatGPT Enterprise auth.json ONLY for Alice (not Bob).
         const aliceCodexHome = memberCodex.resolveMemberCodexHome(teamId, aliceId);
         const bobCodexHome = memberCodex.resolveMemberCodexHome(teamId, bobId);
@@ -818,7 +821,29 @@ describe("TeamProviderManager compliance", () => {
           path.join(aliceCodexHome, "auth.json"),
           JSON.stringify({
             auth_mode: "chatgpt",
-            tokens: { access_token: "alice-chatgpt-access-token" },
+            tokens: {
+              access_token: "alice-chatgpt-access-token",
+              id_token: makeFakeJwt({
+                email: "alice@acme.com",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "enterprise" },
+              }),
+            },
+          }),
+        );
+
+        // Consumer personal ChatGPT plan (e.g. "plus") MUST be rejected for Bob.
+        yield* fs.makeDirectory(bobCodexHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(bobCodexHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: {
+              access_token: "bob-consumer-plus-token",
+              id_token: makeFakeJwt({
+                email: "bob@gmail.com",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "plus" },
+              }),
+            },
           }),
         );
 
@@ -834,7 +859,16 @@ describe("TeamProviderManager compliance", () => {
           yield* fs.exists(path.join(aliceCodexHome, "skills", "team-codex-rule", "SKILL.md")),
         ).toBe(true);
 
-        // Bob (not connected to Codex) CANNOT execute on member-codex (fails closed, never uses Alice's auth).
+        // Omitting actingMemberId MUST fail closed (never fail open).
+        const missingPrincipalResult = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId,
+            instanceId: memberCodexId,
+          }),
+        );
+        expect(missingPrincipalResult._tag).toBe("Failure");
+
+        // Bob (consumer Plus plan only) CANNOT execute on member-codex (fails closed, never uses Alice's auth).
         const bobCodexResult = yield* Effect.result(
           manager.resolveMemberCodexSessionEnvironment({
             virtualInstanceId: memberCodexId,
@@ -852,9 +886,11 @@ describe("TeamProviderManager compliance", () => {
 
         // Team-owned scheduled tasks CANNOT use per-member Codex auth when no team automation Codex account is connected.
         const automationResultBefore = yield* Effect.result(
-          manager.resolveMemberCodexSessionEnvironment({
-            virtualInstanceId: memberCodexId,
-            actingMemberId: null,
+          manager.prepareForTurn({
+            projectId,
+            instanceId: memberCodexId,
+            driver: ProviderDriverKind.make("codex"),
+            nativeThreadHasTurns: false,
             isTeamAutomation: true,
           }),
         );
@@ -870,7 +906,13 @@ describe("TeamProviderManager compliance", () => {
           path.join(automationCodexHome, "auth.json"),
           JSON.stringify({
             auth_mode: "chatgpt",
-            tokens: { access_token: "team-automation-chatgpt-access-token" },
+            tokens: {
+              access_token: "team-automation-chatgpt-access-token",
+              id_token: makeFakeJwt({
+                email: "codex-bot@acme.com",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "enterprise" },
+              }),
+            },
           }),
         );
         const automationEnv = yield* manager.resolveMemberCodexSessionEnvironment({
@@ -894,9 +936,18 @@ describe("TeamProviderManager compliance", () => {
         );
         expect(bobStillBlocked._tag).toBe("Failure");
 
-        // Disconnecting team automation Codex purges its isolated profile and blocks team scheduled tasks again.
+        // Disconnecting team automation Codex bumps auth generation, purges its isolated profile, and blocks scheduled tasks.
+        const autoGenBefore = yield* manager.getMemberCodexAuthGeneration({
+          virtualInstanceId: memberCodexId,
+          isTeamAutomation: true,
+        });
         const disconnectedAutomation = yield* memberCodex.disconnectAutomation({ teamId });
         expect(disconnectedAutomation).toBe(true);
+        const autoGenAfter = yield* manager.getMemberCodexAuthGeneration({
+          virtualInstanceId: memberCodexId,
+          isTeamAutomation: true,
+        });
+        expect(autoGenAfter).not.toBe(autoGenBefore);
         expect(yield* fs.exists(path.join(automationCodexHome, "auth.json"))).toBe(false);
         const automationAfterDisconnect = yield* Effect.result(
           manager.resolveMemberCodexSessionEnvironment({
@@ -907,9 +958,18 @@ describe("TeamProviderManager compliance", () => {
         );
         expect(automationAfterDisconnect._tag).toBe("Failure");
 
-        // Disconnecting Alice purges her isolated Codex profile and immediately blocks execution.
+        // Disconnecting Alice bumps auth generation, purges her isolated Codex profile, and immediately blocks execution.
+        const aliceGenBefore = yield* manager.getMemberCodexAuthGeneration({
+          virtualInstanceId: memberCodexId,
+          actingMemberId: aliceId,
+        });
         const disconnected = yield* memberCodex.disconnectMember({ teamId, memberId: aliceId });
         expect(disconnected).toBe(true);
+        const aliceGenAfter = yield* manager.getMemberCodexAuthGeneration({
+          virtualInstanceId: memberCodexId,
+          actingMemberId: aliceId,
+        });
+        expect(aliceGenAfter).not.toBe(aliceGenBefore);
         expect(yield* fs.exists(path.join(aliceCodexHome, "auth.json"))).toBe(false);
         const aliceAfterDisconnect = yield* Effect.result(
           manager.resolveMemberCodexSessionEnvironment({

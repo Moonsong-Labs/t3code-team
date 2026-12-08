@@ -397,6 +397,32 @@ describe("migrateUpstreamToTeam", () => {
         expect(second.projectsAssigned.every((p) => p.alreadyAssigned)).toBe(true);
         expect(second.threads.alreadyAttributed).toBe(8);
         expect(second.threads.prefixesStripped).toBe(0);
+
+        // Re-running with remapThreadProviders enabled applies provider remap to already_attributed threads
+        // and keeps default_provider, payload_json.$.providerInstanceId, and payload_json.$.modelSelection.instanceId in sync.
+        const third = yield* migrateUpstreamToTeam({
+          config: { ...configWithFallback, remapThreadProviders: true },
+          mode: "apply",
+          now: "2026-04-02T02:00:00.000Z",
+        });
+        expect(third.threads.providersRemapped).toBe(1);
+        const remappedRow = (yield* sql<{
+          readonly default_provider: string;
+          readonly payload_provider: string;
+          readonly payload_model_provider: string;
+        }>`
+          SELECT
+            default_provider,
+            json_extract(payload_json, '$.providerInstanceId') AS payload_provider,
+            json_extract(payload_json, '$.modelSelection.instanceId') AS payload_model_provider
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = 't-override'
+        `)[0]!;
+        expect(remappedRow).toEqual({
+          default_provider: "team:team-msl:company-claude",
+          payload_provider: "team:team-msl:company-claude",
+          payload_model_provider: "team:team-msl:company-claude",
+        });
         expect(second.scheduledTasks.alreadyMigrated).toBe(1);
         expect(second.scheduledTasks.prefixesStripped).toBe(0);
         expect(second.scheduledTasks.providersRemapped).toBe(0);

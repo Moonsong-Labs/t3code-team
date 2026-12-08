@@ -152,6 +152,8 @@ interface ScheduledTaskRow {
   readonly title: string;
   readonly enabled: number;
   readonly project_id: string;
+  readonly thread_id: string | null;
+  readonly pending_outcome_thread_id?: string | null;
   readonly model_selection_json: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -190,6 +192,16 @@ function extractParentThreadIdsFromPayload(payloadJson: string): ReadonlyArray<s
     pushString(lineage.parentThreadId);
     pushString(lineage.forkedFromThreadId);
     pushString(lineage.sourceThreadId);
+    pushString(lineage.rootThreadId);
+  }
+  if (typeof payload.delegatedFrom === "string") {
+    pushString(payload.delegatedFrom);
+  } else if (
+    typeof payload.delegatedFrom === "object" &&
+    payload.delegatedFrom !== null &&
+    !Array.isArray(payload.delegatedFrom)
+  ) {
+    pushString((payload.delegatedFrom as Record<string, unknown>).threadId);
   }
   pushString(payload.parentThreadId);
   pushString(payload.forkedFromThreadId);
@@ -563,7 +575,31 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
     }
   }
 
-  // Pass 1: direct attribution (existing meta -> override -> prefix).
+  const hasPendingOutcomeThreadCol = existingTables.has("scheduled_tasks")
+    ? (yield* sql<{ readonly name: string }>`PRAGMA table_info(scheduled_tasks)`.pipe(
+        Effect.mapError(mapSqlError("inspectScheduledTasks")),
+      )).some((col) => col.name === "pending_outcome_thread_id")
+    : false;
+  const scheduledTaskRows = existingTables.has("scheduled_tasks")
+    ? hasPendingOutcomeThreadCol
+      ? yield* sql<ScheduledTaskRow>`
+          SELECT task_id, title, enabled, project_id, thread_id, pending_outcome_thread_id, model_selection_json, created_at, updated_at
+          FROM scheduled_tasks
+          ORDER BY created_at ASC, task_id ASC
+        `.pipe(Effect.mapError(mapSqlError("readScheduledTasks")))
+      : yield* sql<ScheduledTaskRow>`
+          SELECT task_id, title, enabled, project_id, thread_id, model_selection_json, created_at, updated_at
+          FROM scheduled_tasks
+          ORDER BY created_at ASC, task_id ASC
+        `.pipe(Effect.mapError(mapSqlError("readScheduledTasks")))
+    : [];
+  const boundScheduledThreadIds = new Set<string>();
+  for (const task of scheduledTaskRows) {
+    if (task.thread_id) boundScheduledThreadIds.add(task.thread_id);
+    if (task.pending_outcome_thread_id) boundScheduledThreadIds.add(task.pending_outcome_thread_id);
+  }
+
+  // Pass 1: direct attribution (existing meta -> override -> prefix -> bound scheduled task thread).
   type ResolvedOwnership =
     | { readonly ownerKind: "team"; readonly pseudo: null; readonly isScheduled: true }
     | { readonly ownerKind: "member"; readonly pseudo: string; readonly isScheduled: false };
@@ -630,6 +666,16 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         source: "prefix",
         nextTitle: prefixMatch.strippedTitle,
         strippedPrefix: prefixMatch.strippedTitle !== thread.title,
+      });
+      continue;
+    }
+
+    if (boundScheduledThreadIds.has(thread.thread_id)) {
+      directOwnershipByThreadId.set(thread.thread_id, {
+        ownership: { ownerKind: "team", pseudo: null, isScheduled: true },
+        source: "override",
+        nextTitle: thread.title,
+        strippedPrefix: false,
       });
     }
   }
@@ -735,7 +781,11 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
           ? (payload.modelSelection as Record<string, unknown>)
           : null;
       const currentInstanceId =
-        typeof modelSel?.instanceId === "string" ? modelSel.instanceId : null;
+        typeof modelSel?.instanceId === "string"
+          ? modelSel.instanceId
+          : typeof payload?.providerInstanceId === "string"
+            ? payload.providerInstanceId
+            : null;
       const mapped = resolveMappedProviderId(currentInstanceId, config.providerInstanceMap, teamId);
       if (currentInstanceId !== null && mapped !== null && mapped !== currentInstanceId) {
         remappedProviderFrom = currentInstanceId;
@@ -759,14 +809,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
     });
   }
 
-  // Scheduled tasks plan.
-  const scheduledTaskRows = existingTables.has("scheduled_tasks")
-    ? yield* sql<ScheduledTaskRow>`
-        SELECT task_id, title, enabled, project_id, model_selection_json, created_at, updated_at
-        FROM scheduled_tasks
-        ORDER BY created_at ASC, task_id ASC
-      `.pipe(Effect.mapError(mapSqlError("readScheduledTasks")))
-    : [];
+  // Scheduled tasks plan (rows already loaded above for bound-thread attribution).
 
   const existingScheduledMetaIds = existingTables.has("team_scheduled_task_meta")
     ? new Set(
@@ -1024,51 +1067,80 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         }
 
         // 4. Attribute live threads & strip matched leading prefixes (+ optional provider remap).
+        const threadColumns = existingTables.has("orchestration_v2_projection_threads")
+          ? new Set(
+              (yield* sql<{ readonly name: string }>`
+                PRAGMA table_info(orchestration_v2_projection_threads)
+              `).map((col) => col.name),
+            )
+          : new Set<string>();
+        const hasThreadProviderInstanceCol = threadColumns.has("provider_instance_id");
         const threadCreatedAtById = new Map(
           liveThreads.map((row) => [row.thread_id, row.created_at] as const),
         );
         for (const item of threadPlanItems) {
-          if (item.source === "already_attributed" || item.source === "unmatched") {
+          if (item.source === "unmatched") {
             continue;
           }
-          const creatorMemberId =
-            item.ownerKind === "member" && item.targetPseudo !== null
-              ? (memberIdByPseudo.get(item.targetPseudo) ?? null)
-              : null;
-          yield* sql`
-            INSERT OR IGNORE INTO team_thread_meta (
-              thread_id, team_id, owner_kind, creator_member_id, view_id,
-              locked, locked_by_member_id, execution_environment_id,
-              is_local_synced, is_scheduled, created_at
-            )
-            VALUES (
-              ${item.threadId},
-              ${teamId},
-              ${item.ownerKind!},
-              ${creatorMemberId},
-              ${defaultViewId},
-              0,
-              NULL,
-              ${environmentId},
-              0,
-              ${item.isScheduled ? 1 : 0},
-              ${threadCreatedAtById.get(item.threadId) ?? nowIso}
-            )
-          `;
-          if (item.strippedPrefix) {
+          if (item.source !== "already_attributed") {
+            const creatorMemberId =
+              item.ownerKind === "member" && item.targetPseudo !== null
+                ? (memberIdByPseudo.get(item.targetPseudo) ?? null)
+                : null;
             yield* sql`
-              UPDATE orchestration_v2_projection_threads
-              SET title = ${item.nextTitle},
-                  payload_json = json_set(payload_json, '$.title', ${item.nextTitle})
-              WHERE thread_id = ${item.threadId}
+              INSERT OR IGNORE INTO team_thread_meta (
+                thread_id, team_id, owner_kind, creator_member_id, view_id,
+                locked, locked_by_member_id, execution_environment_id,
+                is_local_synced, is_scheduled, created_at
+              )
+              VALUES (
+                ${item.threadId},
+                ${teamId},
+                ${item.ownerKind!},
+                ${creatorMemberId},
+                ${defaultViewId},
+                0,
+                NULL,
+                ${environmentId},
+                0,
+                ${item.isScheduled ? 1 : 0},
+                ${threadCreatedAtById.get(item.threadId) ?? nowIso}
+              )
             `;
+            if (item.strippedPrefix) {
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET title = ${item.nextTitle},
+                    payload_json = json_set(payload_json, '$.title', ${item.nextTitle})
+                WHERE thread_id = ${item.threadId}
+              `;
+            }
           }
           if (item.remappedProviderTo !== null) {
-            yield* sql`
-              UPDATE orchestration_v2_projection_threads
-              SET payload_json = json_set(payload_json, '$.modelSelection.instanceId', ${item.remappedProviderTo})
-              WHERE thread_id = ${item.threadId}
-            `;
+            if (hasThreadProviderInstanceCol) {
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET default_provider = ${item.remappedProviderTo},
+                    provider_instance_id = ${item.remappedProviderTo},
+                    payload_json = json_set(
+                      payload_json,
+                      '$.providerInstanceId', ${item.remappedProviderTo},
+                      '$.modelSelection.instanceId', ${item.remappedProviderTo}
+                    )
+                WHERE thread_id = ${item.threadId}
+              `;
+            } else {
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET default_provider = ${item.remappedProviderTo},
+                    payload_json = json_set(
+                      payload_json,
+                      '$.providerInstanceId', ${item.remappedProviderTo},
+                      '$.modelSelection.instanceId', ${item.remappedProviderTo}
+                    )
+                WHERE thread_id = ${item.threadId}
+              `;
+            }
           }
         }
 

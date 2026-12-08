@@ -50,7 +50,7 @@ export function MemberSignInLink({
   const web = httpUrl
     ? new URL("/team/join", httpUrl)
     : sshHost
-      ? new URL("/team/join", "http://localhost:3773")
+      ? new URL("/team/join", baseUrl ?? "http://localhost:3773")
       : null;
   const desktop = new URL("t3code-team://team/join");
   if (sshHost) {

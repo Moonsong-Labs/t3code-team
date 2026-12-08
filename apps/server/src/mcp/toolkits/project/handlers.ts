@@ -530,7 +530,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                     actingMemberId: principalOpt.value.actingMemberId,
                     isTeamAutomation: principalOpt.value.isTeamAutomation,
                   }
-                : {}),
+                : { actingMemberId: null }),
             })
             .pipe(
               Effect.mapError(
@@ -849,7 +849,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                       actingMemberId: principalOpt.value.actingMemberId,
                       isTeamAutomation: principalOpt.value.isTeamAutomation,
                     }
-                  : {}),
+                  : { actingMemberId: null }),
               })
               .pipe(
                 Effect.mapError(

@@ -234,6 +234,11 @@ export class TeamProviderManager extends Context.Service<
       readonly actingMemberId: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
     }) => Effect.Effect<Readonly<Record<string, string>> | null, TeamProviderIsolationError>;
+    readonly getMemberCodexAuthGeneration: (input: {
+      readonly virtualInstanceId: ProviderInstanceId;
+      readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<number | null>;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
@@ -243,6 +248,7 @@ export class TeamProviderManager extends Context.Service<
       readonly nativeThreadHasTurns: boolean;
       readonly providerSessionId?: ProviderSessionId;
       readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
       readonly verifiedRunnerTeam?: TeamId;
     }) => Effect.Effect<TeamTurnPreparationResult, TeamProviderTurnGuardError>;
     /** Mints a per-session ephemeral loopback proxy token scoped to `(teamId, providerInstanceId, memberId)` on Team Server hosts. */
@@ -884,10 +890,7 @@ const make = Effect.gen(function* () {
         }
         return;
       }
-      if (input.actingMemberId === undefined) {
-        return;
-      }
-      if (input.actingMemberId === null) {
+      if (input.actingMemberId == null) {
         return yield* new TeamProviderIsolationError({
           teamId: input.teamId,
           instanceId: input.instanceId,
@@ -1009,6 +1012,24 @@ const make = Effect.gen(function* () {
       OPENAI_API_KEY: "",
       OPENAI_BASE_URL: "",
     };
+  });
+
+  const getMemberCodexAuthGeneration = Effect.fn(
+    "TeamProviderManager.getMemberCodexAuthGeneration",
+  )(function* (input: {
+    readonly virtualInstanceId: ProviderInstanceId;
+    readonly actingMemberId?: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+  }) {
+    if (!isTeamMemberCodexInstanceId(input.virtualInstanceId)) return null;
+    if (Option.isNone(memberCodexServiceOption)) return null;
+    const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
+    if (parsed === null) return null;
+    return yield* memberCodexServiceOption.value.getAuthGeneration({
+      teamId: parsed.teamId,
+      ...(input.actingMemberId === undefined ? {} : { memberId: input.actingMemberId }),
+      ...(input.isTeamAutomation === undefined ? {} : { isTeamAutomation: input.isTeamAutomation }),
+    });
   });
 
   const assertProviderAllowedForProject = Effect.fn(
@@ -1402,6 +1423,7 @@ const make = Effect.gen(function* () {
     resolveProfessionalTeamIdForHost,
     assertProviderAllowedForProject,
     resolveMemberCodexSessionEnvironment,
+    getMemberCodexAuthGeneration,
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
       const parsed = parseTeamProviderInstanceId(input.instanceId);
@@ -1422,7 +1444,9 @@ const make = Effect.gen(function* () {
             : {}),
           instanceId: input.instanceId,
           ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
-          ...(input.actingMemberId === null ? { isTeamAutomation: true } : {}),
+          ...(input.isTeamAutomation === true || input.actingMemberId === null
+            ? { isTeamAutomation: true }
+            : {}),
         });
       }
 

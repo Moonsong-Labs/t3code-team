@@ -9676,6 +9676,23 @@ const make = Effect.gen(function* () {
         ) {
           return yield* teamPostAuthError("Shared team scheduled tasks must use a team provider.");
         }
+        if (
+          Option.isSome(workspace) &&
+          input.providerInstanceId !== undefined &&
+          isTeamMemberCodexInstanceId(input.providerInstanceId, workspace.value.id)
+        ) {
+          const automationConnected =
+            workspace.value.teamType === "professional" &&
+            workspace.value.allowMemberCodexLogin === true &&
+            Option.isSome(memberCodexServiceOption)
+              ? yield* memberCodexServiceOption.value.isAutomationCodexConnected(workspace.value.id)
+              : false;
+          if (!automationConnected) {
+            return yield* teamPostAuthError(
+              "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before running team scheduled tasks on Codex, or select an API-based Team Provider.",
+            );
+          }
+        }
       }
       if (Option.isNone(meta) || meta.value.ownerKind !== "member") {
         return input.expectedMemberId === undefined
@@ -13094,6 +13111,22 @@ const make = Effect.gen(function* () {
         teamId: team.id,
         memberId: actor.id,
         mode: input.payload.mode ?? "deviceCode",
+        validateStillAuthorized: () =>
+          Effect.all([
+            repository.getWorkspace().pipe(Effect.orElseSucceed(() => Option.none())),
+            repository.getMemberById(actor.id).pipe(Effect.orElseSucceed(() => Option.none())),
+          ]).pipe(
+            Effect.map(
+              ([wsOpt, memberOpt]) =>
+                Option.isSome(wsOpt) &&
+                wsOpt.value.id === team.id &&
+                wsOpt.value.teamType === "professional" &&
+                wsOpt.value.allowMemberCodexLogin === true &&
+                Option.isSome(memberOpt) &&
+                memberOpt.value.teamId === team.id &&
+                memberOpt.value.status === "active",
+            ),
+          ),
         onStatusChanged: (codexAuth) =>
           publish({
             version: 1,
@@ -13220,6 +13253,17 @@ const make = Effect.gen(function* () {
           teamId: team.id,
           actorMemberId: actor.id,
           mode: input.payload.mode ?? "deviceCode",
+          validateStillAuthorized: () =>
+            repository.getWorkspace().pipe(
+              Effect.map(
+                (wsOpt) =>
+                  Option.isSome(wsOpt) &&
+                  wsOpt.value.id === team.id &&
+                  wsOpt.value.teamType === "professional" &&
+                  wsOpt.value.allowMemberCodexLogin === true,
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
           onStatusChanged: (codexAuth) =>
             publish({
               version: 1,

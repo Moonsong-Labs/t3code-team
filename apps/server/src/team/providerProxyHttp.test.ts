@@ -844,6 +844,27 @@ describe("TeamProviderProxyHttp", () => {
               "AIzaRealCompanyGeminiSecret",
             );
 
+            // Gemini SSE with percent-encoded ?%6bey=<token> query auth -> STILL stripped before forwarding!
+            const geminiEncodedKey = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  `http://team.local/api/team/provider-proxy/company-gemini/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse&%6bey=${encodeURIComponent(syncToken.token)}`,
+                  {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ contents: [] }),
+                  },
+                ),
+              ),
+            );
+            expect(geminiEncodedKey.status).toBe(200);
+            expect(receivedRequests[2]?.url).toBe(
+              "/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+            );
+            expect(receivedRequests[2]?.headers["x-goog-api-key"]).toBe(
+              "AIzaRealCompanyGeminiSecret",
+            );
+
             // Claude enterprise gateway with x-api-key inbound -> Authorization: Bearer outbound!
             const claudeRes = yield* Effect.promise(() =>
               handler(
@@ -862,10 +883,10 @@ describe("TeamProviderProxyHttp", () => {
               ),
             );
             expect(claudeRes.status).toBe(200);
-            expect(receivedRequests[2]?.url).toBe("/v1/messages");
-            expect(receivedRequests[2]?.headers.authorization).toBe("Bearer gateway-bearer-secret");
-            expect(receivedRequests[2]?.headers["x-api-key"]).toBeUndefined();
-            expect(receivedRequests[2]?.headers["anthropic-version"]).toBe("2023-06-01");
+            expect(receivedRequests[3]?.url).toBe("/v1/messages");
+            expect(receivedRequests[3]?.headers.authorization).toBe("Bearer gateway-bearer-secret");
+            expect(receivedRequests[3]?.headers["x-api-key"]).toBeUndefined();
+            expect(receivedRequests[3]?.headers["anthropic-version"]).toBe("2023-06-01");
           } finally {
             yield* Effect.promise(() => dispose());
           }
