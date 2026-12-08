@@ -30,6 +30,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -560,7 +561,11 @@ function makeFullTestLayer(options?: {
       ).pipe(Layer.provide(rawSecrets))
     : rawSecrets;
   const authSessions = AuthSessions.layer.pipe(Layer.provide(persistence));
-  const serverEnv = ServerEnvironment.layer.pipe(Layer.provide(secrets), Layer.provide(base));
+  const serverEnv = ServerEnvironment.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(secrets),
+    Layer.provide(base),
+  );
   const sessions = SessionStore.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
     Layer.provide(base),

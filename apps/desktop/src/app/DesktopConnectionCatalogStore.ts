@@ -369,6 +369,7 @@ export const migrateSavedEnvironmentRecords = Effect.fn(
     credentials,
     remoteDpopTokens: [],
     disabledEnvironmentIds: [],
+    pinnedEnvironmentIds: [],
   };
 });
 

@@ -3,6 +3,7 @@ import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type AuthSessionId,
   AuthStandardClientScopes,
   AuthGrantScope,
@@ -172,6 +173,24 @@ export const assertLocalEnvironmentAccess = Effect.fn("environment.auth.localEnv
       yield* team.value
         .assertCanAccessLocalEnvironment(sessionId)
         .pipe(Effect.catch(() => failEnvironmentScopeRequired(AuthOrchestrationOperateScope)));
+  },
+);
+
+export const assertTeamAdminHttpAccess = Effect.fn("environment.auth.teamAdminHttpAccess")(
+  function* (
+    sessionId: AuthSessionId,
+    requiredScope: AuthEnvironmentScope = AuthSettingsWriteScope,
+  ) {
+    const team = yield* Effect.serviceOption(TeamService.TeamService);
+    if (Option.isSome(team) && (yield* team.value.isTeamConfigured())) {
+      yield* team.value
+        .assertActorIsAdmin(
+          { kind: "session", sessionId },
+          "Only owner and admin members can manage Team server settings.",
+          "team:environment:write",
+        )
+        .pipe(Effect.catch(() => failEnvironmentScopeRequired(requiredScope)));
+    }
   },
 );
 

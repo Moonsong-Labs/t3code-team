@@ -21,6 +21,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStoreV2 from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStoreV2 from "../orchestration-v2/ProjectionStore.ts";
@@ -38,7 +39,11 @@ const makeLocalSyncTestLayer = () => {
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(config));
   const secrets = ServerSecretStore.layer.pipe(Layer.provide(config));
   const authSessions = AuthSessions.layer.pipe(Layer.provide(persistence));
-  const serverEnv = ServerEnvironment.layer.pipe(Layer.provide(secrets), Layer.provide(config));
+  const serverEnv = ServerEnvironment.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(secrets),
+    Layer.provide(config),
+  );
   const sessions = SessionStore.layer.pipe(
     Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
     Layer.provide(config),

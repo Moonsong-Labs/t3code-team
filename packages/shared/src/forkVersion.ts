@@ -1,8 +1,8 @@
 import type { CliReleaseChannel } from "./cliRelease.ts";
 
 /** Upstream `pingdotgg/t3code` stable release synced into this fork. Update on every upstream sync. */
-export const UPSTREAM_T3CODE_VERSION = "0.1.14";
-export const UPSTREAM_T3CODE_COMMIT = "c0eed7328d";
+export const UPSTREAM_T3CODE_VERSION = "0.1.15";
+export const UPSTREAM_T3CODE_COMMIT = "4a68c84103";
 
 const RELEASE_CHANNEL_LABELS: Readonly<Record<Exclude<CliReleaseChannel, "stable">, string>> = {
   nightly: "Nightly",

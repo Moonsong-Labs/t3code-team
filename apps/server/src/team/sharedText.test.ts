@@ -273,7 +273,7 @@ describe("Personal Team shared text", () => {
               isThreadTextOnly: () => Effect.succeed(false),
             },
             sessionId,
-            frames[2]!,
+            frames.at(-1)!,
             upstreamCompat,
           );
           expect(JSON.stringify(encodeShellFrame(ownerFrame!))).toContain(privateRoot);

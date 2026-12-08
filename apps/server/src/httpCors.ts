@@ -6,10 +6,14 @@ export const browserApiCorsAllowedHeaders = [
   "b3",
   "traceparent",
   "content-type",
+  "content-encoding",
   "dpop",
+  "if-none-match",
+  "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
   TEAM_CLIENT_CAPABILITY_HEADER,
 ] as const;
+export const browserApiCorsExposedHeaders = ["etag"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = ["t3code-team://app", "t3code-team-dev://app"] as const;
 

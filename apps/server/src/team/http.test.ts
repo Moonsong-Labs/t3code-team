@@ -18,6 +18,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -48,7 +49,11 @@ const makeTeamHttpFixture = () => {
     persistence,
     secretStore,
     AuthSessions.layer.pipe(Layer.provide(persistence)),
-    ServerEnvironment.layer.pipe(Layer.provide(secretStore), Layer.provide(base)),
+    ServerEnvironment.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(secretStore),
+      Layer.provide(base),
+    ),
   );
   const sessions = SessionStore.layer.pipe(Layer.provideMerge(authDeps), Layer.provide(base));
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
