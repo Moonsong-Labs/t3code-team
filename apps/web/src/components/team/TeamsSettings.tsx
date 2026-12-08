@@ -1547,6 +1547,10 @@ export function TeamsSettings({
                   currentMember={currentMember}
                   memberById={teamState.memberById}
                   providers={teamState.providers}
+                  singleAccountMode={teamState.singleAccountMode ?? false}
+                  allowMemberCodexLogin={teamState.team.allowMemberCodexLogin === true}
+                  myCodexAuth={teamState.myCodexAuth ?? null}
+                  automationCodexAuth={teamState.automationCodexAuth ?? null}
                 />
               )}
               {(teamState.team.teamType === "professional" || isPersonalTeamCreator) && (

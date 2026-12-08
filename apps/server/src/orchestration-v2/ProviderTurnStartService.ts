@@ -1652,6 +1652,7 @@ export const layer: Layer.Layer<
             nativeThreadHasTurns: hasPriorTurnsOnProviderThread,
             ...(activeWarmSessionId === null ? {} : { providerSessionId: activeWarmSessionId }),
             ...(actingMemberId === undefined ? {} : { actingMemberId }),
+            ...(teamAutomation !== undefined ? { isTeamAutomation: true } : {}),
             ...(runnerPlan === null ? {} : { verifiedRunnerTeam: runnerPlan.teamId }),
           }),
         );

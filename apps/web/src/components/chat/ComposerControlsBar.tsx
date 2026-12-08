@@ -82,6 +82,7 @@ export function ComposerControlsBar(props: {
   lockedContinuationGroupKey: string | null;
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   remoteOnlyTeamProviders?: ReadonlyArray<TeamProvider>;
+  memberCodexConnectAvailable?: boolean;
   keybindings: ChatComposerProps["keybindings"];
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
@@ -127,6 +128,7 @@ export function ComposerControlsBar(props: {
     lockedContinuationGroupKey,
     providerInstanceEntries,
     remoteOnlyTeamProviders = [],
+    memberCodexConnectAvailable = false,
     keybindings,
     modelOptionsByInstance,
     terminalOpen,
@@ -271,9 +273,11 @@ export function ComposerControlsBar(props: {
               remoteOnlyTeamProviders[0]?.providerInstanceId ??
               "",
           }}): run on Team Server`
-        : providerSetupInstanceId
-          ? gt`Open provider settings`
-          : gt`No provider available`}
+        : memberCodexConnectAvailable
+          ? gt`Connect your ChatGPT account in Team Settings → Providers to use Codex`
+          : providerSetupInstanceId
+            ? gt`Open provider settings`
+            : gt`No provider available`}
     </ComposerControl>
   ) : (
     <>

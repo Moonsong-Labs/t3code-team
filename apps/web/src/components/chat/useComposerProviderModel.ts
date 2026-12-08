@@ -1,5 +1,6 @@
 import {
   filterProviderEntriesForTeamProject,
+  isMemberCodexConnectAvailable,
   listRemoteOnlyTeamProviders,
   type ResolvedProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
@@ -68,6 +69,7 @@ export function useComposerProviderModel(
       teamAssignment,
     });
   const remoteOnlyTeamProviders = listRemoteOnlyTeamProviders(teamAssignment);
+  const memberCodexConnectAvailable = isMemberCodexConnectAvailable(teamAssignment);
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [
@@ -105,6 +107,7 @@ export function useComposerProviderModel(
   return {
     providerInstanceEntries,
     remoteOnlyTeamProviders,
+    memberCodexConnectAvailable,
     ...selection,
     selectedInstanceId,
     selectedProvider,

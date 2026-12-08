@@ -833,7 +833,7 @@ describe("Milestone 6 team providers, skills, and pre-prompts contracts", () => 
       }),
     ).toBe("proxy");
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("antigravity"))).toBe(
-      "remote-only",
+      "proxy",
     );
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("codex"))).toBe("proxy");
     expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent"))).toBe(

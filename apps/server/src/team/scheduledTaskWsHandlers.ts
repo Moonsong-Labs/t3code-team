@@ -168,6 +168,7 @@ export function makeScheduledTaskMutationHandlers({
   readonly assertTeamProviderAllowedForProject: (
     projectId: ProjectId,
     instanceId: ProviderInstanceId,
+    options?: { readonly isTeamAutomation?: boolean },
   ) => Effect.Effect<void, EnvironmentAuthorizationError>;
 }) {
   const loadRunnerTarget = Effect.fn("Team.loadRunnerScheduledTaskTarget")(function* (
@@ -327,7 +328,13 @@ export function makeScheduledTaskMutationHandlers({
         input,
         existingTask,
       });
-      yield* assertTeamProviderAllowedForProject(input.projectId, input.modelSelection.instanceId);
+      yield* assertTeamProviderAllowedForProject(
+        input.projectId,
+        input.modelSelection.instanceId,
+        Option.isSome(teamMetaPlan) && teamMetaPlan.value.ownerKind === "team"
+          ? { isTeamAutomation: true }
+          : undefined,
+      );
       const saved = yield* scheduledTasks.upsert(
         input,
         Option.isSome(teamMetaPlan) ? { teamMeta: teamMetaPlan.value } : undefined,

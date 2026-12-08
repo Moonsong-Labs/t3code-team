@@ -321,33 +321,35 @@ export function TeamJoinForm({
 
   return (
     <form className="space-y-4" onSubmit={(event) => void handleSubmit(event)}>
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant={passwordMode ? "outline" : "secondary"}
-          onClick={() => {
-            setPasswordMode(false);
-            setErrorMessage(null);
-          }}
-        >
-          <T>Join with invite</T>
-        </Button>
-        {preview?.teamType !== "professional" && (
+      {!token.startsWith("t3team_reconnect_") ? (
+        <div className="flex gap-2">
           <Button
             type="button"
             size="sm"
-            variant={passwordMode ? "secondary" : "outline"}
+            variant={passwordMode ? "outline" : "secondary"}
             onClick={() => {
-              cancelPendingSshPreview();
-              setPasswordMode(true);
+              setPasswordMode(false);
               setErrorMessage(null);
             }}
           >
-            <T>Sign in with password</T>
+            <T>Join with invite</T>
           </Button>
-        )}
-      </div>
+          {preview?.teamType !== "professional" && (
+            <Button
+              type="button"
+              size="sm"
+              variant={passwordMode ? "secondary" : "outline"}
+              onClick={() => {
+                cancelPendingSshPreview();
+                setPasswordMode(true);
+                setErrorMessage(null);
+              }}
+            >
+              <T>Sign in with password</T>
+            </Button>
+          )}
+        </div>
+      ) : null}
       {!passwordMode && previewing ? (
         <div className="flex items-center gap-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
           <Spinner />
@@ -435,7 +437,11 @@ export function TeamJoinForm({
                     disabled={submitting || previewing || !sshHost.trim() || !token.trim()}
                     onClick={() => void handleCheckSshInvite()}
                   >
-                    <T>Check invite</T>
+                    {token.startsWith("t3team_reconnect_") ? (
+                      <T>Check sign-in link</T>
+                    ) : (
+                      <T>Check invite</T>
+                    )}
                   </Button>
                 ) : null}
               </div>

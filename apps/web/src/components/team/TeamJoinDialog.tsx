@@ -29,6 +29,7 @@ export function TeamJoinDialogHost() {
   )
     return null;
 
+  const isReconnect = request.token.startsWith("t3team_reconnect_");
   return (
     <Dialog
       open
@@ -38,11 +39,13 @@ export function TeamJoinDialogHost() {
     >
       <DialogPopup className="max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            <T>Join team</T>
-          </DialogTitle>
+          <DialogTitle>{isReconnect ? <T>Sign in to team</T> : <T>Join team</T>}</DialogTitle>
           <DialogDescription>
-            <T>Confirm your pseudo to connect to this shared team server.</T>
+            {isReconnect ? (
+              <T>Confirm sign-in to reconnect to this shared team server.</T>
+            ) : (
+              <T>Confirm your pseudo to connect to this shared team server.</T>
+            )}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

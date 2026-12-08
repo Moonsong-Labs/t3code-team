@@ -304,6 +304,13 @@ function isAllowedOwnStateProfileDir(candidate: string, ownStateDir: string): bo
   const segments = relative.split("/");
   if (segments.length === 3) {
     const [bucket, driver, profileId] = segments;
+    if (
+      bucket === "team-automation-profiles" &&
+      isSafePathSegment(driver) &&
+      profileId === "codex"
+    ) {
+      return true;
+    }
     return (
       bucket !== undefined &&
       ALLOWED_OWN_STATE_PROFILE_PARENTS.has(bucket) &&
@@ -312,14 +319,23 @@ function isAllowedOwnStateProfileDir(candidate: string, ownStateDir: string): bo
     );
   }
   // Managed harness shadow home layout: <stateDir>/providers/<driver>/<safeInstanceDir>/<shadowLeaf>
+  // Per-member isolated Codex home layout: <stateDir>/team-member-profiles/<teamId>/<memberId>/codex
   if (segments.length === 4) {
-    const [bucket, driver, instanceDir, leaf] = segments;
+    const [bucket, second, third, leaf] = segments;
+    if (
+      bucket === "team-member-profiles" &&
+      isSafePathSegment(second) &&
+      isSafePathSegment(third) &&
+      leaf === "codex"
+    ) {
+      return true;
+    }
     return (
       bucket === "providers" &&
-      driver !== undefined &&
-      isSafePathSegment(instanceDir) &&
+      second !== undefined &&
+      isSafePathSegment(third) &&
       leaf !== undefined &&
-      isAllowedBwrapShadowProfileLeaf(driver, leaf)
+      isAllowedBwrapShadowProfileLeaf(second, leaf)
     );
   }
   return false;

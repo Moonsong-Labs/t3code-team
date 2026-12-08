@@ -47,7 +47,11 @@ export function MemberSignInLink({
     !canAssignTeamRole(actor.role, member.role)
   )
     return null;
-  const web = httpUrl ? new URL("/team/join", httpUrl) : null;
+  const web = httpUrl
+    ? new URL("/team/join", httpUrl)
+    : sshHost
+      ? new URL("/team/join", baseUrl ?? "http://localhost:3773")
+      : null;
   const desktop = new URL("t3code-team://team/join");
   if (sshHost) {
     desktop.searchParams.set("ssh", sshHost);

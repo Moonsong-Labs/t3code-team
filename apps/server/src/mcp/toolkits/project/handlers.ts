@@ -478,7 +478,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               )
           : Option.none();
-        const candidateProviders =
+        const rawCandidateProviders =
           projectDefaults !== undefined
             ? (yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
@@ -491,6 +491,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                   : !isTeamProviderInstanceId(provider.instanceId),
               )
             : [];
+        const candidateProviders = Option.isSome(professionalTeamIdOpt)
+          ? yield* TeamMcpAccess.filterTeamProvidersForMcpCaller(
+              professionalTeamIdOpt.value,
+              rawCandidateProviders,
+            )
+          : rawCandidateProviders;
         const modelSelection =
           launchedModel ??
           validatedModelSelection ??
@@ -513,11 +519,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
           });
         if (!replaying && Option.isSome(teamProviderManagerOpt)) {
+          const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
           yield* teamProviderManagerOpt.value
             .assertProviderAllowedForProject({
               projectId,
               repoIdentityKey,
               instanceId: modelSelection.instanceId,
+              ...(Option.isSome(principalOpt)
+                ? {
+                    actingMemberId: principalOpt.value.actingMemberId,
+                    isTeamAutomation: principalOpt.value.isTeamAutomation,
+                  }
+                : { actingMemberId: null }),
             })
             .pipe(
               Effect.mapError(
@@ -825,11 +838,18 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             yield* assertLocalAgentMcpExecutionAllowed;
           }
           if (Option.isSome(teamProviderManagerOpt)) {
+            const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
             yield* teamProviderManagerOpt.value
               .assertProviderAllowedForProject({
                 projectId: input.projectId,
                 repoIdentityKey,
                 instanceId: input.modelSelection.instanceId,
+                ...(Option.isSome(principalOpt)
+                  ? {
+                      actingMemberId: principalOpt.value.actingMemberId,
+                      isTeamAutomation: principalOpt.value.isTeamAutomation,
+                    }
+                  : { actingMemberId: null }),
               })
               .pipe(
                 Effect.mapError(

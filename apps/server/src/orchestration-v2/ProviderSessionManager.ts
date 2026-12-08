@@ -5,6 +5,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
+  isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -104,6 +105,7 @@ import {
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as TeamGitHubBroker from "../team/TeamGitHubBroker.ts";
+import * as TeamMemberCodexService from "../team/TeamMemberCodexService.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import * as TeamService from "../team/TeamService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -413,6 +415,8 @@ interface LiveSessionEntry {
   readonly openedCwd: string | null;
   /** Tracks remote team GitHub identity revision for warm-session recycle on attached remote runners. */
   readonly remoteGitHubIdentityKey: string | null;
+  /** Tracks per-principal Codex auth generation so disconnects and account switches never reuse warm processes. */
+  readonly memberCodexAuthGeneration: number | null;
   readonly supportsMultipleProviderThreads: boolean;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -726,6 +730,9 @@ export const layerWithOptions = (
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
       const teamProviderManagerOption = yield* Effect.serviceOption(
         TeamProviderManager.TeamProviderManager,
+      );
+      const teamMemberCodexOption = yield* Effect.serviceOption(
+        TeamMemberCodexService.TeamMemberCodexService,
       );
       const teamGitHubBrokerOption = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
       const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
@@ -3926,6 +3933,42 @@ export const layerWithOptions = (
           ),
         );
 
+      if (Option.isSome(teamMemberCodexOption)) {
+        yield* teamMemberCodexOption.value.subscribeAuthInvalidations().pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              const snapshot = yield* Ref.get(sessions);
+              const matchingIds: Array<ProviderSessionId> = [];
+              for (const entry of snapshot.values()) {
+                if (!isTeamMemberCodexInstanceId(entry.runtime.instanceId, event.teamId)) {
+                  continue;
+                }
+                const matchesPrincipal =
+                  event.memberId === "*" ||
+                  (event.memberId === null
+                    ? entry.ownerTeamAutomationKey !== null ||
+                      [...entry.teamAutomationKeyByThread.values()].some((val) => val !== null)
+                    : entry.ownerActingMemberId === event.memberId ||
+                      [...entry.actingMemberIdByThread.values()].includes(event.memberId));
+                if (matchesPrincipal) {
+                  matchingIds.push(entry.runtime.providerSessionId);
+                }
+              }
+              for (const id of matchingIds) {
+                yield* releaseEntry({
+                  providerSessionId: id,
+                  reason: "manual_shutdown",
+                  detail:
+                    "Codex credentials changed or were disconnected; terminating warm provider session.",
+                }).pipe(logReleaseFailure(id));
+              }
+            }),
+          ),
+          Effect.ignoreCause,
+          Effect.forkIn(layerScope),
+        );
+      }
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -4126,14 +4169,20 @@ export const layerWithOptions = (
                 hasExplicitTeamPrincipal &&
                 baseEntry !== undefined &&
                 hasOtherMember(baseEntry, nextAuthor, nextAutomationKey);
+              const isMemberCodexSession = isTeamMemberCodexInstanceId(
+                input.modelSelection.instanceId,
+              );
               // Isolate multi-thread sessions per thread when bwrap sandboxing is active (each
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
+              // Per-member Codex sessions ALWAYS isolate by principal so two members never share a CODEX_HOME process.
               let effectiveProviderSessionId =
                 teamBwrapSandbox || processSandbox.enabled
                   ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
                   : principalSessionId !== undefined &&
-                      (existingPrincipalEntry !== undefined || baseOccupiedByOtherMember)
+                      (isMemberCodexSession ||
+                        existingPrincipalEntry !== undefined ||
+                        baseOccupiedByOtherMember)
                     ? principalSessionId
                     : baseSessionId;
               // Never re-attach to a busy multi-thread session carrying a stale GitHub credential generation.
@@ -4182,7 +4231,57 @@ export const layerWithOptions = (
                   preserveTeamEphemeralTokens: true,
                 }).pipe(logReleaseFailure(effectiveProviderSessionId));
               }
-              const existingAfterCwdCheck = (yield* Ref.get(sessions)).get(key);
+              const isTeamAutomationTurn =
+                input.teamAutomation !== undefined && input.teamAutomation !== null;
+              let existingAfterCwdCheck = (yield* Ref.get(sessions)).get(key);
+              if (existingAfterCwdCheck !== undefined && isMemberCodexSession) {
+                if (Option.isNone(teamProviderManagerOption)) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail: "Per-member Codex authorization service unavailable; closing session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause: "Per-member Codex authorization service is unavailable on this server.",
+                  });
+                }
+                const recheckResult = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveMemberCodexSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (recheckResult._tag === "Failure") {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail: "Codex credentials revoked or disconnected; closing warm session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause: recheckResult.failure,
+                  });
+                }
+                const liveCodexGen =
+                  yield* teamProviderManagerOption.value.getMemberCodexAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                if (liveCodexGen !== existingAfterCwdCheck.memberCodexAuthGeneration) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail: "Codex account changed; recycling warm provider session.",
+                    preserveTeamEphemeralTokens: true,
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  existingAfterCwdCheck = undefined;
+                }
+              }
               if (existingAfterCwdCheck !== undefined) {
                 const existing = existingAfterCwdCheck;
                 yield* checkDriver(target, existing.runtime.driver);
@@ -4250,11 +4349,77 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const memberCodexAuthGeneration =
+                isMemberCodexSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value.getMemberCodexAuthGeneration({
+                      virtualInstanceId: input.modelSelection.instanceId,
+                      actingMemberId: input.actingMemberId ?? null,
+                      ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                    })
+                  : null;
+              const memberCodexSessionEnv =
+                isMemberCodexSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value
+                      .resolveMemberCodexSessionEnvironment({
+                        virtualInstanceId: input.modelSelection.instanceId,
+                        actingMemberId: input.actingMemberId ?? null,
+                        ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                      })
+                      .pipe(
+                        Effect.onError(() =>
+                          dropReservation.pipe(
+                            Effect.andThen(
+                              prepared.issued
+                                ? clearMcpSession(input.threadId, mcpCredentialId)
+                                : Effect.void,
+                            ),
+                            Effect.ensuring(
+                              closeScopeWithin(sessionScope, {
+                                providerSessionId: effectiveProviderSessionId,
+                                reason: "open_failed",
+                              }),
+                            ),
+                          ),
+                        ),
+                        Effect.mapError(
+                          (cause) =>
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause,
+                            }),
+                        ),
+                      )
+                  : isMemberCodexSession
+                    ? yield* dropReservation.pipe(
+                        Effect.andThen(
+                          prepared.issued
+                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            : Effect.void,
+                        ),
+                        Effect.ensuring(
+                          closeScopeWithin(sessionScope, {
+                            providerSessionId: effectiveProviderSessionId,
+                            reason: "open_failed",
+                          }),
+                        ),
+                        Effect.andThen(
+                          Effect.fail(
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause: "Per-member Codex requires TeamProviderManager.",
+                            }),
+                          ),
+                        ),
+                      )
+                    : null;
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
                   : Option.isSome(teamProviderManagerOption) &&
-                      isTeamProviderInstanceId(input.modelSelection.instanceId)
+                      isTeamProviderInstanceId(input.modelSelection.instanceId) &&
+                      !isMemberCodexSession
                     ? yield* teamProviderManagerOption.value
                         .issueInternalProxySessionToken({
                           virtualInstanceId: input.modelSelection.instanceId,
@@ -4316,11 +4481,14 @@ export const layerWithOptions = (
                       )
                   : null;
               const mergedSessionEnvOverride: Readonly<Record<string, string>> | null =
-                teamProxySessionEnv === null && teamGitHubSessionEnv === null
+                teamProxySessionEnv === null &&
+                teamGitHubSessionEnv === null &&
+                memberCodexSessionEnv === null
                   ? null
                   : Object.assign(
                       {} as Record<string, string>,
                       teamProxySessionEnv,
+                      memberCodexSessionEnv,
                       teamGitHubSessionEnv,
                     );
               const runtime = yield* installationGate
@@ -4420,6 +4588,7 @@ export const layerWithOptions = (
                 teamAutomationKeyByThread: new Map([[input.threadId, nextAutomationKey]]),
                 openedCwd: cwd,
                 remoteGitHubIdentityKey: nextRemoteIdentityKey,
+                memberCodexAuthGeneration,
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,
@@ -4447,6 +4616,39 @@ export const layerWithOptions = (
                 new Map(current).set(input.threadId, effectiveProviderSessionId),
               );
               yield* dropReservation;
+              // Post-registration recheck closes any TOCTOU window where Codex credentials were
+              // disconnected or replaced while adapter.openSession was still spawning.
+              if (isMemberCodexSession && Option.isSome(teamProviderManagerOption)) {
+                const postOpenGen =
+                  yield* teamProviderManagerOption.value.getMemberCodexAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                const postOpenAuth = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveMemberCodexSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (postOpenGen !== memberCodexAuthGeneration || postOpenAuth._tag === "Failure") {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Codex credentials changed or were disconnected while the session was opening.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause:
+                      postOpenAuth._tag === "Failure"
+                        ? postOpenAuth.failure
+                        : "Codex credentials changed while the session was opening. Retry the turn.",
+                  });
+                }
+              }
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
               yield* withActivityError(

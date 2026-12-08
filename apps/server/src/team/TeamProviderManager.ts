@@ -7,9 +7,12 @@ import {
   NonNegativeInt,
   ProviderDriverKind,
   ProviderInstanceId,
+  TEAM_SERVER_SESSION_TOKEN_PENDING,
   TeamAssetsDeltaResponse,
   TeamId,
+  isTeamMemberCodexInstanceId,
   isTeamProviderInstanceIdForTeam,
+  makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   parseTeamProviderInstanceId,
   type ProjectId,
@@ -51,6 +54,7 @@ import {
 import { getTeamHarnessProfile } from "./harnessProfiles.ts";
 
 import * as TeamRepository from "./TeamRepository.ts";
+import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import { readRunnerBinding } from "./RunnerBinding.ts";
 import { loadRunnerProviders } from "./RunnerProviderCatalog.ts";
 
@@ -158,6 +162,7 @@ function buildStrippedAmbientEnv(
     { name: "OPENAI_API_KEY", value: "", sensitive: false },
     { name: "OPENAI_BASE_URL", value: "", sensitive: false },
     { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
+    { name: "ANTHROPIC_AUTH_TOKEN", value: "", sensitive: false },
     { name: "ANTHROPIC_BASE_URL", value: "", sensitive: false },
     { name: "GEMINI_API_KEY", value: "", sensitive: false },
     { name: "GOOGLE_API_KEY", value: "", sensitive: false },
@@ -217,10 +222,23 @@ export class TeamProviderManager extends Context.Service<
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
       readonly instanceId: ProviderInstanceId;
+      readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
     }) => Effect.Effect<
       void,
       TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
     >;
+    /** Resolves an isolated per-member `CODEX_HOME` env override for `team:<teamId>:member-codex`. */
+    readonly resolveMemberCodexSessionEnvironment: (input: {
+      readonly virtualInstanceId: ProviderInstanceId;
+      readonly actingMemberId: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<Readonly<Record<string, string>> | null, TeamProviderIsolationError>;
+    readonly getMemberCodexAuthGeneration: (input: {
+      readonly virtualInstanceId: ProviderInstanceId;
+      readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<number | null>;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
@@ -230,6 +248,7 @@ export class TeamProviderManager extends Context.Service<
       readonly nativeThreadHasTurns: boolean;
       readonly providerSessionId?: ProviderSessionId;
       readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
       readonly verifiedRunnerTeam?: TeamId;
     }) => Effect.Effect<TeamTurnPreparationResult, TeamProviderTurnGuardError>;
     /** Mints a per-session ephemeral loopback proxy token scoped to `(teamId, providerInstanceId, memberId)` on Team Server hosts. */
@@ -324,6 +343,9 @@ const make = Effect.gen(function* () {
     }
   }
   const config = yield* ServerConfig.ServerConfig;
+  const memberCodexServiceOption = yield* Effect.serviceOption(
+    TeamMemberCodexService.TeamMemberCodexService,
+  );
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -475,14 +497,14 @@ const make = Effect.gen(function* () {
         proxyToken = input.mode.memberToken ?? "";
       } else if (input.mode.kind === "attached-runner") {
         proxyBase = `${input.mode.teamServerUrl}/api/team/provider-proxy/${encodeURIComponent(provider.providerInstanceId)}`;
-        proxyToken = "team-server-session-token-pending";
+        proxyToken = TEAM_SERVER_SESSION_TOKEN_PENDING;
       } else if (provider.upstreamBaseUrl) {
         // Route Team Server turns through the local Team Server proxy endpoint.
         // The non-secret placeholder here is replaced per-session at ProviderSessionManager.open()
         // via ProviderSessionEnvironmentOverride with an ephemeral token bound to (team, provider, member, session).
         const localOrigin = resolveLocalOrigin(config.host, config.port).replace(/\/+$/, "");
         proxyBase = `${localOrigin}/api/team/provider-proxy/${encodeURIComponent(provider.providerInstanceId)}`;
-        proxyToken = "team-server-session-token-pending";
+        proxyToken = TEAM_SERVER_SESSION_TOKEN_PENDING;
       }
       if (proxyBase !== null) {
         envVars.push(
@@ -553,6 +575,45 @@ const make = Effect.gen(function* () {
           if (built !== null) {
             result[built.virtualInstanceId] = built.config;
           }
+        }
+        if (team.allowMemberCodexLogin === true && config.teamHubOnly !== true) {
+          const memberCodexId = makeTeamMemberCodexInstanceId(team.id);
+          const codexDriver = ProviderDriverKind.make("codex");
+          const profilePaths = yield* materializeTeamProfileAssets({
+            stateDir: config.stateDir,
+            teamId: team.id,
+            virtualInstanceId: memberCodexId,
+            driver: codexDriver,
+            skills,
+            preprompts,
+            revision: assetsRevision,
+          }).pipe(
+            Effect.provideService(Digest.Digest, digest),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          const dedupedEnv = new Map<
+            string,
+            { readonly name: string; readonly value: string; readonly sensitive: boolean }
+          >();
+          for (const entry of buildStrippedAmbientEnv(codexDriver)) {
+            dedupedEnv.set(entry.name, entry);
+          }
+          dedupedEnv.set("CODEX_HOME", {
+            name: "CODEX_HOME",
+            value: profilePaths.profileDir,
+            sensitive: false,
+          });
+          result[memberCodexId] = {
+            driver: codexDriver,
+            displayName: `${team.name} · Codex (Personal ChatGPT)`,
+            enabled: true,
+            environment: [...dedupedEnv.values()],
+            config: {
+              enabled: true,
+              homePath: profilePaths.profileDir,
+            },
+          };
         }
         // Team Server hosts never also load local bindings synced from remote Team Servers.
         return result as ProviderInstanceConfigMap;
@@ -787,12 +848,198 @@ const make = Effect.gen(function* () {
       : teamId;
   });
 
+  const assertMemberCodexAllowed = Effect.fn("TeamProviderManager.assertMemberCodexAllowed")(
+    function* (input: {
+      readonly teamId: TeamId;
+      readonly instanceId: ProviderInstanceId;
+      readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }): Effect.fn.Return<void, TeamProviderLookupError | TeamProviderIsolationError> {
+      const workspaceOpt = yield* teamRepo.getWorkspace();
+      if (
+        Option.isNone(workspaceOpt) ||
+        workspaceOpt.value.id !== input.teamId ||
+        workspaceOpt.value.teamType !== "professional" ||
+        workspaceOpt.value.allowMemberCodexLogin !== true ||
+        config.teamHubOnly === true
+      ) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail:
+            "Per-member Codex ChatGPT Enterprise accounts are not enabled on this Professional Team server.",
+        });
+      }
+      if (input.isTeamAutomation === true) {
+        if (Option.isNone(memberCodexServiceOption)) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail: "Per-member Codex service is unavailable on this server.",
+          });
+        }
+        const automationConnected =
+          yield* memberCodexServiceOption.value.isAutomationCodexConnected(input.teamId);
+        if (!automationConnected) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before running team scheduled tasks on Codex, or configure an API-based Team Provider.",
+          });
+        }
+        return;
+      }
+      if (input.actingMemberId == null) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Per-member Codex requires an active signed-in team member.",
+        });
+      }
+      const memberOpt = yield* teamRepo.getMemberById(input.actingMemberId);
+      if (
+        Option.isNone(memberOpt) ||
+        memberOpt.value.teamId !== input.teamId ||
+        memberOpt.value.status !== "active"
+      ) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Your team membership is not active.",
+        });
+      }
+      if (Option.isNone(memberCodexServiceOption)) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Per-member Codex service is unavailable on this server.",
+        });
+      }
+      const connected = yield* memberCodexServiceOption.value.isMemberCodexConnected(
+        input.teamId,
+        input.actingMemberId,
+      );
+      if (!connected) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail:
+            "Connect your own ChatGPT Enterprise account in Team Settings → Providers before using Codex, or choose another Team Provider.",
+        });
+      }
+    },
+  );
+
+  const resolveMemberCodexSessionEnvironment = Effect.fn(
+    "TeamProviderManager.resolveMemberCodexSessionEnvironment",
+  )(function* (input: {
+    readonly virtualInstanceId: ProviderInstanceId;
+    readonly actingMemberId: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+  }): Effect.fn.Return<Readonly<Record<string, string>> | null, TeamProviderIsolationError> {
+    if (!isTeamMemberCodexInstanceId(input.virtualInstanceId)) return null;
+    const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
+    if (parsed === null) return null;
+    yield* assertMemberCodexAllowed({
+      teamId: parsed.teamId,
+      instanceId: input.virtualInstanceId,
+      actingMemberId: input.actingMemberId,
+      ...(input.isTeamAutomation === undefined ? {} : { isTeamAutomation: input.isTeamAutomation }),
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "TeamProviderIsolationError"
+          ? error
+          : new TeamProviderIsolationError({
+              teamId: parsed.teamId,
+              instanceId: input.virtualInstanceId,
+              detail: "Could not verify per-member Codex authorization.",
+            }),
+      ),
+    );
+    if (Option.isNone(memberCodexServiceOption)) {
+      return yield* new TeamProviderIsolationError({
+        teamId: parsed.teamId,
+        instanceId: input.virtualInstanceId,
+        detail: "Per-member Codex service is unavailable on this server.",
+      });
+    }
+    if (input.isTeamAutomation === true) {
+      const prepared = yield* memberCodexServiceOption.value
+        .prepareAutomationCodexHomeForTurn({
+          teamId: parsed.teamId,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamProviderIsolationError({
+                teamId: parsed.teamId,
+                instanceId: input.virtualInstanceId,
+                detail: error.message,
+              }),
+          ),
+        );
+      return {
+        CODEX_HOME: prepared.codexHome,
+        OPENAI_API_KEY: "",
+        OPENAI_BASE_URL: "",
+      };
+    }
+    if (input.actingMemberId === null) {
+      return yield* new TeamProviderIsolationError({
+        teamId: parsed.teamId,
+        instanceId: input.virtualInstanceId,
+        detail: "Per-member Codex requires an active member with a connected ChatGPT account.",
+      });
+    }
+    const prepared = yield* memberCodexServiceOption.value
+      .prepareMemberCodexHomeForTurn({
+        teamId: parsed.teamId,
+        memberId: input.actingMemberId,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new TeamProviderIsolationError({
+              teamId: parsed.teamId,
+              instanceId: input.virtualInstanceId,
+              detail: error.message,
+            }),
+        ),
+      );
+    return {
+      CODEX_HOME: prepared.codexHome,
+      OPENAI_API_KEY: "",
+      OPENAI_BASE_URL: "",
+    };
+  });
+
+  const getMemberCodexAuthGeneration = Effect.fn(
+    "TeamProviderManager.getMemberCodexAuthGeneration",
+  )(function* (input: {
+    readonly virtualInstanceId: ProviderInstanceId;
+    readonly actingMemberId?: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+  }) {
+    if (!isTeamMemberCodexInstanceId(input.virtualInstanceId)) return null;
+    if (Option.isNone(memberCodexServiceOption)) return null;
+    const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
+    if (parsed === null) return null;
+    return yield* memberCodexServiceOption.value.getAuthGeneration({
+      teamId: parsed.teamId,
+      ...(input.actingMemberId === undefined ? {} : { memberId: input.actingMemberId }),
+      ...(input.isTeamAutomation === undefined ? {} : { isTeamAutomation: input.isTeamAutomation }),
+    });
+  });
+
   const assertProviderAllowedForProject = Effect.fn(
     "TeamProviderManager.assertProviderAllowedForProject",
   )(function* (input: {
     readonly projectId: ProjectId;
     readonly repoIdentityKey?: string | null;
     readonly instanceId: ProviderInstanceId;
+    readonly actingMemberId?: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
   }): Effect.fn.Return<
     void,
     TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
@@ -838,6 +1085,17 @@ const make = Effect.gen(function* () {
     const parsed = parseTeamProviderInstanceId(input.instanceId)!;
     const workspaceOpt = yield* teamRepo.getWorkspace();
     if (Option.isSome(workspaceOpt)) {
+      if (isTeamMemberCodexInstanceId(input.instanceId, teamId)) {
+        yield* assertMemberCodexAllowed({
+          teamId,
+          instanceId: input.instanceId,
+          ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+          ...(input.isTeamAutomation === undefined
+            ? {}
+            : { isTeamAutomation: input.isTeamAutomation }),
+        });
+        return;
+      }
       // Check Team Server workspace provider table exclusively on Team Server hosts.
       const serverProviderOpt = yield* assetsRepo.getProviderByInstanceId(
         teamId,
@@ -851,6 +1109,14 @@ const make = Effect.gen(function* () {
         });
       }
       return;
+    }
+    if (isTeamMemberCodexInstanceId(input.instanceId, teamId)) {
+      return yield* new TeamProviderRemoteOnlyError({
+        teamId,
+        instanceId: input.instanceId,
+        detail:
+          "Per-member Codex ChatGPT accounts run strictly on the Professional Team Server and are never shared or proxied to other hosts.",
+      });
     }
     // Local environment: check local binding where this provider may be remote-only or disabled.
     const bindingOpt = yield* assetsRepo.getLocalBinding(teamId);
@@ -956,6 +1222,26 @@ const make = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
         );
         refreshedIds.push(virtualId);
+      }
+      if (team.allowMemberCodexLogin === true && config.teamHubOnly !== true) {
+        const memberCodexId = makeTeamMemberCodexInstanceId(team.id);
+        yield* materializeTeamProfileAssets({
+          stateDir: config.stateDir,
+          teamId: team.id,
+          virtualInstanceId: memberCodexId,
+          driver: ProviderDriverKind.make("codex"),
+          skills,
+          preprompts,
+          revision: assetsRevision,
+        }).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value.rematerializeConnectedMembersForTeam(team.id);
+        }
+        refreshedIds.push(memberCodexId);
       }
     }
     yield* PubSub.publish(virtualChangesPubSub, undefined);
@@ -1136,6 +1422,8 @@ const make = Effect.gen(function* () {
     resolveProfessionalTeamIdForProject,
     resolveProfessionalTeamIdForHost,
     assertProviderAllowedForProject,
+    resolveMemberCodexSessionEnvironment,
+    getMemberCodexAuthGeneration,
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
       const parsed = parseTeamProviderInstanceId(input.instanceId);
@@ -1155,6 +1443,8 @@ const make = Effect.gen(function* () {
             ? { repoIdentityKey: input.repoIdentityKey }
             : {}),
           instanceId: input.instanceId,
+          ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+          ...(input.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
         });
       }
 

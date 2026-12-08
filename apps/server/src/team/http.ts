@@ -208,7 +208,16 @@ export const layer = HttpApiBuilder.group(
           const result = yield* teamService
             .redeemReconnect({
               ...args.payload,
-              client: deriveAuthClientMetadata({ request }),
+              client: deriveAuthClientMetadata({
+                request,
+                presented: {
+                  ...(args.payload.clientLabel ? { label: args.payload.clientLabel } : {}),
+                  ...(args.payload.clientDeviceType
+                    ? { deviceType: args.payload.clientDeviceType }
+                    : {}),
+                  ...(args.payload.clientOs ? { os: args.payload.clientOs } : {}),
+                },
+              }),
               ...(proof ? { proofKeyThumbprint: proof.thumbprint } : {}),
             })
             .pipe(Effect.mapError(mapTeamHttpError));

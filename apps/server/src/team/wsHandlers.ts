@@ -276,6 +276,24 @@ export function makeTeamWsRpcHandlers(
     ) => teamService.deleteProvider({ sessionId, payload }),
     [TEAM_WS_METHODS.teamListProviderUsage]: () =>
       teamService.listProviderUsage(sessionId).pipe(Effect.map((usage) => ({ usage }))),
+    [TEAM_WS_METHODS.teamSetAllowMemberCodexLogin]: (
+      payload: Parameters<typeof teamService.setAllowMemberCodexLogin>[0]["payload"],
+    ) => teamService.setAllowMemberCodexLogin({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamStartMyCodexLogin]: (
+      payload: Parameters<typeof teamService.startMyCodexLogin>[0]["payload"],
+    ) => teamService.startMyCodexLogin({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamGetMyCodexLoginStatus]: () => teamService.getMyCodexLoginStatus(sessionId),
+    [TEAM_WS_METHODS.teamCancelMyCodexLogin]: () => teamService.cancelMyCodexLogin(sessionId),
+    [TEAM_WS_METHODS.teamDisconnectMyCodex]: () => teamService.disconnectMyCodex(sessionId),
+    [TEAM_WS_METHODS.teamStartAutomationCodexLogin]: (
+      payload: Parameters<typeof teamService.startAutomationCodexLogin>[0]["payload"],
+    ) => teamService.startAutomationCodexLogin({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamGetAutomationCodexLoginStatus]: () =>
+      teamService.getAutomationCodexLoginStatus(sessionId),
+    [TEAM_WS_METHODS.teamCancelAutomationCodexLogin]: () =>
+      teamService.cancelAutomationCodexLogin(sessionId),
+    [TEAM_WS_METHODS.teamDisconnectAutomationCodex]: () =>
+      teamService.disconnectAutomationCodex(sessionId),
     [TEAM_WS_METHODS.teamUpsertSkill]: (
       payload: Parameters<typeof teamService.upsertSkill>[0]["payload"],
     ) => teamService.upsertSkill({ sessionId, payload }),

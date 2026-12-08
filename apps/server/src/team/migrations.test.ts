@@ -153,6 +153,7 @@ describe("team sidecar migrations", () => {
       expect(tables.map((row) => row.name)).toEqual([
         "team_asset_revisions",
         "team_asset_tombstones",
+        "team_automation_codex_auth",
         "team_automation_turn_scopes",
         "team_environments",
         "team_github_app_config",
@@ -162,6 +163,7 @@ describe("team sidecar migrations", () => {
         "team_local_bindings",
         "team_local_sync_tokens",
         "team_local_sync_watermarks",
+        "team_member_codex_auth",
         "team_member_preferences",
         "team_member_reconnect_tokens",
         "team_member_thread_pins",

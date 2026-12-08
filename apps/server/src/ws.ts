@@ -2370,7 +2370,11 @@ export const layerWsRpc = (
       );
       const assertTeamProviderAllowedForProject = Effect.fn(
         "Ws.assertTeamProviderAllowedForProject",
-      )(function* (projectId: ProjectId, instanceId: ProviderInstanceId) {
+      )(function* (
+        projectId: ProjectId,
+        instanceId: ProviderInstanceId,
+        options?: { readonly isTeamAutomation?: boolean },
+      ) {
         if (Option.isNone(teamProviderManagerOption)) return;
         const projectOpt = yield* projectService
           .getById(projectId)
@@ -2380,11 +2384,16 @@ export const layerWsRpc = (
             projectOpt.value.repositoryIdentity?.canonicalKey ??
             null)
           : null;
+        const actingMemberOpt = yield* teamService
+          .resolveMemberIdForSession(currentSession.sessionId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
         yield* teamProviderManagerOption.value
           .assertProviderAllowedForProject({
             projectId,
             repoIdentityKey,
             instanceId,
+            actingMemberId: Option.isSome(actingMemberOpt) ? actingMemberOpt.value : null,
+            ...(options?.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
           })
           .pipe(
             Effect.mapError(

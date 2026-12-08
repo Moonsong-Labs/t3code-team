@@ -1543,11 +1543,18 @@ const make = Effect.gen(function* () {
         projectOpt.value.repositoryIdentity?.canonicalKey ??
         null)
       : null;
+    const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
     yield* teamProviderManagerOption.value
       .assertProviderAllowedForProject({
         projectId,
         repoIdentityKey,
         instanceId,
+        ...(Option.isSome(principalOpt)
+          ? {
+              actingMemberId: principalOpt.value.actingMemberId,
+              isTeamAutomation: principalOpt.value.isTeamAutomation,
+            }
+          : { actingMemberId: null }),
       })
       .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
   });
@@ -1914,8 +1921,11 @@ const make = Effect.gen(function* () {
 
     const teamIdOpt = yield* resolveProfessionalTeamId(input.parent.thread.projectId);
     const isolatedProviders = Option.isSome(teamIdOpt)
-      ? input.providers.filter((candidate) =>
-          isTeamProviderInstanceIdForTeam(candidate.instanceId, teamIdOpt.value),
+      ? yield* TeamMcpAccess.filterTeamProvidersForMcpCaller(
+          teamIdOpt.value,
+          input.providers.filter((candidate) =>
+            isTeamProviderInstanceIdForTeam(candidate.instanceId, teamIdOpt.value),
+          ),
         )
       : input.providers.filter((candidate) => !isTeamProviderInstanceId(candidate.instanceId));
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -3130,8 +3140,11 @@ const make = Effect.gen(function* () {
       );
       const callerTeamIdOpt = yield* resolveProfessionalTeamId(parent?.thread.projectId);
       const providers = Option.isSome(callerTeamIdOpt)
-        ? allProviders.filter((provider) =>
-            isTeamProviderInstanceIdForTeam(provider.instanceId, callerTeamIdOpt.value),
+        ? yield* TeamMcpAccess.filterTeamProvidersForMcpCaller(
+            callerTeamIdOpt.value,
+            allProviders.filter((provider) =>
+              isTeamProviderInstanceIdForTeam(provider.instanceId, callerTeamIdOpt.value),
+            ),
           )
         : allProviders.filter((provider) => !isTeamProviderInstanceId(provider.instanceId));
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();

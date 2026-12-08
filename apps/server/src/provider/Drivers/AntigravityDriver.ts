@@ -6,6 +6,7 @@ import {
   type ProviderInstallState,
   ProviderSetupError,
   RuntimeMode,
+  TEAM_SERVER_SESSION_TOKEN_PENDING,
   type ServerProvider,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
@@ -643,10 +644,13 @@ export const AntigravityDriver: ProviderDriver<
       // Only override the configured instance key from an explicit per-session override, never from ambient process.env.
       const sessionApiKey =
         (typeof sessionOverride.GEMINI_API_KEY === "string" &&
-        sessionOverride.GEMINI_API_KEY.length > 0
+        sessionOverride.GEMINI_API_KEY.length > 0 &&
+        sessionOverride.GEMINI_API_KEY !== TEAM_SERVER_SESSION_TOKEN_PENDING
           ? sessionOverride.GEMINI_API_KEY
           : undefined) ??
-        (typeof explicitApiKeyOverride === "string" && explicitApiKeyOverride.length > 0
+        (typeof explicitApiKeyOverride === "string" &&
+        explicitApiKeyOverride.length > 0 &&
+        explicitApiKeyOverride !== TEAM_SERVER_SESSION_TOKEN_PENDING
           ? explicitApiKeyOverride
           : undefined);
       const effectiveAuth: AntigravityAuthConfig =

@@ -374,6 +374,45 @@ function assertPathContainedWithin(rootDir: string, candidatePath: string): void
   }
 }
 
+export const materializeTeamProfileAssetsAtDir = Effect.fn(
+  "TeamProfileMaterializer.materializeAssetsAtDir",
+)(function* (input: {
+  readonly profileDir: string;
+  readonly teamId: TeamId;
+  readonly virtualInstanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly skills: ReadonlyArray<TeamSkill>;
+  readonly preprompts: ReadonlyArray<TeamPreprompt>;
+  readonly revision: number;
+  readonly userHome?: string;
+}): Effect.fn.Return<TeamProfilePaths, never, FileSystem.FileSystem | Path.Path> {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const userHome = input.userHome ?? (yield* HostProcess.HomeDirectory);
+  const spec = getTeamHarnessProfile(input.driver);
+  const paths: TeamProfilePaths = {
+    profileDir: input.profileDir,
+    skillsDir: path.join(input.profileDir, spec.skillsSubdir),
+    instructionFile:
+      spec.threadInstructionFilename === null
+        ? null
+        : path.join(input.profileDir, spec.threadInstructionFilename),
+    ephemeralTokenFiles: spec.ephemeralTokenRelativePaths.map((segments) =>
+      path.join(input.profileDir, ...segments),
+    ),
+  };
+  return yield* materializeTeamProfileAssetsWithPaths({
+    ...input,
+    fs,
+    path,
+    platform,
+    userHome,
+    spec,
+    paths,
+  });
+});
+
 /**
  * Materializes team skills and `"thread"`-scoped pre-prompts exclusively inside `<teamProfile>`.
  * Personal config directories (`~/.gemini`, `~/.codex`, `~/.claude`) are never modified; personal
@@ -401,304 +440,326 @@ export const materializeTeamProfileAssets = Effect.fn("TeamProfileMaterializer.m
       virtualInstanceId: input.virtualInstanceId,
       driver: input.driver,
     });
+    return yield* materializeTeamProfileAssetsWithPaths({
+      ...input,
+      fs,
+      path,
+      platform,
+      userHome,
+      spec,
+      paths,
+    });
+  },
+);
 
-    const selectedSkills = selectTeamSkillsForDriver(input.skills, input.driver);
-    const activeSkills: Array<TeamSkill> = [];
-    for (const skill of selectedSkills) {
-      const validated = yield* Effect.result(
-        validateTeamSkillPayload({
-          slug: skill.slug,
-          providerDriver: skill.providerDriver,
-          skillMd: skill.skillMd,
-          references: skill.references,
-          enabled: skill.enabled,
-        }),
-      );
-      if (validated._tag === "Failure") {
-        yield* Effect.logWarning("TeamProfileMaterializer skipped invalid remote team skill", {
-          virtualInstanceId: input.virtualInstanceId,
-          slug: skill.slug,
-          reason: validated.failure.message,
-        });
-        continue;
-      }
-      activeSkills.push({
-        ...skill,
-        slug: validated.success.slug as TeamSkill["slug"],
-        skillMd: validated.success.skillMd,
-        references: validated.success.references,
-      });
-    }
+const materializeTeamProfileAssetsWithPaths = Effect.fnUntraced(function* (input: {
+  readonly teamId: TeamId;
+  readonly virtualInstanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly skills: ReadonlyArray<TeamSkill>;
+  readonly preprompts: ReadonlyArray<TeamPreprompt>;
+  readonly revision: number;
+  readonly fs: FileSystem.FileSystem;
+  readonly path: Path.Path;
+  readonly platform: NodeJS.Platform;
+  readonly userHome: string;
+  readonly spec: ReturnType<typeof getTeamHarnessProfile>;
+  readonly paths: TeamProfilePaths;
+}): Effect.fn.Return<TeamProfilePaths> {
+  const { fs, path, platform, userHome, spec, paths } = input;
 
-    const threadPreprompts = selectTeamPrepromptsForDriver(
-      input.preprompts,
-      input.driver,
-      "thread",
+  const selectedSkills = selectTeamSkillsForDriver(input.skills, input.driver);
+  const activeSkills: Array<TeamSkill> = [];
+  for (const skill of selectedSkills) {
+    const validated = yield* Effect.result(
+      validateTeamSkillPayload({
+        slug: skill.slug,
+        providerDriver: skill.providerDriver,
+        skillMd: skill.skillMd,
+        references: skill.references,
+        enabled: skill.enabled,
+      }),
     );
-    const teamSlugsLower = new Set(activeSkills.map((skill) => skill.slug.toLowerCase()));
-    const assetsHash = NodeCrypto.createHash("sha256")
-      .update(
-        encodeJsonUnknown({
-          revision: input.revision,
-          skills: activeSkills.map((s) => ({
-            slug: s.slug,
-            skillMd: s.skillMd,
-            references: s.references,
-          })),
-          preprompts: threadPreprompts.map((p) => ({
-            name: p.name,
-            content: p.content,
-          })),
-        }),
-        "utf8",
-      )
-      .digest("hex");
+    if (validated._tag === "Failure") {
+      yield* Effect.logWarning("TeamProfileMaterializer skipped invalid remote team skill", {
+        virtualInstanceId: input.virtualInstanceId,
+        slug: skill.slug,
+        reason: validated.failure.message,
+      });
+      continue;
+    }
+    activeSkills.push({
+      ...skill,
+      slug: validated.success.slug as TeamSkill["slug"],
+      skillMd: validated.success.skillMd,
+      references: validated.success.references,
+    });
+  }
 
-    const lock = getProfileMaterializeLock(paths.profileDir);
-    return yield* lock.withPermits(1)(
-      Effect.gen(function* () {
-        const alreadyUpToDate = yield* Effect.tryPromise({
-          try: async () => {
-            const markerPath = NodePath.join(paths.profileDir, TEAM_PROFILE_MARKER_FILENAME);
-            const markerStat = await NodeFSP.lstat(markerPath);
-            if (markerStat.isSymbolicLink() || !markerStat.isFile()) {
-              return false;
-            }
-            const markerRaw = await NodeFSP.readFile(markerPath, "utf8");
-            const markerOpt = decodeProfileMarker(markerRaw);
-            if (
-              markerOpt._tag !== "Some" ||
-              markerOpt.value.assetsHash !== assetsHash ||
-              markerOpt.value.driver !== input.driver ||
-              markerOpt.value.teamId !== input.teamId ||
-              markerOpt.value.virtualInstanceId !== input.virtualInstanceId
-            ) {
-              return false;
-            }
-            const skillsStat = await NodeFSP.lstat(paths.skillsDir);
-            if (skillsStat.isSymbolicLink() || !skillsStat.isDirectory()) return false;
-            if (paths.instructionFile !== null) {
-              const expectsInstruction = threadPreprompts.length > 0;
-              const hasInstruction = await NodeFSP.lstat(paths.instructionFile)
-                .then((s) => !s.isSymbolicLink() && s.isFile())
-                .catch(() => false);
-              if (expectsInstruction !== hasInstruction) return false;
-            }
-            for (const segments of spec.ephemeralTokenRelativePaths) {
-              let cursor = paths.profileDir;
-              for (const segment of segments.slice(0, -1)) {
-                cursor = NodePath.join(cursor, segment);
-                const parentStat = await NodeFSP.lstat(cursor);
-                if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) return false;
-              }
-            }
-            return true;
-          },
-          catch: () => false,
-        }).pipe(Effect.orElseSucceed(() => false));
+  const threadPreprompts = selectTeamPrepromptsForDriver(input.preprompts, input.driver, "thread");
+  const teamSlugsLower = new Set(activeSkills.map((skill) => skill.slug.toLowerCase()));
+  const assetsHash = NodeCrypto.createHash("sha256")
+    .update(
+      encodeJsonUnknown({
+        revision: input.revision,
+        skills: activeSkills.map((s) => ({
+          slug: s.slug,
+          skillMd: s.skillMd,
+          references: s.references,
+        })),
+        preprompts: threadPreprompts.map((p) => ({
+          name: p.name,
+          content: p.content,
+        })),
+      }),
+      "utf8",
+    )
+    .digest("hex");
 
-        if (alreadyUpToDate) {
-          // Keep personal plugin/skill links fresh even when team assetsHash has not changed.
-          if (spec.personalSkillLayout.kind === "antigravity-config-and-plugins") {
-            const layout = spec.personalSkillLayout;
-            yield* Effect.tryPromise({
-              try: () =>
-                syncAntigravityPersonalConfigAndPlugins({
-                  profileDir: paths.profileDir,
-                  skillsDir: paths.skillsDir,
-                  userHome,
-                  layout,
-                  platform,
-                }),
-              catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
-            }).pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning(
-                  "TeamProfileMaterializer.syncAntigravityPersonalConfigAndPlugins failed",
-                  {
-                    virtualInstanceId: input.virtualInstanceId,
-                    cause,
-                  },
-                ),
-              ),
-            );
+  const lock = getProfileMaterializeLock(paths.profileDir);
+  return yield* lock.withPermits(1)(
+    Effect.gen(function* () {
+      const alreadyUpToDate = yield* Effect.tryPromise({
+        try: async () => {
+          const markerPath = NodePath.join(paths.profileDir, TEAM_PROFILE_MARKER_FILENAME);
+          const markerStat = await NodeFSP.lstat(markerPath);
+          if (markerStat.isSymbolicLink() || !markerStat.isFile()) {
+            return false;
           }
-          return paths;
-        }
-
-        let skillsMaterialized = true;
-        yield* Effect.tryPromise({
-          try: async () => {
-            await NodeFSP.mkdir(paths.profileDir, { recursive: true, mode: 0o700 });
-            if (platform !== "win32") {
-              await NodeFSP.chmod(paths.profileDir, 0o700).catch(() => undefined);
+          const markerRaw = await NodeFSP.readFile(markerPath, "utf8");
+          const markerOpt = decodeProfileMarker(markerRaw);
+          if (
+            markerOpt._tag !== "Some" ||
+            markerOpt.value.assetsHash !== assetsHash ||
+            markerOpt.value.driver !== input.driver ||
+            markerOpt.value.teamId !== input.teamId ||
+            markerOpt.value.virtualInstanceId !== input.virtualInstanceId
+          ) {
+            return false;
+          }
+          const skillsStat = await NodeFSP.lstat(paths.skillsDir);
+          if (skillsStat.isSymbolicLink() || !skillsStat.isDirectory()) return false;
+          if (paths.instructionFile !== null) {
+            const expectsInstruction = threadPreprompts.length > 0;
+            const hasInstruction = await NodeFSP.lstat(paths.instructionFile)
+              .then((s) => !s.isSymbolicLink() && s.isFile())
+              .catch(() => false);
+            if (expectsInstruction !== hasInstruction) return false;
+          }
+          for (const segments of spec.ephemeralTokenRelativePaths) {
+            let cursor = paths.profileDir;
+            for (const segment of segments.slice(0, -1)) {
+              cursor = NodePath.join(cursor, segment);
+              const parentStat = await NodeFSP.lstat(cursor);
+              if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) return false;
             }
+          }
+          return true;
+        },
+        catch: () => false,
+      }).pipe(Effect.orElseSucceed(() => false));
 
-            // Stage skills directory in a sibling temp folder and swap atomically so active agents
-            // never observe an empty or half-written team skills directory during sync.
-            const stagingSkillsDir = `${paths.skillsDir}.tmp-${NodeCrypto.randomUUID()}`;
-            const backupSkillsDir = `${paths.skillsDir}.old-${NodeCrypto.randomUUID()}`;
-            await NodeFSP.mkdir(stagingSkillsDir, { recursive: true, mode: 0o700 });
-            try {
-              for (const skill of activeSkills) {
-                const skillDir = NodePath.join(stagingSkillsDir, skill.slug);
-                assertPathContainedWithin(stagingSkillsDir, skillDir);
-                await NodeFSP.mkdir(skillDir, { recursive: true, mode: 0o700 });
-                const skillMdPath = NodePath.join(skillDir, "SKILL.md");
-                assertPathContainedWithin(skillDir, skillMdPath);
-                await NodeFSP.writeFile(skillMdPath, skill.skillMd, "utf8");
-                for (const ref of skill.references) {
-                  const refPath = NodePath.join(skillDir, ...ref.path.split("/"));
-                  assertPathContainedWithin(skillDir, refPath);
-                  await NodeFSP.mkdir(NodePath.dirname(refPath), { recursive: true, mode: 0o700 });
-                  await NodeFSP.writeFile(refPath, ref.content, "utf8");
-                }
-              }
-
-              if (spec.personalSkillLayout.kind === "directory-symlinks") {
-                await syncDirectoryPersonalSkillLinks({
-                  targetSkillsDir: stagingSkillsDir,
-                  personalSkillsDir: NodePath.join(
-                    userHome,
-                    ...spec.personalSkillLayout.personalRelativeDir,
-                  ),
-                  teamSlugsLower,
-                  platform,
-                });
-              }
-
-              const hadExisting = await NodeFSP.lstat(paths.skillsDir)
-                .then(() => true)
-                .catch(() => false);
-              if (hadExisting) {
-                await NodeFSP.rename(paths.skillsDir, backupSkillsDir);
-              }
-              try {
-                await NodeFSP.rename(stagingSkillsDir, paths.skillsDir);
-              } catch (swapError) {
-                if (hadExisting) {
-                  await NodeFSP.rename(backupSkillsDir, paths.skillsDir).catch(() => undefined);
-                }
-                throw swapError;
-              }
-              if (hadExisting) {
-                await NodeFSP.rm(backupSkillsDir, { recursive: true, force: true }).catch(
-                  () => undefined,
-                );
-              }
-            } catch (stageError) {
-              await NodeFSP.rm(stagingSkillsDir, { recursive: true, force: true }).catch(
-                () => undefined,
-              );
-              throw stageError;
-            }
-
-            if (spec.personalSkillLayout.kind === "antigravity-config-and-plugins") {
-              await syncAntigravityPersonalConfigAndPlugins({
+      if (alreadyUpToDate) {
+        // Keep personal plugin/skill links fresh even when team assetsHash has not changed.
+        if (spec.personalSkillLayout.kind === "antigravity-config-and-plugins") {
+          const layout = spec.personalSkillLayout;
+          yield* Effect.tryPromise({
+            try: () =>
+              syncAntigravityPersonalConfigAndPlugins({
                 profileDir: paths.profileDir,
                 skillsDir: paths.skillsDir,
                 userHome,
-                layout: spec.personalSkillLayout,
+                layout,
+                platform,
+              }),
+            catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
+          }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "TeamProfileMaterializer.syncAntigravityPersonalConfigAndPlugins failed",
+                {
+                  virtualInstanceId: input.virtualInstanceId,
+                  cause,
+                },
+              ),
+            ),
+          );
+        }
+        return paths;
+      }
+
+      let skillsMaterialized = true;
+      yield* Effect.tryPromise({
+        try: async () => {
+          await NodeFSP.mkdir(paths.profileDir, { recursive: true, mode: 0o700 });
+          if (platform !== "win32") {
+            await NodeFSP.chmod(paths.profileDir, 0o700).catch(() => undefined);
+          }
+
+          // Stage skills directory in a sibling temp folder and swap atomically so active agents
+          // never observe an empty or half-written team skills directory during sync.
+          const stagingSkillsDir = `${paths.skillsDir}.tmp-${NodeCrypto.randomUUID()}`;
+          const backupSkillsDir = `${paths.skillsDir}.old-${NodeCrypto.randomUUID()}`;
+          await NodeFSP.mkdir(stagingSkillsDir, { recursive: true, mode: 0o700 });
+          try {
+            for (const skill of activeSkills) {
+              const skillDir = NodePath.join(stagingSkillsDir, skill.slug);
+              assertPathContainedWithin(stagingSkillsDir, skillDir);
+              await NodeFSP.mkdir(skillDir, { recursive: true, mode: 0o700 });
+              const skillMdPath = NodePath.join(skillDir, "SKILL.md");
+              assertPathContainedWithin(skillDir, skillMdPath);
+              await NodeFSP.writeFile(skillMdPath, skill.skillMd, "utf8");
+              for (const ref of skill.references) {
+                const refPath = NodePath.join(skillDir, ...ref.path.split("/"));
+                assertPathContainedWithin(skillDir, refPath);
+                await NodeFSP.mkdir(NodePath.dirname(refPath), { recursive: true, mode: 0o700 });
+                await NodeFSP.writeFile(refPath, ref.content, "utf8");
+              }
+            }
+
+            if (spec.personalSkillLayout.kind === "directory-symlinks") {
+              await syncDirectoryPersonalSkillLinks({
+                targetSkillsDir: stagingSkillsDir,
+                personalSkillsDir: NodePath.join(
+                  userHome,
+                  ...spec.personalSkillLayout.personalRelativeDir,
+                ),
+                teamSlugsLower,
                 platform,
               });
             }
-            // Pre-create ephemeral token parent directories (e.g. `antigravity-acp`) so bwrap can
-            // pin them as mountpoints before the first turn starts.
-            const realProfileDir = await NodeFSP.realpath(paths.profileDir);
-            for (const segments of spec.ephemeralTokenRelativePaths) {
-              let parentCursor = realProfileDir;
-              for (const segment of segments.slice(0, -1)) {
-                parentCursor = await ensureContainedRealDirectory(
-                  parentCursor,
-                  NodePath.join(parentCursor, segment),
-                );
+
+            const hadExisting = await NodeFSP.lstat(paths.skillsDir)
+              .then(() => true)
+              .catch(() => false);
+            if (hadExisting) {
+              await NodeFSP.rename(paths.skillsDir, backupSkillsDir);
+            }
+            try {
+              await NodeFSP.rename(stagingSkillsDir, paths.skillsDir);
+            } catch (swapError) {
+              if (hadExisting) {
+                await NodeFSP.rename(backupSkillsDir, paths.skillsDir).catch(() => undefined);
               }
+              throw swapError;
+            }
+            if (hadExisting) {
+              await NodeFSP.rm(backupSkillsDir, { recursive: true, force: true }).catch(
+                () => undefined,
+              );
+            }
+          } catch (stageError) {
+            await NodeFSP.rm(stagingSkillsDir, { recursive: true, force: true }).catch(
+              () => undefined,
+            );
+            throw stageError;
+          }
+
+          if (spec.personalSkillLayout.kind === "antigravity-config-and-plugins") {
+            await syncAntigravityPersonalConfigAndPlugins({
+              profileDir: paths.profileDir,
+              skillsDir: paths.skillsDir,
+              userHome,
+              layout: spec.personalSkillLayout,
+              platform,
+            });
+          }
+          // Pre-create ephemeral token parent directories (e.g. `antigravity-acp`) so bwrap can
+          // pin them as mountpoints before the first turn starts.
+          const realProfileDir = await NodeFSP.realpath(paths.profileDir);
+          for (const segments of spec.ephemeralTokenRelativePaths) {
+            let parentCursor = realProfileDir;
+            for (const segment of segments.slice(0, -1)) {
+              parentCursor = await ensureContainedRealDirectory(
+                parentCursor,
+                NodePath.join(parentCursor, segment),
+              );
+            }
+          }
+        },
+        catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
+      }).pipe(
+        Effect.catch((cause) => {
+          skillsMaterialized = false;
+          return Effect.logWarning("TeamProfileMaterializer.materializeAssets failed", {
+            virtualInstanceId: input.virtualInstanceId,
+            driver: input.driver,
+            cause,
+          });
+        }),
+      );
+
+      let instructionsMaterialized = true;
+      if (paths.instructionFile !== null) {
+        const instructionPath = paths.instructionFile;
+        // Remove any pre-existing symlink pointing to personal `~/.gemini/GEMINI.md` before writing!
+        yield* Effect.tryPromise({
+          try: async () => {
+            const stat = await NodeFSP.lstat(instructionPath).catch(() => undefined);
+            if (stat?.isSymbolicLink()) {
+              await NodeFSP.unlink(instructionPath);
             }
           },
-          catch: (cause) => new TeamProfileMaterializerIoError({ cause }),
-        }).pipe(
-          Effect.catch((cause) => {
-            skillsMaterialized = false;
-            return Effect.logWarning("TeamProfileMaterializer.materializeAssets failed", {
-              virtualInstanceId: input.virtualInstanceId,
-              driver: input.driver,
-              cause,
-            });
-          }),
-        );
+          catch: () => undefined,
+        }).pipe(Effect.ignore);
 
-        let instructionsMaterialized = true;
-        if (paths.instructionFile !== null) {
-          const instructionPath = paths.instructionFile;
-          // Remove any pre-existing symlink pointing to personal `~/.gemini/GEMINI.md` before writing!
-          yield* Effect.tryPromise({
-            try: async () => {
-              const stat = await NodeFSP.lstat(instructionPath).catch(() => undefined);
-              if (stat?.isSymbolicLink()) {
-                await NodeFSP.unlink(instructionPath);
-              }
-            },
-            catch: () => undefined,
-          }).pipe(Effect.ignore);
-
-          const rendered = renderTeamPrepromptsMarkdown(threadPreprompts);
-          if (rendered.length > 0) {
-            const header = `<!-- Managed by T3 Code Teams (revision ${input.revision}). Do not edit manually. -->\n\n`;
-            yield* writeFileStringAtomically({
-              filePath: instructionPath,
-              contents: `${header}${rendered}\n`,
-            }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fs),
-              Effect.provideService(Path.Path, path),
-              Effect.catch((cause) => {
-                instructionsMaterialized = false;
-                return Effect.logWarning("TeamProfileMaterializer.writeInstructionFile failed", {
-                  instructionPath,
-                  cause,
-                });
-              }),
-            );
-          } else {
-            yield* fs.remove(instructionPath, { force: true }).pipe(
-              Effect.catch((cause) => {
-                instructionsMaterialized = false;
-                return Effect.logWarning("TeamProfileMaterializer.removeInstructionFile failed", {
-                  instructionPath,
-                  cause,
-                });
-              }),
-            );
-          }
+        const rendered = renderTeamPrepromptsMarkdown(threadPreprompts);
+        if (rendered.length > 0) {
+          const header = `<!-- Managed by T3 Code Teams (revision ${input.revision}). Do not edit manually. -->\n\n`;
+          yield* writeFileStringAtomically({
+            filePath: instructionPath,
+            contents: `${header}${rendered}\n`,
+          }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+            Effect.catch((cause) => {
+              instructionsMaterialized = false;
+              return Effect.logWarning("TeamProfileMaterializer.writeInstructionFile failed", {
+                instructionPath,
+                cause,
+              });
+            }),
+          );
+        } else {
+          yield* fs.remove(instructionPath, { force: true }).pipe(
+            Effect.catch((cause) => {
+              instructionsMaterialized = false;
+              return Effect.logWarning("TeamProfileMaterializer.removeInstructionFile failed", {
+                instructionPath,
+                cause,
+              });
+            }),
+          );
         }
+      }
 
-        // Only persist the assetsHash marker when both skills and instructions succeeded so
-        // transient disk errors are automatically repaired on the next materialization pass.
-        if (skillsMaterialized && instructionsMaterialized) {
-          yield* Effect.tryPromise({
-            try: async () => {
-              const realProfileDir = await NodeFSP.realpath(paths.profileDir);
-              await writeContainedAtomicFile(
-                realProfileDir,
-                NodePath.join(realProfileDir, TEAM_PROFILE_MARKER_FILENAME),
-                `${encodeJsonUnknown({
-                  teamId: input.teamId,
-                  virtualInstanceId: input.virtualInstanceId,
-                  driver: input.driver,
-                  revision: input.revision,
-                  assetsHash,
-                })}\n`,
-                platform,
-              );
-            },
-            catch: () => undefined,
-          }).pipe(Effect.ignore);
-        }
+      // Only persist the assetsHash marker when both skills and instructions succeeded so
+      // transient disk errors are automatically repaired on the next materialization pass.
+      if (skillsMaterialized && instructionsMaterialized) {
+        yield* Effect.tryPromise({
+          try: async () => {
+            const realProfileDir = await NodeFSP.realpath(paths.profileDir);
+            await writeContainedAtomicFile(
+              realProfileDir,
+              NodePath.join(realProfileDir, TEAM_PROFILE_MARKER_FILENAME),
+              `${encodeJsonUnknown({
+                teamId: input.teamId,
+                virtualInstanceId: input.virtualInstanceId,
+                driver: input.driver,
+                revision: input.revision,
+                assetsHash,
+              })}\n`,
+              platform,
+            );
+          },
+          catch: () => undefined,
+        }).pipe(Effect.ignore);
+      }
 
-        return paths;
-      }),
-    );
-  },
-);
+      return paths;
+    }),
+  );
+});
 
 /** Purges the entire isolated profile directory when a member leaves or is revoked from a team. */
 export const purgeTeamProfileDirectory = Effect.fn(
