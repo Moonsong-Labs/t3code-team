@@ -8753,6 +8753,7 @@
     ["appVersion"],
     " verwendet, und versuche es dann erneut."
   ],
+  "3c33afbbcdbbfe1c": "Deine Team-Sitzung ist abgelaufen. Melde dich mit einem Team-Einladungs- oder Wiederverbindungslink erneut an.",
   "c491de1edb2de01a": "Melde dich bei T3 Connect an, um diese Umgebung zu verbinden.",
   "1ffd2114f5398807": "Die T3-Connect-Sitzung ist nicht verfügbar.",
   "584160a2f4e6cbc8": [
@@ -22499,17 +22500,27 @@
   "8135a929e48bfbe8": "Automatisierungskonto speichern",
   "7e93db46be187236": "Join team",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
+  "b3b9bfb2df67b374": "SSH-Team-Einladungen erfordern die T3 Code Team-Desktop-App.",
+  "c523fa9ad57edb3c": "Gib einen gültigen SSH-Host oder Alias ein.",
   "1875d3c6bd812e4f": "Could not verify this team invite.",
-  "68a888a53ad73ab4": "Enter a team server URL.",
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "313fd0d353dfb925": "Could not join the team.",
+  "68a888a53ad73ab4": "Enter a team server URL.",
   "f607a294b664d774": "Persönliches Team",
+  "3805c0e527339847": "user@host oder SSH-Konfigurationsalias",
   "560530fc66b0b1b9": "e.g. alice",
   "2cecd3d30ebda99c": ["Als ", ["pseudo"], " anmelden"],
   "1bba7ef774917846": "Mit Einladung beitreten",
   "c773838f626e2a9d": "Mit Passwort anmelden",
   "6923a51a1885d924": "Checking team invite…",
+  "98f35a6bcf0061ef": [
+    "SSH: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "ff46346682b0f8d3": [
     "Server: ",
     {
@@ -22517,6 +22528,8 @@
       "v": "v"
     }
   ],
+  "e5488a0b908ed876": "Server-URL",
+  "acad070c396e04c5": "SSH-Host",
   "74c669e3e9bcdb5e": "Team server URL",
   "5cb0307b828e961a": "Invite token",
   "1b6665c536e85d5b": "Your pseudo",
@@ -22990,6 +23003,7 @@
     " to confirm"
   ],
   "54a20570364a9c48": "Team dauerhaft löschen",
+  "5a323fc8469d3dc6": "Import abgeschlossen. Gespeicherte Upstream-Remoteverbindungen konnten nicht entschlüsselt werden und können manuell erneut hinzugefügt werden. Neustart…",
   "51761762febf1ecb": [
     "Import complete. ",
     ["count"],

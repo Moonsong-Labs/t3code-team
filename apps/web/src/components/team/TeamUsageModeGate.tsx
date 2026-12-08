@@ -194,8 +194,9 @@ function TeamUsageModeGateContent({
                     onChange={(event) => setInviteLink(event.currentTarget.value)}
                   />
                   <TeamJoinForm
-                    key={`${invite?.serverUrl ?? ""}:${invite?.token ?? ""}`}
+                    key={`${invite?.serverUrl ?? ""}:${invite?.sshHost ?? ""}:${invite?.token ?? ""}`}
                     initialServerUrl={invite?.serverUrl ?? ""}
+                    initialSshHost={invite?.sshHost ?? null}
                     initialToken={invite?.token ?? ""}
                     initialPseudo={invite?.prefilledPseudo ?? null}
                     onSubmittingChange={setJoining}

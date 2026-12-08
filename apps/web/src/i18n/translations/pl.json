@@ -9608,6 +9608,7 @@
     ["appVersion"],
     ", a następnie ponów."
   ],
+  "3c33afbbcdbbfe1c": "Twoja sesja Team wygasła. Zaloguj się ponownie za pomocą linku zaproszenia lub ponownego połączenia zespołu.",
   "c491de1edb2de01a": "Zaloguj się do T3 Connect, aby połączyć to środowisko.",
   "1ffd2114f5398807": "Sesja T3 Connect jest niedostępna.",
   "584160a2f4e6cbc8": ["Nie udało się wczytać podstawowego poświadczenia desktopa: ", ["cause"]],
@@ -24041,17 +24042,27 @@
   "8135a929e48bfbe8": "Save automation account",
   "7e93db46be187236": "Join team",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
+  "b3b9bfb2df67b374": "Zaproszenia zespołowe SSH wymagają aplikacji desktopowej T3 Code Team.",
+  "c523fa9ad57edb3c": "Wprowadź prawidłowy host lub alias SSH.",
   "1875d3c6bd812e4f": "Could not verify this team invite.",
-  "68a888a53ad73ab4": "Enter a team server URL.",
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "313fd0d353dfb925": "Could not join the team.",
+  "68a888a53ad73ab4": "Enter a team server URL.",
   "f607a294b664d774": "Personal Team",
+  "3805c0e527339847": "user@host lub alias z konfiguracji SSH",
   "560530fc66b0b1b9": "e.g. alice",
   "2cecd3d30ebda99c": ["Sign in as ", ["pseudo"]],
   "1bba7ef774917846": "Join with invite",
   "c773838f626e2a9d": "Sign in with password",
   "6923a51a1885d924": "Checking team invite…",
+  "98f35a6bcf0061ef": [
+    "SSH: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "ff46346682b0f8d3": [
     "Server: ",
     {
@@ -24059,6 +24070,8 @@
       "v": "v"
     }
   ],
+  "e5488a0b908ed876": "URL serwera",
+  "acad070c396e04c5": "Host SSH",
   "74c669e3e9bcdb5e": "Team server URL",
   "5cb0307b828e961a": "Invite token",
   "1b6665c536e85d5b": "Your pseudo",
@@ -24534,6 +24547,7 @@
     " to confirm"
   ],
   "54a20570364a9c48": "Delete team permanently",
+  "5a323fc8469d3dc6": "Import zakończony. Nie udało się odszyfrować zapisanych zdalnych połączeń upstream — możesz dodać je ręcznie. Ponowne uruchamianie…",
   "51761762febf1ecb": [
     "Import complete. ",
     ["count"],

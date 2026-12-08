@@ -4,6 +4,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 export interface TeamJoinDialogRequest {
   readonly serverUrl: string;
+  readonly sshHost?: string | null;
   readonly token: string;
   readonly prefilledPseudo: string | null;
 }

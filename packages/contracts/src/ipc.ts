@@ -1147,6 +1147,7 @@ export const CompleteUpstreamSetupResultSchema = Schema.Struct({
   mode: UpstreamInstallModeSchema,
   imported: Schema.Boolean,
   remoteEnvironmentsNeedingReauth: Schema.Number,
+  skippedEncryptedConnectionCatalog: Schema.optionalKey(Schema.Boolean),
   restarted: Schema.Boolean,
 });
 export type CompleteUpstreamSetupResult = typeof CompleteUpstreamSetupResultSchema.Type;

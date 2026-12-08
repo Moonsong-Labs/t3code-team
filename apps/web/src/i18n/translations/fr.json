@@ -8745,6 +8745,7 @@
     ["appVersion"],
     ", puis réessayez."
   ],
+  "3c33afbbcdbbfe1c": "Votre session Team a expiré. Reconnectez-vous avec un lien d’invitation ou de reconnexion d’équipe.",
   "c491de1edb2de01a": "Connectez-vous à T3 Connect pour connecter cet environnement.",
   "1ffd2114f5398807": "La session T3 Connect est indisponible.",
   "584160a2f4e6cbc8": [
@@ -22526,17 +22527,27 @@
   "8135a929e48bfbe8": "Enregistrer le compte d’automatisation",
   "7e93db46be187236": "Join team",
   "87f6e0bbaf616233": "Confirm your pseudo to connect to this shared team server.",
+  "b3b9bfb2df67b374": "Les invitations d’équipe SSH nécessitent l’application de bureau T3 Code Team.",
+  "c523fa9ad57edb3c": "Saisissez un hôte ou un alias SSH valide.",
   "1875d3c6bd812e4f": "Could not verify this team invite.",
-  "68a888a53ad73ab4": "Enter a team server URL.",
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "313fd0d353dfb925": "Could not join the team.",
+  "68a888a53ad73ab4": "Enter a team server URL.",
   "f607a294b664d774": "Équipe personnelle",
+  "3805c0e527339847": "user@host ou alias de configuration SSH",
   "560530fc66b0b1b9": "e.g. alice",
   "2cecd3d30ebda99c": ["Se connecter en tant que ", ["pseudo"]],
   "1bba7ef774917846": "Rejoindre avec une invitation",
   "c773838f626e2a9d": "Se connecter avec un mot de passe",
   "6923a51a1885d924": "Checking team invite…",
+  "98f35a6bcf0061ef": [
+    "SSH : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "ff46346682b0f8d3": [
     "Server: ",
     {
@@ -22544,6 +22555,8 @@
       "v": "v"
     }
   ],
+  "e5488a0b908ed876": "URL du serveur",
+  "acad070c396e04c5": "Hôte SSH",
   "74c669e3e9bcdb5e": "Team server URL",
   "5cb0307b828e961a": "Invite token",
   "1b6665c536e85d5b": "Your pseudo",
@@ -23019,6 +23032,7 @@
     " to confirm"
   ],
   "54a20570364a9c48": "Supprimer l’équipe définitivement",
+  "5a323fc8469d3dc6": "Importation terminée. Les connexions distantes upstream enregistrées n’ont pas pu être déchiffrées et peuvent être rajoutées manuellement. Redémarrage…",
   "51761762febf1ecb": [
     "Importation terminée. ",
     ["count"],

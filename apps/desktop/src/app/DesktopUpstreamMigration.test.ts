@@ -263,6 +263,12 @@ it("keeps existing Team catalogs and refuses modern upstream catalogs unless pre
   await expect(completeUpstreamSetup(f.paths, "unified", true)).rejects.toThrow(
     "must be decrypted",
   );
+  const skipped = await completeUpstreamSetup(f.paths, "unified", true, {
+    remoteEnvironmentsNeedingReauth: 0,
+    skippedEncryptedCatalog: true,
+  });
+  expect(skipped.imported).toBe(true);
+  expect(skipped.skippedEncryptedConnectionCatalog).toBe(true);
   expect(
     NodeFS.readFileSync(NodePath.join(f.paths.targetPath, "connection-catalog.json"), "utf8"),
   ).toContain("team");

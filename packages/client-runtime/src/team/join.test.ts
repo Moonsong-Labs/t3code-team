@@ -1,15 +1,19 @@
 import { it, expect } from "@effect/vitest";
-import { ORCHESTRATION_PROTOCOL_VERSION, type EnvironmentId } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type DesktopSshEnvironmentTarget,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import type { NetworkStatus } from "../connection/model.ts";
 import { EnvironmentRegistry } from "../connection/registry.ts";
-import { ClientPresentation } from "../platform/capabilities.ts";
+import { ClientPresentation, SshEnvironmentGateway } from "../platform/capabilities.ts";
 import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
-import { redeemTeamInviteAndConnectEffect } from "./state.ts";
+import { previewTeamInviteEffect, redeemTeamInviteAndConnectEffect } from "./state.ts";
 
 const cases = (["desktop", "web"] as const).flatMap((surface) =>
   [false, true].flatMap((signInWithPassword) =>
@@ -144,4 +148,162 @@ it.effect.each(cases)(
       expect(new Headers(request.init.headers).get("dpop")).toBe(dpop ? "signed-proof" : null);
       expect(proofs).toEqual(dpop ? [`https://personal.example.com${endpoint}`] : []);
     }),
+);
+
+it.effect("previews and joins a team server over a desktop SSH tunnel without DPoP", () =>
+  Effect.gen(function* () {
+    const sshTarget: DesktopSshEnvironmentTarget = {
+      alias: "msl",
+      hostname: "45.143.198.196",
+      username: "user",
+      port: 22,
+    };
+    const claimOutcomes: boolean[] = [];
+    const registrations: Array<{
+      registration: Parameters<EnvironmentRegistry["Service"]["register"]>[0];
+      options: Parameters<EnvironmentRegistry["Service"]["register"]>[1];
+    }> = [];
+    const requests: Array<{ url: string; init: RequestInit }> = [];
+    const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+      new Map(),
+    );
+    const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const http = layerRemoteHttpClient((input, init = {}) => {
+      const url = String(input);
+      requests.push({ url, init });
+      if (url.endsWith("/api/team/invites/preview")) {
+        return Promise.resolve(
+          Response.json({
+            teamId: "team-ssh",
+            teamName: "MSL Test Team",
+            teamType: "professional",
+            role: "owner",
+            prefilledPseudo: "elois",
+            expiresAt: timestamp,
+            requiresPassword: false,
+          }),
+        );
+      }
+      if (url.endsWith("/.well-known/t3/environment")) {
+        return Promise.resolve(
+          Response.json({
+            environmentId: "env-msl",
+            label: "msl-host",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.1.0",
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            capabilities: { repositoryIdentity: true, accessTokenRenewal: true },
+          }),
+        );
+      }
+      if (url.endsWith("/api/team/invites/redeem")) {
+        return Promise.resolve(
+          Response.json({
+            team: {
+              id: "team-ssh",
+              name: "MSL Test Team",
+              teamType: "professional",
+              creatorMemberId: "owner-1",
+              defaultViewId: "view-default",
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+            member: {
+              id: "owner-1",
+              teamId: "team-ssh",
+              pseudo: "elois",
+              role: "owner",
+              status: "active",
+              hasPassword: false,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+            accessToken: "ssh-team-bearer",
+            tokenType: "Bearer",
+            expiresIn: 3600,
+            scopes: ["orchestration:read"],
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+
+    const layer = Layer.mergeAll(
+      http,
+      Layer.succeed(ClientPresentation, {
+        metadata: { deviceType: "desktop", label: "T3 Code Team" },
+      }),
+      Layer.succeed(ManagedRelayDpopSigner, {
+        thumbprint: Effect.succeed("proof-key"),
+        createProof: () => Effect.die("SSH team invites must not request DPoP proofs"),
+      }),
+      Layer.mock(SshEnvironmentGateway)({
+        openTunnel: (target) =>
+          Effect.succeed({
+            bootstrap: {
+              target,
+              httpBaseUrl: "http://127.0.0.1:41234/",
+              wsBaseUrl: "ws://127.0.0.1:41234/",
+              pairingToken: null,
+              tunnelClaim: "ssh-claim-1",
+            },
+            finishTunnelClaim: (retain) =>
+              Effect.sync(() => {
+                claimOutcomes.push(retain);
+              }),
+          }),
+      }),
+      Layer.mock(EnvironmentRegistry)({
+        entries,
+        networkStatus,
+        assertKnownAddress: () => Effect.void,
+        register: (registration, options) =>
+          Effect.sync(() => {
+            registrations.push({ registration, options });
+            return true;
+          }),
+        setCompatibility: () => Effect.void,
+        setEnabled: () => Effect.void,
+      }),
+    );
+
+    const preview = yield* previewTeamInviteEffect({
+      serverUrl: "",
+      sshTarget,
+      token: "t3team_invite",
+    }).pipe(Effect.provide(layer));
+    expect(preview.teamName).toBe("MSL Test Team");
+    expect(claimOutcomes).toEqual([false]);
+
+    const joined = yield* redeemTeamInviteAndConnectEffect({
+      serverUrl: "",
+      sshTarget,
+      token: "t3team_invite",
+      pseudo: "elois",
+    }).pipe(Effect.provide(layer));
+    expect(joined.environmentId).toBe("env-msl");
+    expect(claimOutcomes).toEqual([false, true]);
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0]).toMatchObject({
+      registration: {
+        _tag: "SshConnectionRegistration",
+        profile: {
+          _tag: "SshConnectionProfile",
+          target: sshTarget,
+          teamMember: true,
+        },
+        credential: {
+          _tag: "BearerConnectionCredential",
+          token: "ssh-team-bearer",
+        },
+      },
+      options: {
+        knownAddressOnly: true,
+        sshTunnelClaim: "ssh-claim-1",
+      },
+    });
+    const redeemRequest = requests.find(({ url }) => url.endsWith("/api/team/invites/redeem"))!;
+    expect(new Headers(redeemRequest.init.headers).get("dpop")).toBeNull();
+  }),
 );

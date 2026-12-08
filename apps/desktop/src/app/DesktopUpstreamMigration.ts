@@ -204,15 +204,14 @@ export function assertMigrationAllowed(
   }
 }
 
+import type { PreparedMigrationConnections } from "./DesktopUpstreamConnections.ts";
+
 /** Caller stops the Team backend first and relaunches after this transaction commits. */
 export async function completeUpstreamSetup(
   paths: MigrationPaths,
   mode: "separate" | "unified",
   allowOverwrite = false,
-  connections?: {
-    readonly document: { readonly version: number; readonly encryptedCatalog: string };
-    readonly remoteEnvironmentsNeedingReauth: number;
-  },
+  connections?: PreparedMigrationConnections,
 ): Promise<CompleteUpstreamSetupResult> {
   assertMigrationAllowed(paths, mode, allowOverwrite);
   NodeFS.mkdirSync(NodePath.dirname(paths.targetPath), { recursive: true });
@@ -294,7 +293,7 @@ export async function completeUpstreamSetup(
         writeDocument(registry, document);
       }
     }
-    if (mode === "unified" && connections) {
+    if (mode === "unified" && connections?.document) {
       writeDocument(NodePath.join(stage, "connection-catalog.json"), connections.document);
       remoteEnvironmentsNeedingReauth = connections.remoteEnvironmentsNeedingReauth;
     }
@@ -351,7 +350,15 @@ export async function completeUpstreamSetup(
     }
     if (moved && mode === "separate") NodeFS.rmSync(previous, { recursive: true, force: true });
     // Keep the previous Team state as a recovery backup for imports.
-    return { mode, imported: mode === "unified", remoteEnvironmentsNeedingReauth, restarted: true };
+    return {
+      mode,
+      imported: mode === "unified",
+      remoteEnvironmentsNeedingReauth,
+      ...(connections?.skippedEncryptedCatalog === true
+        ? { skippedEncryptedConnectionCatalog: true }
+        : {}),
+      restarted: true,
+    };
   } finally {
     NodeFS.rmSync(stage, { recursive: true, force: true });
   }

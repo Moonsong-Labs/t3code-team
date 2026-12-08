@@ -47,8 +47,9 @@ export function TeamJoinDialogHost() {
         </DialogHeader>
         <DialogPanel>
           <TeamJoinForm
-            key={`${request.serverUrl}:${request.token}`}
+            key={`${request.serverUrl}:${request.sshHost ?? ""}:${request.token}`}
             initialServerUrl={request.serverUrl}
+            initialSshHost={request.sshHost ?? null}
             initialToken={request.token}
             initialPseudo={request.prefilledPseudo}
             onCancel={closeTeamJoinDialog}

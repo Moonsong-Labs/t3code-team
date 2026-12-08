@@ -214,17 +214,21 @@ const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
-const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
-  `${claimTunnel}:${sshTargetKey(target)}`;
+const sshSetupKey = (
+  target: DesktopSshEnvironmentTarget,
+  claimTunnel: boolean,
+  issuePairingToken: boolean,
+) => `${claimTunnel}:${issuePairingToken}:${sshTargetKey(target)}`;
 
 const ensureDesktopSshEnvironment = (
   bridge: DesktopBridge,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
+  issuePairingToken = true,
 ) =>
   Effect.tryPromise({
     try: (signal) => {
-      const key = sshSetupKey(target, claimTunnel);
+      const key = sshSetupKey(target, claimTunnel, issuePairingToken);
       const pending = pendingSshSetups.get(key);
       if (pending?.signal.aborted) {
         pending.signal = signal;
@@ -232,7 +236,7 @@ const ensureDesktopSshEnvironment = (
       }
       const setup = {
         promise: bridge.ensureSshEnvironment(target, {
-          issuePairingToken: true,
+          issuePairingToken,
           ...(claimTunnel ? { claimTunnel } : {}),
         }),
         signal,
@@ -251,6 +255,27 @@ const ensureDesktopSshEnvironment = (
     },
     catch: sshPreparationError,
   });
+
+const openDesktopSshTunnel = Effect.fn("web.connectionPlatform.ssh.openTunnel")(function* (
+  bridge: DesktopBridge,
+  target: DesktopSshEnvironmentTarget,
+  claimTunnel = false,
+) {
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel, false),
+      );
+      const claim = bootstrap.tunnelClaim;
+      if (claim === undefined) return { bootstrap };
+      return {
+        bootstrap,
+        finishTunnelClaim: (retain: boolean) =>
+          retain ? Effect.void : releaseSshTunnelClaim(bridge, claim),
+      };
+    }),
+  );
+});
 
 export const provisionDesktopSshEnvironment = Effect.fn(
   "web.connectionPlatform.ssh.provisionDesktop",
@@ -346,9 +371,18 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
       readonly bearerToken?: string;
+      readonly teamMember?: boolean;
     },
   ) {
     const bearerToken = input.bearerToken;
+    if (input.teamMember === true && bearerToken === undefined) {
+      return yield* new ConnectionBlockedError({
+        reason: "authentication",
+        detail: m(
+          msg("Your Team session expired. Sign in again with a team invite or reconnect link."),
+        ),
+      });
+    }
     if (bearerToken !== undefined) {
       const bootstrap = yield* Effect.tryPromise({
         try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
@@ -371,6 +405,17 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
         catch: sshPreparationError,
       });
+      if (input.teamMember === true) {
+        if (session.authenticated) {
+          return { bootstrap, bearerToken };
+        }
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          detail: m(
+            msg("Your Team session expired. Sign in again with a team invite or reconnect link."),
+          ),
+        });
+      }
       // Stored grants never widen; re-pair tokens missing newer standard scopes.
       const granted = session.permissions ?? session.scopes ?? [];
       if (
@@ -477,13 +522,25 @@ const layerCapabilities = Layer.effectContext(
         }
         return yield* prepareDesktopSshEnvironment(bridge, input);
       }),
+      openTunnel: Effect.fn("web.connectionPlatform.ssh.openTunnel")(function* (target, options) {
+        const bridge = window.desktopBridge;
+        if (bridge === undefined) {
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: m(msg("SSH environments are only available in the desktop app.")),
+          });
+        }
+        return yield* openDesktopSshTunnel(bridge, target, options?.claimTunnel === true);
+      }),
       disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target) {
         const bridge = window.desktopBridge;
         if (bridge === undefined) {
           return;
         }
-        pendingSshSetups.delete(sshSetupKey(target, false));
-        pendingSshSetups.delete(sshSetupKey(target, true));
+        pendingSshSetups.delete(sshSetupKey(target, false, true));
+        pendingSshSetups.delete(sshSetupKey(target, true, true));
+        pendingSshSetups.delete(sshSetupKey(target, false, false));
+        pendingSshSetups.delete(sshSetupKey(target, true, false));
         yield* Effect.tryPromise({
           try: () => bridge.disconnectSshEnvironment(target),
           catch: (cause) =>

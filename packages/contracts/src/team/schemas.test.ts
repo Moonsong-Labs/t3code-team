@@ -475,6 +475,32 @@ describe("team join links", () => {
     ).toBeNull();
     expect(parseTeamJoinLink("https://app.t3.codes/team/join?server=https://x.test")).toBeNull();
   });
+
+  it("round-trips desktop SSH team join and reconnect deep links and rejects unsafe ssh hosts", () => {
+    const deepLink = buildTeamJoinDeepLink({
+      sshHost: "user@45.143.198.196:2222",
+      token: "t3team_ssh123",
+      prefilledPseudo: "elois",
+    });
+    expect(deepLink).toContain("t3code-team://team/join?");
+    expect(parseTeamJoinLink(deepLink)).toEqual({
+      serverUrl: "",
+      sshHost: "user@45.143.198.196:2222",
+      token: "t3team_ssh123",
+      prefilledPseudo: "elois",
+    });
+    expect(
+      parseTeamJoinLink("t3code-team://team/join?ssh=msl&reconnect=t3team_reconnect_abc"),
+    ).toEqual({
+      serverUrl: "",
+      sshHost: "msl",
+      token: "t3team_reconnect_abc",
+      prefilledPseudo: null,
+    });
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=-oProxyCommand=id&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host%20name&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://team/join?ssh=&token=abc")).toBeNull();
+  });
 });
 
 describe("shouldNotifyTeamMemberForThread", () => {

@@ -93,3 +93,72 @@ it("omits password controls for a Professional Team invite", async () => {
     screen.getByRole("button", { name: "Sign in with password", exact: true }).query(),
   ).toBeNull();
 });
+
+it("previews and joins a team invite over SSH on desktop", async () => {
+  setup("professional");
+  const joined = vi.fn();
+  await using screen = await render(
+    <TeamJoinForm
+      initialServerUrl=""
+      initialSshHost="user@45.143.198.196:2222"
+      initialToken="t3team_ssh_invite"
+      initialPseudo="elois"
+      onJoined={joined}
+    />,
+  );
+  await expect.element(screen.getByTestId("team-join-preview")).toBeVisible();
+  expect(mocks.preview).toHaveBeenCalledWith({
+    serverUrl: "",
+    sshTarget: {
+      alias: "45.143.198.196",
+      hostname: "45.143.198.196",
+      username: "user",
+      port: 2222,
+    },
+    token: "t3team_ssh_invite",
+  });
+  await expect.element(screen.getByText("SSH: user@45.143.198.196:2222")).toBeVisible();
+  await screen.getByRole("button", { name: "Join team", exact: true }).click();
+  expect(mocks.redeem).toHaveBeenLastCalledWith({
+    serverUrl: "",
+    sshTarget: {
+      alias: "45.143.198.196",
+      hostname: "45.143.198.196",
+      username: "user",
+      port: 2222,
+    },
+    token: "t3team_ssh_invite",
+    pseudo: "elois",
+    signInWithPassword: false,
+    establishBrowserSession: false,
+  });
+  expect(joined).toHaveBeenCalledTimes(1);
+});
+
+it("lets desktop users switch to manual SSH host entry", async () => {
+  setup("professional");
+  const joined = vi.fn();
+  await using screen = await render(
+    <TeamJoinForm initialServerUrl="" initialToken="" initialPseudo={null} onJoined={joined} />,
+  );
+  await screen.getByRole("button", { name: "SSH host", exact: true }).click();
+  await screen.getByTestId("team-join-ssh-host-input").fill("msl");
+  await screen.getByLabelText("Invite token", { exact: true }).fill("t3team_manual_ssh");
+  await screen.getByTestId("team-join-pseudo-input").fill("elois");
+  expect(mocks.preview).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Join team", exact: true }).click();
+  expect(mocks.redeem).toHaveBeenLastCalledWith({
+    serverUrl: "",
+    sshTarget: {
+      alias: "msl",
+      hostname: "msl",
+      username: null,
+      port: null,
+    },
+    token: "t3team_manual_ssh",
+    pseudo: "elois",
+    signInWithPassword: false,
+    establishBrowserSession: false,
+  });
+  expect(joined).toHaveBeenCalledTimes(1);
+});

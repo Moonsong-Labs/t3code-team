@@ -78,7 +78,7 @@ it.effect(
       const result = yield* prepare(f.root, JSON.stringify(catalog("team")));
       expect(result?.remoteEnvironmentsNeedingReauth).toBe(1);
       const decrypted = decoder
-        .decode(Buffer.from(result!.document.encryptedCatalog, "base64"))
+        .decode(Buffer.from(result!.document!.encryptedCatalog, "base64"))
         .slice(5);
       const merged = decodeCatalog(decrypted);
       expect(merged.targets.map((target) => target.environmentId)).toEqual(["team", "upstream"]);
@@ -90,7 +90,7 @@ it.effect(
 );
 
 it.effect(
-  "refuses an unreadable modern catalog rather than silently falling back to stale legacy targets",
+  "skips an unreadable modern catalog without falling back to stale legacy targets or failing import",
   () =>
     Effect.gen(function* () {
       using f = fixture();
@@ -104,8 +104,11 @@ it.effect(
       );
       NodeFS.writeFileSync(NodePath.join(f.root, "saved-environments.json"), '{"records":[]}');
       const before = NodeFS.readFileSync(file, "utf8");
-      const error = yield* prepare(f.root, JSON.stringify(catalog("team"))).pipe(Effect.flip);
-      expect(error.message).toContain("cannot be decrypted");
+      const result = yield* prepare(f.root, JSON.stringify(catalog("team")));
+      expect(result).toEqual({
+        remoteEnvironmentsNeedingReauth: 0,
+        skippedEncryptedCatalog: true,
+      });
       expect(NodeFS.readFileSync(file, "utf8")).toBe(before);
     }),
 );
@@ -130,7 +133,7 @@ it.effect("merges legacy SSH targets and leaves colliding Team connections autho
       }),
     );
     const result = yield* prepare(f.root, JSON.stringify(catalog("team")));
-    const json = decoder.decode(Buffer.from(result!.document.encryptedCatalog, "base64")).slice(5);
+    const json = decoder.decode(Buffer.from(result!.document!.encryptedCatalog, "base64")).slice(5);
     const merged = decodeCatalog(json);
     expect(merged.targets.map((target) => target.environmentId)).toEqual(["team", "ssh"]);
     expect(merged.profiles.find((profile) => profile._tag === "SshConnectionProfile")?.label).toBe(

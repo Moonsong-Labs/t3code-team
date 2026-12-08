@@ -269,7 +269,7 @@ Open **Settings → Teams → Access & Environments → Environments**:
 Open **Settings → Teams → Overview & Members → Invites**:
 
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
-2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
+2. Share the generated invite link (`t3code-team://team/join?server=...` for HTTP/HTTPS or `t3code-team://team/join?ssh=<host>&token=...` for direct desktop SSH) or have the member join manually in Settings using the server URL or SSH host and invite token.
 
 These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable. Personal Teams do not allow role changes or transfer of host ownership.
 
@@ -392,10 +392,10 @@ a recovery copy of the previous Team state is kept beside `userdata`. A custom
 Team installs are not prompted again.
 
 Existing Team remote connections are preserved during a late import. Current
-upstream connection catalogs are imported only when the operating system can
-decrypt them; imported credentials and device-bound authorizations are cleared.
-If the catalog cannot be decrypted, import stops before replacing personal data
-instead of silently losing connection targets. Keep using the separate app until
-you have recovered your upstream remote connection details. Older
-`saved-environments.json` registries retain their targets without copying their
-Keychain-encrypted tokens.
+upstream connection catalogs are imported when the operating system can decrypt
+them; imported credentials and device-bound authorizations are cleared. When the
+upstream catalog is encrypted with a foreign app Keychain key (for example on
+macOS between upstream T3 Code and T3 Code Team), personal data import still
+completes, existing Team connections remain untouched, and upstream remote
+connections can be re-added manually. Older `saved-environments.json` registries
+retain their targets without copying their Keychain-encrypted tokens.

@@ -239,6 +239,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       expectedEnvironmentId: target.environmentId,
       target: profile.target,
       ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
+      ...(profile.teamMember === true ? { teamMember: true } : {}),
     });
     if (prepared.bearerToken !== savedToken) {
       yield* credentials.put(
@@ -251,6 +252,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       environmentId: profile.environmentId,
       label: profile.label,
       target: prepared.bootstrap.target,
+      ...(profile.teamMember === true ? { teamMember: true as const } : {}),
     });
     if (
       pullRequestRoutingConnectionKey(entry) !==

@@ -328,6 +328,55 @@ describe("desktop SSH pairing", () => {
       expect(calls).toEqual(["ensure", "descriptor"]);
     }),
   );
+
+  it.effect("reuses narrower team member tokens without requiring all standard scopes", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+
+      const prepared = yield* prepareDesktopSshEnvironment(
+        makeBridge(calls, {
+          savedTokenPermissions: ["orchestration:read"],
+        }),
+        {
+          target: TARGET,
+          expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+          bearerToken: "team-member-token",
+          teamMember: true,
+        },
+      );
+
+      expect(prepared.bearerToken).toBe("team-member-token");
+      expect(calls).toEqual(["ensure", "descriptor", "session"]);
+    }),
+  );
+
+  it.effect("never falls back to non-member SSH pairing when a team member token is rejected", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+
+      const rejected = yield* prepareDesktopSshEnvironment(
+        makeBridge(calls, { savedTokenRejected: true }),
+        {
+          target: TARGET,
+          expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+          bearerToken: "expired-team-token",
+          teamMember: true,
+        },
+      ).pipe(Effect.flip);
+
+      expect(rejected).toMatchObject({ reason: "authentication" });
+      expect(calls).toEqual(["ensure", "descriptor", "session"]);
+
+      const missing = yield* prepareDesktopSshEnvironment(makeBridge(calls), {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        teamMember: true,
+      }).pipe(Effect.flip);
+
+      expect(missing).toMatchObject({ reason: "authentication" });
+      expect(calls).toEqual(["ensure", "descriptor", "session"]);
+    }),
+  );
 });
 
 describe("desktop-local bearer cache", () => {

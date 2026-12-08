@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { canAssignTeamRole, type EnvironmentId, type TeamMember } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useGT } from "gt-react";
 import { useState } from "react";
-import { useEnvironmentHttpBaseUrl } from "~/state/environments";
-import { teamEnvironment } from "~/state/team";
+import { useEnvironment, useEnvironmentHttpBaseUrl } from "~/state/environments";
+import { teamEnvironment, useTeamEnvironmentState } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { formatDesktopSshTarget } from "../settings/EnvironmentRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -19,15 +21,25 @@ export function MemberSignInLink({
 }) {
   const gt = useGT();
   const baseUrl = useEnvironmentHttpBaseUrl(environmentId);
+  const environment = useEnvironment(environmentId);
+  const teamState = useTeamEnvironmentState(environmentId);
   const allowed = useAtomValue(
     teamEnvironment.createMemberReconnectLink.permissionAtom(environmentId),
   );
   const run = useAtomCommand(teamEnvironment.createMemberReconnectLink);
   const [pending, setPending] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const environmentProfile = environment?.entry?.profile
+    ? Option.getOrNull(environment.entry.profile)
+    : null;
+  const sshHost =
+    !teamState.team?.publicServerUrl && environmentProfile?._tag === "SshConnectionProfile"
+      ? formatDesktopSshTarget(environmentProfile.target)
+      : null;
+  const httpUrl = sshHost ? null : (teamState.team?.publicServerUrl ?? baseUrl);
   if (
     !allowed ||
-    !baseUrl ||
+    (!httpUrl && !sshHost) ||
     !actor ||
     actor.status !== "active" ||
     member.status !== "active" ||
@@ -35,11 +47,15 @@ export function MemberSignInLink({
     !canAssignTeamRole(actor.role, member.role)
   )
     return null;
-  const web = new URL("/team/join", baseUrl);
+  const web = httpUrl ? new URL("/team/join", httpUrl) : null;
   const desktop = new URL("t3code-team://team/join");
-  desktop.searchParams.set("server", baseUrl);
+  if (sshHost) {
+    desktop.searchParams.set("ssh", sshHost);
+  } else if (httpUrl) {
+    desktop.searchParams.set("server", httpUrl);
+  }
   if (token) {
-    web.hash = new URLSearchParams({ reconnect: token }).toString();
+    if (web) web.hash = new URLSearchParams({ reconnect: token }).toString();
     desktop.searchParams.set("reconnect", token);
   }
   return (
@@ -60,12 +76,14 @@ export function MemberSignInLink({
       </Button>
       {token ? (
         <>
-          <Input
-            aria-label={gt`Web sign-in link`}
-            readOnly
-            value={web.toString()}
-            onFocus={(event) => event.currentTarget.select()}
-          />
+          {web ? (
+            <Input
+              aria-label={gt`Web sign-in link`}
+              readOnly
+              value={web.toString()}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          ) : null}
           <Input
             aria-label={gt`Desktop sign-in link`}
             readOnly

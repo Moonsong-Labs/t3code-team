@@ -7,6 +7,7 @@ import type { TeamInviteJoinResult } from "@t3tools/client-runtime/team";
 import {
   parseTeamJoinLink,
   normalizeTeamPseudo,
+  type DesktopSshEnvironmentTarget,
   type TeamInvitePreviewResult,
   type TeamRole,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { previewTeamInvite, redeemTeamInvite } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { parseManualDesktopSshTarget } from "../settings/ConnectionsSettings.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -38,6 +40,7 @@ export function formatTeamRoleLabel(role: TeamRole, gt: ReturnType<typeof useGT>
 
 export function TeamJoinForm({
   initialServerUrl,
+  initialSshHost = null,
   initialToken,
   initialPseudo,
   sameOriginOnly = false,
@@ -46,6 +49,7 @@ export function TeamJoinForm({
   onSubmittingChange,
 }: {
   readonly initialServerUrl: string;
+  readonly initialSshHost?: string | null;
   readonly initialToken: string;
   readonly initialPseudo: string | null;
   readonly sameOriginOnly?: boolean;
@@ -54,74 +58,184 @@ export function TeamJoinForm({
   readonly onSubmittingChange?: (submitting: boolean) => void;
 }) {
   const gt = useGT();
-  const hasInitialInvite = initialServerUrl.trim().length > 0 && initialToken.trim().length > 0;
+  const trimmedInitialSshHost = initialSshHost?.trim() ?? "";
+  const trimmedInitialServerUrl = initialServerUrl.trim();
+  const hasInitialTarget = trimmedInitialSshHost.length > 0 || trimmedInitialServerUrl.length > 0;
+  const hasInitialInvite = hasInitialTarget && initialToken.trim().length > 0;
+  const [transport, setTransport] = useState<"url" | "ssh">(
+    trimmedInitialSshHost.length > 0 ? "ssh" : "url",
+  );
   const [serverUrl, setServerUrl] = useState(
     initialServerUrl || (!isElectron ? window.location.origin : ""),
+  );
+  const [sshHost, setSshHost] = useState(trimmedInitialSshHost);
+  const [autoPreviewSsh, setAutoPreviewSsh] = useState(
+    trimmedInitialSshHost.length > 0 && initialToken.trim().length > 0,
   );
   const [token, setToken] = useState(initialToken);
   const [password, setPassword] = useState("");
   const [passwordMode, setPasswordMode] = useState(false);
   const [pseudo, setPseudo] = useState(initialPseudo ?? "");
   const [preview, setPreview] = useState<Omit<TeamInvitePreviewResult, "teamId"> | null>(null);
-  const [previewing, setPreviewing] = useState(hasInitialInvite);
+  const [previewing, setPreviewing] = useState(
+    hasInitialInvite && (trimmedInitialSshHost.length === 0 || isElectron),
+  );
   const [submitting, setSubmitting] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(
+    trimmedInitialSshHost.length > 0 && !isElectron
+      ? gt`SSH team invites require the T3 Code Team desktop app.`
+      : null,
+  );
 
   const runPreview = useAtomCommand(previewTeamInvite, { reportFailure: false });
   const runRedeem = useAtomCommand(redeemTeamInvite, { reportFailure: false });
 
-  const fetchPreview = useEffectEvent((targetServerUrl: string, targetToken: string) =>
-    runPreview({
-      serverUrl: targetServerUrl.trim(),
-      token: targetToken.trim(),
-    }),
+  const fetchPreview = useEffectEvent(
+    async (
+      targetMode: "url" | "ssh",
+      targetServerUrl: string,
+      targetSshHost: string,
+      targetToken: string,
+    ): Promise<
+      | { readonly kind: "result"; readonly result: Awaited<ReturnType<typeof runPreview>> }
+      | { readonly kind: "invalid-ssh"; readonly message: string }
+    > => {
+      if (targetMode === "ssh") {
+        let sshTarget: DesktopSshEnvironmentTarget;
+        try {
+          sshTarget = parseManualDesktopSshTarget({
+            host: targetSshHost,
+            username: "",
+            port: "",
+          });
+        } catch (error) {
+          return {
+            kind: "invalid-ssh",
+            message: error instanceof Error ? error.message : gt`Enter a valid SSH host or alias.`,
+          };
+        }
+        return {
+          kind: "result",
+          result: await runPreview({
+            serverUrl: "",
+            sshTarget,
+            token: targetToken.trim(),
+          }),
+        };
+      }
+      return {
+        kind: "result",
+        result: await runPreview({
+          serverUrl: targetServerUrl.trim(),
+          token: targetToken.trim(),
+        }),
+      };
+    },
   );
 
-  const applyPreviewResult = useEffectEvent((result: Awaited<ReturnType<typeof runPreview>>) => {
-    setPreviewing(false);
-    if (result._tag === "Success") {
-      setPreview(result.value);
-      if (result.value.prefilledPseudo) {
-        setPseudo((current) =>
-          current.trim().length === 0 ? (result.value.prefilledPseudo ?? "") : current,
-        );
+  const applyPreviewOutcome = useEffectEvent(
+    (outcome: Awaited<ReturnType<typeof fetchPreview>>) => {
+      setPreviewing(false);
+      if (outcome.kind === "invalid-ssh") {
+        setErrorMessage(outcome.message);
+        return;
       }
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) return;
-    const error = squashAtomCommandFailure(result);
-    setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`);
-  });
+      const { result } = outcome;
+      if (result._tag === "Success") {
+        setPreview(result.value);
+        if (result.value.prefilledPseudo) {
+          setPseudo((current) =>
+            current.trim().length === 0 ? (result.value.prefilledPseudo ?? "") : current,
+          );
+        }
+        return;
+      }
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`);
+    },
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads invite preview metadata when opening a team join link
   useEffect(() => {
-    if (passwordMode || (!hasInitialInvite && !token.trim())) return;
+    if (passwordMode) return;
+    if (transport === "ssh") {
+      if (!isElectron || !autoPreviewSsh || !sshHost.trim() || !token.trim()) return;
+    } else if (!hasInitialInvite && !token.trim()) {
+      return;
+    }
 
     let cancelled = false;
-    void fetchPreview(serverUrl, token).then((result) => {
-      if (!cancelled) applyPreviewResult(result);
+    void fetchPreview(transport, serverUrl, sshHost, token).then((outcome) => {
+      if (!cancelled) applyPreviewOutcome(outcome);
     });
     return () => {
       cancelled = true;
     };
-  }, [hasInitialInvite, serverUrl, token, passwordMode]);
+  }, [hasInitialInvite, transport, serverUrl, sshHost, autoPreviewSsh, token, passwordMode]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const trimmedServer = serverUrl.trim();
     const parsedInvite = parseTeamJoinLink(token);
     const trimmedToken = parsedInvite?.token ?? token.trim();
     const normalizedPseudo = normalizeTeamPseudo(pseudo);
-    if (trimmedServer.length === 0) {
-      setErrorMessage(gt`Enter a team server URL.`);
-      return;
-    }
+
     if (!passwordMode && trimmedToken.length === 0) {
       setErrorMessage(gt`Enter a team invite token.`);
       return;
     }
     if (!trimmedToken.startsWith("t3team_reconnect_") && normalizedPseudo.length < 2) {
       setErrorMessage(gt`Choose a pseudo with at least 2 characters.`);
+      return;
+    }
+
+    if (transport === "ssh") {
+      if (!isElectron) {
+        setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
+        return;
+      }
+      let sshTarget: DesktopSshEnvironmentTarget;
+      try {
+        sshTarget = parseManualDesktopSshTarget({
+          host: sshHost,
+          username: "",
+          port: "",
+        });
+      } catch (error) {
+        setErrorMessage(
+          error instanceof Error ? error.message : gt`Enter a valid SSH host or alias.`,
+        );
+        return;
+      }
+      setSubmitting(true);
+      onSubmittingChange?.(true);
+      setErrorMessage(null);
+      const result = await runRedeem({
+        serverUrl: "",
+        sshTarget,
+        token: trimmedToken,
+        pseudo: normalizedPseudo,
+        ...(passwordMode || preview?.requiresPassword ? { password } : {}),
+        signInWithPassword: passwordMode,
+        establishBrowserSession: false,
+      });
+      setSubmitting(false);
+      onSubmittingChange?.(false);
+
+      if (result._tag === "Success") {
+        openTeamGitHubOnboarding(result.value.environmentId);
+        onJoined(result.value);
+        return;
+      }
+      if (isAtomCommandInterrupted(result)) return;
+      const error = squashAtomCommandFailure(result);
+      setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not join the team.`);
+      return;
+    }
+
+    const trimmedServer = serverUrl.trim();
+    if (trimmedServer.length === 0) {
+      setErrorMessage(gt`Enter a team server URL.`);
       return;
     }
 
@@ -204,26 +318,88 @@ export function TeamJoinForm({
             </Badge>
           </div>
           <p className="truncate text-xs text-muted-foreground">
-            <T>
-              Server: <Var>{serverUrl}</Var>
-            </T>
+            {transport === "ssh" ? (
+              <T>
+                SSH: <Var>{sshHost}</Var>
+              </T>
+            ) : (
+              <T>
+                Server: <Var>{serverUrl}</Var>
+              </T>
+            )}
           </p>
         </div>
       ) : null}
 
-      {initialServerUrl.trim().length === 0 ? (
-        <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-foreground" htmlFor="team-join-server">
-            <T>Team server URL</T>
-          </label>
-          <Input
-            id="team-join-server"
-            type="url"
-            value={serverUrl}
-            onChange={(event) => setServerUrl(event.currentTarget.value)}
-            placeholder="https://team.example.com"
-            disabled={submitting}
-          />
+      {!hasInitialTarget ? (
+        <div className="space-y-2">
+          {isElectron && !sameOriginOnly ? (
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                size="xs"
+                variant={transport === "url" ? "secondary" : "outline"}
+                onClick={() => {
+                  setTransport("url");
+                  setAutoPreviewSsh(false);
+                  setErrorMessage(null);
+                }}
+              >
+                <T>Server URL</T>
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant={transport === "ssh" ? "secondary" : "outline"}
+                onClick={() => {
+                  setTransport("ssh");
+                  setAutoPreviewSsh(false);
+                  setPreviewing(false);
+                  setErrorMessage(null);
+                }}
+              >
+                <T>SSH host</T>
+              </Button>
+            </div>
+          ) : null}
+          {transport === "ssh" ? (
+            <div className="space-y-1.5">
+              <label
+                className="block text-xs font-medium text-foreground"
+                htmlFor="team-join-ssh-host"
+              >
+                <T>SSH host</T>
+              </label>
+              <Input
+                id="team-join-ssh-host"
+                data-testid="team-join-ssh-host-input"
+                value={sshHost}
+                onChange={(event) => {
+                  setSshHost(event.currentTarget.value);
+                  setAutoPreviewSsh(false);
+                }}
+                placeholder={gt`user@host or SSH config alias`}
+                disabled={submitting}
+              />
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label
+                className="block text-xs font-medium text-foreground"
+                htmlFor="team-join-server"
+              >
+                <T>Team server URL</T>
+              </label>
+              <Input
+                id="team-join-server"
+                type="url"
+                value={serverUrl}
+                onChange={(event) => setServerUrl(event.currentTarget.value)}
+                placeholder="https://team.example.com"
+                disabled={submitting}
+              />
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -240,7 +416,29 @@ export function TeamJoinForm({
               const value = event.currentTarget.value;
               const link = parseTeamJoinLink(value);
               setToken(link?.token ?? value.trim());
-              if (link && !sameOriginOnly) setServerUrl(link.serverUrl);
+              if (link && !sameOriginOnly) {
+                if (link.sshHost) {
+                  setTransport("ssh");
+                  setSshHost(link.sshHost);
+                  setAutoPreviewSsh(true);
+                  if (isElectron) {
+                    setPreviewing(true);
+                    setErrorMessage(null);
+                  } else {
+                    setPreviewing(false);
+                    setErrorMessage(gt`SSH team invites require the T3 Code Team desktop app.`);
+                  }
+                } else {
+                  setTransport("url");
+                  setAutoPreviewSsh(false);
+                  setServerUrl(link.serverUrl);
+                }
+                if (link.prefilledPseudo) {
+                  setPseudo((current) =>
+                    current.trim().length === 0 ? (link.prefilledPseudo ?? "") : current,
+                  );
+                }
+              }
             }}
             placeholder="t3team_..."
             disabled={submitting}
@@ -306,7 +504,10 @@ export function TeamJoinForm({
           type="submit"
           disabled={
             submitting ||
-            (!passwordMode && token.startsWith("t3team_reconnect_") && !preview?.prefilledPseudo)
+            (!passwordMode &&
+              token.startsWith("t3team_reconnect_") &&
+              transport !== "ssh" &&
+              !preview?.prefilledPseudo)
           }
           data-testid="team-join-submit"
         >

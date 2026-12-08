@@ -210,6 +210,7 @@ export function DesktopWebLinkCoordinator() {
     if (teamJoinLink !== null) {
       openTeamJoinDialog({
         serverUrl: teamJoinLink.serverUrl,
+        sshHost: teamJoinLink.sshHost ?? null,
         token: teamJoinLink.token,
         prefilledPseudo: teamJoinLink.prefilledPseudo,
       });
