@@ -311,11 +311,34 @@ it("shows queued author pseudo and restricts Send now strictly to thread creator
 
   await expect.element(screen.getByTestId("team-queued-author")).toHaveTextContent("alice");
   expect(screen.getByTestId("queued-send-now-button").query()).toBeNull();
-  expect(controlRef.current?.steerNext(false)).toBe(false);
+  expect(controlRef.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
 
   // Bob (thread creator) viewing Bob's thread: DOES see "Send now" AND author pseudo "alice"!
   state.teamState = makeTeamState(bob);
   await screen.rerender(<QueuedRunsControl {...baseProps} ref={controlRef} />);
   await expect.element(screen.getByTestId("team-queued-author")).toHaveTextContent("alice");
   await expect.element(screen.getByTestId("queued-send-now-button")).toBeVisible();
+});
+
+it("shows a queued code fragment with its first line's indentation", async () => {
+  setup();
+  const fragment = "  retries: 3\n  timeout: 30";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
+        text: fragment,
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  const bubble = page.getByText("retries: 3", { exact: false });
+  await expect.element(bubble).toBeVisible();
+  expect(bubble.element().textContent).toBe(fragment);
 });

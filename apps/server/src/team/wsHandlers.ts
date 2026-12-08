@@ -660,50 +660,70 @@ export const adaptThreadStreamForSession = <E, R>(
   threadId: ThreadId,
   stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
   snapshot: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
-  options?: { readonly upstreamCompat?: boolean },
-): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> =>
-  Stream.merge(
-    stream,
-    teamService.subscribeAccessChanges().pipe(
-      Stream.filterEffect((change) =>
-        options?.upstreamCompat === true &&
-        (change.type === "memberSnooze" || change.type === "memberPin") &&
-        change.threadId === threadId
-          ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
-          : Effect.succeed(false),
-      ),
-      Stream.as(null),
-    ),
-    { haltStrategy: "left" },
-  ).pipe(
-    Stream.mapEffect((item) =>
-      item === null ? Stream.runHead(snapshot) : Effect.succeedSome(item),
-    ),
-    Stream.filter(Option.isSome),
-    Stream.map((item) => item.value),
-    (items) =>
-      Stream.suspend(() => {
-        let deliveredSequence = -1;
-        return items.pipe(
-          Stream.filter((item) => {
-            if (item.kind === "synchronized") return true;
-            const sequence = item.kind === "snapshot" ? item.snapshotSequence : item.sequence;
-            if (sequence < deliveredSequence) return false;
-            deliveredSequence = sequence;
-            return true;
-          }),
-        );
+  options?: { readonly upstreamCompat?: boolean; readonly alreadyAdapted?: boolean },
+): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> => {
+  if (options?.upstreamCompat !== true && options?.alreadyAdapted === true) {
+    return stream;
+  }
+  return Stream.unwrap(
+    teamService.isTeamConfigured().pipe(
+      Effect.map((configured) => {
+        if (!configured && options?.alreadyAdapted === true) {
+          return stream;
+        }
+        const merged =
+          configured && options?.upstreamCompat === true
+            ? Stream.merge(
+                stream,
+                teamService.subscribeAccessChanges().pipe(
+                  Stream.filterEffect((change) =>
+                    (change.type === "memberSnooze" || change.type === "memberPin") &&
+                    change.threadId === threadId
+                      ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
+                      : Effect.succeed(false),
+                  ),
+                  Stream.mapEffect(() => Stream.runHead(snapshot)),
+                  Stream.filter(Option.isSome),
+                  Stream.map((item) => item.value),
+                ),
+                { haltStrategy: "left" },
+              ).pipe((items) =>
+                Stream.suspend(() => {
+                  let deliveredSequence = -1;
+                  return items.pipe(
+                    Stream.filter((item) => {
+                      if (item.kind === "synchronized") return true;
+                      const sequence =
+                        item.kind === "snapshot" ? item.snapshotSequence : item.sequence;
+                      if (sequence < deliveredSequence) return false;
+                      deliveredSequence = sequence;
+                      return true;
+                    }),
+                  );
+                }),
+              )
+            : stream;
+        return options?.alreadyAdapted === true
+          ? merged
+          : merged.pipe(
+              Stream.mapEffect((item) =>
+                item.kind === "text-delta"
+                  ? teamService
+                      .isThreadTextOnly(sessionId, threadId)
+                      .pipe(Effect.map((textOnly) => (textOnly ? null : item)))
+                  : adaptThreadStreamItemForUpstreamCompat(
+                      teamService,
+                      item,
+                      options?.upstreamCompat === true,
+                      sessionId,
+                    ),
+              ),
+              Stream.filter((item): item is OrchestrationV2ThreadStreamItem => item !== null),
+            );
       }),
-    Stream.mapEffect((item) =>
-      adaptThreadStreamItemForUpstreamCompat(
-        teamService,
-        item,
-        options?.upstreamCompat === true,
-        sessionId,
-      ),
     ),
-    Stream.filter((item): item is OrchestrationV2ThreadStreamItem => item !== null),
   );
+};
 
 export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeamThreadSnooze")(
   function* (
@@ -1012,10 +1032,25 @@ export const withTeamShellAccessUpdates = <E, R>(
   options?: { readonly upstreamCompat?: boolean },
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> => {
   const filteredStream = stream.pipe(
-    Stream.mapEffect((item) =>
-      filterShellStreamItemForSession(teamService, sessionId, item, options),
+    // Preserve rechunked replay+synchronized chunks for downstream shell wire compaction.
+    Stream.mapAccumArrayEffect(
+      () => undefined,
+      (
+        _,
+        items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+      ): Effect.Effect<readonly [undefined, ReadonlyArray<OrchestrationV2ShellStreamItem>]> =>
+        Effect.forEach(items, (item) =>
+          filterShellStreamItemForSession(teamService, sessionId, item, options),
+        ).pipe(
+          Effect.map(
+            (filtered) =>
+              [
+                undefined,
+                filtered.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
+              ] as const,
+          ),
+        ),
     ),
-    Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
   );
   const accessSnapshots: Stream.Stream<OrchestrationV2ShellStreamItem, E, R> = teamService
     .subscribeAccessChanges()

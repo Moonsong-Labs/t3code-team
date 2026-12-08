@@ -370,7 +370,9 @@ export const adaptShellStreamItemForUpstreamCompat = Effect.fn(
     return {
       ...item,
       snapshot: adapted,
-      ...(personalColleague ? { resolvedRepositoryIdentityRoots: [] } : {}),
+      ...(personalColleague && item.resolvedRepositoryIdentityRoots !== undefined
+        ? { resolvedRepositoryIdentityRoots: [] }
+        : {}),
     };
   }
   if (

@@ -1,13 +1,18 @@
-import { sharedProject, sharedTurnItem } from "../team/sharedText.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { sharedMessage, sharedProject, sharedTurnItem } from "../team/sharedText.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  OrchestrationV2ThreadBoundedSnapshot,
   type AuthSessionId,
   type OrchestrationProjectShell,
   type ThreadId,
 } from "@t3tools/contracts";
+import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
@@ -35,6 +40,7 @@ import {
 } from "../team/upstreamMobileCompat.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
@@ -44,6 +50,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   THREAD_HISTORY_PAGE_POLICY,
   OLDER_THREAD_USER_TURN_LIMIT,
+  type DeferredWorkMode,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -54,12 +61,16 @@ import {
 } from "./ShellStream.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
-import { projectThreadProjectionForWire } from "./WireProjection.ts";
+import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
 
 const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
+);
+
+const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
 );
 
 function isThreadNotFound(error: unknown): boolean {
@@ -80,6 +91,7 @@ export const layer = HttpApiBuilder.group(
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const digest = yield* Digest.Digest;
     const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
 
     const assertTeamThreadReadable = Effect.fn("http.orchestration.assertTeamThreadReadable")(
@@ -114,6 +126,8 @@ export const layer = HttpApiBuilder.group(
         readonly omitIdleSubagents: boolean;
         readonly omitOlderSettled: boolean;
         readonly upstreamCompat: boolean;
+        readonly compactShell: boolean;
+        readonly compactIds: boolean;
       },
     ) {
       const isTeam =
@@ -190,6 +204,8 @@ export const layer = HttpApiBuilder.group(
         threads: filteredThreads,
         projects,
         projectIdentities: projectIdentitiesDigest(projects),
+        ...(options.compactShell ? { compactShell: true as const } : {}),
+        ...(options.compactIds ? { idTable: true as const } : {}),
       };
     });
 
@@ -200,6 +216,8 @@ export const layer = HttpApiBuilder.group(
         readonly omitIdleSubagents?: string;
         readonly omitOlderSettled?: string;
         readonly resumeFrom?: string;
+        readonly compactShell?: string;
+        readonly compactIds?: string;
       },
       upstreamCompat: boolean,
     ) {
@@ -214,6 +232,8 @@ export const layer = HttpApiBuilder.group(
           omitIdleSubagents: query.omitIdleSubagents === "1",
           omitOlderSettled: query.omitOlderSettled === "1",
           upstreamCompat,
+          compactShell: query.compactShell === "1",
+          compactIds: query.compactIds === "1",
         }),
       });
     });
@@ -250,12 +270,14 @@ export const layer = HttpApiBuilder.group(
         anchorThreadId?: Parameters<
           typeof threadManagement.getThreadSnapshotWindow
         >[1]["anchorThreadId"],
-        deferWork = false,
+        deferWork: boolean | DeferredWorkMode = false,
+        pruneOffWindowMessages = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
+            pruneOffWindowMessages,
             userTurnLimit:
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
@@ -408,11 +430,18 @@ export const layer = HttpApiBuilder.group(
           );
           const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           yield* assertTeamThreadReadable(session.sessionId, args.params.threadId);
+          const deferWork = args.query.deferWork === "1";
+          const compactTurnItems = args.query.compactTurnItems === "1";
+          const dedupeBodies = args.query.dedupeBodies === "1";
+          const compactIds = args.query.compactIds === "1";
+          const compactItemBodies = args.query.compactItemBodies === "1";
+          const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
           const rawSnapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
-            args.query.deferWork === "1",
+            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
+            pruneOffWindowMessages,
           ).pipe(traceLocalHandlerWork);
           const projection = Option.isSome(teamServiceOption)
             ? yield* adaptThreadProjectionForUpstreamCompat(
@@ -425,16 +454,40 @@ export const layer = HttpApiBuilder.group(
           const bounded = buildBoundedThreadProjection({
             projection,
             snapshotSequence: rawSnapshot.snapshotSequence,
+            pruneOffWindowMessages,
           });
-          return {
+          const payload = {
             snapshotSequence: rawSnapshot.snapshotSequence,
             ...boundedSnapshotResponseFields({
               bounded,
-              compactTurnItems: args.query.compactTurnItems === "1",
-              dedupeBodies: args.query.dedupeBodies === "1",
-              compactIds: args.query.compactIds === "1",
+              compactTurnItems,
+              dedupeBodies,
+              compactIds,
+              compactItemBodies,
             }),
           };
+          const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
+            Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
+          );
+          const hash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(json));
+          const etag = `W/"tbs-${hash.slice(0, 32)}"`;
+          if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
+            return HttpServerResponse.empty({
+              status: 304,
+              headers: {
+                etag,
+                "cache-control": "private, no-cache",
+                vary: "Accept-Encoding",
+              },
+            });
+          }
+          return HttpServerResponse.text(json, {
+            contentType: "application/json",
+            headers: {
+              etag,
+              "cache-control": "private, no-cache",
+            },
+          });
         }),
       )
       .handle(
@@ -450,19 +503,26 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const conversationOnly = args.query.view === "conversation";
+          const deferTurns =
+            !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
               args.query.cursor,
               args.query.throughEntryId,
-              args.query.view === "conversation",
+              conversationOnly,
               args.query.view === "work"
                 ? "work"
                 : args.query.detach === "1"
-                  ? "detached"
-                  : args.query.deferWork === "1"
-                    ? "deferred"
-                    : undefined,
+                  ? deferTurns
+                    ? "detached-turns"
+                    : "detached"
+                  : deferTurns
+                    ? "deferred-turns"
+                    : args.query.deferWork === "1"
+                      ? "deferred"
+                      : undefined,
             )
             .pipe(
               Effect.flatMap((page) =>
@@ -474,6 +534,13 @@ export const layer = HttpApiBuilder.group(
                       args.params.threadId,
                     ))
                   ) {
+                    const sanitizedMessages =
+                      page.messages === undefined
+                        ? undefined
+                        : page.messages.flatMap((message) => {
+                            const safe = sharedMessage(message);
+                            return safe ? [safe] : [];
+                          });
                     page = {
                       ...page,
                       subagents: [],
@@ -491,9 +558,18 @@ export const layer = HttpApiBuilder.group(
                             ]
                           : [];
                       }),
+                      ...(sanitizedMessages === undefined ? {} : { messages: sanitizedMessages }),
                     };
                   }
-                  return args.query.compactIds === "1" ? { ...page, idTable: true as const } : page;
+                  const compacted =
+                    args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
+                  const deduped =
+                    args.query.dedupeBodies === "1"
+                      ? dedupeHistoryPageBodies(compacted)
+                      : compacted;
+                  return args.query.compactIds === "1"
+                    ? { ...deduped, idTable: true as const }
+                    : deduped;
                 }),
               ),
               traceLocalHandlerWork,
@@ -511,4 +587,4 @@ export const layer = HttpApiBuilder.group(
         }),
       );
   }),
-);
+).pipe(Layer.provide(NodeCrypto.layerDigest));

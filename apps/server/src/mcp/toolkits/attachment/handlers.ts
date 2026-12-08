@@ -82,7 +82,13 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(input.threadId, ["messages", "runs"]);
+            const { caller, projection } = yield* readThread(
+              input.threadId,
+              ["messages", "runs"],
+              input.attachments.every(Claims.attachmentIsPendingUpload)
+                ? { messageIds: [] }
+                : undefined,
+            );
             yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
             yield* assertLocalAgentMcpExecutionAllowed;
             if (projection.thread.archivedAt !== null)

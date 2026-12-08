@@ -70,6 +70,7 @@ const makeTeamLayer = (configOverrides?: Partial<ServerConfig.ServerConfig["Serv
     Layer.provide(platform),
   );
   const serverEnv = ServerEnvironment.layer.pipe(
+    Layer.provide(ServerSettings.layerTest()),
     Layer.provide(secretStore),
     Layer.provide(configLayer),
     Layer.provide(platform),

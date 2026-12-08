@@ -58,6 +58,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { createAttachmentId, createPendingAttachmentId } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -88,7 +89,11 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
     persistence,
     secretStore,
     AuthSessions.layer.pipe(Layer.provide(persistence)),
-    ServerEnvironment.layer.pipe(Layer.provide(secretStore), Layer.provide(base)),
+    ServerEnvironment.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(secretStore),
+      Layer.provide(base),
+    ),
   );
   const sessions = SessionStore.layer.pipe(Layer.provideMerge(authDeps), Layer.provide(base));
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
@@ -2742,6 +2747,7 @@ describe("TeamService", () => {
           ServerSecretStore.layer.pipe(Layer.provide(base)),
           AuthSessions.layer.pipe(Layer.provide(persistence)),
           ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSettings.layerTest()),
             Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(base))),
             Layer.provide(base),
           ),

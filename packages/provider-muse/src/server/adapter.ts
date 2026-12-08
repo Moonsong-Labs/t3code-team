@@ -1800,14 +1800,19 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       const launchHost = Effect.fnUntraced(function* () {
         const epoch = ++hostEpoch;
         const mcpSession = yield* mcpSessions.read(input.threadId);
+        const baseEnvironment = {
+          ...options.environment,
+          // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
+          T3CODE_THREAD_ID: input.threadId,
+        };
         const environment = McpProviderSession.withAgentDeviceEnvironment(
           input.sessionEnvironmentOverride !== undefined &&
             Object.keys(input.sessionEnvironmentOverride).length > 0
             ? applyProviderSessionEnvironmentOverride(
-                options.environment,
+                baseEnvironment,
                 input.sessionEnvironmentOverride,
               )
-            : options.environment,
+            : baseEnvironment,
           mcpSession,
         );
         const sandboxedLaunch = processSandbox.enabled

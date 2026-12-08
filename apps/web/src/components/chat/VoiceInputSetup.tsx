@@ -26,6 +26,7 @@ import { useEnvironment } from "../../state/environments";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { useEnvironmentScope } from "../../state/session";
+import { useCanManageTeamServerSetting } from "../../state/team";
 import { languageLabel } from "../settings/SpeechLanguageSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -53,7 +54,9 @@ export function VoiceInputSetup(props: {
   const navigate = useNavigate();
   const environment = useEnvironment(props.environmentId);
   const languageName = props.language ? languageLabel(props.language, locale) : null;
-  const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const hasSettingsWriteScope = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const canManageTeamSetting = useCanManageTeamServerSetting(props.environmentId);
+  const canManage = hasSettingsWriteScope && canManageTeamSetting;
   const order = useClientSettings(microphoneOrder);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   const selectedEntry = preferredMicrophone(order, microphones);

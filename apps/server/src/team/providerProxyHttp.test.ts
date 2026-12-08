@@ -33,6 +33,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -54,7 +55,11 @@ const makeTestLayer = () => {
     persistence,
     secrets,
     authSessions,
-    ServerEnvironment.layer.pipe(Layer.provide(secrets), Layer.provide(base)),
+    ServerEnvironment.layer.pipe(
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(secrets),
+      Layer.provide(base),
+    ),
   );
   const sessions = SessionStore.layer.pipe(Layer.provideMerge(authDeps), Layer.provide(base));
   const envAuth = EnvironmentAuth.layer.pipe(

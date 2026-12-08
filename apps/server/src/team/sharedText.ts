@@ -40,7 +40,7 @@ function sharedThread(
   };
 }
 
-function sharedMessage(
+export function sharedMessage(
   message: OrchestrationV2ConversationMessage,
 ): OrchestrationV2ConversationMessage | null {
   if ((message.role !== "user" && message.role !== "assistant") || message.workflowScript)

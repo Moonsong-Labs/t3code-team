@@ -39,6 +39,7 @@ import {
   type ProjectId,
   type RepositoryIdentity,
   type TeamEnvironment,
+  isTeamAdminRole,
   type TeamThreadEnvironmentAccess,
   type TeamThreadNote,
   type TeamView,
@@ -287,6 +288,16 @@ export function useTeamEnvironmentState(environmentId: EnvironmentId | null): Te
     environmentId === null ? emptyTeamResultAtom : teamEnvironment.state(environmentId),
   );
   return result._tag === "Success" ? result.value : EMPTY_TEAM_ENVIRONMENT_STATE;
+}
+
+export function useCanManageTeamServerSetting(environmentId: EnvironmentId | null): boolean {
+  const teamState = useTeamEnvironmentState(environmentId);
+  if (teamState.team === null) return true;
+  return (
+    teamState.currentMember !== null &&
+    teamState.currentMember.status === "active" &&
+    isTeamAdminRole(teamState.currentMember.role)
+  );
 }
 
 export function useTeamStatesByEnvironment(): ReadonlyMap<EnvironmentId, TeamEnvironmentState> {
