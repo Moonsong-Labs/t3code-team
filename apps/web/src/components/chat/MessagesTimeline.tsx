@@ -1580,6 +1580,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineViewportElement,
     findFoldRunIds,
     timelineEntries,
+    runs,
     latestRun,
     runningRunId,
     isWorking,

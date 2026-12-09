@@ -150,6 +150,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
     projection === null
       ? []
       : buildThreadFeed(projection.visibleTurnItems, {
+          runs: projection.runs,
           attempts: projection.attempts,
           nodes: projection.nodes,
           cache: feedCache,

@@ -3772,7 +3772,9 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
 
+describe("context handoff visibility", () => {
   it("omits same-model handoff rows while keeping cross-model handoff rows", () => {
     const runId = "run-fork-handoff" as RunId;
     const rows = deriveMessagesTimelineRows({

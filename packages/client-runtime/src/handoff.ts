@@ -58,9 +58,9 @@ function resolveHandoffEndpoints(
 ) {
   const handoffRun = item.runId === null ? undefined : runs.find((run) => run.id === item.runId);
   const toModel =
-    item.toModel ??
+    normalizeHandoffModel(item.toModel) ??
     (handoffRun !== undefined && handoffRun.providerInstanceId === item.toProviderInstanceId
-      ? handoffRun.modelSelection.model
+      ? normalizeHandoffModel(handoffRun.modelSelection.model)
       : undefined);
   const fromEndpoints: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;

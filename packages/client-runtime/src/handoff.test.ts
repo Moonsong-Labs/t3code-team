@@ -163,6 +163,24 @@ describe("visible context handoff", () => {
       resolveVisibleHandoffEndpoints(
         {
           runId: RunId.make("run-2"),
+          fromProviderInstanceIds: [antigravity],
+          toProviderInstanceId: antigravity,
+          toModel: "   ",
+        },
+        [
+          run("run-1", 1, antigravity, "gemini-4-neon"),
+          run("run-2", 2, antigravity, "gemini-4-flash"),
+        ],
+      ),
+    ).toEqual({
+      from: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+      to: { instanceId: antigravity, model: "gemini-4-flash" },
+    });
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("run-2"),
           fromProviderInstanceIds: [from],
           toProviderInstanceId: to,
         },

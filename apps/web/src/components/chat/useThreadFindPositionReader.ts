@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import type { RunId } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import type { TimelineEntry } from "../../session-logic";
 import {
   timelineTurnFoldRunIdsByEntryId,
@@ -18,6 +19,7 @@ export function useThreadFindPositionReader({
   timelineViewportElement,
   findFoldRunIds,
   timelineEntries,
+  runs,
   latestRun,
   runningRunId,
   isWorking,
@@ -31,6 +33,7 @@ export function useThreadFindPositionReader({
   readonly timelineViewportElement: HTMLDivElement | null;
   readonly findFoldRunIds: ReadonlyMap<string, RunId> | null;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly latestRun: TimelineLatestRun | null;
   readonly runningRunId: RunId | null;
   readonly isWorking: boolean;
@@ -48,6 +51,7 @@ export function useThreadFindPositionReader({
         findFoldRunIds ??
         timelineTurnFoldRunIdsByEntryId({
           timelineEntries,
+          runs,
           latestRun,
           runningRunId,
           isWorking,
@@ -99,6 +103,7 @@ export function useThreadFindPositionReader({
     threadKey,
     latestRun,
     rows,
+    runs,
     runlessWorkActive,
     runningRunId,
     timelineEntries,
