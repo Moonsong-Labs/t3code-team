@@ -21214,7 +21214,7 @@
   "6d53dd2a4ecee34f": "GitHub OAuth / GitHub App 구성을 제거할까요?",
   "d30ce4be34ba1c5b": "이 팀의 원클릭 GitHub 로그인이 비활성화됩니다. 멤버는 계속 개인 액세스 토큰으로 연결할 수 있습니다.",
   "e20e53657b3ba883": "GitHub OAuth 구성이 제거되었습니다",
-  "448be46ab45dc120": "팀원은 여전히 세분화된 개인 액세스 토큰으로 연결할 수 있습니다.",
+  "ce62afe455eec96e": "멤버는 개인 액세스 토큰(Fine-grained 또는 Classic)을 사용하여 연결할 수도 있습니다.",
   "1c45477f15cdd7cc": "GitHub OAuth 구성을 제거할 수 없습니다",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "GitHub를 열어 로그인을 완료하세요",
@@ -21256,7 +21256,7 @@
   "411d302302f83051": "GitHub 승인이 만료되었거나 취소되었습니다. 턴별 GitHub 액세스를 복원하려면 다시 로그인하세요.",
   "21663a51f2c06dbb": "확인 코드",
   "5a5873fe2c387cee": "GitHub 프로필에서 가져옴",
-  "b4dd2c90cbc9f980": "github_pat_…",
+  "7fbee08d4949b6e6": "github_pat_… 또는 ghp_…",
   "a78b7905341298ad": "GitHub OAuth / GitHub App 로그인",
   "04ff3af930ff7ce3": "팀원이 원클릭 또는 디바이스 코드로 로그인할 수 있도록 팀 GitHub App(단기 자동 갱신 사용자 토큰에 권장) 또는 OAuth App을 구성합니다. Client Secret은 Team Server에 암호화되어 저장되며 클라이언트로 전송되지 않습니다.",
   "bc50774f06383477": "Iv1.… 또는 Ov23li…",
@@ -21264,6 +21264,8 @@
   "3ade8abce17c4b49": "PKCE / 디바이스 흐름에서는 선택 사항",
   "d7f71e8aa4669e49": "팀 자동화 GitHub 계정(선택 사항)",
   "2958752489fce66c": "팀 예약 작업 실행에 사용되는 전용 GitHub 계정입니다. 예약 작업은 절대로 사람 멤버의 토큰을 빌리지 않으며, 미구성 시 GitHub 자격 증명 없이 깔끔하게 실행됩니다.",
+  "a5326a585a7ebcf7": "Fine-grained PAT",
+  "f57f4a9a9208e3aa": "Classic PAT",
   "0bc9965b68fd9d6e": "PAT",
   "ca05c14be16ef820": "OAuth",
   "fddf9cc407a8fc62": "GitHub App",
@@ -21271,6 +21273,21 @@
   "124fad0389278ae7": "GitHub OAuth App",
   "821cecadca691013": "재연결 필요",
   "a353fa63329261b6": "자동 갱신",
+  "eb552c82c8ad8099": [
+    "이 Classic 토큰에는 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    " 스코프가 포함되어 있지 않습니다. ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    " 권한으로 다시 생성할 때까지 Git 푸시 및 풀 리퀘스트가 실패할 수 있습니다."
+  ],
   "aeec2d57940fdca9": "팀의 GitHub App으로 로그인",
   "919cd7abe971759c": "팀의 GitHub OAuth App으로 로그인",
   "03d86066eba0f8ad": "Team Server의 자동 단기 토큰 갱신이 포함된 원클릭 브라우저 로그인을 사용하거나 LAN/Tailscale 네트워크에서 디바이스 코드를 사용하세요.",
@@ -21297,8 +21314,10 @@
   "85058b8e1471703a": "Git 작성자 이름(선택 사항)",
   "9bfef6687f3a74af": "Git 작성자 이메일(선택 사항)",
   "fc339e6e299073f9": "대신 개인 액세스 토큰 사용",
-  "70b716fa2d89d38a": "세분화된 개인 액세스 토큰",
-  "0f9252adad835d7d": "세분화된 개인 액세스 토큰 교체",
+  "820666bcb1b60be0": "개인 액세스 토큰(Fine-grained 또는 Classic)",
+  "e3992481b8a66c22": "개인 액세스 토큰 교체(Fine-grained 또는 Classic)",
+  "549a49185a9b9e17": "Fine-grained 개인 액세스 토큰이 감지되었습니다.",
+  "ecece5fc648b859c": "Classic(레거시) 개인 액세스 토큰이 감지되었습니다.",
   "3692f4e35b3dba13": "GitHub Enterprise API URL 숨기기",
   "22f7f412cb273f97": "GitHub Enterprise API URL",
   "240d4ea51dc1bb04": "확인하는 중…",
@@ -21328,12 +21347,255 @@
       "v": "v"
     }
   ],
-  "7edc6aa790d38cdb": "자동화 개인 액세스 토큰 교체",
-  "594ad4ade58f0521": "자동화 개인 액세스 토큰",
+  "c1dab763968625ff": [
+    "이 Classic 토큰에는 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    " 스코프가 포함되어 있지 않습니다. ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    " 권한으로 다시 생성할 때까지 예약 작업 푸시 및 풀 리퀘스트가 실패할 수 있습니다."
+  ],
+  "c788c6a07aee0a17": "자동화 개인 액세스 토큰 교체(Fine-grained 또는 Classic)",
+  "f07331f8a662af94": "자동화 개인 액세스 토큰(Fine-grained 또는 Classic)",
   "8dc0889826d9916c": "Enterprise / Git 작성자 옵션 숨기기",
   "381435f0ee4f3c47": "Enterprise API URL 및 Git 작성자 옵션",
   "a09d04e960f82de8": "자동화 계정 업데이트",
   "8135a929e48bfbe8": "자동화 계정 저장",
+  "5fa56b7f70511c23": "저장소 목록을 복사하는 동안 클립보드 API를 사용할 수 없습니다.",
+  "1d7b420f6930ea6e": "저장소 목록을 복사하지 못했습니다.",
+  "620380e14946cdbb": "목록 복사",
+  "06818888f8defee7": "토큰 설정 가이드 숨기기",
+  "db357b29bc93d3ee": "GitHub 토큰 구성 방법(Fine-grained 또는 Classic)",
+  "5d1b1022782b2451": "Fine-grained 토큰(권장)",
+  "4fc0072e5a3a9fc9": "Classic(레거시) 토큰",
+  "a2bad94883b5dc22": "Fine-grained 토큰 생성",
+  "e24ca76bdf05d2e9": "Classic 토큰 생성",
+  "b6fce3d5a6b15af0": "팀 프로젝트에서 추론됨",
+  "8bac8ba09cba956b": "팀 프로젝트에서 GitHub 저장소를 감지하는 중…",
+  "0ccb4c7e91fb964f": "팀 프로젝트에서 아직 GitHub 저장소가 감지되지 않았습니다. 팀 저장소를 소유한 조직 또는 계정을 선택하고 팀이 작업하는 각 저장소를 선택하세요.",
+  "1cef3ba6b688cab2": [
+    "팀 프로젝트가 여러 GitHub 호스트(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")에 걸쳐 있습니다. 각 토큰은 하나의 GitHub 호스트에만 인증되므로 각 호스트별로 별도의 자격 증명과 일치하는 Enterprise API URL을 구성하세요."
+  ],
+  "b3cf1d756d853b88": [
+    "여러 GitHub 조직 또는 계정이 같은 호스트(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")를 공유합니다. Fine-grained 토큰은 하나의 Resource owner만 지정할 수 있으며, Classic(레거시) 토큰은 같은 호스트의 여러 조직을 커버할 수 있습니다."
+  ],
+  "8ec99c9b118a01e3": [
+    "팀 프로젝트가 여러 GitHub 조직 또는 계정(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")에 걸쳐 있습니다. Fine-grained 토큰은 하나의 Resource owner만 지정할 수 있습니다. 하나의 토큰으로 모두 커버하려면 Classic(레거시) 토큰을 사용하거나 아래에서 기본 Resource owner를 선택하세요."
+  ],
+  "7e35238614d09609": "Classic 토큰 가이드로 전환",
+  "a15eee0e8518c9d0": "Resource owner:",
+  "d0f14a32e4082ea8": "저장소:",
+  "f1c1709757804ab1": "Fine-grained 개인 액세스 토큰 설정",
+  "f23f74aedfa5d5f5": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Resource owner"
+    },
+    "를 위에 나열된 조직 또는 계정으로 설정하세요(조직 승인이 필요한 경우 관리자의 승인이 필요할 수 있습니다)."
+  ],
+  "e1125500feba2080": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository access"
+    },
+    "에서 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Only select repositories"
+    },
+    "를 선택하고 위 저장소들을 지정하세요."
+  ],
+  "fe8b3404bd52f572": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository permissions"
+    },
+    "에서 다음 권한을 부여하세요:"
+  ],
+  "014baf6f40c966a6": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Contents"
+    },
+    ": Read and write (클론, fetch, 커밋 및 브랜치 푸시)"
+  ],
+  "cf46b353f32cc460": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Pull requests"
+    },
+    ": Read and write (PR 생성, 리뷰, 댓글 및 병합)"
+  ],
+  "e5b4777a84301622": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Issues"
+    },
+    ": Read and write (이슈 읽기 및 업데이트)"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only (PR 체크 실행 및 CI 상태 읽기)"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only (외부 CI 커밋 상태 읽기)"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only (워크플로 실행 및 CI 로그 읽기)"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write (선택 사항, ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    " 변경을 푸시할 때만 필요)"
+  ],
+  "c2e9a8cea9e8a58c": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Metadata"
+    },
+    ": Read-only (자동 선택)"
+  ],
+  "451641381baa038f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Account permissions"
+    },
+    "(선택 사항)에서 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Email addresses"
+    },
+    "를 Read-only로 설정하면 T3 Code가 인증된 Git 커밋 이메일을 자동 입력할 수 있습니다."
+  ],
+  "79aa3ed69ba69d47": "Classic(레거시) 개인 액세스 토큰 설정",
+  "62ca54896f6d8a6f": [
+    "Classic 토큰(",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ghp_…"
+    },
+    " 또는 기존 40자 토큰)은 단일 토큰으로 여러 GitHub 조직 및 구형 GitHub Enterprise 서버에서 작동합니다."
+  ],
+  "b7bba7ba57816649": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    ": 비공개 저장소, 브랜치 푸시, 풀 리퀘스트, 이슈에 필수(모든 팀 저장소가 공개인 경우 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "public_repo"
+    },
+    " 사용)."
+  ],
+  "5117b7f5b8590f88": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "workflow"
+    },
+    ": 선택 사항, ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    " 수정 사항을 푸시할 때만 필요합니다."
+  ],
+  "927223dc66d6641f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "read:org"
+    },
+    " 및 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "user:email"
+    },
+    ": 선택 사항, 조직 메타데이터 및 인증된 Git 커밋 이메일 자동 입력용."
+  ],
+  "94b7ee8018ceb3c2": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "에서 SAML SSO를 적용하는 경우 토큰 생성 후 GitHub에서 토큰 옆의 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Configure SSO → Authorize"
+    },
+    "를 클릭하세요."
+  ],
+  "9c7dddd0f98164d4": [
+    "조직에서 SAML SSO를 적용하는 경우 토큰 생성 후 GitHub에서 토큰 옆의 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Configure SSO → Authorize"
+    },
+    "를 클릭하세요."
+  ],
   "7137e9ff6a045eac": [["teamName"], "에 로그인됨"],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",

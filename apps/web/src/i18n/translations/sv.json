@@ -22205,7 +22205,7 @@
   "6d53dd2a4ecee34f": "Ta bort konfigurationen för GitHub OAuth / GitHub App?",
   "d30ce4be34ba1c5b": "GitHub-inloggning med ett klick inaktiveras för teamet. Medlemmar kan fortfarande ansluta med personliga åtkomsttoken.",
   "e20e53657b3ba883": "GitHub OAuth-konfiguration borttagen",
-  "448be46ab45dc120": "Medlemmar kan fortfarande ansluta med finkorniga personliga åtkomsttoken.",
+  "ce62afe455eec96e": "Medlemmar kan fortfarande ansluta med personliga åtkomsttoken (fine-grained eller klassiska).",
   "1c45477f15cdd7cc": "Kunde inte ta bort GitHub OAuth-konfigurationen",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "Öppna GitHub för att slutföra inloggningen",
@@ -22247,7 +22247,7 @@
   "411d302302f83051": "Din GitHub-auktorisering har gått ut eller återkallats. Logga in igen för att återställa GitHub-åtkomst per tur.",
   "21663a51f2c06dbb": "Bekräftelsekod",
   "5a5873fe2c387cee": "Från GitHub-profil",
-  "b4dd2c90cbc9f980": "github_pat_…",
+  "7fbee08d4949b6e6": "github_pat_… eller ghp_…",
   "a78b7905341298ad": "Inloggning med GitHub OAuth / GitHub App",
   "04ff3af930ff7ce3": "Konfigurera en team-GitHub App (rekommenderas för kortlivade användartoken med automatisk förnyelse) eller OAuth App så att medlemmar kan logga in med ett klick eller enhetskod. Client Secret lagras krypterat på Team Server och skickas aldrig till klienter.",
   "bc50774f06383477": "Iv1.… eller Ov23li…",
@@ -22255,6 +22255,8 @@
   "3ade8abce17c4b49": "Valfritt för PKCE / enhetsflöde",
   "d7f71e8aa4669e49": "Teamets GitHub-konto för automatisering (valfritt)",
   "2958752489fce66c": "Dedikerat GitHub-konto för teamets schemalagda uppgifter. Schemalagda uppgifter lånar aldrig en mänsklig medlems token; när det inte är konfigurerat körs automatisering rent utan GitHub-autentiseringsuppgifter.",
+  "a5326a585a7ebcf7": "Fine-grained PAT",
+  "f57f4a9a9208e3aa": "Klassisk PAT",
   "0bc9965b68fd9d6e": "PAT",
   "ca05c14be16ef820": "OAuth",
   "fddf9cc407a8fc62": "GitHub App",
@@ -22262,6 +22264,21 @@
   "124fad0389278ae7": "GitHub OAuth App",
   "821cecadca691013": "Återanslutning krävs",
   "a353fa63329261b6": "Autoförnyelse",
+  "eb552c82c8ad8099": [
+    "Denna klassiska token innehåller inte omfånget ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    ". Git-push och pull requests kan misslyckas tills du skapar en ny med ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    "-åtkomst."
+  ],
   "aeec2d57940fdca9": "Logga in med ditt teams GitHub App",
   "919cd7abe971759c": "Logga in med ditt teams GitHub OAuth App",
   "03d86066eba0f8ad": "Webbläsarinloggning med ett klick och automatisk förnyelse av kortlivade token på Team Server, eller använd en enhetskod i LAN-/Tailscale-nätverk.",
@@ -22288,8 +22305,10 @@
   "85058b8e1471703a": "Git-författarnamn (valfritt)",
   "9bfef6687f3a74af": "Git-författarens e-post (valfritt)",
   "fc339e6e299073f9": "Använd en personlig åtkomsttoken i stället",
-  "70b716fa2d89d38a": "Finkornig personlig åtkomsttoken",
-  "0f9252adad835d7d": "Rotera finkornig personlig åtkomsttoken",
+  "820666bcb1b60be0": "Personlig åtkomsttoken (fine-grained eller klassisk)",
+  "e3992481b8a66c22": "Rotera personlig åtkomsttoken (fine-grained eller klassisk)",
+  "549a49185a9b9e17": "Fine-grained personlig åtkomsttoken identifierad.",
+  "ecece5fc648b859c": "Klassisk (äldre) personlig åtkomsttoken identifierad.",
   "3692f4e35b3dba13": "Dölj GitHub Enterprise API-URL",
   "22f7f412cb273f97": "GitHub Enterprise API-URL",
   "240d4ea51dc1bb04": "Verifierar…",
@@ -22319,12 +22338,260 @@
       "v": "v"
     }
   ],
-  "7edc6aa790d38cdb": "Rotera personlig åtkomsttoken för automatisering",
-  "594ad4ade58f0521": "Personlig åtkomsttoken för automatisering",
+  "c1dab763968625ff": [
+    "Denna klassiska token innehåller inte omfånget ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    ". Push från schemalagda uppgifter och pull requests kan misslyckas tills du skapar en ny med ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    "-åtkomst."
+  ],
+  "c788c6a07aee0a17": "Rotera personlig åtkomsttoken för automatisering (fine-grained eller klassisk)",
+  "f07331f8a662af94": "Personlig åtkomsttoken för automatisering (fine-grained eller klassisk)",
   "8dc0889826d9916c": "Dölj Enterprise- / Git-författaralternativ",
   "381435f0ee4f3c47": "Enterprise API-URL och alternativ för Git-författare",
   "a09d04e960f82de8": "Uppdatera automatiseringskonto",
   "8135a929e48bfbe8": "Spara automatiseringskonto",
+  "5fa56b7f70511c23": "Urklipps-API:et är inte tillgängligt vid kopiering av förvarslistan.",
+  "1d7b420f6930ea6e": "Kunde inte kopiera förvarslistan.",
+  "620380e14946cdbb": "Kopiera lista",
+  "06818888f8defee7": "Dölj guide för tokenkonfiguration",
+  "db357b29bc93d3ee": "Så konfigurerar du en GitHub-token (fine-grained eller klassisk)",
+  "5d1b1022782b2451": "Fine-grained token (rekommenderas)",
+  "4fc0072e5a3a9fc9": "Klassisk (äldre) token",
+  "a2bad94883b5dc22": "Skapa fine-grained token",
+  "e24ca76bdf05d2e9": "Skapa klassisk token",
+  "b6fce3d5a6b15af0": "Härlett från ditt teams projekt",
+  "8bac8ba09cba956b": "Identifierar GitHub-förvar från teamets projekt…",
+  "0ccb4c7e91fb964f": "Inga GitHub-förvar har identifierats från ditt teams projekt ännu. Välj den organisation eller det konto som äger teamets förvar och välj varje förvar teamet arbetar med.",
+  "1cef3ba6b688cab2": [
+    "Ditt teams projekt spänner över flera GitHub-värdar (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Varje token autentiserar bara mot en GitHub-värd, så konfigurera separata inloggningsuppgifter och motsvarande Enterprise API-URL för varje värd."
+  ],
+  "b3cf1d756d853b88": [
+    "Flera GitHub-organisationer eller konton delar en värd (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). En fine-grained token kan bara gälla en resursägare; en klassisk (äldre) token kan täcka flera organisationer på samma värd."
+  ],
+  "8ec99c9b118a01e3": [
+    "Ditt teams projekt spänner över flera GitHub-organisationer eller konton (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). En fine-grained token kan bara gälla en resursägare. Använd en klassisk (äldre) token för att täcka alla med en token, eller välj primär resursägare nedan."
+  ],
+  "7e35238614d09609": "Byt till guide för klassisk token",
+  "a15eee0e8518c9d0": "Resursägare:",
+  "d0f14a32e4082ea8": "Förvar:",
+  "f1c1709757804ab1": "Inställningar för fine-grained personlig åtkomsttoken",
+  "f23f74aedfa5d5f5": [
+    "Ställ in ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Resource owner"
+    },
+    " till organisationen eller kontot ovan (om organisationen kräver godkännande kan en administratör behöva godkänna token)."
+  ],
+  "e1125500feba2080": [
+    "Under ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository access"
+    },
+    " väljer du ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Only select repositories"
+    },
+    " och markerar förvaren som listas ovan."
+  ],
+  "fe8b3404bd52f572": [
+    "Under ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository permissions"
+    },
+    " ger du:"
+  ],
+  "014baf6f40c966a6": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Contents"
+    },
+    ": Read and write (klona, fetch, pusha commits och grenar)"
+  ],
+  "cf46b353f32cc460": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Pull requests"
+    },
+    ": Read and write (skapa, granska, kommentera och slå ihop PR:er)"
+  ],
+  "e5b4777a84301622": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Issues"
+    },
+    ": Read and write (läsa och uppdatera ärenden)"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only (läsa PR-kontroller och CI-status)"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only (läsa externa CI-commitstatusar)"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only (läsa arbetsflödeskörningar och CI-loggar)"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write (valfritt, bara om ändringar pushas under ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    ")"
+  ],
+  "c2e9a8cea9e8a58c": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Metadata"
+    },
+    ": Read-only (väljs automatiskt)"
+  ],
+  "451641381baa038f": [
+    "Under ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Account permissions"
+    },
+    " (valfritt) sätter du ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Email addresses"
+    },
+    " till Read-only så att T3 Code kan fylla i din verifierade e-postadress för Git-commits automatiskt."
+  ],
+  "79aa3ed69ba69d47": "Inställningar för klassisk (äldre) personlig åtkomsttoken",
+  "62ca54896f6d8a6f": [
+    "Klassiska tokens (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ghp_…"
+    },
+    " eller äldre 40-teckenstokens) fungerar över flera GitHub-organisationer i en enda token och på äldre GitHub Enterprise-servrar."
+  ],
+  "b7bba7ba57816649": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    ": krävs för privata förvar, push av grenar, pull requests och ärenden (använd ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "public_repo"
+    },
+    " om alla teamförvar är publika)."
+  ],
+  "5117b7f5b8590f88": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "workflow"
+    },
+    ": valfritt, behövs endast vid push av ändringar i ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    "."
+  ],
+  "927223dc66d6641f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "read:org"
+    },
+    " och ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "user:email"
+    },
+    ": valfritt, för organisationsmetadata och automatisk ifyllning av din verifierade e-postadress för Git-commits."
+  ],
+  "94b7ee8018ceb3c2": [
+    "Om ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kräver SAML SSO klickar du på ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Configure SSO → Authorize"
+    },
+    " bredvid token på GitHub efter att den har genererats."
+  ],
+  "9c7dddd0f98164d4": [
+    "Om din organisation kräver SAML SSO klickar du på ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Configure SSO → Authorize"
+    },
+    " bredvid token på GitHub efter att den har genererats."
+  ],
   "7137e9ff6a045eac": ["Inloggad i ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",

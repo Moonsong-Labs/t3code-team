@@ -34,6 +34,7 @@ import type { ThreadLaunchResult } from "../orchestration-v2/ThreadLaunchService
 import type * as PeerClientPairing from "../peer/PeerClientPairing.ts";
 import type * as PeerLinks from "../peer/PeerLinks.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
+import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import type * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamService from "./TeamService.ts";
@@ -52,6 +53,7 @@ export interface TeamWsHandlerDeps {
   readonly peerLinks?: PeerLinks.PeerLinks["Service"];
   readonly peerClientPairing?: PeerClientPairing.PeerClientPairing["Service"];
   readonly projectService?: ProjectService.ProjectService["Service"];
+  readonly repositoryIdentityResolver?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
   readonly eventSink?: EventSink.EventSinkV2["Service"];
   readonly projectionStore?: ProjectionStore.ProjectionStoreV2["Service"];
   readonly teamProviderManager?: TeamProviderManager.TeamProviderManager["Service"];
@@ -423,6 +425,14 @@ export function makeTeamWsRpcHandlers(
     [TEAM_WS_METHODS.teamCancelGitHubDeviceFlow]: (
       payload: Parameters<typeof teamService.cancelGitHubDeviceFlow>[0]["payload"],
     ) => teamService.cancelGitHubDeviceFlow({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamListGitHubRepositories]: () =>
+      teamService.listGitHubRepositories({
+        sessionId,
+        ...(deps?.projectService !== undefined ? { projectService: deps.projectService } : {}),
+        ...(deps?.repositoryIdentityResolver !== undefined
+          ? { repositoryIdentityResolver: deps.repositoryIdentityResolver }
+          : {}),
+      }),
   };
 }
 

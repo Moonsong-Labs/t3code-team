@@ -20838,7 +20838,7 @@
   "6d53dd2a4ecee34f": "移除 GitHub OAuth / GitHub App 配置？",
   "d30ce4be34ba1c5b": "此团队的一键 GitHub 登录将被停用。成员仍可使用个人访问令牌进行连接。",
   "e20e53657b3ba883": "GitHub OAuth 配置已移除",
-  "448be46ab45dc120": "成员仍可使用细粒度个人访问令牌进行连接。",
+  "ce62afe455eec96e": "成员仍可使用个人访问令牌（Fine-grained 或 Classic）连接。",
   "1c45477f15cdd7cc": "无法移除 GitHub OAuth 配置",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "打开 GitHub 完成登录",
@@ -20880,7 +20880,7 @@
   "411d302302f83051": "您的 GitHub 授权已过期或已被撤销。请重新登录以恢复每轮次的 GitHub 访问权限。",
   "21663a51f2c06dbb": "确认码",
   "5a5873fe2c387cee": "来自 GitHub 个人资料",
-  "b4dd2c90cbc9f980": "github_pat_…",
+  "7fbee08d4949b6e6": "github_pat_… 或 ghp_…",
   "a78b7905341298ad": "GitHub OAuth / GitHub App 登录",
   "04ff3af930ff7ce3": "配置团队 GitHub App（推荐，支持短期用户令牌自动刷新）或 OAuth App，让成员可以一键登录或使用设备代码登录。Client Secret 会加密保存在 Team Server 上，绝不会发送给客户端。",
   "bc50774f06383477": "Iv1.… 或 Ov23li…",
@@ -20888,6 +20888,8 @@
   "3ade8abce17c4b49": "PKCE / 设备流程中可选",
   "d7f71e8aa4669e49": "团队自动化 GitHub 账号（可选）",
   "2958752489fce66c": "专用于团队定时任务运行的 GitHub 账号。定时任务绝不会借用人类成员的令牌；未配置时，自动化任务将在无 GitHub 凭证的情况下安全运行。",
+  "a5326a585a7ebcf7": "Fine-grained PAT",
+  "f57f4a9a9208e3aa": "Classic PAT",
   "0bc9965b68fd9d6e": "PAT",
   "ca05c14be16ef820": "OAuth",
   "fddf9cc407a8fc62": "GitHub App",
@@ -20895,6 +20897,21 @@
   "124fad0389278ae7": "GitHub OAuth App",
   "821cecadca691013": "需要重新连接",
   "a353fa63329261b6": "自动刷新",
+  "eb552c82c8ad8099": [
+    "此 Classic 令牌未包含 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    " 权限范围。在重新生成并授予 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    " 权限之前，Git 推送和拉取请求可能会失败。"
+  ],
   "aeec2d57940fdca9": "使用团队的 GitHub App 登录",
   "919cd7abe971759c": "使用团队的 GitHub OAuth App 登录",
   "03d86066eba0f8ad": "一键浏览器登录并在 Team Server 上自动刷新短期令牌，或在 LAN/Tailscale 网络中使用设备代码。",
@@ -20921,8 +20938,10 @@
   "85058b8e1471703a": "Git 作者姓名（可选）",
   "9bfef6687f3a74af": "Git 作者邮箱（可选）",
   "fc339e6e299073f9": "改用个人访问令牌（PAT）",
-  "70b716fa2d89d38a": "细粒度个人访问令牌",
-  "0f9252adad835d7d": "轮换细粒度个人访问令牌",
+  "820666bcb1b60be0": "个人访问令牌（Fine-grained 或 Classic）",
+  "e3992481b8a66c22": "轮换个人访问令牌（Fine-grained 或 Classic）",
+  "549a49185a9b9e17": "已检测到 Fine-grained 个人访问令牌。",
+  "ecece5fc648b859c": "已检测到 Classic（旧版）个人访问令牌。",
   "3692f4e35b3dba13": "隐藏 GitHub Enterprise API URL",
   "22f7f412cb273f97": "GitHub Enterprise API URL",
   "240d4ea51dc1bb04": "正在验证…",
@@ -20952,12 +20971,260 @@
       "v": "v"
     }
   ],
-  "7edc6aa790d38cdb": "轮换自动化个人访问令牌",
-  "594ad4ade58f0521": "自动化个人访问令牌",
+  "c1dab763968625ff": [
+    "此 Classic 令牌未包含 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    " 权限范围。在重新生成并授予 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "repo"
+    },
+    " 权限之前，定时任务推送和拉取请求可能会失败。"
+  ],
+  "c788c6a07aee0a17": "轮换自动化个人访问令牌（Fine-grained 或 Classic）",
+  "f07331f8a662af94": "自动化个人访问令牌（Fine-grained 或 Classic）",
   "8dc0889826d9916c": "隐藏 Enterprise / Git 作者选项",
   "381435f0ee4f3c47": "Enterprise API URL 与 Git 作者选项",
   "a09d04e960f82de8": "更新自动化账号",
   "8135a929e48bfbe8": "保存自动化账号",
+  "5fa56b7f70511c23": "复制仓库列表时剪贴板 API 不可用。",
+  "1d7b420f6930ea6e": "复制仓库列表失败。",
+  "620380e14946cdbb": "复制列表",
+  "06818888f8defee7": "隐藏令牌配置指南",
+  "db357b29bc93d3ee": "如何配置 GitHub 令牌（Fine-grained 或 Classic）",
+  "5d1b1022782b2451": "Fine-grained 令牌（推荐）",
+  "4fc0072e5a3a9fc9": "Classic（旧版）令牌",
+  "a2bad94883b5dc22": "创建 Fine-grained 令牌",
+  "e24ca76bdf05d2e9": "创建 Classic 令牌",
+  "b6fce3d5a6b15af0": "根据团队项目自动推断",
+  "8bac8ba09cba956b": "正在从团队项目中检测 GitHub 仓库…",
+  "0ccb4c7e91fb964f": "尚未从团队项目中检测到 GitHub 仓库。请选择拥有团队仓库的组织或账号，并勾选团队使用的每个仓库。",
+  "1cef3ba6b688cab2": [
+    "团队项目跨越了多个 GitHub 主机（",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "）。每个令牌仅能认证单个 GitHub 主机，因此请为每个主机分别配置凭据及对应的 Enterprise API URL。"
+  ],
+  "b3cf1d756d853b88": [
+    "同一主机上存在多个 GitHub 组织或账号（",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "）。Fine-grained 令牌只能指定一个 Resource owner；Classic（旧版）令牌可在同一主机上覆盖多个组织。"
+  ],
+  "8ec99c9b118a01e3": [
+    "团队项目跨越了多个 GitHub 组织或账号（",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "）。Fine-grained 令牌只能指定一个 Resource owner。可使用 Classic（旧版）令牌一次性覆盖全部组织，或在下方选择主要 Resource owner。"
+  ],
+  "7e35238614d09609": "切换到 Classic 令牌指南",
+  "a15eee0e8518c9d0": "Resource owner：",
+  "d0f14a32e4082ea8": "仓库：",
+  "f1c1709757804ab1": "Fine-grained 个人访问令牌设置",
+  "f23f74aedfa5d5f5": [
+    "将 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Resource owner"
+    },
+    " 设置为上方列出的组织或账号（若组织要求审批，可能需要管理员批准该令牌）。"
+  ],
+  "e1125500feba2080": [
+    "在 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository access"
+    },
+    " 下选择 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Only select repositories"
+    },
+    "，并勾选上方列出的仓库。"
+  ],
+  "fe8b3404bd52f572": [
+    "在 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Repository permissions"
+    },
+    " 下授予以下权限："
+  ],
+  "014baf6f40c966a6": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Contents"
+    },
+    "：Read and write（克隆、fetch、推送提交和分支）"
+  ],
+  "cf46b353f32cc460": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Pull requests"
+    },
+    "：Read and write（创建、审查、评论和合并 PR）"
+  ],
+  "e5b4777a84301622": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Issues"
+    },
+    "：Read and write（读取和更新 Issue）"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    "：Read-only（读取 PR 检查运行和 CI 状态）"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    "：Read-only（读取外部 CI 提交状态）"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    "：Read-only（读取工作流运行和 CI 日志）"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    "：Read and write（可选，仅在推送 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    " 更改时需要）"
+  ],
+  "c2e9a8cea9e8a58c": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Metadata"
+    },
+    "：Read-only（自动选择）"
+  ],
+  "451641381baa038f": [
+    "在 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Account permissions"
+    },
+    "（可选）中将 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Email addresses"
+    },
+    " 设为 Read-only，以便 T3 Code 自动填充您已验证的 Git 提交邮箱。"
+  ],
+  "79aa3ed69ba69d47": "Classic（旧版）个人访问令牌设置",
+  "62ca54896f6d8a6f": [
+    "Classic 令牌（",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "ghp_…"
+    },
+    " 或旧版 40 位令牌）可在单个令牌中跨多个 GitHub 组织使用，并兼容较旧的 GitHub Enterprise 服务器。"
+  ],
+  "b7bba7ba57816649": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "repo"
+    },
+    "：私有仓库、推送分支、拉取请求和 Issue 必需（若所有团队仓库均为公开仓库，可使用 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "public_repo"
+    },
+    "）。"
+  ],
+  "5117b7f5b8590f88": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "workflow"
+    },
+    "：可选，仅在推送 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    " 更改时需要。"
+  ],
+  "927223dc66d6641f": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": "read:org"
+    },
+    " 和 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "user:email"
+    },
+    "：可选，用于组织元数据以及自动填充您已验证的 Git 提交邮箱。"
+  ],
+  "94b7ee8018ceb3c2": [
+    "如果 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 强制启用了 SAML SSO，请在生成令牌后在 GitHub 上点击该令牌旁的 ",
+    {
+      "t": "strong",
+      "i": 2,
+      "c": "Configure SSO → Authorize"
+    },
+    "。"
+  ],
+  "9c7dddd0f98164d4": [
+    "如果您的组织强制启用了 SAML SSO，请在生成令牌后在 GitHub 上点击该令牌旁的 ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Configure SSO → Authorize"
+    },
+    "。"
+  ],
   "7137e9ff6a045eac": ["已登录到 ", ["teamName"]],
   "7e93db46be187236": "Join team",
   "3901d89ec3c5bb0e": "Confirm sign-in to reconnect to this shared team server.",

@@ -360,6 +360,7 @@ const RPC_AGGREGATES = {
   [TEAM_WS_METHODS.teamStartGitHubDeviceFlow]: "team",
   [TEAM_WS_METHODS.teamPollGitHubDeviceFlow]: "team",
   [TEAM_WS_METHODS.teamCancelGitHubDeviceFlow]: "team",
+  [TEAM_WS_METHODS.teamListGitHubRepositories]: "team",
   [TEAM_WS_METHODS.teamSetAllowMemberCodexLogin]: "team",
   [TEAM_WS_METHODS.teamStartMyCodexLogin]: "team",
   [TEAM_WS_METHODS.teamGetMyCodexLoginStatus]: "team",

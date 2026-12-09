@@ -137,6 +137,7 @@ import {
   type TeamEnvironment,
   type TeamGitHubAppConfig,
   type TeamGitHubIdentity,
+  type TeamListGitHubRepositoriesResult,
   type TeamGitHubScheduledLeaseIssueRequest,
   type TeamRunnerScheduledTurnPrepareRequest,
   type TeamGitHubOAuthMode,
@@ -252,10 +253,12 @@ import * as PeerClientPairing from "../peer/PeerClientPairing.ts";
 import type * as PeerLinks from "../peer/PeerLinks.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
+import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { rpcInitialItems } from "../rpcInitialItems.ts";
 import type * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
+import { collectTeamInferredGitHubRepositories } from "./teamGitHubRepositories.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import {
@@ -1475,6 +1478,11 @@ export class TeamService extends Context.Service<
       readonly sessionId: AuthSessionId;
       readonly payload: TeamCancelGitHubDeviceFlowInput;
     }) => Effect.Effect<TeamCancelGitHubDeviceFlowResult, TeamOperationError>;
+    readonly listGitHubRepositories: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly projectService?: ProjectService.ProjectService["Service"];
+      readonly repositoryIdentityResolver?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
+    }) => Effect.Effect<TeamListGitHubRepositoriesResult, TeamOperationError>;
     readonly publishMemberGitHubIdentityUpdate: (input: {
       readonly memberId: TeamMemberId;
       readonly identity: TeamGitHubIdentity | null;
@@ -14494,6 +14502,9 @@ const make = Effect.gen(function* () {
               memberId: actor.id,
               teamId: team.id,
               authMethod,
+              ...(authMethod === "pat"
+                ? { patKind: verified.patKind, tokenScopes: verified.tokenScopes }
+                : {}),
               githubLogin: verified.githubLogin,
               githubName: verified.githubName,
               githubEmail: verified.githubEmail,
@@ -14645,6 +14656,9 @@ const make = Effect.gen(function* () {
       .upsertAutomationCredential({
         teamId: team.id,
         authMethod,
+        ...(authMethod === "pat"
+          ? { patKind: verified.patKind, tokenScopes: verified.tokenScopes }
+          : {}),
         githubLogin: verified.githubLogin,
         githubName: verified.githubName,
         githubEmail: verified.githubEmail,
@@ -15530,6 +15544,68 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const listGitHubRepositories = Effect.fn("TeamService.listGitHubRepositories")(function* (input: {
+    readonly sessionId: AuthSessionId;
+    readonly projectService?: ProjectService.ProjectService["Service"];
+    readonly repositoryIdentityResolver?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"];
+  }) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(input.sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    if (team.teamType === "personal" && actor.id !== team.creatorMemberId) {
+      return { repositories: [] };
+    }
+    const [assignments, projectSnapshot, appConfigOpt, memberCredOpt, autoCredOpt] =
+      yield* Effect.all([
+        repository.listProjectAssignments(team.id).pipe(Effect.mapError(toInternalError)),
+        input.projectService
+          ? input.projectService.snapshot.pipe(Effect.orElseSucceed(() => null))
+          : Effect.succeed(null),
+        Option.isSome(githubRepositoryOption)
+          ? githubRepositoryOption.value
+              .getGitHubAppConfig(team.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : Effect.succeedNone,
+        Option.isSome(githubRepositoryOption)
+          ? githubRepositoryOption.value
+              .getMemberCredential(actor.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : Effect.succeedNone,
+        Option.isSome(githubRepositoryOption)
+          ? githubRepositoryOption.value
+              .getAutomationCredential(team.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : Effect.succeedNone,
+      ]);
+
+    const assignedProjectIds = new Set(assignments.map((assignment) => assignment.projectId));
+    const teamProjects = (projectSnapshot?.projects ?? []).filter(
+      (project) =>
+        project.deletedAt === null &&
+        (team.teamType === "professional" || assignedProjectIds.has(project.id)),
+    );
+    const gitHubBaseUrls = [
+      Option.isSome(appConfigOpt) ? appConfigOpt.value.webBaseUrl : null,
+      Option.isSome(appConfigOpt) ? appConfigOpt.value.apiBaseUrl : null,
+      Option.isSome(memberCredOpt) ? memberCredOpt.value.apiBaseUrl : null,
+      Option.isSome(autoCredOpt) ? autoCredOpt.value.apiBaseUrl : null,
+    ];
+    const repositories = yield* collectTeamInferredGitHubRepositories({
+      projects: teamProjects,
+      assignments,
+      ...(input.repositoryIdentityResolver !== undefined
+        ? { repositoryIdentityResolver: input.repositoryIdentityResolver }
+        : {}),
+      gitHubBaseUrls,
+    });
+    return { repositories };
+  });
+
   return TeamService.of({
     readLocalGitHubShare,
     saveLocalGitHubShare,
@@ -15755,6 +15831,7 @@ const make = Effect.gen(function* () {
     startGitHubDeviceFlow,
     pollGitHubDeviceFlow,
     cancelGitHubDeviceFlow,
+    listGitHubRepositories,
     publishMemberGitHubIdentityUpdate,
   });
 });

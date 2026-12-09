@@ -1100,6 +1100,10 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:cancel-github-device-flow",
       tag: TEAM_WS_METHODS.teamCancelGitHubDeviceFlow,
     }),
+    listGitHubRepositories: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:list-github-repositories",
+      tag: TEAM_WS_METHODS.teamListGitHubRepositories,
+    }),
   };
 }
 

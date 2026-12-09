@@ -1006,6 +1006,42 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 24,
+    name: "TeamGitHubPatMetadata",
+    up: Effect.fn("TeamMigrations.TeamGitHubPatMetadata")(function* (sql: SqlClient.SqlClient) {
+      const memberCols = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_github_member_credentials)
+      `;
+      if (!memberCols.some((column) => column.name === "pat_kind")) {
+        yield* sql`
+          ALTER TABLE team_github_member_credentials
+          ADD COLUMN pat_kind TEXT CHECK (pat_kind IS NULL OR pat_kind IN ('fine_grained', 'classic'))
+        `;
+      }
+      if (!memberCols.some((column) => column.name === "token_scopes_json")) {
+        yield* sql`
+          ALTER TABLE team_github_member_credentials
+          ADD COLUMN token_scopes_json TEXT
+        `;
+      }
+      const autoCols = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_github_automation_credentials)
+      `;
+      if (!autoCols.some((column) => column.name === "pat_kind")) {
+        yield* sql`
+          ALTER TABLE team_github_automation_credentials
+          ADD COLUMN pat_kind TEXT CHECK (pat_kind IS NULL OR pat_kind IN ('fine_grained', 'classic'))
+        `;
+      }
+      if (!autoCols.some((column) => column.name === "token_scopes_json")) {
+        yield* sql`
+          ALTER TABLE team_github_automation_credentials
+          ADD COLUMN token_scopes_json TEXT
+        `;
+      }
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

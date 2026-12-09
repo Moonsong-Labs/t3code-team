@@ -7749,4 +7749,110 @@ describe("TeamService", () => {
         expect(replacementInit.team.name).toBe("Replacement Team");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "listGitHubRepositories scopes personal-team inference to assigned projects for the creator and hides host repositories from colleagues",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "creator" });
+        yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Personal Repos", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { password: "personal-test-password", role: "regular" },
+        });
+        const joined = yield* team.redeemInvite({
+          password: "personal-test-password",
+          token: invite.token,
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+
+        const assignedProjectId = ProjectId.make("proj-assigned");
+        const unassignedProjectId = ProjectId.make("proj-unassigned");
+        yield* team.assignProject({
+          sessionId: creator.sessionId,
+          payload: {
+            projectId: assignedProjectId,
+            repoIdentityKey: "github.com/moonsong-labs/shared-app",
+          },
+        });
+
+        const now = "2026-12-09T10:00:00.000Z";
+        const fakeProjectService = {
+          snapshot: Effect.succeed({
+            projects: [
+              {
+                id: assignedProjectId,
+                title: "Shared App",
+                workspaceRoot: "/workspaces/shared-app",
+                repositoryIdentity: {
+                  canonicalKey: "github.com/moonsong-labs/shared-app",
+                  locator: {
+                    source: "git-remote" as const,
+                    remoteName: "origin",
+                    remoteUrl: "https://github.com/Moonsong-Labs/shared-app.git",
+                  },
+                  webUrl: "https://github.com/Moonsong-Labs/shared-app",
+                  owner: "Moonsong-Labs",
+                  name: "shared-app",
+                },
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: now,
+                updatedAt: now,
+                deletedAt: null,
+              },
+              {
+                id: unassignedProjectId,
+                title: "Private Unassigned",
+                workspaceRoot: "/workspaces/private-unassigned",
+                repositoryIdentity: {
+                  canonicalKey: "github.com/secret-org/private-repo",
+                  locator: {
+                    source: "git-remote" as const,
+                    remoteName: "origin",
+                    remoteUrl: "https://github.com/Secret-Org/private-repo.git",
+                  },
+                  webUrl: "https://github.com/Secret-Org/private-repo",
+                  owner: "Secret-Org",
+                  name: "private-repo",
+                },
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: now,
+                updatedAt: now,
+                deletedAt: null,
+              },
+            ],
+          }),
+        } as never;
+
+        const colleagueRepos = yield* team.listGitHubRepositories({
+          sessionId: colleague.sessionId,
+          projectService: fakeProjectService,
+        });
+        expect(colleagueRepos.repositories).toEqual([]);
+
+        const creatorRepos = yield* team.listGitHubRepositories({
+          sessionId: creator.sessionId,
+          projectService: fakeProjectService,
+        });
+        expect(creatorRepos.repositories).toEqual([
+          {
+            host: "github.com",
+            owner: "Moonsong-Labs",
+            name: "shared-app",
+            fullName: "Moonsong-Labs/shared-app",
+            webUrl: "https://github.com/Moonsong-Labs/shared-app",
+            projectTitles: ["Shared App"],
+          },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
 });
