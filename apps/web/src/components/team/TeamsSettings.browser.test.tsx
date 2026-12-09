@@ -75,6 +75,7 @@ const makeTeamState = (
     threadAttributions: [],
     pinnedByThreadId: new Map(),
     snoozedByThreadId: new Map(),
+    visitedByThreadId: new Map(),
     followedThreadIds: new Set(),
     latestTurnByThreadId: new Map(),
     turnAuthorByTurnId: new Map(),

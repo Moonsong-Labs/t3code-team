@@ -213,7 +213,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const activeThreadShell =
     rawActiveThreadShell === null
       ? null
-      : overlayTeamThreadSnooze(rawActiveThreadShell, teamLocation?.teamState);
+      : overlayTeamThreadSnooze(rawActiveThreadShell, teamLocation?.teamState, {
+          overlayVisit: teamLocation?.teamEnvironmentId === rawActiveThreadShell.environmentId,
+        });
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const switchGitRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });

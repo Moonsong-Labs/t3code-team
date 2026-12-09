@@ -125,7 +125,11 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as TeamService from "../team/TeamService.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import { assertLocalAgentMcpExecutionAllowed } from "../team/hubOnly.ts";
-import { makeThreadPinOverlay, makeThreadSnoozeOverlay } from "../team/threadSnooze.ts";
+import {
+  makeThreadPinOverlay,
+  makeThreadSnoozeOverlay,
+  makeThreadVisitOverlay,
+} from "../team/threadSnooze.ts";
 import * as TeamMcpAccess from "../team/mcpAccess.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
@@ -4088,8 +4092,9 @@ const make = Effect.gen(function* () {
       );
       const snooze = makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes());
       const pin = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins());
+      const visit = makeThreadVisitOverlay(yield* TeamMcpAccess.loadThreadVisits());
       const overlaySnooze = <T extends { readonly id: ThreadId }>(thread: T): T =>
-        pin(snooze(thread));
+        visit(pin(snooze(thread)));
       const projectThreads = rawProjectThreads
         .filter((thread) => readableThreadIds.has(thread.id))
         .map(overlaySnooze);
@@ -4198,8 +4203,10 @@ const make = Effect.gen(function* () {
         shell: rawShell,
         runCount,
       } = yield* loadReadableThread(scope, input.threadId, runLimit);
-      const shell = makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([rawShell.id]))(
-        makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([rawShell.id]))(rawShell),
+      const shell = makeThreadVisitOverlay(yield* TeamMcpAccess.loadThreadVisits([rawShell.id]))(
+        makeThreadPinOverlay(yield* TeamMcpAccess.loadThreadPins([rawShell.id]))(
+          makeThreadSnoozeOverlay(yield* TeamMcpAccess.loadThreadSnoozes([rawShell.id]))(rawShell),
+        ),
       );
       const personalTeamHub = yield* TeamMcpAccess.isThreadTextOnly(rawShell.id);
       const view = personalTeamHub ? "messages" : (input.view ?? "messages");

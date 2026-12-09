@@ -22,6 +22,7 @@ import {
   type TerminalMetadataStreamEvent,
 } from "@t3tools/contracts";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -474,11 +475,38 @@ export const recordTeamDispatchEvents = (
         });
       }
       if (event.type === "message.updated" && event.payload.role === "user") {
-        return teamService.recordTurnAuthored({
-          sessionId,
-          threadId: event.payload.threadId,
-          turnId: `msg:${event.payload.id}`,
-        });
+        const messageTimestamp = event.payload.updatedAt ?? event.occurredAt;
+        const visitedAt = DateTime.isDateTime(messageTimestamp)
+          ? DateTime.formatIso(messageTimestamp)
+          : typeof messageTimestamp === "string"
+            ? messageTimestamp
+            : null;
+        return teamService
+          .recordTurnAuthored({
+            sessionId,
+            threadId: event.payload.threadId,
+            turnId: `msg:${event.payload.id}`,
+          })
+          .pipe(
+            Effect.andThen(() =>
+              visitedAt !== null
+                ? teamService.isTeamConfigured().pipe(
+                    Effect.flatMap((configured) =>
+                      configured
+                        ? teamService
+                            .recordActorThreadVisit({
+                              actor: { kind: "session", sessionId },
+                              threadId: event.payload.threadId,
+                              visitedAt,
+                            })
+                            .pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                    Effect.ignore,
+                  )
+                : Effect.void,
+            ),
+          );
       }
       return Effect.void;
     },
@@ -539,7 +567,7 @@ export const recordTeamDispatchEvents = (
  * Stamps server-authoritative `creatorMemberId` and initial run/prompt `authorMemberId` after
  * `orchestration.launchThread` commits. Short-circuits as a no-op in personal mode.
  */
-export const recordTeamThreadLaunch = (
+export const recordTeamThreadLaunch = Effect.fn("TeamWsHandlers.recordTeamThreadLaunch")(function* (
   teamService: TeamService.TeamService["Service"],
   sessionId: AuthSessionId,
   result: Pick<ThreadLaunchResult, "threadId" | "projection" | "resumed">,
@@ -548,36 +576,55 @@ export const recordTeamThreadLaunch = (
     readonly viewId?: TeamViewId;
     readonly locked?: boolean;
   },
-) => {
-  if (result.resumed) return Effect.void;
+) {
+  if (result.resumed) return;
   const runIds = result.projection.runs.map((run) => run.id);
-  const userMessageTurnIds = result.projection.messages
-    .filter((message) => message.role === "user")
-    .map((message) => `msg:${message.id}`);
+  const userMessages = result.projection.messages.filter((message) => message.role === "user");
+  const userMessageTurnIds = userMessages.map((message) => `msg:${message.id}`);
+  const latestUserMessage = userMessages.at(-1);
+  const initialVisitedAt =
+    latestUserMessage !== undefined
+      ? DateTime.isDateTime(latestUserMessage.updatedAt)
+        ? DateTime.formatIso(latestUserMessage.updatedAt)
+        : typeof latestUserMessage.updatedAt === "string"
+          ? latestUserMessage.updatedAt
+          : null
+      : null;
   const turnIds = [...runIds, ...userMessageTurnIds];
-  return teamService
-    .recordThreadCreated({
-      sessionId,
-      threadId: result.threadId,
-      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
-      ...(options?.viewId !== undefined ? { viewId: options.viewId } : {}),
-      ...(options?.locked !== undefined ? { locked: options.locked } : {}),
-    })
-    .pipe(
-      Effect.andThen(
-        Effect.forEach(
-          turnIds,
-          (turnId) =>
-            teamService.recordTurnAuthored({
-              sessionId,
-              threadId: result.threadId,
-              turnId,
-            }),
-          { discard: true },
-        ),
+  yield* teamService.recordThreadCreated({
+    sessionId,
+    threadId: result.threadId,
+    ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+    ...(options?.viewId !== undefined ? { viewId: options.viewId } : {}),
+    ...(options?.locked !== undefined ? { locked: options.locked } : {}),
+  });
+  yield* Effect.forEach(
+    turnIds,
+    (turnId) =>
+      teamService.recordTurnAuthored({
+        sessionId,
+        threadId: result.threadId,
+        turnId,
+      }),
+    { discard: true },
+  );
+  if (initialVisitedAt !== null) {
+    yield* teamService.isTeamConfigured().pipe(
+      Effect.flatMap((configured) =>
+        configured
+          ? teamService
+              .recordActorThreadVisit({
+                actor: { kind: "session", sessionId },
+                threadId: result.threadId,
+                visitedAt: initialVisitedAt,
+              })
+              .pipe(Effect.ignore)
+          : Effect.void,
       ),
+      Effect.ignore,
     );
-};
+  }
+});
 
 export const filterShellSnapshotForSession = Effect.fn("TeamWsHandlers.filterShellSnapshot")(
   function* (
@@ -705,9 +752,11 @@ export const adaptThreadStreamForSession = <E, R>(
                 stream,
                 teamService.subscribeAccessChanges().pipe(
                   Stream.filterEffect((change) =>
-                    (change.type === "memberSnooze" || change.type === "memberPin") &&
+                    (change.type === "memberSnooze" ||
+                      change.type === "memberPin" ||
+                      change.type === "memberVisit") &&
                     change.threadId === threadId
-                      ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
+                      ? teamService.shouldRefreshShellForAccessChange(sessionId, change, options)
                       : Effect.succeed(false),
                   ),
                   Stream.mapEffect(() => Stream.runHead(snapshot)),
@@ -758,6 +807,7 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
     teamService: TeamService.TeamService["Service"],
     sessionId: AuthSessionId,
     command: OrchestrationV2Command,
+    projectionStore?: ProjectionStore.ProjectionStoreV2["Service"],
   ) {
     if (
       command.type === "thread.pin" ||
@@ -804,14 +854,50 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
     )
       return false;
     if (!(yield* teamService.isTeamConfigured())) return false;
-    const expiredOnly = command.type === "thread.visit" || command.type === "thread.mark-unread";
+    if (command.type === "thread.visit") {
+      yield* teamService.recordActorThreadVisit({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        visitedAt: command.visitedAt,
+      });
+      yield* teamService.updateActorThreadSnooze({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        snoozedUntil: null,
+        expiredOnly: true,
+      });
+      return true;
+    }
+    if (command.type === "thread.mark-unread") {
+      if (projectionStore === undefined) {
+        return yield* new TeamOperationError({
+          code: "internal",
+          message: "Could not resolve thread state to mark unread.",
+        });
+      }
+      const shell = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      yield* teamService.markActorThreadUnread({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        latestRunCompletedAt: shell?.latestRunCompletedAt ?? null,
+      });
+      yield* teamService.updateActorThreadSnooze({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        snoozedUntil: null,
+        expiredOnly: true,
+      });
+      return true;
+    }
     yield* teamService.updateActorThreadSnooze({
       actor: { kind: "session", sessionId },
       threadId: command.threadId,
       snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
-      expiredOnly,
+      expiredOnly: false,
     });
-    return !expiredOnly || (yield* teamService.isThreadTextOnly(sessionId, command.threadId));
+    return true;
   },
 );
 
@@ -1010,6 +1096,7 @@ export const guardThreadScopedStreamForSession = <A, E, R>(
               change.type === "memberFollow" ||
               change.type === "memberPin" ||
               change.type === "memberSnooze" ||
+              change.type === "memberVisit" ||
               change.type === "memberPseudo" ||
               (change.type === "threadView" && change.threadId !== threadId)
             ) {
@@ -1057,7 +1144,9 @@ export const withTeamShellAccessUpdates = <E, R>(
   sessionId: AuthSessionId,
   loadFilteredSnapshot: () => Effect.Effect<OrchestrationV2ShellSnapshot, E, R>,
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
-  options?: { readonly upstreamCompat?: boolean },
+  options?: {
+    readonly upstreamCompat?: boolean;
+  },
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> => {
   const filteredStream = stream.pipe(
     // Preserve rechunked replay+synchronized chunks for downstream shell wire compaction.

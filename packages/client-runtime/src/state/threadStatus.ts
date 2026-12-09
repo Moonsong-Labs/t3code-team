@@ -1,5 +1,11 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenRunFailure } from "./threadSettled.ts";
+import {
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  isThreadWokeUnseen,
+  threadWokeAt,
+  type ThreadSnoozeShell,
+} from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -33,6 +39,13 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
   readonly lastVisitedAt?: string | null | undefined;
 };
 
+export type ThreadUnreadLatestEventInput = ThreadSnoozeShell &
+  Pick<EnvironmentThreadShell, "latestRun" | "updatedAt" | "settledOverride"> & {
+    readonly providerInstanceId?: string | undefined;
+    readonly lastVisitedAt?: string | null | undefined;
+    readonly pendingSubagentRequestAt?: string | null | undefined;
+  };
+
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
@@ -47,6 +60,102 @@ export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolea
   const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
   if (Number.isNaN(lastVisitedAtMs)) return true;
   return completedAtMs > lastVisitedAtMs;
+}
+
+/**
+ * Whether the thread's latest event is unread by the user: an unseen run completion
+ * or failure, an unseen snooze wake, an unseen approval/input/guest request, or an
+ * unseen user message newer than `lastVisitedAt`. Actively snoozed threads stay muted.
+ */
+export function hasUnreadLatestEvent(
+  thread: ThreadUnreadLatestEventInput,
+  options?: {
+    readonly now?: string | undefined;
+    readonly supportsSnooze?: boolean | undefined;
+  },
+): boolean {
+  const supportsSnooze = options?.supportsSnooze ?? true;
+  if (
+    supportsSnooze &&
+    options?.now !== undefined &&
+    effectiveSnoozed(thread, { now: options.now })
+  ) {
+    return false;
+  }
+  if (hasUnseenCompletion(thread) || hasUnseenRunFailure(thread)) {
+    return true;
+  }
+  if (supportsSnooze && options?.now !== undefined) {
+    const wokeAt = threadWokeAt(thread, { now: options.now });
+    if (
+      isThreadWokeUnseen({
+        wokeAt,
+        settled: thread.settledOverride === "settled",
+        lastVisitedAt: thread.lastVisitedAt,
+        latestRunCompletedAt: thread.latestRun?.completedAt ?? null,
+      })
+    ) {
+      return true;
+    }
+  }
+  const hasPendingOtherAttention =
+    thread.hasPendingApprovals || (thread.pendingGuestMessageCount ?? 0) > 0;
+  if (
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    hasPendingOtherAttention
+  ) {
+    if (!thread.lastVisitedAt) return true;
+    const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+    if (Number.isNaN(lastVisitedAtMs)) return true;
+    if (thread.hasPendingUserInput) {
+      const questionAtMs = Date.parse(thread.pendingUserInputAt ?? thread.updatedAt);
+      if (!Number.isNaN(questionAtMs) && questionAtMs > lastVisitedAtMs) {
+        return true;
+      }
+    }
+    if (thread.pendingSubagentRequest != null) {
+      const subagentRequestAtMs = Date.parse(thread.pendingSubagentRequestAt ?? thread.updatedAt);
+      if (!Number.isNaN(subagentRequestAtMs) && subagentRequestAtMs > lastVisitedAtMs) {
+        return true;
+      }
+    }
+    if (hasPendingOtherAttention) {
+      const updatedAtMs = Date.parse(thread.updatedAt);
+      if (!Number.isNaN(updatedAtMs) && updatedAtMs > lastVisitedAtMs) {
+        return true;
+      }
+    }
+  }
+  if (thread.latestUserMessageAt && thread.lastVisitedAt) {
+    const latestUserMessageAtMs = Date.parse(thread.latestUserMessageAt);
+    const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+    if (
+      !Number.isNaN(latestUserMessageAtMs) &&
+      !Number.isNaN(lastVisitedAtMs) &&
+      latestUserMessageAtMs > lastVisitedAtMs
+    ) {
+      return true;
+    }
+  }
+  // Personal Team text-only shared threads strip run/message timestamps and expose `updatedAt`.
+  if (
+    thread.providerInstanceId === "shared-context" &&
+    thread.latestRun === null &&
+    thread.latestUserMessageAt == null &&
+    thread.lastVisitedAt
+  ) {
+    const updatedAtMs = Date.parse(thread.updatedAt);
+    const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+    if (
+      !Number.isNaN(updatedAtMs) &&
+      !Number.isNaN(lastVisitedAtMs) &&
+      updatedAtMs > lastVisitedAtMs
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadListStatus {

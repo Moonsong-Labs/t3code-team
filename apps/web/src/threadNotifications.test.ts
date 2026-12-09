@@ -275,6 +275,7 @@ describe("team notification gating helpers", () => {
       followedThreadIds: new Set(),
       pinnedByThreadId: new Map(),
       snoozedByThreadId: new Map(),
+      visitedByThreadId: new Map(),
       latestTurnByThreadId: new Map(),
       turnAuthorByTurnId: new Map(),
       memberById: new Map([

@@ -986,6 +986,28 @@ it.effect.each([true, false])(
             requiredPermission: AuthOrchestrationOperateScope,
           });
       }
+      const visitRequest = client[method]({
+        type: "thread.visit",
+        commandId: CommandId.make("visit"),
+        threadId: ThreadId.make("pin"),
+        visitedAt: "2026-01-01T00:00:00.000Z",
+      });
+      const markUnreadRequest = client[method]({
+        type: "thread.mark-unread",
+        commandId: CommandId.make("mark-unread"),
+        threadId: ThreadId.make("pin"),
+      });
+      if (memberPinsEnabled) {
+        yield* visitRequest;
+        yield* markUnreadRequest;
+      } else {
+        expect(yield* visitRequest.pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect(yield* markUnreadRequest.pipe(Effect.flip)).toMatchObject({
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+      }
       expect(
         yield* client[method]({
           type: "thread.archive",
@@ -994,7 +1016,15 @@ it.effect.each([true, false])(
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthOrchestrationOperateScope });
       expect(handled).toEqual(
-        memberPinsEnabled ? ["thread.pin", "thread.unpin", "thread.pin.reorder"] : [],
+        memberPinsEnabled
+          ? [
+              "thread.pin",
+              "thread.unpin",
+              "thread.pin.reorder",
+              "thread.visit",
+              "thread.mark-unread",
+            ]
+          : [],
       );
     }),
 );

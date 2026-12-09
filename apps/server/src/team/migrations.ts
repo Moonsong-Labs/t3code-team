@@ -1042,6 +1042,23 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       }
     }),
   },
+  {
+    id: 25,
+    name: "member_thread_visits",
+    up: Effect.fn("TeamMigrations.memberThreadVisits")(function* (sql) {
+      yield* sql`CREATE TABLE IF NOT EXISTS team_member_thread_visits (
+        team_id TEXT NOT NULL, member_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+        last_visited_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY (team_id, member_id, thread_id)
+      )`;
+      yield* sql`CREATE INDEX IF NOT EXISTS idx_team_member_thread_visits_member ON team_member_thread_visits(team_id, member_id)`;
+      yield* sql`CREATE INDEX IF NOT EXISTS idx_team_member_thread_visits_thread ON team_member_thread_visits(team_id, thread_id)`;
+      yield* sql`CREATE TRIGGER IF NOT EXISTS team_member_thread_visits_tombstone AFTER UPDATE OF deleted_at ON orchestration_v2_projection_threads
+        WHEN NEW.deleted_at IS NOT NULL BEGIN DELETE FROM team_member_thread_visits WHERE thread_id = NEW.thread_id; END`;
+      yield* sql`CREATE TRIGGER IF NOT EXISTS team_member_thread_visits_delete AFTER DELETE ON orchestration_v2_projection_threads
+        BEGIN DELETE FROM team_member_thread_visits WHERE thread_id = OLD.thread_id; END`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

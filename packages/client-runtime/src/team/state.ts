@@ -78,6 +78,7 @@ export interface TeamEnvironmentState {
   readonly threadAttributions: ReadonlyArray<TeamThreadAttribution>;
   readonly pinnedByThreadId: ReadonlyMap<ThreadId, TeamThreadPinState>;
   readonly snoozedByThreadId: ReadonlyMap<ThreadId, TeamThreadSnoozeState>;
+  readonly visitedByThreadId: ReadonlyMap<ThreadId, string>;
   readonly followedThreadIds: ReadonlySet<ThreadId>;
   readonly latestTurnByThreadId: ReadonlyMap<ThreadId, TeamTurnAttribution>;
   readonly turnAuthorByTurnId: ReadonlyMap<string, TeamTurnAttribution>;
@@ -114,6 +115,7 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   followedThreadIds: new Set(),
   pinnedByThreadId: new Map(),
   snoozedByThreadId: new Map(),
+  visitedByThreadId: new Map(),
   latestTurnByThreadId: new Map(),
   turnAuthorByTurnId: new Map(),
   memberById: new Map(),
@@ -226,6 +228,9 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     followedThreadIds,
     pinnedByThreadId: new Map(snapshot.pinnedThreads?.map((pin) => [pin.threadId, pin])),
     snoozedByThreadId: new Map(snapshot.threadSnoozes?.map((snooze) => [snooze.threadId, snooze])),
+    visitedByThreadId: new Map(
+      snapshot.threadVisits?.map((visit) => [visit.threadId, visit.lastVisitedAt]),
+    ),
     latestTurnByThreadId,
     turnAuthorByTurnId,
     memberById,
@@ -440,6 +445,8 @@ export function applyTeamStreamEvent(
       const hadSnooze = snoozedByThreadId.delete(threadId);
       const pinnedByThreadId = new Map(current.pinnedByThreadId);
       const hadPin = pinnedByThreadId.delete(threadId);
+      const visitedByThreadId = new Map(current.visitedByThreadId);
+      const hadVisit = visitedByThreadId.delete(threadId);
       const latestTurnByThreadId = new Map(current.latestTurnByThreadId);
       const hadLatestTurn = latestTurnByThreadId.delete(threadId);
       const turnAuthorByTurnId = new Map(current.turnAuthorByTurnId);
@@ -462,6 +469,7 @@ export function applyTeamStreamEvent(
         !hadFollow &&
         !hadSnooze &&
         !hadPin &&
+        !hadVisit &&
         !turnsChanged &&
         !hadNotes &&
         !hadQueuedNotifications
@@ -479,6 +487,7 @@ export function applyTeamStreamEvent(
         ...(hadFollow ? { followedThreadIds } : {}),
         ...(hadSnooze ? { snoozedByThreadId } : {}),
         ...(hadPin ? { pinnedByThreadId } : {}),
+        ...(hadVisit ? { visitedByThreadId } : {}),
         ...(turnsChanged ? { latestTurnByThreadId, turnAuthorByTurnId } : {}),
         ...(hadNotes ? { threadNotesByThreadId } : {}),
         ...(hadQueuedNotifications
@@ -502,6 +511,14 @@ export function applyTeamStreamEvent(
       if (snooze === null) snoozedByThreadId.delete(threadId);
       else snoozedByThreadId.set(threadId, snooze);
       return { ...current, snoozedByThreadId };
+    }
+    case "threadVisitUpdated": {
+      const { memberId, threadId, lastVisitedAt } = event.payload;
+      if (current.currentMember?.id !== memberId) return current;
+      if (current.visitedByThreadId.get(threadId) === lastVisitedAt) return current;
+      const visitedByThreadId = new Map(current.visitedByThreadId);
+      visitedByThreadId.set(threadId, lastVisitedAt);
+      return { ...current, visitedByThreadId };
     }
 
     case "threadFollowChanged": {

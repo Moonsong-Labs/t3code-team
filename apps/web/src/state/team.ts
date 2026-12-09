@@ -55,7 +55,7 @@ import { useEnvironments } from "./environments";
 import { environmentSummaries } from "./presentation";
 
 const SHOW_COLLEAGUES_THREADS_STORAGE_KEY = "t3code:team:show-colleagues-threads";
-const SHOW_FOLLOWED_THREADS_ONLY_STORAGE_KEY = "t3code:team:show-followed-threads-only";
+const SHOW_UNREAD_THREADS_ONLY_STORAGE_KEY = "t3code:team:show-unread-threads-only";
 
 function readStoredBoolean(key: string): boolean {
   if (typeof window === "undefined") return false;
@@ -75,8 +75,8 @@ function writeStoredBoolean(key: string, value: boolean): void {
   }
 }
 
-const initialFollowedOnly = readStoredBoolean(SHOW_FOLLOWED_THREADS_ONLY_STORAGE_KEY);
-const initialShowColleagues = initialFollowedOnly
+const initialUnreadOnly = readStoredBoolean(SHOW_UNREAD_THREADS_ONLY_STORAGE_KEY);
+const initialShowColleagues = initialUnreadOnly
   ? false
   : readStoredBoolean(SHOW_COLLEAGUES_THREADS_STORAGE_KEY);
 
@@ -85,9 +85,9 @@ const showColleaguesThreadsAtom = Atom.make(initialShowColleagues).pipe(
   Atom.withLabel("team:show-colleagues-threads"),
 );
 
-const showFollowedThreadsOnlyAtom = Atom.make(initialFollowedOnly).pipe(
+const showUnreadThreadsOnlyAtom = Atom.make(initialUnreadOnly).pipe(
   Atom.keepAlive,
-  Atom.withLabel("team:show-followed-threads-only"),
+  Atom.withLabel("team:show-unread-threads-only"),
 );
 
 export function useShowColleaguesThreads(): boolean {
@@ -97,9 +97,9 @@ export function useShowColleaguesThreads(): boolean {
 export function setShowColleaguesThreads(next: boolean): void {
   appAtomRegistry.set(showColleaguesThreadsAtom, next);
   writeStoredBoolean(SHOW_COLLEAGUES_THREADS_STORAGE_KEY, next);
-  // Keep sidebar filter modes mutually exclusive so toggling colleagues never gets stuck in followed-only.
-  appAtomRegistry.set(showFollowedThreadsOnlyAtom, false);
-  writeStoredBoolean(SHOW_FOLLOWED_THREADS_ONLY_STORAGE_KEY, false);
+  // Keep sidebar filter modes mutually exclusive so toggling colleagues never gets stuck in unread-only.
+  appAtomRegistry.set(showUnreadThreadsOnlyAtom, false);
+  writeStoredBoolean(SHOW_UNREAD_THREADS_ONLY_STORAGE_KEY, false);
 }
 
 export function toggleShowColleaguesThreads(): boolean {
@@ -108,26 +108,26 @@ export function toggleShowColleaguesThreads(): boolean {
   return next;
 }
 
-export type TeamSidebarFilterMode = "mine" | "followed" | "all";
+export type TeamSidebarFilterMode = "mine" | "unread" | "all";
 
 export function resolveTeamSidebarFilterMode(
   showColleagues: boolean,
-  showFollowedOnly: boolean,
+  showUnreadOnly: boolean,
 ): TeamSidebarFilterMode {
-  if (showFollowedOnly) return "followed";
+  if (showUnreadOnly) return "unread";
   if (showColleagues) return "all";
   return "mine";
 }
 
 export function useTeamSidebarFilterMode(): TeamSidebarFilterMode {
   const showColleagues = useShowColleaguesThreads();
-  const showFollowedOnly = useShowFollowedThreadsOnly();
-  return resolveTeamSidebarFilterMode(showColleagues, showFollowedOnly);
+  const showUnreadOnly = useShowUnreadThreadsOnly();
+  return resolveTeamSidebarFilterMode(showColleagues, showUnreadOnly);
 }
 
 export function setTeamSidebarFilterMode(mode: TeamSidebarFilterMode): void {
-  if (mode === "followed") {
-    setShowFollowedThreadsOnly(true);
+  if (mode === "unread") {
+    setShowUnreadThreadsOnly(true);
     return;
   }
   setShowColleaguesThreads(mode === "all");
@@ -136,30 +136,30 @@ export function setTeamSidebarFilterMode(mode: TeamSidebarFilterMode): void {
 export function cycleTeamSidebarFilterMode(): TeamSidebarFilterMode {
   const current = resolveTeamSidebarFilterMode(
     appAtomRegistry.get(showColleaguesThreadsAtom),
-    appAtomRegistry.get(showFollowedThreadsOnlyAtom),
+    appAtomRegistry.get(showUnreadThreadsOnlyAtom),
   );
   const next: TeamSidebarFilterMode =
-    current === "mine" ? "followed" : current === "followed" ? "all" : "mine";
+    current === "mine" ? "unread" : current === "unread" ? "all" : "mine";
   setTeamSidebarFilterMode(next);
   return next;
 }
 
-export function useShowFollowedThreadsOnly(): boolean {
-  return useAtomValue(showFollowedThreadsOnlyAtom);
+export function useShowUnreadThreadsOnly(): boolean {
+  return useAtomValue(showUnreadThreadsOnlyAtom);
 }
 
-export function setShowFollowedThreadsOnly(next: boolean): void {
-  appAtomRegistry.set(showFollowedThreadsOnlyAtom, next);
-  writeStoredBoolean(SHOW_FOLLOWED_THREADS_ONLY_STORAGE_KEY, next);
+export function setShowUnreadThreadsOnly(next: boolean): void {
+  appAtomRegistry.set(showUnreadThreadsOnlyAtom, next);
+  writeStoredBoolean(SHOW_UNREAD_THREADS_ONLY_STORAGE_KEY, next);
   if (next) {
     appAtomRegistry.set(showColleaguesThreadsAtom, false);
     writeStoredBoolean(SHOW_COLLEAGUES_THREADS_STORAGE_KEY, false);
   }
 }
 
-export function toggleShowFollowedThreadsOnly(): boolean {
-  const next = !appAtomRegistry.get(showFollowedThreadsOnlyAtom);
-  setShowFollowedThreadsOnly(next);
+export function toggleShowUnreadThreadsOnly(): boolean {
+  const next = !appAtomRegistry.get(showUnreadThreadsOnlyAtom);
+  setShowUnreadThreadsOnly(next);
   return next;
 }
 

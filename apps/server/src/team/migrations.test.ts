@@ -167,6 +167,7 @@ describe("team sidecar migrations", () => {
         "team_member_preferences",
         "team_member_reconnect_tokens",
         "team_member_thread_pins",
+        "team_member_thread_visits",
         "team_members",
         "team_pairing_meta",
         "team_pending_remote_revocations",

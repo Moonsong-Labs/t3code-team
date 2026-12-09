@@ -56,6 +56,7 @@ import {
   isTeamHubOnlyServerConfig,
   isTeamOwnedThread,
   isTeamThreadLocked,
+  isTeamUserOrFollowedThread,
   listAccessibleTeamEnvironments,
   listAccessibleTeamViews,
   listCreatableTeamViews,
@@ -382,7 +383,8 @@ describe("team client-runtime state and presentation", () => {
     });
     expect(isFollowingTeamThread({ teamState: state, threadId: bobThreadId })).toBe(false);
 
-    // Bob follows Alice's thread -> notifications enabled, sidebar keeps it visible, followedOnly matches only it.
+    // Bob follows Alice's thread -> notifications enabled, sidebar keeps it visible,
+    // and unreadOnly includes unread threads among both Bob's own threads and threads Bob follows.
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "threadFollowChanged",
@@ -391,6 +393,20 @@ describe("team client-runtime state and presentation", () => {
     const followedStates = new Map([[envId, state]]);
     expect(isFollowingTeamThread({ teamState: state, threadId: aliceThreadId })).toBe(true);
     expect(countFollowedTeamThreads(followedStates)).toBe(1);
+    expect(
+      isTeamUserOrFollowedThread({
+        environmentId: envId,
+        threadId: aliceThreadId,
+        teamStates: followedStates,
+      }),
+    ).toBe(true);
+    expect(
+      isTeamUserOrFollowedThread({
+        environmentId: envId,
+        threadId: bobThreadId,
+        teamStates: followedStates,
+      }),
+    ).toBe(true);
     expect(
       shouldNotifyForTeamThread({
         teamState: state,
@@ -412,7 +428,8 @@ describe("team client-runtime state and presentation", () => {
         threadId: aliceThreadId,
         teamStates: followedStates,
         showColleaguesThreads: false,
-        followedOnly: true,
+        unreadOnly: true,
+        hasUnreadLatestEvent: true,
       }),
     ).toBe(true);
     expect(
@@ -421,16 +438,37 @@ describe("team client-runtime state and presentation", () => {
         threadId: bobThreadId,
         teamStates: followedStates,
         showColleaguesThreads: false,
-        followedOnly: true,
+        unreadOnly: true,
+        hasUnreadLatestEvent: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: bobThreadId,
+        teamStates: followedStates,
+        showColleaguesThreads: false,
+        unreadOnly: true,
+        hasUnreadLatestEvent: false,
       }),
     ).toBe(false);
 
-    // Bob unfollows -> silenced again, except for a turn Bob himself authors.
+    // Bob unfollows -> silenced again, excluded from unreadOnly even when unread.
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "threadFollowChanged",
       payload: { threadId: aliceThreadId, memberId: bobId, isFollowing: false },
     });
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: aliceThreadId,
+        teamStates: new Map([[envId, state]]),
+        showColleaguesThreads: false,
+        unreadOnly: true,
+        hasUnreadLatestEvent: true,
+      }),
+    ).toBe(false);
     expect(
       shouldNotifyForTeamThread({
         teamState: state,
@@ -2457,6 +2495,30 @@ describe("team client-runtime state and presentation", () => {
       payload: { memberId: member.id, threadId: syncedThreadId, pin },
     });
     expect(pinned.pinnedByThreadId.get(syncedThreadId)).toEqual(pin);
+    const visited = applyTeamStreamEvent(hubState, {
+      version: 1,
+      type: "threadVisitUpdated",
+      payload: { memberId: member.id, threadId: syncedThreadId, lastVisitedAt: now },
+    });
+    expect(visited.visitedByThreadId.get(syncedThreadId)).toBe(now);
+    expect(
+      applyTeamStreamEvent(hubState, {
+        version: 1,
+        type: "threadVisitUpdated",
+        payload: {
+          memberId: TeamMemberId.make("other"),
+          threadId: syncedThreadId,
+          lastVisitedAt: now,
+        },
+      }),
+    ).toBe(hubState);
+    expect(
+      applyTeamStreamEvent(visited, {
+        version: 1,
+        type: "threadRemoved",
+        payload: { threadId: syncedThreadId },
+      }).visitedByThreadId.has(syncedThreadId),
+    ).toBe(false);
     expect(
       applyTeamStreamEvent(
         { ...EMPTY_TEAM_ENVIRONMENT_STATE, pinnedByThreadId: new Map([[syncedThreadId, pin]]) },

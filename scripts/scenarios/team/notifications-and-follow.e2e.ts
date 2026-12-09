@@ -164,11 +164,13 @@ test("following and snoozing Charlie’s thread changes notifications only for t
     .poll(async () => await followButton.getAttribute("aria-pressed"), { timeout: 15_000 })
     .toBe("true");
 
-  // Verify the sidebar shows the followed badge, Followed filter turns on, and Colleagues toggle turns off (mutually exclusive).
+  // Verify the sidebar shows the followed badge, bell count is hidden while 0 unread,
+  // and toggling unread turns off Colleagues (mutually exclusive) while hiding already-read threads.
   await bob.page
     .getByTestId("team-thread-followed-badge")
     .first()
     .waitFor({ state: "visible", timeout: 15_000 });
+  expect(await bob.page.getByTestId("team-followed-count-badge").count()).toBe(0);
   await bob.page.getByTestId("team-followed-filter-toggle").click();
   expect(
     await bob.page.getByTestId("team-followed-filter-toggle").getAttribute("aria-pressed"),
@@ -176,9 +178,14 @@ test("following and snoozing Charlie’s thread changes notifications only for t
   expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
     "false",
   );
-  expect(
-    (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "",
-  ).toContain("charlie: Release checklist");
+  await expect
+    .poll(
+      async () =>
+        (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "",
+      { timeout: 15_000 },
+    )
+    .not.toContain("charlie: Release checklist");
+  await bob.page.getByTestId("team-followed-filter-toggle").click();
 
   await alice.open("/settings/general");
   await alice.page.getByRole("switch", { name: "In-app notifications" }).click();

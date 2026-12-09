@@ -215,6 +215,18 @@ const mapThreadPinRow = (row: ThreadPinRow): TeamThreadPinState => ({
   pinnedAt: row.pinned_at,
   pinOrderKey: row.pin_order_key,
 });
+export interface TeamThreadVisitState {
+  readonly threadId: ThreadId;
+  readonly lastVisitedAt: string;
+}
+interface ThreadVisitRow {
+  readonly thread_id: string;
+  readonly last_visited_at: string;
+}
+const mapThreadVisitRow = (row: ThreadVisitRow): TeamThreadVisitState => ({
+  threadId: ThreadId.make(row.thread_id),
+  lastVisitedAt: row.last_visited_at,
+});
 interface ThreadSnoozeRow {
   readonly thread_id: string;
   readonly snoozed_until: string | null;
@@ -949,6 +961,19 @@ export class TeamRepository extends Context.Service<
       readonly orderKey?: string;
       readonly now: string;
     }) => Effect.Effect<TeamThreadPinState | null, TeamRepositoryError>;
+    readonly listThreadVisits: (
+      teamId: TeamId,
+      memberId: TeamMemberId,
+      threadIds?: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<TeamThreadVisitState>, TeamRepositoryError>;
+    readonly upsertThreadVisit: (input: {
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly threadId: ThreadId;
+      readonly lastVisitedAt: string;
+      readonly monotonic: boolean;
+      readonly now: string;
+    }) => Effect.Effect<boolean, TeamRepositoryError>;
     readonly listThreadSnoozes: (
       teamId: TeamId,
       memberId: TeamMemberId,
@@ -1787,6 +1812,7 @@ const make = Effect.gen(function* () {
             if (input.status === "removed") {
               yield* sql`DELETE FROM team_thread_snoozes WHERE member_id = ${input.memberId}`;
               yield* sql`DELETE FROM team_member_thread_pins WHERE member_id = ${input.memberId}`;
+              yield* sql`DELETE FROM team_member_thread_visits WHERE member_id = ${input.memberId}`;
               const views = yield* sql<ViewRow>`
                 SELECT id, team_id, name, description, is_default,
                        read_all, read_roles_json, read_member_ids_json,
@@ -1950,6 +1976,7 @@ const make = Effect.gen(function* () {
             `;
             yield* sql`DELETE FROM team_thread_snoozes WHERE member_id = ${input.memberId}`;
             yield* sql`DELETE FROM team_member_thread_pins WHERE member_id = ${input.memberId}`;
+            yield* sql`DELETE FROM team_member_thread_visits WHERE member_id = ${input.memberId}`;
             yield* sql`
               DELETE FROM team_thread_follows
               WHERE member_id = ${input.memberId}
@@ -2196,6 +2223,7 @@ const make = Effect.gen(function* () {
             `;
             yield* sql`DELETE FROM team_thread_snoozes WHERE team_id = ${teamId}`;
             yield* sql`DELETE FROM team_member_thread_pins WHERE team_id = ${teamId}`;
+            yield* sql`DELETE FROM team_member_thread_visits WHERE team_id = ${teamId}`;
             yield* sql`DELETE FROM team_thread_meta WHERE team_id = ${teamId}`;
             yield* sql`DELETE FROM team_session_meta WHERE team_id = ${teamId}`;
             yield* sql`DELETE FROM team_invites WHERE team_id = ${teamId}`;
@@ -2851,6 +2879,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               yield* sql`DELETE FROM team_thread_snoozes WHERE thread_id = ${threadId}`;
               yield* sql`DELETE FROM team_member_thread_pins WHERE thread_id = ${threadId}`;
+              yield* sql`DELETE FROM team_member_thread_visits WHERE thread_id = ${threadId}`;
               yield* sql`DELETE FROM team_thread_meta WHERE thread_id = ${threadId}`;
               yield* sql`DELETE FROM team_thread_env_labels WHERE thread_id = ${threadId}`;
               yield* sql`DELETE FROM team_local_sync_watermarks WHERE thread_id = ${threadId}`;
@@ -3266,6 +3295,67 @@ const make = Effect.gen(function* () {
           ON CONFLICT(team_id, member_id, thread_id) DO UPDATE SET updated_at = excluded.updated_at RETURNING thread_id, pinned_at, pin_order_key`,
       );
       return rows[0] ? mapThreadPinRow(rows[0]) : null;
+    }),
+    listThreadVisits: Effect.fn("TeamRepository.listThreadVisits")(
+      function* (teamId, memberId, threadIds) {
+        if (threadIds?.length === 0) return [];
+        const rows = yield* runSql(
+          "listThreadVisits",
+          sql<ThreadVisitRow>`SELECT thread_id, last_visited_at FROM team_member_thread_visits WHERE team_id = ${teamId} AND member_id = ${memberId}
+        ${threadIds === undefined ? sql`` : sql`AND ${sql.in("thread_id", threadIds)}`}`,
+        );
+        return rows.map(mapThreadVisitRow);
+      },
+    ),
+    upsertThreadVisit: Effect.fn("TeamRepository.upsertThreadVisit")(function* ({
+      teamId,
+      memberId,
+      threadId,
+      lastVisitedAt,
+      monotonic,
+      now,
+    }) {
+      return yield* runSql(
+        "upsertThreadVisit",
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const existing = yield* sql<ThreadVisitRow>`
+              SELECT thread_id, last_visited_at
+              FROM team_member_thread_visits
+              WHERE team_id = ${teamId} AND member_id = ${memberId} AND thread_id = ${threadId}
+              LIMIT 1
+            `;
+            const nextMs = Date.parse(lastVisitedAt);
+            const currentRow = existing[0];
+            if (monotonic && currentRow !== undefined) {
+              const currentMs = Date.parse(currentRow.last_visited_at);
+              if (Number.isFinite(currentMs) && Number.isFinite(nextMs) && nextMs <= currentMs) {
+                return false;
+              }
+            }
+            if (
+              !monotonic &&
+              currentRow !== undefined &&
+              currentRow.last_visited_at === lastVisitedAt
+            ) {
+              return false;
+            }
+            const rows = yield* sql<ThreadVisitRow>`
+              INSERT INTO team_member_thread_visits (team_id, member_id, thread_id, last_visited_at, updated_at)
+              SELECT ${teamId}, ${memberId}, ${threadId}, ${lastVisitedAt}, ${now}
+              WHERE EXISTS (SELECT 1 FROM team_members WHERE id = ${memberId} AND team_id = ${teamId} AND status = 'active')
+                AND (EXISTS (SELECT 1 FROM team_thread_meta WHERE thread_id = ${threadId} AND team_id = ${teamId})
+                  OR EXISTS (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NULL))
+                AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL)
+              ON CONFLICT(team_id, member_id, thread_id) DO UPDATE SET
+                last_visited_at = excluded.last_visited_at,
+                updated_at = excluded.updated_at
+              RETURNING thread_id, last_visited_at
+            `;
+            return rows.length > 0;
+          }),
+        ),
+      );
     }),
     listThreadSnoozes: Effect.fn("TeamRepository.listThreadSnoozes")(
       function* (teamId, memberId, threadIds) {

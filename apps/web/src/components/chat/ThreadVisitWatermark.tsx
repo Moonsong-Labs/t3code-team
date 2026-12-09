@@ -4,13 +4,16 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { type ScopedThreadRef } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useUiStateStore } from "../../uiStateStore";
+import { teamEnvironment } from "../../state/team";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { overlayTeamThreadSnooze } from "../team/threadSnooze";
 
 const isDocumentViewed = () => {
   const activity = getDocumentActivity();
@@ -27,8 +30,12 @@ const documentViewedAtom = Atom.make((get) => {
 const wakeAwareVisitShell = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
-    if (shell === null) return null;
+    const rawShell = get(environmentThreadShells.threadShellAtom(ref));
+    if (rawShell === null) return null;
+    const teamState = Option.getOrNull(
+      AsyncResult.value(get(teamEnvironment.state(ref.environmentId))),
+    );
+    const shell = overlayTeamThreadSnooze(rawShell, teamState, { overlayVisit: true });
     const nowMs = Date.now();
     const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
     const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
