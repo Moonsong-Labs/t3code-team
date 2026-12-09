@@ -8389,10 +8389,9 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => Option.none()),
     );
     if (Option.isNone(member) || member.value.status !== "active") return [];
-    const visits = yield* repository
+    return yield* repository
       .listThreadVisits(member.value.teamId, member.value.id, threadIds)
       .pipe(Effect.orElseSucceed(() => []));
-    return yield* Effect.filter(visits, (visit) => canActorReadThread(actor, visit.threadId));
   });
 
   const recordActorThreadVisit = Effect.fn("TeamService.recordActorThreadVisit")(function* (input: {

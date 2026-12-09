@@ -13,6 +13,8 @@ import * as Option from "effect/Option";
 import type { TeamThreadVisitState } from "./TeamRepository.ts";
 import type { TeamService } from "./TeamService.ts";
 
+// After migration 25, member visits never advance shared lastVisitedAt; missing rows fall back
+// to shared lastVisitedAt (null for imported threads, firstDispatch-1ms for new threads, pre-upgrade baseline).
 export function makeThreadVisitOverlay(rows: ReadonlyArray<TeamThreadVisitState> | null) {
   const byId = rows === null ? null : new Map(rows.map((row) => [row.threadId, row.lastVisitedAt]));
   return <T extends { readonly id: ThreadId }>(thread: T): T => {
@@ -120,6 +122,5 @@ export const loadMemberSnoozeOverlay = Effect.fn("TeamThreadSnooze.loadMemberOve
   const actor = { kind: "session" as const, sessionId };
   const snooze = makeThreadSnoozeOverlay(yield* teamService.listActorThreadSnoozes(actor));
   const pin = makeThreadPinOverlay(yield* teamService.listActorThreadPins(actor));
-  const visit = makeThreadVisitOverlay(yield* teamService.listActorThreadVisits(actor));
-  return <T extends { readonly id: ThreadId }>(thread: T): T => visit(pin(snooze(thread)));
+  return <T extends { readonly id: ThreadId }>(thread: T): T => pin(snooze(thread));
 });

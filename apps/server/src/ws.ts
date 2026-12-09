@@ -2146,6 +2146,20 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           }),
       ),
     );
+    const loadTeamThreadShell = Effect.fn("ws.orchestrationV2.loadTeamThreadShell")(function* (
+      threadId: ThreadId,
+    ) {
+      const decodeThreads = yield* threadManagement.readShellSnapshot({
+        location: "active",
+        threadIds: [threadId],
+      });
+      const [snapshot, sequence] = yield* Effect.all([
+        decodeThreads,
+        applicationEvents.latestApplicationSequence,
+      ]);
+      const thread = snapshot.threads[0];
+      return thread === undefined ? null : { sequence, thread };
+    });
     const teamGuarded = teamSession
       ? withTeamShellAccessUpdates(
           teamSession.teamService,
@@ -2162,7 +2176,19 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
               ),
             ),
           baseStream,
-          { upstreamCompat: teamSession.upstreamCompat === true },
+          {
+            upstreamCompat: teamSession.upstreamCompat === true,
+            loadThreadShell: (threadId) =>
+              loadTeamThreadShell(threadId).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationV2GetShellSnapshotError({
+                      message: "Failed to refresh thread after a team member update",
+                      cause,
+                    }),
+                ),
+              ),
+          },
         )
       : baseStream;
     return applyShellStreamWireOptions(teamGuarded, {

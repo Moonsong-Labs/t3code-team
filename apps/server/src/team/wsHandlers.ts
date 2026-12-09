@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadLinkMetadata,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type PreviewEvent,
   type ProjectId,
@@ -489,14 +490,21 @@ export const recordTeamDispatchEvents = (
           })
           .pipe(
             Effect.andThen(() =>
-              visitedAt !== null && typeof teamService.recordActorThreadVisit === "function"
-                ? teamService
-                    .recordActorThreadVisit({
-                      actor: { kind: "session", sessionId },
-                      threadId: event.payload.threadId,
-                      visitedAt,
-                    })
-                    .pipe(Effect.ignore)
+              visitedAt !== null
+                ? teamService.isTeamConfigured().pipe(
+                    Effect.flatMap((configured) =>
+                      configured
+                        ? teamService
+                            .recordActorThreadVisit({
+                              actor: { kind: "session", sessionId },
+                              threadId: event.payload.threadId,
+                              visitedAt,
+                            })
+                            .pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                    Effect.ignore,
+                  )
                 : Effect.void,
             ),
           );
@@ -560,7 +568,7 @@ export const recordTeamDispatchEvents = (
  * Stamps server-authoritative `creatorMemberId` and initial run/prompt `authorMemberId` after
  * `orchestration.launchThread` commits. Short-circuits as a no-op in personal mode.
  */
-export const recordTeamThreadLaunch = (
+export const recordTeamThreadLaunch = Effect.fn("TeamWsHandlers.recordTeamThreadLaunch")(function* (
   teamService: TeamService.TeamService["Service"],
   sessionId: AuthSessionId,
   result: Pick<ThreadLaunchResult, "threadId" | "projection" | "resumed">,
@@ -569,36 +577,55 @@ export const recordTeamThreadLaunch = (
     readonly viewId?: TeamViewId;
     readonly locked?: boolean;
   },
-) => {
-  if (result.resumed) return Effect.void;
+) {
+  if (result.resumed) return;
   const runIds = result.projection.runs.map((run) => run.id);
-  const userMessageTurnIds = result.projection.messages
-    .filter((message) => message.role === "user")
-    .map((message) => `msg:${message.id}`);
+  const userMessages = result.projection.messages.filter((message) => message.role === "user");
+  const userMessageTurnIds = userMessages.map((message) => `msg:${message.id}`);
+  const latestUserMessage = userMessages.at(-1);
+  const initialVisitedAt =
+    latestUserMessage !== undefined
+      ? DateTime.isDateTime(latestUserMessage.updatedAt)
+        ? DateTime.formatIso(latestUserMessage.updatedAt)
+        : typeof latestUserMessage.updatedAt === "string"
+          ? latestUserMessage.updatedAt
+          : null
+      : null;
   const turnIds = [...runIds, ...userMessageTurnIds];
-  return teamService
-    .recordThreadCreated({
-      sessionId,
-      threadId: result.threadId,
-      ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
-      ...(options?.viewId !== undefined ? { viewId: options.viewId } : {}),
-      ...(options?.locked !== undefined ? { locked: options.locked } : {}),
-    })
-    .pipe(
-      Effect.andThen(
-        Effect.forEach(
-          turnIds,
-          (turnId) =>
-            teamService.recordTurnAuthored({
-              sessionId,
-              threadId: result.threadId,
-              turnId,
-            }),
-          { discard: true },
-        ),
+  yield* teamService.recordThreadCreated({
+    sessionId,
+    threadId: result.threadId,
+    ...(options?.projectId !== undefined ? { projectId: options.projectId } : {}),
+    ...(options?.viewId !== undefined ? { viewId: options.viewId } : {}),
+    ...(options?.locked !== undefined ? { locked: options.locked } : {}),
+  });
+  yield* Effect.forEach(
+    turnIds,
+    (turnId) =>
+      teamService.recordTurnAuthored({
+        sessionId,
+        threadId: result.threadId,
+        turnId,
+      }),
+    { discard: true },
+  );
+  if (initialVisitedAt !== null) {
+    yield* teamService.isTeamConfigured().pipe(
+      Effect.flatMap((configured) =>
+        configured
+          ? teamService
+              .recordActorThreadVisit({
+                actor: { kind: "session", sessionId },
+                threadId: result.threadId,
+                visitedAt: initialVisitedAt,
+              })
+              .pipe(Effect.ignore)
+          : Effect.void,
       ),
+      Effect.ignore,
     );
-};
+  }
+});
 
 export const filterShellSnapshotForSession = Effect.fn("TeamWsHandlers.filterShellSnapshot")(
   function* (
@@ -828,22 +855,27 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
     )
       return false;
     if (!(yield* teamService.isTeamConfigured())) return false;
-    const expiredOnly = command.type === "thread.visit" || command.type === "thread.mark-unread";
-    yield* teamService.updateActorThreadSnooze({
-      actor: { kind: "session", sessionId },
-      threadId: command.threadId,
-      snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
-      expiredOnly,
-    });
     if (command.type === "thread.visit") {
       yield* teamService.recordActorThreadVisit({
         actor: { kind: "session", sessionId },
         threadId: command.threadId,
         visitedAt: command.visitedAt,
       });
+      yield* teamService.updateActorThreadSnooze({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        snoozedUntil: null,
+        expiredOnly: true,
+      });
       return true;
     }
-    if (command.type === "thread.mark-unread" && projectionStore !== undefined) {
+    if (command.type === "thread.mark-unread") {
+      if (projectionStore === undefined) {
+        return yield* new TeamOperationError({
+          code: "internal",
+          message: "Could not resolve thread state to mark unread.",
+        });
+      }
       const shell = yield* projectionStore
         .getThreadShell(command.threadId)
         .pipe(Effect.orElseSucceed(() => null));
@@ -852,9 +884,21 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
         threadId: command.threadId,
         latestRunCompletedAt: shell?.latestRunCompletedAt ?? null,
       });
+      yield* teamService.updateActorThreadSnooze({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        snoozedUntil: null,
+        expiredOnly: true,
+      });
       return true;
     }
-    return !expiredOnly || (yield* teamService.isThreadTextOnly(sessionId, command.threadId));
+    yield* teamService.updateActorThreadSnooze({
+      actor: { kind: "session", sessionId },
+      threadId: command.threadId,
+      snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
+      expiredOnly: false,
+    });
+    return true;
   },
 );
 
@@ -1101,7 +1145,17 @@ export const withTeamShellAccessUpdates = <E, R>(
   sessionId: AuthSessionId,
   loadFilteredSnapshot: () => Effect.Effect<OrchestrationV2ShellSnapshot, E, R>,
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
-  options?: { readonly upstreamCompat?: boolean },
+  options?: {
+    readonly upstreamCompat?: boolean;
+    readonly loadThreadShell?: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly sequence: number;
+        readonly thread: OrchestrationV2ThreadShell;
+      } | null,
+      E,
+      R
+    >;
+  },
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> => {
   const filteredStream = stream.pipe(
     // Preserve rechunked replay+synchronized chunks for downstream shell wire compaction.
@@ -1132,14 +1186,33 @@ export const withTeamShellAccessUpdates = <E, R>(
           ? teamService.shouldRefreshShellForAccessChange(sessionId, change, options)
           : Effect.succeed(true),
       ),
-      Stream.mapEffect(() =>
-        loadFilteredSnapshot().pipe(
-          Effect.map((snapshot): OrchestrationV2ShellStreamItem => ({
-            kind: "snapshot",
-            snapshot,
-          })),
-        ),
+      Stream.mapEffect((change) =>
+        change.type === "memberVisit" && options?.loadThreadShell !== undefined
+          ? options.loadThreadShell(change.threadId).pipe(
+              Effect.flatMap((loaded) =>
+                loaded === null
+                  ? Effect.succeed(null)
+                  : filterShellStreamItemForSession(
+                      teamService,
+                      sessionId,
+                      {
+                        kind: "thread.updated",
+                        sequence: NonNegativeInt.make(loaded.sequence),
+                        location: "active",
+                        thread: loaded.thread,
+                      },
+                      options,
+                    ),
+              ),
+            )
+          : loadFilteredSnapshot().pipe(
+              Effect.map((snapshot): OrchestrationV2ShellStreamItem => ({
+                kind: "snapshot",
+                snapshot,
+              })),
+            ),
       ),
+      Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
     );
   return Stream.merge(filteredStream, accessSnapshots, { haltStrategy: "left" });
 };

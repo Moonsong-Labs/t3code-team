@@ -168,5 +168,60 @@ describe("hasUnreadLatestEvent", () => {
         { now: NOW },
       ),
     ).toBe(false);
+    // An older seen question must not suppress a newer guest/approval attention signal.
+    expect(
+      hasUnreadLatestEvent(
+        {
+          ...baseThread,
+          latestRun: { ...baseThread.latestRun, status: "running" as const, completedAt: null },
+          hasPendingUserInput: true,
+          pendingUserInputAt: "2026-06-01T10:04:00.000Z",
+          pendingGuestMessageCount: 1,
+          updatedAt: "2026-06-01T10:07:00.000Z",
+          lastVisitedAt: "2026-06-01T10:05:00.000Z",
+        },
+        { now: NOW },
+      ),
+    ).toBe(true);
+    // An active child subagent request stays unread even when parent updatedAt was already visited.
+    expect(
+      hasUnreadLatestEvent(
+        {
+          ...baseThread,
+          latestRun: { ...baseThread.latestRun, status: "running" as const, completedAt: null },
+          pendingSubagentRequest: "approval" as const,
+          updatedAt: "2026-06-01T10:05:00.000Z",
+          lastVisitedAt: "2026-06-01T10:05:00.000Z",
+        },
+        { now: NOW },
+      ),
+    ).toBe(true);
+    // Personal Team text-only shared threads use updatedAt vs member lastVisitedAt.
+    expect(
+      hasUnreadLatestEvent(
+        {
+          ...baseThread,
+          providerInstanceId: "shared-context",
+          latestRun: null,
+          latestUserMessageAt: null,
+          updatedAt: "2026-06-01T10:09:00.000Z",
+          lastVisitedAt: "2026-06-01T10:05:00.000Z",
+        },
+        { now: NOW },
+      ),
+    ).toBe(true);
+    expect(
+      hasUnreadLatestEvent(
+        {
+          ...baseThread,
+          providerInstanceId: "shared-context",
+          latestRun: null,
+          latestUserMessageAt: null,
+          updatedAt: "2026-06-01T10:09:00.000Z",
+          lastVisitedAt: "2026-06-01T10:09:00.000Z",
+        },
+        { now: NOW },
+      ),
+    ).toBe(false);
   });
 });

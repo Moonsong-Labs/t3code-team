@@ -110,7 +110,10 @@ export const mirrorLocalThreadSnapshotToEventSink = Effect.fn(
     archivedAt,
     settledOverride: existing?.thread.settledOverride ?? null,
     settledAt: existing?.thread.settledAt ?? null,
-    lastVisitedAt: existing?.thread.lastVisitedAt ?? null,
+    lastVisitedAt:
+      existing !== null
+        ? existing.thread.lastVisitedAt
+        : DateTime.subtract(createdAt, { milliseconds: 1 }),
     deletedAt,
     titleRenamed: true,
   };

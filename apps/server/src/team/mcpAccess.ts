@@ -1139,40 +1139,38 @@ export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSno
     return false;
   const runner = yield* runnerMcpScope();
   if (runner !== null) {
+    if (command.type === "thread.mark-unread") {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Marking a thread unread requires a member session.",
+      });
+    }
     yield* assertRunnerMcpOperation(
       runner.check({
         _tag: "setSnooze",
         threadId: command.threadId,
         snoozedUntil:
           command.type === "thread.snooze" ? IsoDateTime.make(command.snoozedUntil) : null,
-        expiredOnly: command.type === "thread.mark-unread",
+        expiredOnly: false,
       }),
     );
-    return command.type !== "thread.mark-unread";
+    return true;
   }
   const caller = yield* resolveTeamMcpCaller();
-  if (
-    Option.isNone(caller) ||
-    (command.type === "thread.mark-unread" && caller.value.memberId === null)
-  )
-    return false;
-  yield* caller.value.teamService
-    .updateActorThreadSnooze({
-      actor: caller.value.actor,
-      threadId: command.threadId,
-      snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
-      expiredOnly: command.type === "thread.mark-unread",
-    })
-    .pipe(
-      Effect.mapError(
-        (error) =>
-          new OrchestratorMcpFailure({
-            code: error.code === "invalid_input" ? "invalid_request" : "capability_denied",
-            message: error.message,
-          }),
-      ),
-    );
-  if (command.type === "thread.mark-unread" && options?.loadLatestRunCompletedAt !== undefined) {
+  if (Option.isNone(caller)) return false;
+  if (command.type === "thread.mark-unread") {
+    if (caller.value.memberId === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Marking a thread unread requires a member session.",
+      });
+    }
+    if (options?.loadLatestRunCompletedAt === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "Could not resolve thread state to mark unread.",
+      });
+    }
     const latestRunCompletedAt = yield* options.loadLatestRunCompletedAt();
     yield* caller.value.teamService
       .markActorThreadUnread({
@@ -1189,7 +1187,39 @@ export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSno
             }),
         ),
       );
+    yield* caller.value.teamService
+      .updateActorThreadSnooze({
+        actor: caller.value.actor,
+        threadId: command.threadId,
+        snoozedUntil: null,
+        expiredOnly: true,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: error.code === "invalid_input" ? "invalid_request" : "capability_denied",
+              message: error.message,
+            }),
+        ),
+      );
     return true;
   }
-  return command.type !== "thread.mark-unread";
+  yield* caller.value.teamService
+    .updateActorThreadSnooze({
+      actor: caller.value.actor,
+      threadId: command.threadId,
+      snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
+      expiredOnly: false,
+    })
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({
+            code: error.code === "invalid_input" ? "invalid_request" : "capability_denied",
+            message: error.message,
+          }),
+      ),
+    );
+  return true;
 });

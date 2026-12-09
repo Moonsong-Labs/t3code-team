@@ -202,9 +202,21 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const shellUpdatedAtMs = Date.parse(shell.updatedAt);
         if (Number.isNaN(shellUpdatedAtMs)) return;
         const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
-        const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
-        const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
-        const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+        let visitedAt = shell.updatedAt;
+        let updatedAtMs = shellUpdatedAtMs;
+        for (const candidate of [
+          shell.wokeAt,
+          shell.latestRun?.completedAt,
+          shell.latestUserMessageAt,
+          shell.hasPendingUserInput === true ? shell.pendingUserInputAt : null,
+        ]) {
+          if (!candidate) continue;
+          const candidateMs = Date.parse(candidate);
+          if (!Number.isNaN(candidateMs) && candidateMs > updatedAtMs) {
+            updatedAtMs = candidateMs;
+            visitedAt = candidate;
+          }
+        }
         if (shell.lastVisitedAt === undefined) {
           options.markLocalVisit?.(ref, visitedAt);
           return;
@@ -299,17 +311,18 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           : NaN;
         const hasUnseenUserMessage =
           !Number.isNaN(latestUserMessageAtMs) && latestUserMessageAtMs > seenAtMs;
-        const hasPendingAttention =
+        const hasPendingUserInput = shell.hasPendingUserInput === true;
+        const hasPendingOtherAttention =
           shell.hasPendingApprovals === true ||
-          shell.hasPendingUserInput === true ||
           shell.pendingSubagentRequest != null ||
           (shell.pendingGuestMessageCount ?? 0) > 0;
-        const attentionAtMs =
-          shell.hasPendingUserInput === true && shell.pendingUserInputAt
+        const userInputAtMs =
+          hasPendingUserInput && shell.pendingUserInputAt
             ? Date.parse(shell.pendingUserInputAt)
             : shellUpdatedAtMs;
         const hasUnseenAttention =
-          hasPendingAttention && !Number.isNaN(attentionAtMs) && attentionAtMs > seenAtMs;
+          (hasPendingUserInput && !Number.isNaN(userInputAtMs) && userInputAtMs > seenAtMs) ||
+          (hasPendingOtherAttention && shellUpdatedAtMs > seenAtMs);
         if (
           retryPending ||
           hasUnseenCompletion ||

@@ -584,6 +584,7 @@ function useSidebarThreads(input: {
     scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
+    clockKey,
   });
 
   const partition = partitionSidebarThreads({
@@ -759,7 +760,10 @@ function resolveTeamSidebarThreads(input: {
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+  // Minute, snooze-wake, and inbox-return ticks invalidate React Compiler memoization of `now`.
+  readonly clockKey: string;
 }) {
+  void input.clockKey;
   const now = new Date().toISOString();
   if (!input.teamWorkspaceActive) {
     return { now, unreadTeamThreadCount: 0, teamFilteredThreads: input.threads };
@@ -778,31 +782,33 @@ function resolveTeamSidebarThreads(input: {
         supportsSnooze: input.serverConfigs.has(thread.environmentId),
       },
     );
-  const unreadTeamThreadCount = filterVisibleThreadListThreads(input.threads, {
+  const visibleUnreadThreads = filterVisibleThreadListThreads(input.threads, {
     scopedProjectKeys: input.scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
-  }).reduce(
-    (count, thread) =>
+  }).filter(
+    (thread) =>
       isTeamUserOrFollowedThread({
         environmentId: thread.environmentId,
         threadId: thread.id,
         teamStates: input.teamStates,
-      }) && isThreadUnread(thread)
-        ? count + 1
-        : count,
-    0,
+      }) && isThreadUnread(thread),
   );
-  const teamFilteredThreads = input.threads.filter((thread) =>
-    shouldShowThreadInTeamFilter({
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      teamStates: input.teamStates,
-      showColleaguesThreads: input.showColleaguesThreads,
-      unreadOnly: input.showUnreadThreadsOnly,
-      ...(input.showUnreadThreadsOnly ? { hasUnreadLatestEvent: isThreadUnread(thread) } : {}),
-    }),
-  );
-  return { now, unreadTeamThreadCount, teamFilteredThreads };
+  const teamFilteredThreads = input.showUnreadThreadsOnly
+    ? visibleUnreadThreads
+    : input.threads.filter((thread) =>
+        shouldShowThreadInTeamFilter({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+          teamStates: input.teamStates,
+          showColleaguesThreads: input.showColleaguesThreads,
+          unreadOnly: false,
+        }),
+      );
+  return {
+    now,
+    unreadTeamThreadCount: visibleUnreadThreads.length,
+    teamFilteredThreads,
+  };
 }
 
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {

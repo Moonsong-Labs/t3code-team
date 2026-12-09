@@ -41,6 +41,7 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 
 export type ThreadUnreadLatestEventInput = ThreadSnoozeShell &
   Pick<EnvironmentThreadShell, "latestRun" | "updatedAt" | "settledOverride"> & {
+    readonly providerInstanceId?: string | undefined;
     readonly lastVisitedAt?: string | null | undefined;
   };
 
@@ -96,22 +97,26 @@ export function hasUnreadLatestEvent(
       return true;
     }
   }
-  const hasPendingAttention =
-    thread.hasPendingApprovals ||
-    thread.hasPendingUserInput ||
-    thread.pendingSubagentRequest != null ||
-    (thread.pendingGuestMessageCount ?? 0) > 0;
-  if (hasPendingAttention) {
+  if (thread.pendingSubagentRequest != null) {
+    return true;
+  }
+  const hasPendingOtherAttention =
+    thread.hasPendingApprovals || (thread.pendingGuestMessageCount ?? 0) > 0;
+  if (thread.hasPendingUserInput || hasPendingOtherAttention) {
     if (!thread.lastVisitedAt) return true;
     const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
     if (Number.isNaN(lastVisitedAtMs)) return true;
-    const eventAt =
-      thread.hasPendingUserInput && thread.pendingUserInputAt
-        ? thread.pendingUserInputAt
-        : thread.updatedAt;
-    const eventAtMs = Date.parse(eventAt);
-    if (!Number.isNaN(eventAtMs) && eventAtMs > lastVisitedAtMs) {
-      return true;
+    if (thread.hasPendingUserInput) {
+      const questionAtMs = Date.parse(thread.pendingUserInputAt ?? thread.updatedAt);
+      if (!Number.isNaN(questionAtMs) && questionAtMs > lastVisitedAtMs) {
+        return true;
+      }
+    }
+    if (hasPendingOtherAttention) {
+      const updatedAtMs = Date.parse(thread.updatedAt);
+      if (!Number.isNaN(updatedAtMs) && updatedAtMs > lastVisitedAtMs) {
+        return true;
+      }
     }
   }
   if (thread.latestUserMessageAt && thread.lastVisitedAt) {
@@ -121,6 +126,23 @@ export function hasUnreadLatestEvent(
       !Number.isNaN(latestUserMessageAtMs) &&
       !Number.isNaN(lastVisitedAtMs) &&
       latestUserMessageAtMs > lastVisitedAtMs
+    ) {
+      return true;
+    }
+  }
+  // Personal Team text-only shared threads strip run/message timestamps and expose `updatedAt`.
+  if (
+    thread.providerInstanceId === "shared-context" &&
+    thread.latestRun === null &&
+    thread.latestUserMessageAt == null &&
+    thread.lastVisitedAt
+  ) {
+    const updatedAtMs = Date.parse(thread.updatedAt);
+    const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+    if (
+      !Number.isNaN(updatedAtMs) &&
+      !Number.isNaN(lastVisitedAtMs) &&
+      updatedAtMs > lastVisitedAtMs
     ) {
       return true;
     }
