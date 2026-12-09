@@ -1964,6 +1964,21 @@ describe("TeamService", () => {
             syncPayload.threadId,
           ]),
         ).toEqual([{ threadId: syncPayload.threadId, lastVisitedAt: localVisitedAt }]);
+        // A later remote Hub visit must not be rewound by a stale local resync.
+        const remoteVisitedAt = "2026-06-01T10:20:00.000Z";
+        yield* team.syncLocalThread({
+          sessionId: colleague.sessionId,
+          payload: { ...syncPayload, projectId: sharedId, lastVisitedAt: remoteVisitedAt },
+        });
+        yield* team.syncLocalThread({
+          sessionId: colleague.sessionId,
+          payload: { ...syncPayload, projectId: sharedId, lastVisitedAt: localVisitedAt },
+        });
+        expect(
+          yield* team.listActorThreadVisits({ kind: "session", sessionId: colleague.sessionId }, [
+            syncPayload.threadId,
+          ]),
+        ).toEqual([{ threadId: syncPayload.threadId, lastVisitedAt: remoteVisitedAt }]);
         expect(
           yield* team.listActorThreadVisits({ kind: "session", sessionId: creator.sessionId }, [
             syncPayload.threadId,

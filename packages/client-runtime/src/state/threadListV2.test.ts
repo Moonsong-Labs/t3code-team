@@ -183,19 +183,33 @@ describe("hasUnreadLatestEvent", () => {
         { now: NOW },
       ),
     ).toBe(true);
-    // An active child subagent request stays unread even when parent updatedAt was already visited.
+    // An active child subagent request is unread until visited at or after the child's request timestamp.
     expect(
       hasUnreadLatestEvent(
         {
           ...baseThread,
           latestRun: { ...baseThread.latestRun, status: "running" as const, completedAt: null },
           pendingSubagentRequest: "approval" as const,
+          pendingSubagentRequestAt: "2026-06-01T10:06:00.000Z",
           updatedAt: "2026-06-01T10:05:00.000Z",
           lastVisitedAt: "2026-06-01T10:05:00.000Z",
         },
         { now: NOW },
       ),
     ).toBe(true);
+    expect(
+      hasUnreadLatestEvent(
+        {
+          ...baseThread,
+          latestRun: { ...baseThread.latestRun, status: "running" as const, completedAt: null },
+          pendingSubagentRequest: "approval" as const,
+          pendingSubagentRequestAt: "2026-06-01T10:06:00.000Z",
+          updatedAt: "2026-06-01T10:05:00.000Z",
+          lastVisitedAt: "2026-06-01T10:06:00.000Z",
+        },
+        { now: NOW },
+      ),
+    ).toBe(false);
     // Personal Team text-only shared threads use updatedAt vs member lastVisitedAt.
     expect(
       hasUnreadLatestEvent(

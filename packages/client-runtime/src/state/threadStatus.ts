@@ -43,6 +43,7 @@ export type ThreadUnreadLatestEventInput = ThreadSnoozeShell &
   Pick<EnvironmentThreadShell, "latestRun" | "updatedAt" | "settledOverride"> & {
     readonly providerInstanceId?: string | undefined;
     readonly lastVisitedAt?: string | null | undefined;
+    readonly pendingSubagentRequestAt?: string | null | undefined;
   };
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
@@ -97,18 +98,25 @@ export function hasUnreadLatestEvent(
       return true;
     }
   }
-  if (thread.pendingSubagentRequest != null) {
-    return true;
-  }
   const hasPendingOtherAttention =
     thread.hasPendingApprovals || (thread.pendingGuestMessageCount ?? 0) > 0;
-  if (thread.hasPendingUserInput || hasPendingOtherAttention) {
+  if (
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null ||
+    hasPendingOtherAttention
+  ) {
     if (!thread.lastVisitedAt) return true;
     const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
     if (Number.isNaN(lastVisitedAtMs)) return true;
     if (thread.hasPendingUserInput) {
       const questionAtMs = Date.parse(thread.pendingUserInputAt ?? thread.updatedAt);
       if (!Number.isNaN(questionAtMs) && questionAtMs > lastVisitedAtMs) {
+        return true;
+      }
+    }
+    if (thread.pendingSubagentRequest != null) {
+      const subagentRequestAtMs = Date.parse(thread.pendingSubagentRequestAt ?? thread.updatedAt);
+      if (!Number.isNaN(subagentRequestAtMs) && subagentRequestAtMs > lastVisitedAtMs) {
         return true;
       }
     }

@@ -2239,12 +2239,14 @@ const make = Effect.gen(function* () {
           : [],
       threadVisits:
         currentMember?.status === "active"
-          ? (yield* repository
-              .listThreadVisits(team.id, currentMember.id)
-              .pipe(Effect.mapError(toInternalError))).filter((visit) =>
-              team.teamType === "personal"
-                ? readableThreadIds.has(visit.threadId)
-                : !attributedThreadIds.has(visit.threadId) || readableThreadIds.has(visit.threadId),
+          ? yield* Effect.filter(
+              yield* repository
+                .listThreadVisits(team.id, currentMember.id)
+                .pipe(Effect.mapError(toInternalError)),
+              (visit) =>
+                attributedThreadIds.has(visit.threadId)
+                  ? Effect.succeed(readableThreadIds.has(visit.threadId))
+                  : canActorReadThread(sessionActor(sessionId), visit.threadId),
             )
           : [],
       latestTurnAttributions,
@@ -8872,6 +8874,21 @@ const make = Effect.gen(function* () {
         memberId: actor.id,
         threadId: input.payload.threadId,
       });
+      if (team.teamType === "personal") {
+        const baselineVisitChanged = yield* repository
+          .upsertThreadVisit({
+            teamId: team.id,
+            memberId: actor.id,
+            threadId: input.payload.threadId,
+            lastVisitedAt: nowIso,
+            monotonic: true,
+            now: nowIso,
+          })
+          .pipe(Effect.mapError(toInternalError));
+        if (baselineVisitChanged) {
+          yield* publishVisit(actor.id, input.payload.threadId, nowIso);
+        }
+      }
     }
     return { threadId: input.payload.threadId, isFollowing: true } satisfies TeamThreadFollowResult;
   }, threadFollowSnoozeLock);
@@ -12234,7 +12251,7 @@ const make = Effect.gen(function* () {
             memberId: actor.id,
             threadId: input.payload.threadId,
             lastVisitedAt: normalizedVisitedAt,
-            monotonic: false,
+            monotonic: true,
             now: nowIso,
           })
           .pipe(Effect.mapError(toInternalError));

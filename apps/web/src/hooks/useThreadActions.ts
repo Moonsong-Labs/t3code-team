@@ -42,7 +42,7 @@ import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
-import { readTeamThreadWorkspacePermissions } from "../state/team";
+import { readTeamThreadLocation, readTeamThreadWorkspacePermissions } from "../state/team";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
@@ -254,6 +254,17 @@ function useMarkThreadUnread() {
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
+      const teamLocation = readTeamThreadLocation(target.environmentId, target.threadId);
+      if (
+        teamLocation !== null &&
+        teamLocation.teamEnvironmentId !== target.environmentId &&
+        readEnvironmentServerConfigLoaded(teamLocation.teamEnvironmentId)
+      ) {
+        void markThreadUnreadMutation({
+          environmentId: teamLocation.teamEnvironmentId,
+          input: { threadId: target.threadId },
+        });
+      }
       return;
     }
     const thread = readThreadShell(target);

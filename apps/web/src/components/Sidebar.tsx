@@ -547,7 +547,9 @@ function useSidebarThreads(input: {
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const workspaceTeamThreads = (() => {
     if (!input.teamWorkspaceActive) {
-      return threads;
+      return threads.map((thread) =>
+        overlayTeamSidebarThreadSnooze(thread, teamStatesByEnvironment),
+      );
     }
     const liveLocalThreadKeys = new Set<string>();
     for (const thread of threads) {

@@ -29,6 +29,7 @@ interface VisitedShell {
   readonly hasPendingUserInput?: boolean | undefined;
   readonly pendingUserInputAt?: string | null | undefined;
   readonly pendingSubagentRequest?: string | null | undefined;
+  readonly pendingSubagentRequestAt?: string | null | undefined;
   readonly pendingGuestMessageCount?: number | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
@@ -209,6 +210,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           shell.latestRun?.completedAt,
           shell.latestUserMessageAt,
           shell.hasPendingUserInput === true ? shell.pendingUserInputAt : null,
+          shell.pendingSubagentRequest != null ? shell.pendingSubagentRequestAt : null,
         ]) {
           if (!candidate) continue;
           const candidateMs = Date.parse(candidate);
@@ -312,16 +314,22 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const hasUnseenUserMessage =
           !Number.isNaN(latestUserMessageAtMs) && latestUserMessageAtMs > seenAtMs;
         const hasPendingUserInput = shell.hasPendingUserInput === true;
+        const hasPendingSubagentRequest = shell.pendingSubagentRequest != null;
         const hasPendingOtherAttention =
-          shell.hasPendingApprovals === true ||
-          shell.pendingSubagentRequest != null ||
-          (shell.pendingGuestMessageCount ?? 0) > 0;
+          shell.hasPendingApprovals === true || (shell.pendingGuestMessageCount ?? 0) > 0;
         const userInputAtMs =
           hasPendingUserInput && shell.pendingUserInputAt
             ? Date.parse(shell.pendingUserInputAt)
             : shellUpdatedAtMs;
+        const subagentRequestAtMs =
+          hasPendingSubagentRequest && shell.pendingSubagentRequestAt
+            ? Date.parse(shell.pendingSubagentRequestAt)
+            : shellUpdatedAtMs;
         const hasUnseenAttention =
           (hasPendingUserInput && !Number.isNaN(userInputAtMs) && userInputAtMs > seenAtMs) ||
+          (hasPendingSubagentRequest &&
+            !Number.isNaN(subagentRequestAtMs) &&
+            subagentRequestAtMs > seenAtMs) ||
           (hasPendingOtherAttention && shellUpdatedAtMs > seenAtMs);
         if (
           retryPending ||

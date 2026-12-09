@@ -42,6 +42,7 @@ import {
   resolveTeamThreadCreatorPseudo,
 } from "@t3tools/client-runtime/team";
 import { useTeamStatesByEnvironment } from "../state/team";
+import { overlayTeamSidebarThreadSnooze } from "./team/threadSnooze";
 import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
@@ -129,12 +130,15 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const rawThreads = useVisibleThreadShells();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
   const { projectByKey } = useProjectLookups();
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const threads = rawThreads.map((thread) =>
+    overlayTeamSidebarThreadSnooze(thread, teamStatesByEnvironment),
+  );
   return buildThreadActionItems(
     {
       threads,

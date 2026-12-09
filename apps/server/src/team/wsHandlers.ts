@@ -756,7 +756,7 @@ export const adaptThreadStreamForSession = <E, R>(
                       change.type === "memberPin" ||
                       change.type === "memberVisit") &&
                     change.threadId === threadId
-                      ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
+                      ? teamService.shouldRefreshShellForAccessChange(sessionId, change, options)
                       : Effect.succeed(false),
                   ),
                   Stream.mapEffect(() => Stream.runHead(snapshot)),
