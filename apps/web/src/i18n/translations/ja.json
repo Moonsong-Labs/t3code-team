@@ -21374,7 +21374,7 @@
   "6d53dd2a4ecee34f": "GitHub OAuth / GitHub App の設定を削除しますか？",
   "d30ce4be34ba1c5b": "このチームのワンクリックGitHubサインインが無効になります。メンバーは引き続き個人アクセストークンで接続できます。",
   "e20e53657b3ba883": "GitHub OAuth 設定を削除しました",
-  "ce62afe455eec96e": "Members can still connect using personal access tokens (fine-grained or classic).",
+  "ce62afe455eec96e": "メンバーはパーソナルアクセストークン（Fine-grained または Classic）を使用して接続することもできます。",
   "1c45477f15cdd7cc": "GitHub OAuth 設定を削除できませんでした",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "GitHub を開いてサインインを完了してください",
@@ -21416,7 +21416,7 @@
   "411d302302f83051": "GitHub の認可が期限切れまたは取り消されました。ターンごとの GitHub アクセスを復元するには再度サインインしてください。",
   "21663a51f2c06dbb": "確認コード",
   "5a5873fe2c387cee": "GitHub プロフィールから取得",
-  "7fbee08d4949b6e6": "github_pat_… or ghp_…",
+  "7fbee08d4949b6e6": "github_pat_… または ghp_…",
   "a78b7905341298ad": "GitHub OAuth / GitHub App サインイン",
   "04ff3af930ff7ce3": "チーム用の GitHub App（短命トークンの自動更新に対応するため推奨）または OAuth App を設定し、メンバーがワンクリックまたはデバイスコードでサインインできるようにします。Client Secret は Team Server 上に暗号化して保存され、クライアントには送信されません。",
   "bc50774f06383477": "Iv1.… または Ov23li…",
@@ -21434,19 +21434,19 @@
   "821cecadca691013": "再接続が必要",
   "a353fa63329261b6": "自動更新",
   "eb552c82c8ad8099": [
-    "This classic token does not include the ",
+    "この Classic トークンには ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Git push and pull requests may fail until you regenerate it with ",
+    " スコープが含まれていません。",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " access."
+    " 権限を付与して再生成するまで、Git push やプルリクエストが失敗する場合があります。"
   ],
   "aeec2d57940fdca9": "チームの GitHub App でサインイン",
   "919cd7abe971759c": "チームの GitHub OAuth App でサインイン",
@@ -21474,10 +21474,10 @@
   "85058b8e1471703a": "Git 作成者名（任意）",
   "9bfef6687f3a74af": "Git 作成者メール（任意）",
   "fc339e6e299073f9": "代わりに個人アクセストークンを使用",
-  "820666bcb1b60be0": "Personal access token (fine-grained or classic)",
-  "e3992481b8a66c22": "Rotate personal access token (fine-grained or classic)",
-  "549a49185a9b9e17": "Detected fine-grained personal access token.",
-  "ecece5fc648b859c": "Detected classic (legacy) personal access token.",
+  "820666bcb1b60be0": "パーソナルアクセストークン（Fine-grained または Classic）",
+  "e3992481b8a66c22": "パーソナルアクセストークンを更新（Fine-grained または Classic）",
+  "549a49185a9b9e17": "Fine-grained パーソナルアクセストークンを検出しました。",
+  "ecece5fc648b859c": "Classic（レガシー）パーソナルアクセストークンを検出しました。",
   "3692f4e35b3dba13": "GitHub Enterprise API URL を隠す",
   "22f7f412cb273f97": "GitHub Enterprise API URL",
   "240d4ea51dc1bb04": "検証しています…",
@@ -21508,84 +21508,95 @@
     }
   ],
   "c1dab763968625ff": [
-    "This classic token does not include the ",
+    "この Classic トークンには ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Scheduled task pushes and pull requests may fail until you regenerate it with ",
+    " スコープが含まれていません。",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " ",
-    "access."
+    " 権限を付与して再生成するまで、スケジュールタスクの push やプルリクエストが失敗する場合があります。"
   ],
-  "c788c6a07aee0a17": "Rotate automation personal access token (fine-grained or classic)",
-  "f07331f8a662af94": "Automation personal access token (fine-grained or classic)",
+  "c788c6a07aee0a17": "自動化用パーソナルアクセストークンを更新（Fine-grained または Classic）",
+  "f07331f8a662af94": "自動化用パーソナルアクセストークン（Fine-grained または Classic）",
   "8dc0889826d9916c": "Enterprise / Git 作成者オプションを隠す",
   "381435f0ee4f3c47": "Enterprise API URL と Git 作成者オプション",
   "a09d04e960f82de8": "自動化アカウントを更新",
   "8135a929e48bfbe8": "自動化アカウントを保存",
-  "5fa56b7f70511c23": "Clipboard API is unavailable while copying the repository list.",
-  "1d7b420f6930ea6e": "Failed to copy the repository list.",
-  "620380e14946cdbb": "Copy list",
-  "06818888f8defee7": "Hide token setup guide",
-  "db357b29bc93d3ee": "How to configure a GitHub token (fine-grained or classic)",
-  "5d1b1022782b2451": "Fine-grained token (recommended)",
-  "4fc0072e5a3a9fc9": "Classic (legacy) token",
-  "a2bad94883b5dc22": "Create fine-grained token",
-  "e24ca76bdf05d2e9": "Create classic token",
-  "b6fce3d5a6b15af0": "Inferred from your team's projects",
-  "8bac8ba09cba956b": "Detecting GitHub repositories from team projects…",
-  "0ccb4c7e91fb964f": "No GitHub repositories were detected from your team's projects yet. Choose the organization or account that owns your team's repositories and select each repository your team works on.",
-  "8ec99c9b118a01e3": [
-    "Your team's projects span multiple GitHub organizations or accounts (",
+  "5fa56b7f70511c23": "リポジトリ一覧のコピー中にクリップボード API を利用できません。",
+  "1d7b420f6930ea6e": "リポジトリ一覧のコピーに失敗しました。",
+  "620380e14946cdbb": "一覧をコピー",
+  "06818888f8defee7": "トークン設定ガイドを隠す",
+  "db357b29bc93d3ee": "GitHub トークンの設定方法（Fine-grained / Classic）",
+  "5d1b1022782b2451": "Fine-grained トークン（推奨）",
+  "4fc0072e5a3a9fc9": "Classic（レガシー）トークン",
+  "a2bad94883b5dc22": "Fine-grained トークンを作成",
+  "e24ca76bdf05d2e9": "Classic トークンを作成",
+  "b6fce3d5a6b15af0": "チームのプロジェクトから推定",
+  "8bac8ba09cba956b": "チームのプロジェクトから GitHub リポジトリを検出中…",
+  "0ccb4c7e91fb964f": "チームのプロジェクトから GitHub リポジトリはまだ検出されていません。チームのリポジトリを所有する Organization またはアカウントを選び、対象リポジトリを選択してください。",
+  "1cef3ba6b688cab2": [
+    "チームのプロジェクトは複数の GitHub ホスト（",
     {
       "i": 1,
       "v": "v"
     },
-    "). A fine-grained token can only target one resource owner. Use a classic (legacy) token to cover all of them with one token, or pick the primary resource owner below."
+    "）にまたがっています。1 つのトークンで認証できるのは 1 つの GitHub ホストのみのため、ホストごとに別の認証情報と対応する Enterprise API URL を設定してください。"
   ],
-  "7e35238614d09609": "Switch to classic token guide",
+  "b3cf1d756d853b88": [
+    "同一ホスト上に複数の GitHub Organization またはアカウントがあります（",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "）。Fine-grained トークンは 1 つの Resource owner のみ指定できます。同一ホスト上の複数 Organization をカバーするには Classic（レガシー）トークンを使用してください。"
+  ],
+  "8ec99c9b118a01e3": [
+    "チームのプロジェクトは複数の GitHub Organization またはアカウント（",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "）にまたがっています。Fine-grained トークンは 1 つの Resource owner しか指定できません。1 つで全体をカバーするには Classic（レガシー）トークンを使用するか、下の主な Resource owner を選択してください。"
+  ],
+  "7e35238614d09609": "Classic トークンガイドに切り替え",
   "a15eee0e8518c9d0": "Resource owner:",
-  "d0f14a32e4082ea8": "Repositories:",
-  "f1c1709757804ab1": "Fine-grained personal access token settings",
+  "d0f14a32e4082ea8": "リポジトリ:",
+  "f1c1709757804ab1": "Fine-grained パーソナルアクセストークンの設定",
   "f23f74aedfa5d5f5": [
-    "Set ",
     {
       "t": "strong",
       "i": 1,
       "c": "Resource owner"
     },
-    " to the organization or account listed above (if an organization requires approval, an org admin may need to approve the token)."
+    " に上記の Organization またはアカウントを設定します（承認が必要な Organization では管理者の承認が必要になる場合があります）。"
   ],
   "e1125500feba2080": [
-    "Under ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository access"
     },
-    ", select",
-    " ",
+    " で ",
     {
       "t": "strong",
       "i": 2,
       "c": "Only select repositories"
     },
-    " and pick the repositories listed above."
+    " を選び、上記のリポジトリを選択します。"
   ],
   "fe8b3404bd52f572": [
-    "Under ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository permissions"
     },
-    ", grant:"
+    " で以下を付与します:"
   ],
   "014baf6f40c966a6": [
     {
@@ -21593,7 +21604,7 @@
       "i": 1,
       "c": "Contents"
     },
-    ": Read and write (clone, fetch, push commits and branches)"
+    ": Read and write（クローン、fetch、コミット・ブランチの push）"
   ],
   "cf46b353f32cc460": [
     {
@@ -21601,7 +21612,7 @@
       "i": 1,
       "c": "Pull requests"
     },
-    ": Read and write (create, review, comment, and merge PRs)"
+    ": Read and write（PR の作成・レビュー・コメント・マージ）"
   ],
   "e5b4777a84301622": [
     {
@@ -21609,7 +21620,45 @@
       "i": 1,
       "c": "Issues"
     },
-    ": Read and write (read and update issues)"
+    ": Read and write（Issue の閲覧・更新）"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only（PR のチェック実行と CI ステータスの取得）"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only（外部 CI コミットステータスの取得）"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only（ワークフロー実行と CI ログの取得）"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write（任意、",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    " 配下へ変更を push する場合のみ）"
   ],
   "c2e9a8cea9e8a58c": [
     {
@@ -21617,53 +21666,31 @@
       "i": 1,
       "c": "Metadata"
     },
-    ": Read-only (selected automatically)"
-  ],
-  "b7795f462d901683": [
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "Actions"
-    },
-    " / ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "Workflows"
-    },
-    ": Read-only for CI checks, or Read and write if pushing changes under",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": ".github/workflows"
-    }
+    ": Read-only（自動選択）"
   ],
   "451641381baa038f": [
-    "Under ",
     {
       "t": "strong",
       "i": 1,
       "c": "Account permissions"
     },
-    " (optional), set",
-    " ",
+    "（任意）で ",
     {
       "t": "strong",
       "i": 2,
       "c": "Email addresses"
     },
-    " to Read-only so T3 Code can auto-fill your verified git commit email."
+    " を Read-only にすると、T3 Code が認証済み Git コミット用メールアドレスを自動入力できます。"
   ],
-  "79aa3ed69ba69d47": "Classic (legacy) personal access token settings",
+  "79aa3ed69ba69d47": "Classic（レガシー）パーソナルアクセストークンの設定",
   "62ca54896f6d8a6f": [
-    "Classic tokens (",
+    "Classic トークン（",
     {
       "t": "code",
       "i": 1,
       "c": "ghp_…"
     },
-    " or legacy 40-character tokens) work across multiple GitHub organizations in a single token and on older GitHub Enterprise servers."
+    " または従来の 40 文字トークン）は 1 つで複数の GitHub Organization や古い GitHub Enterprise Server に対応します。"
   ],
   "b7bba7ba57816649": [
     {
@@ -21671,13 +21698,13 @@
       "i": 1,
       "c": "repo"
     },
-    ": required for private repositories, pushing branches, pull requests, and issues (use ",
+    ": プライベートリポジトリ、ブランチの push、プルリクエスト、Issue に必須（すべて公開リポジトリの場合は ",
     {
       "t": "code",
       "i": 2,
       "c": "public_repo"
     },
-    " if all team repositories are public)."
+    " を使用）。"
   ],
   "5117b7f5b8590f88": [
     {
@@ -21685,14 +21712,13 @@
       "i": 1,
       "c": "workflow"
     },
-    ": optional, only needed when pushing edits to",
-    " ",
+    ": 任意、",
     {
       "t": "code",
       "i": 2,
       "c": ".github/workflows"
     },
-    "."
+    " の編集を push する場合のみ必要です。"
   ],
   "927223dc66d6641f": [
     {
@@ -21700,38 +21726,35 @@
       "i": 1,
       "c": "read:org"
     },
-    " and ",
+    " と ",
     {
       "t": "code",
       "i": 2,
       "c": "user:email"
     },
-    ": optional, for organization metadata and auto-filling your verified git commit email."
+    ": 任意、Organization メタデータ取得および認証済み Git コミット用メールの自動入力用。"
   ],
   "94b7ee8018ceb3c2": [
-    "If ",
     {
       "i": 1,
       "v": "v"
     },
-    " enforces SAML SSO, click",
-    " ",
+    " で SAML SSO が必須の場合、トークン生成後に GitHub 上でトークン横の ",
     {
       "t": "strong",
       "i": 2,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " をクリックしてください。"
   ],
   "9c7dddd0f98164d4": [
-    "If your organization enforces SAML SSO, click",
-    " ",
+    "Organization で SAML SSO が必須の場合、トークン生成後に GitHub 上でトークン横の ",
     {
       "t": "strong",
       "i": 1,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " をクリックしてください。"
   ],
   "7137e9ff6a045eac": [["teamName"], " にサインインしました"],
   "7e93db46be187236": "Join team",

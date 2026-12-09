@@ -11,16 +11,26 @@ import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityR
 
 const REPOSITORY_RESOLVE_CONCURRENCY = 6;
 
+function normalizeGitHubHost(hostname: string, port: string): string {
+  const lower = hostname.toLowerCase();
+  let normalizedHostname = lower;
+  if (lower === "api.github.com" || lower === "github.com") {
+    normalizedHostname = "github.com";
+  } else {
+    const gheCloudApiMatch = /^api\.(.+\.ghe\.com)$/.exec(lower);
+    if (gheCloudApiMatch?.[1]) {
+      normalizedHostname = gheCloudApiMatch[1];
+    }
+  }
+  return port ? `${normalizedHostname}:${port}` : normalizedHostname;
+}
+
 function gitHubHostFromBaseUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    const hostname = parsed.hostname.toLowerCase();
-    if (hostname === "api.github.com" || hostname === "github.com") {
-      return "github.com";
-    }
-    return parsed.host.toLowerCase();
+    return normalizeGitHubHost(parsed.hostname, parsed.port);
   } catch {
     return null;
   }
@@ -43,21 +53,88 @@ function isSafeRepoSegment(segment: string): boolean {
   return segment.length > 0 && !segment.includes("/") && !/\s/.test(segment);
 }
 
+function primaryHostFromIdentity(identity: RepositoryIdentity): string | null {
+  if (identity.webUrl) {
+    try {
+      const parsed = new URL(identity.webUrl.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.host.toLowerCase();
+      }
+    } catch {
+      // Fall through to canonicalKey.
+    }
+  }
+  const canonicalParts = identity.canonicalKey
+    .trim()
+    .split("/")
+    .filter((part) => part.length > 0);
+  return canonicalParts.length >= 3 ? canonicalParts[0]!.toLowerCase() : null;
+}
+
 function extractGitHubRepoFromIdentity(
   identity: RepositoryIdentity | null | undefined,
   knownGitHubHosts: ReadonlySet<string>,
 ): ParsedGitHubRepo | null {
   if (!identity) return null;
 
+  // Match repositoryGroupingKeyOf / TeamService.assignProject: forked checkouts prefer `origin`
+  // (the team's push repository) over `upstream` so PAT guidance never tells teammates to grant
+  // write access to an upstream repository they do not own.
+  if (identity.origin) {
+    const originParts = identity.origin.canonicalKey
+      .trim()
+      .split("/")
+      .filter((part) => part.length > 0);
+    if (originParts.length !== 3) return null;
+    const host = originParts[0]!.toLowerCase();
+    const primaryHost = primaryHostFromIdentity(identity);
+    const isGitHub =
+      host === "github.com" ||
+      knownGitHubHosts.has(host) ||
+      (identity.provider === "github" && primaryHost === host);
+    if (!isGitHub) return null;
+
+    let displayOwner: string | null = null;
+    let displayName: string | null = null;
+    if (identity.origin.displayName) {
+      const displayParts = identity.origin.displayName
+        .trim()
+        .split("/")
+        .filter((part) => part.length > 0);
+      if (
+        displayParts.length === 2 &&
+        displayParts[0]!.toLowerCase() === originParts[1]!.toLowerCase() &&
+        cleanRepoName(displayParts[1]!).toLowerCase() ===
+          cleanRepoName(originParts[2]!).toLowerCase()
+      ) {
+        displayOwner = displayParts[0]!;
+        displayName = cleanRepoName(displayParts[1]!);
+      }
+    }
+
+    const owner = displayOwner ?? originParts[1]!.trim();
+    const name = displayName ?? cleanRepoName(originParts[2]!);
+    if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(name)) return null;
+    return {
+      host,
+      owner,
+      name,
+      webUrl: `https://${host}/${owner}/${name}`,
+      preservesCase: displayOwner !== null && displayName !== null,
+    };
+  }
+
   let host: string | null = null;
   let urlOwner: string | null = null;
   let urlName: string | null = null;
+  let validatedWebUrl: string | null = null;
 
   if (identity.webUrl) {
     try {
-      const parsed = new URL(identity.webUrl);
+      const parsed = new URL(identity.webUrl.trim());
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         host = parsed.host.toLowerCase();
+        validatedWebUrl = parsed.toString().replace(/\/+$/, "");
         const parts = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/");
         if (parts.length === 2 && parts[0] && parts[1]) {
           urlOwner = parts[0];
@@ -69,7 +146,10 @@ function extractGitHubRepoFromIdentity(
     }
   }
 
-  const canonicalParts = identity.canonicalKey.split("/").filter((part) => part.length > 0);
+  const canonicalParts = identity.canonicalKey
+    .trim()
+    .split("/")
+    .filter((part) => part.length > 0);
   if (host === null && canonicalParts.length >= 3) {
     host = canonicalParts[0]!.toLowerCase();
   }
@@ -86,7 +166,7 @@ function extractGitHubRepoFromIdentity(
   if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(name)) return null;
 
   const preservesCase = Boolean(identity.owner?.trim() || urlOwner);
-  const webUrl = identity.webUrl?.trim() || `https://${host}/${owner}/${name}`;
+  const webUrl = validatedWebUrl ?? `https://${host}/${owner}/${name}`;
   return { host, owner, name, webUrl, preservesCase };
 }
 

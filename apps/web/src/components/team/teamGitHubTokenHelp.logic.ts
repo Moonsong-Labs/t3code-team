@@ -31,45 +31,121 @@ function isSafeRepoSegment(segment: string): boolean {
   return segment.length > 0 && !segment.includes("/") && !/\s/.test(segment);
 }
 
+function hasMixedCase(value: string): boolean {
+  return value !== value.toLowerCase();
+}
+
+function normalizeGitHubHost(hostname: string, port: string): string {
+  const lower = hostname.toLowerCase();
+  let normalizedHostname = lower;
+  if (lower === "api.github.com" || lower === "github.com") {
+    normalizedHostname = "github.com";
+  } else {
+    const gheCloudApiMatch = /^api\.(.+\.ghe\.com)$/.exec(lower);
+    if (gheCloudApiMatch?.[1]) {
+      normalizedHostname = gheCloudApiMatch[1];
+    }
+  }
+  return port ? `${normalizedHostname}:${port}` : normalizedHostname;
+}
+
 function gitHubHostFromUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl) return null;
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-    const hostname = parsed.hostname.toLowerCase();
-    if (hostname === "api.github.com" || hostname === "github.com") {
-      return "github.com";
-    }
-    return parsed.host.toLowerCase();
+    return normalizeGitHubHost(parsed.hostname, parsed.port);
   } catch {
     return null;
   }
 }
 
+function webOriginFromUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return `${parsed.protocol}//${normalizeGitHubHost(parsed.hostname, parsed.port)}`;
+  } catch {
+    return null;
+  }
+}
+
+function configuredWebOrigin(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    return `${parsed.protocol}//${parsed.host.toLowerCase()}`;
+  } catch {
+    return null;
+  }
+}
+
+function matchesConfiguredGitHubAppHost(
+  apiUrl: string,
+  githubAppApiBaseUrl: string | null | undefined,
+  githubAppWebBaseUrl: string | null | undefined,
+): boolean {
+  const apiHost = gitHubHostFromUrl(apiUrl);
+  if (apiHost === null) return false;
+  const appApiHost = gitHubHostFromUrl(githubAppApiBaseUrl);
+  if (appApiHost !== null && appApiHost === apiHost) return true;
+  const appWebHost = gitHubHostFromUrl(githubAppWebBaseUrl);
+  return appWebHost !== null && appWebHost === apiHost;
+}
+
 export function resolveGitHubWebBaseUrl(input: {
-  readonly apiBaseUrl?: string | null | undefined;
+  readonly explicitApiBaseUrl?: string | null | undefined;
+  readonly savedApiBaseUrl?: string | null | undefined;
+  readonly githubAppApiBaseUrl?: string | null | undefined;
   readonly githubAppWebBaseUrl?: string | null | undefined;
   readonly inferredRepositories?: ReadonlyArray<TeamInferredGitHubRepository> | undefined;
 }): string {
-  const fromApi = gitHubHostFromUrl(input.apiBaseUrl);
-  if (fromApi !== null && fromApi !== "github.com") {
-    try {
-      const parsed = new URL(input.apiBaseUrl!.trim());
-      return `${parsed.protocol}//${parsed.host}`;
-    } catch {
-      return `https://${fromApi}`;
-    }
-  }
-  if (input.githubAppWebBaseUrl?.trim()) {
-    try {
-      const parsed = new URL(input.githubAppWebBaseUrl.trim());
-      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-        return `${parsed.protocol}//${parsed.host}`;
+  const appWebOrigin = configuredWebOrigin(input.githubAppWebBaseUrl);
+
+  const explicitApi = input.explicitApiBaseUrl?.trim();
+  if (explicitApi) {
+    const explicitWeb = webOriginFromUrl(explicitApi);
+    if (explicitWeb !== null) {
+      if (
+        appWebOrigin !== null &&
+        matchesConfiguredGitHubAppHost(
+          explicitApi,
+          input.githubAppApiBaseUrl,
+          input.githubAppWebBaseUrl,
+        )
+      ) {
+        return appWebOrigin;
       }
-    } catch {
-      // Fall through to inferred host / default.
+      return explicitWeb;
     }
   }
+
+  const savedApi = input.savedApiBaseUrl?.trim();
+  if (savedApi) {
+    const savedHost = gitHubHostFromUrl(savedApi);
+    if (savedHost !== null) {
+      if (
+        appWebOrigin !== null &&
+        matchesConfiguredGitHubAppHost(
+          savedApi,
+          input.githubAppApiBaseUrl,
+          input.githubAppWebBaseUrl,
+        )
+      ) {
+        return appWebOrigin;
+      }
+      if (savedHost !== "github.com") {
+        return webOriginFromUrl(savedApi) ?? `https://${savedHost}`;
+      }
+    }
+  }
+
+  if (appWebOrigin !== null) {
+    return appWebOrigin;
+  }
+
   const hosts = new Set((input.inferredRepositories ?? []).map((repo) => repo.host.toLowerCase()));
   if (hosts.size === 1) {
     const [onlyHost] = hosts;
@@ -106,6 +182,24 @@ export function hasClassicPatRepoScope(
   return identity.tokenScopes.includes("repo") || identity.tokenScopes.includes("public_repo");
 }
 
+function primaryHostFromIdentity(identity: RepositoryIdentity): string | null {
+  if (identity.webUrl) {
+    try {
+      const parsed = new URL(identity.webUrl.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.host.toLowerCase();
+      }
+    } catch {
+      // Fall through to canonicalKey.
+    }
+  }
+  const canonicalParts = identity.canonicalKey
+    .trim()
+    .split("/")
+    .filter((part) => part.length > 0);
+  return canonicalParts.length >= 3 ? canonicalParts[0]!.toLowerCase() : null;
+}
+
 function extractClientRepoFromIdentity(
   identity: RepositoryIdentity | null | undefined,
   knownHosts: ReadonlySet<string>,
@@ -117,14 +211,61 @@ function extractClientRepoFromIdentity(
   readonly preservesCase: boolean;
 } | null {
   if (!identity) return null;
+
+  if (identity.origin) {
+    const originParts = identity.origin.canonicalKey
+      .trim()
+      .split("/")
+      .filter((part) => part.length > 0);
+    if (originParts.length !== 3) return null;
+    const host = originParts[0]!.toLowerCase();
+    const primaryHost = primaryHostFromIdentity(identity);
+    const isGitHub =
+      host === "github.com" ||
+      knownHosts.has(host) ||
+      (identity.provider === "github" && primaryHost === host);
+    if (!isGitHub) return null;
+
+    let displayOwner: string | null = null;
+    let displayName: string | null = null;
+    if (identity.origin.displayName) {
+      const displayParts = identity.origin.displayName
+        .trim()
+        .split("/")
+        .filter((part) => part.length > 0);
+      if (
+        displayParts.length === 2 &&
+        displayParts[0]!.toLowerCase() === originParts[1]!.toLowerCase() &&
+        cleanRepoName(displayParts[1]!).toLowerCase() ===
+          cleanRepoName(originParts[2]!).toLowerCase()
+      ) {
+        displayOwner = displayParts[0]!;
+        displayName = cleanRepoName(displayParts[1]!);
+      }
+    }
+
+    const owner = displayOwner ?? originParts[1]!.trim();
+    const name = displayName ?? cleanRepoName(originParts[2]!);
+    if (!isSafeRepoSegment(owner) || !isSafeRepoSegment(name)) return null;
+    return {
+      host,
+      owner,
+      name,
+      webUrl: `https://${host}/${owner}/${name}`,
+      preservesCase: displayOwner !== null && displayName !== null,
+    };
+  }
+
   let host: string | null = null;
   let urlOwner: string | null = null;
   let urlName: string | null = null;
+  let validatedWebUrl: string | null = null;
   if (identity.webUrl) {
     try {
-      const parsed = new URL(identity.webUrl);
+      const parsed = new URL(identity.webUrl.trim());
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         host = parsed.host.toLowerCase();
+        validatedWebUrl = parsed.toString().replace(/\/+$/, "");
         const parts = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/");
         if (parts.length === 2 && parts[0] && parts[1]) {
           urlOwner = parts[0];
@@ -135,7 +276,10 @@ function extractClientRepoFromIdentity(
       // Fall back to canonicalKey below.
     }
   }
-  const canonicalParts = identity.canonicalKey.split("/").filter((part) => part.length > 0);
+  const canonicalParts = identity.canonicalKey
+    .trim()
+    .split("/")
+    .filter((part) => part.length > 0);
   if (host === null && canonicalParts.length >= 3) {
     host = canonicalParts[0]!.toLowerCase();
   }
@@ -149,7 +293,7 @@ function extractClientRepoFromIdentity(
     host,
     owner,
     name,
-    webUrl: identity.webUrl?.trim() || `https://${host}/${owner}/${name}`,
+    webUrl: validatedWebUrl ?? `https://${host}/${owner}/${name}`,
     preservesCase: Boolean(identity.owner?.trim() || urlOwner),
   };
 }
@@ -229,11 +373,15 @@ export function mergeInferredGitHubRepositories(input: {
     const key = `${repo.host.toLowerCase()}/${repo.owner.toLowerCase()}/${repo.name.toLowerCase()}`;
     const existing = byKey.get(key);
     if (existing) {
-      if (!existing.preservesCase && repo.preservesCase) {
-        existing.owner = repo.owner;
-        existing.name = repo.name;
+      const upgradesCase =
+        (!existing.preservesCase && repo.preservesCase) ||
+        (!hasMixedCase(existing.owner) && hasMixedCase(repo.owner)) ||
+        (!hasMixedCase(existing.name) && hasMixedCase(repo.name));
+      if (upgradesCase) {
+        existing.owner = hasMixedCase(repo.owner) ? repo.owner : existing.owner;
+        existing.name = hasMixedCase(repo.name) ? repo.name : existing.name;
         existing.webUrl = repo.webUrl;
-        existing.preservesCase = true;
+        existing.preservesCase = existing.preservesCase || repo.preservesCase;
       }
       for (const title of projectTitles) {
         if (title.trim()) existing.projectTitles.add(title.trim());
@@ -251,7 +399,13 @@ export function mergeInferredGitHubRepositories(input: {
   };
 
   for (const repo of input.serverRepositories) {
-    upsert({ ...repo, preservesCase: true }, repo.projectTitles);
+    upsert(
+      {
+        ...repo,
+        preservesCase: hasMixedCase(repo.owner) || hasMixedCase(repo.name),
+      },
+      repo.projectTitles,
+    );
   }
 
   const assignedProjectIds = new Set(input.assignments.map((assignment) => assignment.projectId));
@@ -310,7 +464,7 @@ export function groupInferredGitHubRepositoriesByOwner(
     string,
     {
       readonly host: string;
-      readonly owner: string;
+      owner: string;
       readonly repositories: Array<TeamInferredGitHubRepository>;
     }
   >();
@@ -318,6 +472,9 @@ export function groupInferredGitHubRepositoriesByOwner(
     const key = `${repo.host.toLowerCase()}/${repo.owner.toLowerCase()}`;
     const existing = byOwner.get(key);
     if (existing) {
+      if (!hasMixedCase(existing.owner) && hasMixedCase(repo.owner)) {
+        existing.owner = repo.owner;
+      }
       existing.repositories.push(repo);
     } else {
       byOwner.set(key, { host: repo.host, owner: repo.owner, repositories: [repo] });

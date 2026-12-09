@@ -234,41 +234,67 @@ export function TeamGitHubSettingsSection({
   });
 
   const [inferredReposState, setInferredReposState] = useState<{
-    readonly key: string;
+    readonly environmentId: EnvironmentId;
     readonly repositories: ReadonlyArray<TeamInferredGitHubRepository>;
-  }>({ key: "", repositories: [] });
+  }>({ environmentId, repositories: [] });
+  const [inferredReposLoading, setInferredReposLoading] = useState(false);
+  const [myTokenHelpOpen, setMyTokenHelpOpen] = useState(false);
+  const [autoTokenHelpOpen, setAutoTokenHelpOpen] = useState(false);
+  const loadedInferredReposKeyRef = useRef<string | null>(null);
+
   const teamProjectAssignments = teamState
     ? [...teamState.projectAssignmentByProjectId.values()]
     : [];
   const teamProjectsSignature = teamProjectAssignments
     .map((assignment) => `${assignment.projectId}:${assignment.repoIdentityKey ?? ""}`)
     .join("|");
-  const inferredReposRequestKey = `${environmentId}:${teamProjectsSignature}:${allClientProjects.filter((project) => project.environmentId === environmentId).length}`;
-  const loadingInferredRepos = isActiveMember && inferredReposState.key !== inferredReposRequestKey;
+  const envProjectsSignature = allClientProjects
+    .filter((project) => project.environmentId === environmentId)
+    .map((project) => {
+      const repoKey =
+        project.repositoryIdentity?.origin?.canonicalKey ??
+        project.repositoryIdentity?.canonicalKey ??
+        "";
+      const folders = (project.trackedFolders ?? []).map((folder) => folder.path).join(",");
+      return `${project.id}:${repoKey}:${folders}`;
+    })
+    .join("|");
+  const gitHubBaseUrlsSignature = [
+    githubAppConfig?.webBaseUrl ?? "",
+    githubAppConfig?.apiBaseUrl ?? "",
+    myGitHubIdentity?.apiBaseUrl ?? "",
+    automationGitHubIdentity?.apiBaseUrl ?? "",
+  ].join("|");
+  const inferredReposRequestKey = `${environmentId}::${teamProjectsSignature}::${envProjectsSignature}::${gitHubBaseUrlsSignature}`;
 
-  const fetchInferredRepos = useEffectEvent(
-    (targetEnvironmentId: EnvironmentId, requestKey: string) =>
-      runListGitHubRepositories({
-        environmentId: targetEnvironmentId,
-        input: {},
-      }).then((result) => ({
-        key: requestKey,
-        repositories: result._tag === "Success" ? result.value.repositories : [],
-      })),
+  const fetchInferredRepos = useEffectEvent((targetEnvironmentId: EnvironmentId) =>
+    runListGitHubRepositories({
+      environmentId: targetEnvironmentId,
+      input: {},
+    }),
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Queries the team server for inferred GitHub repositories across team projects and multi-repo trackedFolders.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Lazily queries the team server for inferred GitHub repositories when a token setup guide is open.
   useEffect(() => {
-    if (!isActiveMember) return;
+    if (!isActiveMember || (!myTokenHelpOpen && !autoTokenHelpOpen)) return;
+    if (loadedInferredReposKeyRef.current === inferredReposRequestKey) return;
     let active = true;
-    void fetchInferredRepos(environmentId, inferredReposRequestKey).then((next) => {
+    setInferredReposLoading(true);
+    void fetchInferredRepos(environmentId).then((result) => {
       if (!active) return;
-      setInferredReposState(next);
+      if (result._tag === "Success") {
+        loadedInferredReposKeyRef.current = inferredReposRequestKey;
+        setInferredReposState({
+          environmentId,
+          repositories: result.value.repositories,
+        });
+      }
+      setInferredReposLoading(false);
     });
     return () => {
       active = false;
     };
-  }, [environmentId, inferredReposRequestKey, isActiveMember]);
+  }, [autoTokenHelpOpen, environmentId, inferredReposRequestKey, isActiveMember, myTokenHelpOpen]);
 
   // Member PAT & author overrides state
   const [myTokenInput, setMyTokenInput] = useState("");
@@ -871,7 +897,7 @@ export function TeamGitHubSettingsSection({
   const autoDetectedPatKind = classifyGitHubPatKind(autoTokenInput);
   const inferredGitHubRepositories = mergeInferredGitHubRepositories({
     serverRepositories:
-      inferredReposState.key === inferredReposRequestKey ? inferredReposState.repositories : [],
+      inferredReposState.environmentId === environmentId ? inferredReposState.repositories : [],
     environmentId,
     teamType: teamState?.team?.teamType,
     projects: allClientProjects,
@@ -886,12 +912,16 @@ export function TeamGitHubSettingsSection({
     ],
   });
   const myGitHubWebBaseUrl = resolveGitHubWebBaseUrl({
-    apiBaseUrl: myApiBaseUrlInput || myGitHubIdentity?.apiBaseUrl,
+    explicitApiBaseUrl: myApiBaseUrlInput,
+    savedApiBaseUrl: myGitHubIdentity?.apiBaseUrl,
+    githubAppApiBaseUrl: githubAppConfig?.apiBaseUrl,
     githubAppWebBaseUrl: githubAppConfig?.webBaseUrl,
     inferredRepositories: inferredGitHubRepositories,
   });
   const autoGitHubWebBaseUrl = resolveGitHubWebBaseUrl({
-    apiBaseUrl: autoApiBaseUrlInput || automationGitHubIdentity?.apiBaseUrl,
+    explicitApiBaseUrl: autoApiBaseUrlInput,
+    savedApiBaseUrl: automationGitHubIdentity?.apiBaseUrl,
+    githubAppApiBaseUrl: githubAppConfig?.apiBaseUrl,
     githubAppWebBaseUrl: githubAppConfig?.webBaseUrl,
     inferredRepositories: inferredGitHubRepositories,
   });
@@ -1349,10 +1379,11 @@ export function TeamGitHubSettingsSection({
 
             <TeamGitHubTokenHelp
               repositories={inferredGitHubRepositories}
-              loading={loadingInferredRepos}
+              loading={inferredReposLoading}
               webBaseUrl={myGitHubWebBaseUrl}
               tokenKindHint={myDetectedPatKind}
               audience="member"
+              onOpenChange={setMyTokenHelpOpen}
               testIdPrefix="team-my-github-token-help"
             />
 
@@ -1816,10 +1847,11 @@ export function TeamGitHubSettingsSection({
 
             <TeamGitHubTokenHelp
               repositories={inferredGitHubRepositories}
-              loading={loadingInferredRepos}
+              loading={inferredReposLoading}
               webBaseUrl={autoGitHubWebBaseUrl}
               tokenKindHint={autoDetectedPatKind}
               audience="automation"
+              onOpenChange={setAutoTokenHelpOpen}
               testIdPrefix="team-automation-github-token-help"
             />
 

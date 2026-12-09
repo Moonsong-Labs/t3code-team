@@ -183,6 +183,7 @@ describe("desktop GitHub disconnect", () => {
       .element(screen.getByTestId("team-my-github-method-badge"))
       .toHaveTextContent("Classic PAT");
     await expect.element(screen.getByTestId("team-my-github-missing-repo-scope")).toBeVisible();
+    expect(mocks.listGitHubRepositories).not.toHaveBeenCalled();
 
     await screen.getByTestId("team-my-github-token-help-toggle").click();
     await expect
@@ -197,6 +198,12 @@ describe("desktop GitHub disconnect", () => {
     await expect
       .element(screen.getByTestId("team-my-github-token-help-multi-org-warning"))
       .toBeVisible();
+    await expect
+      .element(screen.getByTestId("team-my-github-token-help-panel"))
+      .toMatchTextContent("Checks");
+    await expect
+      .element(screen.getByTestId("team-my-github-token-help-panel"))
+      .toMatchTextContent("Commit statuses");
 
     await screen.getByTestId("team-my-github-token-help-switch-classic").click();
     await expect
@@ -207,5 +214,77 @@ describe("desktop GitHub disconnect", () => {
     await expect
       .element(screen.getByTestId("team-my-github-token-kind-hint"))
       .toHaveTextContent("Detected classic (legacy) personal access token.");
+  });
+
+  it("retries lazy repository inference after a transient failure and distinguishes multi-host from multi-org", async () => {
+    mocks.listGitHubRepositories
+      .mockReset()
+      .mockResolvedValueOnce({
+        _tag: "Failure",
+        cause: Cause.fail(new Error("Temporary network error")),
+      })
+      .mockResolvedValueOnce({
+        _tag: "Success",
+        value: {
+          repositories: [
+            {
+              host: "github.com",
+              owner: "acme",
+              name: "public-sdk",
+              fullName: "acme/public-sdk",
+              webUrl: "https://github.com/acme/public-sdk",
+              projectTitles: ["Public SDK"],
+            },
+            {
+              host: "ghe.acme.corp",
+              owner: "acme",
+              name: "internal-api",
+              fullName: "acme/internal-api",
+              webUrl: "https://ghe.acme.corp/acme/internal-api",
+              projectTitles: ["Internal API"],
+            },
+          ],
+        },
+      });
+    const member = {
+      id: TeamMemberId.make("alice"),
+      teamId: TeamId.make("team"),
+      pseudo: TeamPseudo.make("alice"),
+      role: "owner" as const,
+      status: "active" as const,
+      createdAt: "2026-12-03T00:00:00.000Z",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+    };
+    await using screen = await render(
+      <TeamGitHubSettingsSection
+        memberOnly
+        teamId="team"
+        environmentId={EnvironmentId.make("shared")}
+        serverBaseUrl="https://team.example"
+        currentMember={member}
+        memberById={new Map([[member.id, member]])}
+        automationGitHubIdentity={null}
+        githubAppConfig={null}
+        myGitHubIdentity={null}
+      />,
+    );
+
+    expect(mocks.listGitHubRepositories).not.toHaveBeenCalled();
+
+    // First open fails transiently.
+    await screen.getByTestId("team-my-github-token-help-toggle").click();
+    await vi.waitFor(() => expect(mocks.listGitHubRepositories).toHaveBeenCalledTimes(1));
+
+    // Close and reopen retries and loads multi-host repositories.
+    await screen.getByTestId("team-my-github-token-help-toggle").click();
+    await screen.getByTestId("team-my-github-token-help-toggle").click();
+    await vi.waitFor(() => expect(mocks.listGitHubRepositories).toHaveBeenCalledTimes(2));
+
+    await expect
+      .element(screen.getByTestId("team-my-github-token-help-multi-host-warning"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByTestId("team-my-github-token-help-multi-org-warning"))
+      .not.toBeInTheDocument();
   });
 });

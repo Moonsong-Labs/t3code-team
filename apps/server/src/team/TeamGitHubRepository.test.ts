@@ -551,6 +551,16 @@ describe("TeamGitHubRepository", () => {
                 );
                 return;
               }
+              if (req.url === "/user" && auth === "Bearer ghp_empty_scopes") {
+                res.writeHead(200, {
+                  "content-type": "application/json",
+                  "x-oauth-scopes": "",
+                });
+                res.end(
+                  JSON.stringify({ id: 104, login: "dave", name: "Dave", email: "dave@acme.dev" }),
+                );
+                return;
+              }
               if (req.url === "/user" && auth === "Bearer ghp_sso_blocked") {
                 res.writeHead(403, {
                   "content-type": "application/json",
@@ -561,6 +571,11 @@ describe("TeamGitHubRepository", () => {
                     message: "Resource protected by organization SAML enforcement.",
                   }),
                 );
+                return;
+              }
+              if (req.url === "/user" && auth === "Bearer ghp_forbidden_generic") {
+                res.writeHead(403, { "content-type": "application/json" });
+                res.end(JSON.stringify({ message: "Forbidden" }));
                 return;
               }
               res.writeHead(401, { "content-type": "application/json" });
@@ -598,6 +613,15 @@ describe("TeamGitHubRepository", () => {
         expect(legacyHex.patKind).toBe("classic");
         expect(legacyHex.tokenScopes).toEqual(["read:user"]);
 
+        const emptyScopes = yield* TeamGitHubRepository.verifyGitHubToken({
+          httpClient,
+          token: "ghp_empty_scopes",
+          apiBaseUrl: server.baseUrl,
+          allowedApiOrigins: [server.baseUrl],
+        });
+        expect(emptyScopes.patKind).toBe("classic");
+        expect(emptyScopes.tokenScopes).toEqual([]);
+
         const ssoFailure = yield* Effect.flip(
           TeamGitHubRepository.verifyGitHubToken({
             httpClient,
@@ -608,7 +632,18 @@ describe("TeamGitHubRepository", () => {
         );
         expect(ssoFailure.message).toContain("SAML SSO");
 
-        // Verify patKind and tokenScopes persist through SQLite round-trip.
+        const genericForbidden = yield* Effect.flip(
+          TeamGitHubRepository.verifyGitHubToken({
+            httpClient,
+            token: "ghp_forbidden_generic",
+            apiBaseUrl: server.baseUrl,
+            allowedApiOrigins: [server.baseUrl],
+          }),
+        );
+        expect(genericForbidden.message).toContain("HTTP 403");
+        expect(genericForbidden.message).not.toContain("requires SAML SSO authorization");
+
+        // Verify patKind and tokenScopes persist through SQLite round-trip and clear on rotation.
         const teamRepo = yield* TeamRepository.TeamRepository;
         const githubRepo = yield* TeamGitHubRepository.TeamGitHubRepository;
         const now = "2026-12-09T10:00:00.000Z";
@@ -655,6 +690,90 @@ describe("TeamGitHubRepository", () => {
           expect(reloaded.value.patKind).toBe("classic");
           expect(reloaded.value.tokenScopes).toEqual(["repo", "read:org", "user:email"]);
         }
+
+        // Rotating from classic PAT to fine-grained PAT clears tokenScopes; rotating to OAuth clears patKind too.
+        yield* githubRepo.upsertMemberCredential({
+          memberId,
+          teamId,
+          authMethod: "pat",
+          patKind: fineGrained.patKind,
+          tokenScopes: fineGrained.tokenScopes,
+          githubLogin: fineGrained.githubLogin,
+          githubName: fineGrained.githubName,
+          githubEmail: fineGrained.githubEmail,
+          apiBaseUrl: fineGrained.apiBaseUrl,
+          secretKey: "secret-bob-fine",
+          connectedAt: now,
+          updatedAt: now,
+        });
+        const rotatedFine = yield* githubRepo.getMemberCredential(memberId);
+        expect(Option.isSome(rotatedFine)).toBe(true);
+        if (Option.isSome(rotatedFine)) {
+          expect(rotatedFine.value.patKind).toBe("fine_grained");
+          expect(rotatedFine.value.tokenScopes).toBeUndefined();
+        }
+
+        yield* githubRepo.upsertMemberCredential({
+          memberId,
+          teamId,
+          authMethod: "oauth",
+          githubLogin: fineGrained.githubLogin,
+          githubName: fineGrained.githubName,
+          githubEmail: fineGrained.githubEmail,
+          apiBaseUrl: fineGrained.apiBaseUrl,
+          secretKey: "secret-bob-oauth",
+          connectedAt: now,
+          updatedAt: now,
+        });
+        const rotatedOAuth = yield* githubRepo.getMemberCredential(memberId);
+        expect(Option.isSome(rotatedOAuth)).toBe(true);
+        if (Option.isSome(rotatedOAuth)) {
+          expect(rotatedOAuth.value.patKind).toBeUndefined();
+          expect(rotatedOAuth.value.tokenScopes).toBeUndefined();
+        }
+
+        // Automation credential persists and clears patKind/tokenScopes too.
+        yield* githubRepo.upsertAutomationCredential({
+          teamId,
+          authMethod: "pat",
+          patKind: classic.patKind,
+          tokenScopes: classic.tokenScopes,
+          githubLogin: classic.githubLogin,
+          githubName: classic.githubName,
+          githubEmail: classic.githubEmail,
+          apiBaseUrl: classic.apiBaseUrl,
+          secretKey: "secret-auto-classic",
+          updatedByMemberId: memberId,
+          connectedAt: now,
+          updatedAt: now,
+        });
+        const autoClassic = yield* githubRepo.getAutomationCredential(teamId);
+        expect(Option.isSome(autoClassic)).toBe(true);
+        if (Option.isSome(autoClassic)) {
+          expect(autoClassic.value.patKind).toBe("classic");
+          expect(autoClassic.value.tokenScopes).toEqual(["repo", "read:org", "user:email"]);
+        }
+
+        yield* githubRepo.upsertAutomationCredential({
+          teamId,
+          authMethod: "pat",
+          patKind: fineGrained.patKind,
+          tokenScopes: fineGrained.tokenScopes,
+          githubLogin: fineGrained.githubLogin,
+          githubName: fineGrained.githubName,
+          githubEmail: fineGrained.githubEmail,
+          apiBaseUrl: fineGrained.apiBaseUrl,
+          secretKey: "secret-auto-fine",
+          updatedByMemberId: memberId,
+          connectedAt: now,
+          updatedAt: now,
+        });
+        const autoFine = yield* githubRepo.getAutomationCredential(teamId);
+        expect(Option.isSome(autoFine)).toBe(true);
+        if (Option.isSome(autoFine)) {
+          expect(autoFine.value.patKind).toBe("fine_grained");
+          expect(autoFine.value.tokenScopes).toBeUndefined();
+        }
       }).pipe(
         Effect.scoped,
         Effect.provide(Layer.mergeAll(testPersistenceLayer(), FetchHttpClient.layer)),
@@ -678,6 +797,7 @@ describe("TeamGitHubRepository", () => {
           trackedFolders: [
             { path: "/workspaces/platform/web", name: "web", discovered: true },
             { path: "/workspaces/platform/api", name: "api", discovered: true },
+            { path: "/workspaces/platform/forked-core", name: "forked-core", discovered: true },
             { path: "/workspaces/platform/gitlab-mirror", name: "gitlab-mirror", discovered: true },
           ],
           createdAt: now,
@@ -695,7 +815,7 @@ describe("TeamGitHubRepository", () => {
               remoteName: "origin",
               remoteUrl: "https://github.com/Moonsong-Labs/docs.git",
             },
-            webUrl: "https://github.com/Moonsong-Labs/docs",
+            webUrl: "javascript:alert(1)",
             provider: SourceControlProviderKind.make("github"),
             owner: "Moonsong-Labs",
             name: "docs",
@@ -740,6 +860,26 @@ describe("TeamGitHubRepository", () => {
             },
           ],
           [
+            "/workspaces/platform/forked-core",
+            {
+              canonicalKey: "github.com/pingdotgg/t3code",
+              locator: {
+                source: "git-remote",
+                remoteName: "upstream",
+                remoteUrl: "https://github.com/pingdotgg/t3code.git",
+              },
+              webUrl: "https://github.com/pingdotgg/t3code",
+              provider: SourceControlProviderKind.make("github"),
+              owner: "pingdotgg",
+              name: "t3code",
+              origin: {
+                canonicalKey: "github.com/moonsong-labs/t3code-team",
+                remoteUrl: "git@github.com:Moonsong-Labs/t3code-team.git",
+                displayName: "Moonsong-Labs/t3code-team",
+              },
+            },
+          ],
+          [
             "/workspaces/platform/gitlab-mirror",
             {
               canonicalKey: "gitlab.com/acme/mirror",
@@ -778,6 +918,15 @@ describe("TeamGitHubRepository", () => {
               updatedAt: now,
             },
             {
+              projectId: ProjectId.make("proj-ghe-cloud"),
+              teamId,
+              defaultViewId: null,
+              repoIdentityKey: "acme.ghe.com/platform/billing",
+              assignedByMemberId: memberId,
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
               projectId: ProjectId.make("proj-gitlab"),
               teamId,
               defaultViewId: null,
@@ -790,10 +939,18 @@ describe("TeamGitHubRepository", () => {
           repositoryIdentityResolver: {
             resolve: (cwd) => Effect.succeed(identitiesByPath.get(cwd) ?? null),
           },
-          gitHubBaseUrls: ["https://ghe.acme.corp/api/v3"],
+          gitHubBaseUrls: ["https://ghe.acme.corp/api/v3", "https://api.acme.ghe.com"],
         });
 
         expect(repos).toEqual([
+          {
+            host: "acme.ghe.com",
+            owner: "platform",
+            name: "billing",
+            fullName: "platform/billing",
+            webUrl: "https://acme.ghe.com/platform/billing",
+            projectTitles: [],
+          },
           {
             host: "ghe.acme.corp",
             owner: "infra",
@@ -824,6 +981,14 @@ describe("TeamGitHubRepository", () => {
             name: "platform-web",
             fullName: "Moonsong-Labs/platform-web",
             webUrl: "https://github.com/Moonsong-Labs/platform-web",
+            projectTitles: ["Platform"],
+          },
+          {
+            host: "github.com",
+            owner: "Moonsong-Labs",
+            name: "t3code-team",
+            fullName: "Moonsong-Labs/t3code-team",
+            webUrl: "https://github.com/Moonsong-Labs/t3code-team",
             projectTitles: ["Platform"],
           },
           {

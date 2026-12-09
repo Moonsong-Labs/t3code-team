@@ -30,6 +30,7 @@ export function TeamGitHubTokenHelp({
   webBaseUrl,
   tokenKindHint = null,
   audience = "member",
+  onOpenChange,
   testIdPrefix = "team-github-token-help",
 }: {
   readonly repositories: ReadonlyArray<TeamInferredGitHubRepository>;
@@ -37,6 +38,7 @@ export function TeamGitHubTokenHelp({
   readonly webBaseUrl: string;
   readonly tokenKindHint?: TeamGitHubPatKind | null;
   readonly audience?: "member" | "automation";
+  readonly onOpenChange?: (open: boolean) => void;
   readonly testIdPrefix?: string;
 }) {
   const gt = useGT();
@@ -45,7 +47,21 @@ export function TeamGitHubTokenHelp({
   const activeTab: TokenGuideTab = selectedTab ?? tokenKindHint ?? "fine_grained";
 
   const ownerGroups = groupInferredGitHubRepositoriesByOwner(repositories);
-  const hasMultipleOwners = ownerGroups.length > 1;
+  const hostGroups = new Map<string, Array<(typeof ownerGroups)[number]>>();
+  for (const group of ownerGroups) {
+    const hostKey = group.host.toLowerCase();
+    const existing = hostGroups.get(hostKey);
+    if (existing) {
+      existing.push(group);
+    } else {
+      hostGroups.set(hostKey, [group]);
+    }
+  }
+  const distinctHosts = [...hostGroups.keys()];
+  const hasMultipleHosts = distinctHosts.length > 1;
+  const multiOwnerGroups = [...hostGroups.values()].filter((groups) => groups.length > 1).flat();
+  const hasMultipleOwnersOnSameHost = multiOwnerGroups.length > 0;
+
   const fineGrainedUrl = buildGitHubFineGrainedTokenUrl(webBaseUrl);
   const classicUrl = buildGitHubClassicTokenUrl(
     webBaseUrl,
@@ -60,10 +76,23 @@ export function TeamGitHubTokenHelp({
     },
   });
 
-  const ownerNamesText = ownerGroups.map((group) => group.owner).join(", ");
+  const formatOwnerLabel = (group: (typeof ownerGroups)[number]) =>
+    hasMultipleHosts ? `${group.owner} (${group.host})` : group.owner;
+  const ownerNamesText = ownerGroups.map(formatOwnerLabel).join(", ");
+  const multiOwnerNamesText = multiOwnerGroups.map(formatOwnerLabel).join(", ");
+  const distinctHostsText = distinctHosts.join(", ");
   const allReposCopyText = ownerGroups
-    .map((group) => `${group.owner}: ${group.repositories.map((repo) => repo.name).join(", ")}`)
+    .map(
+      (group) =>
+        `${formatOwnerLabel(group)}: ${group.repositories.map((repo) => repo.name).join(", ")}`,
+    )
     .join("\n");
+
+  const handleToggleOpen = () => {
+    const nextOpen = !open;
+    setOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
 
   return (
     <div className="space-y-2" data-testid={testIdPrefix}>
@@ -71,7 +100,7 @@ export function TeamGitHubTokenHelp({
         type="button"
         size="xs"
         variant="ghost"
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleToggleOpen}
         data-testid={`${testIdPrefix}-toggle`}
       >
         {open ? (
@@ -174,7 +203,24 @@ export function TeamGitHubTokenHelp({
               </p>
             ) : (
               <div className="space-y-2">
-                {activeTab === "fine_grained" && hasMultipleOwners ? (
+                {hasMultipleHosts ? (
+                  <div
+                    className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-warning-foreground"
+                    data-testid={`${testIdPrefix}-multi-host-warning`}
+                  >
+                    <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+                    <p>
+                      <T>
+                        Your team&apos;s projects span multiple GitHub hosts (
+                        <Var>{distinctHostsText}</Var>). Each token only authenticates against one
+                        GitHub host, so configure separate credentials and the matching Enterprise
+                        API URL for each host.
+                      </T>
+                    </p>
+                  </div>
+                ) : null}
+
+                {activeTab === "fine_grained" && hasMultipleOwnersOnSameHost ? (
                   <div
                     className="flex items-start gap-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-warning-foreground"
                     data-testid={`${testIdPrefix}-multi-org-warning`}
@@ -182,12 +228,21 @@ export function TeamGitHubTokenHelp({
                     <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
                     <div className="space-y-1">
                       <p>
-                        <T>
-                          Your team&apos;s projects span multiple GitHub organizations or accounts (
-                          <Var>{ownerNamesText}</Var>). A fine-grained token can only target one
-                          resource owner. Use a classic (legacy) token to cover all of them with one
-                          token, or pick the primary resource owner below.
-                        </T>
+                        {hasMultipleHosts ? (
+                          <T>
+                            Multiple GitHub organizations or accounts share a host (
+                            <Var>{multiOwnerNamesText}</Var>). A fine-grained token can only target
+                            one resource owner; a classic (legacy) token can cover multiple
+                            organizations on the same host.
+                          </T>
+                        ) : (
+                          <T>
+                            Your team&apos;s projects span multiple GitHub organizations or accounts
+                            (<Var>{multiOwnerNamesText}</Var>). A fine-grained token can only target
+                            one resource owner. Use a classic (legacy) token to cover all of them
+                            with one token, or pick the primary resource owner below.
+                          </T>
+                        )}
                       </p>
                       <Button
                         type="button"
@@ -215,7 +270,7 @@ export function TeamGitHubTokenHelp({
                       <code className="rounded bg-muted px-1.5 py-0.5 font-mono font-medium text-foreground">
                         {group.owner}
                       </code>
-                      {group.host !== "github.com" ? (
+                      {hasMultipleHosts || group.host !== "github.com" ? (
                         <Badge variant="outline" size="sm">
                           {group.host}
                         </Badge>
@@ -289,14 +344,30 @@ export function TeamGitHubTokenHelp({
                     </li>
                     <li>
                       <T>
-                        <strong>Metadata</strong>: Read-only (selected automatically)
+                        <strong>Checks</strong>: Read-only (read pull request check runs and CI
+                        status)
                       </T>
                     </li>
                     <li>
                       <T>
-                        <strong>Actions</strong> / <strong>Workflows</strong>: Read-only for CI
-                        checks, or Read and write if pushing changes under{" "}
-                        <code>.github/workflows</code>
+                        <strong>Commit statuses</strong>: Read-only (read external CI commit
+                        statuses)
+                      </T>
+                    </li>
+                    <li>
+                      <T>
+                        <strong>Actions</strong>: Read-only (read workflow runs and CI logs)
+                      </T>
+                    </li>
+                    <li>
+                      <T>
+                        <strong>Workflows</strong>: Read and write (optional, only if pushing
+                        changes under <code>.github/workflows</code>)
+                      </T>
+                    </li>
+                    <li>
+                      <T>
+                        <strong>Metadata</strong>: Read-only (selected automatically)
                       </T>
                     </li>
                   </ul>

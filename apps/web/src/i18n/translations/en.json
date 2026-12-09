@@ -22216,6 +22216,22 @@
   "b6fce3d5a6b15af0": "Inferred from your team's projects",
   "8bac8ba09cba956b": "Detecting GitHub repositories from team projects…",
   "0ccb4c7e91fb964f": "No GitHub repositories were detected from your team's projects yet. Choose the organization or account that owns your team's repositories and select each repository your team works on.",
+  "1cef3ba6b688cab2": [
+    "Your team's projects span multiple GitHub hosts (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Each token only authenticates against one GitHub host, so configure separate credentials and the matching Enterprise API URL for each host."
+  ],
+  "b3cf1d756d853b88": [
+    "Multiple GitHub organizations or accounts share a host (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). A fine-grained token can only target one resource owner; a classic (legacy) token can cover multiple organizations on the same host."
+  ],
   "8ec99c9b118a01e3": [
     "Your team's projects span multiple GitHub organizations or accounts (",
     {
@@ -22286,6 +22302,44 @@
     },
     ": Read and write (read and update issues)"
   ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only (read pull request check runs and CI status)"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only (read external CI commit statuses)"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only (read workflow runs and CI logs)"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write (optional, only if pushing changes under ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    ")"
+  ],
   "c2e9a8cea9e8a58c": [
     {
       "t": "strong",
@@ -22293,26 +22347,6 @@
       "c": "Metadata"
     },
     ": Read-only (selected automatically)"
-  ],
-  "b7795f462d901683": [
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "Actions"
-    },
-    " / ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "Workflows"
-    },
-    ": Read-only for CI checks, or Read and write if pushing changes under",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": ".github/workflows"
-    }
   ],
   "451641381baa038f": [
     "Under ",

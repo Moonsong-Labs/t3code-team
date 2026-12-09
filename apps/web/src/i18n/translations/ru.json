@@ -23776,7 +23776,7 @@
   "6d53dd2a4ecee34f": "Удалить конфигурацию GitHub OAuth / GitHub App?",
   "d30ce4be34ba1c5b": "Вход через GitHub в один клик будет отключён для этой команды. Участники по-прежнему смогут подключаться через персональные токены доступа.",
   "e20e53657b3ba883": "Конфигурация GitHub OAuth удалена",
-  "ce62afe455eec96e": "Members can still connect using personal access tokens (fine-grained or classic).",
+  "ce62afe455eec96e": "Участники по-прежнему могут подключаться с помощью персональных токенов доступа (fine-grained или классических).",
   "1c45477f15cdd7cc": "Не удалось удалить конфигурацию GitHub OAuth",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "Откройте GitHub для завершения входа",
@@ -23826,7 +23826,7 @@
   "411d302302f83051": "Авторизация GitHub истекла или была отозвана. Войдите снова, чтобы восстановить доступ к GitHub на время ходов.",
   "21663a51f2c06dbb": "Код подтверждения",
   "5a5873fe2c387cee": "Из профиля GitHub",
-  "7fbee08d4949b6e6": "github_pat_… or ghp_…",
+  "7fbee08d4949b6e6": "github_pat_… или ghp_…",
   "a78b7905341298ad": "Вход через GitHub OAuth / GitHub App",
   "04ff3af930ff7ce3": "Настройте командное приложение GitHub App (рекомендуется для краткоживущих токенов с автообновлением) или OAuth App, чтобы участники могли входить в один клик или по коду устройства. Client Secret хранится в зашифрованном виде на Team Server и никогда не передаётся клиентам.",
   "bc50774f06383477": "Iv1.… или Ov23li…",
@@ -23835,7 +23835,7 @@
   "d7f71e8aa4669e49": "Учётная запись GitHub для автоматизации команды (необязательно)",
   "2958752489fce66c": "Выделенная учётная запись GitHub для запланированных задач команды. Запланированные задачи никогда не используют токен живого участника; если не настроено, автоматизация выполняется без учётных данных GitHub.",
   "a5326a585a7ebcf7": "Fine-grained PAT",
-  "f57f4a9a9208e3aa": "Classic PAT",
+  "f57f4a9a9208e3aa": "Классический PAT",
   "0bc9965b68fd9d6e": "PAT",
   "ca05c14be16ef820": "OAuth",
   "fddf9cc407a8fc62": "GitHub App",
@@ -23844,19 +23844,19 @@
   "821cecadca691013": "Требуется переподключение",
   "a353fa63329261b6": "Автообновление",
   "eb552c82c8ad8099": [
-    "This classic token does not include the ",
+    "Этот классический токен не включает область ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Git push and pull requests may fail until you regenerate it with ",
+    ". Отправка изменений Git и pull request могут не работать, пока вы не пересоздадите его с доступом ",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " access."
+    "."
   ],
   "aeec2d57940fdca9": "Войти через GitHub App вашей команды",
   "919cd7abe971759c": "Войти через GitHub OAuth App вашей команды",
@@ -23884,10 +23884,10 @@
   "85058b8e1471703a": "Имя автора Git (необязательно)",
   "9bfef6687f3a74af": "Email автора Git (необязательно)",
   "fc339e6e299073f9": "Использовать персональный токен доступа (PAT)",
-  "820666bcb1b60be0": "Personal access token (fine-grained or classic)",
-  "e3992481b8a66c22": "Rotate personal access token (fine-grained or classic)",
-  "549a49185a9b9e17": "Detected fine-grained personal access token.",
-  "ecece5fc648b859c": "Detected classic (legacy) personal access token.",
+  "820666bcb1b60be0": "Персональный токен доступа (fine-grained или классический)",
+  "e3992481b8a66c22": "Заменить персональный токен доступа (fine-grained или классический)",
+  "549a49185a9b9e17": "Обнаружен персональный токен доступа fine-grained.",
+  "ecece5fc648b859c": "Обнаружен классический (устаревший) персональный токен доступа.",
   "3692f4e35b3dba13": "Скрыть URL API GitHub Enterprise",
   "22f7f412cb273f97": "URL API GitHub Enterprise",
   "240d4ea51dc1bb04": "Проверка…",
@@ -23918,84 +23918,98 @@
     }
   ],
   "c1dab763968625ff": [
-    "This classic token does not include the ",
+    "Этот классический токен не включает область ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Scheduled task pushes and pull requests may fail until you regenerate it with ",
+    ". Push запланированных задач и pull request могут не работать, пока вы не пересоздадите его с доступом ",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " ",
-    "access."
+    "."
   ],
-  "c788c6a07aee0a17": "Rotate automation personal access token (fine-grained or classic)",
-  "f07331f8a662af94": "Automation personal access token (fine-grained or classic)",
+  "c788c6a07aee0a17": "Заменить токен автоматизации (fine-grained или классический)",
+  "f07331f8a662af94": "Персональный токен автоматизации (fine-grained или классический)",
   "8dc0889826d9916c": "Скрыть параметры Enterprise / автора Git",
   "381435f0ee4f3c47": "URL API Enterprise и параметры автора Git",
   "a09d04e960f82de8": "Обновить учётную запись автоматизации",
   "8135a929e48bfbe8": "Сохранить учётную запись автоматизации",
-  "5fa56b7f70511c23": "Clipboard API is unavailable while copying the repository list.",
-  "1d7b420f6930ea6e": "Failed to copy the repository list.",
-  "620380e14946cdbb": "Copy list",
-  "06818888f8defee7": "Hide token setup guide",
-  "db357b29bc93d3ee": "How to configure a GitHub token (fine-grained or classic)",
-  "5d1b1022782b2451": "Fine-grained token (recommended)",
-  "4fc0072e5a3a9fc9": "Classic (legacy) token",
-  "a2bad94883b5dc22": "Create fine-grained token",
-  "e24ca76bdf05d2e9": "Create classic token",
-  "b6fce3d5a6b15af0": "Inferred from your team's projects",
-  "8bac8ba09cba956b": "Detecting GitHub repositories from team projects…",
-  "0ccb4c7e91fb964f": "No GitHub repositories were detected from your team's projects yet. Choose the organization or account that owns your team's repositories and select each repository your team works on.",
-  "8ec99c9b118a01e3": [
-    "Your team's projects span multiple GitHub organizations or accounts (",
+  "5fa56b7f70511c23": "API буфера обмена недоступен при копировании списка репозиториев.",
+  "1d7b420f6930ea6e": "Не удалось скопировать список репозиториев.",
+  "620380e14946cdbb": "Копировать список",
+  "06818888f8defee7": "Скрыть руководство по настройке токена",
+  "db357b29bc93d3ee": "Как настроить токен GitHub (fine-grained или классический)",
+  "5d1b1022782b2451": "Токен fine-grained (рекомендуется)",
+  "4fc0072e5a3a9fc9": "Классический (устаревший) токен",
+  "a2bad94883b5dc22": "Создать токен fine-grained",
+  "e24ca76bdf05d2e9": "Создать классический токен",
+  "b6fce3d5a6b15af0": "Определено из проектов команды",
+  "8bac8ba09cba956b": "Определение репозиториев GitHub из проектов команды…",
+  "0ccb4c7e91fb964f": "Репозитории GitHub в проектах команды пока не обнаружены. Выберите организацию или аккаунт, владеющий репозиториями команды, и отметьте каждый нужный репозиторий.",
+  "1cef3ba6b688cab2": [
+    "Проекты команды размещены на нескольких хостах GitHub (",
     {
       "i": 1,
       "v": "v"
     },
-    "). A fine-grained token can only target one resource owner. Use a classic (legacy) token to cover all of them with one token, or pick the primary resource owner below."
+    "). Каждый токен подходит только для одного хоста GitHub, поэтому настройте отдельные учетные данные и соответствующий Enterprise API URL для каждого хоста."
   ],
-  "7e35238614d09609": "Switch to classic token guide",
-  "a15eee0e8518c9d0": "Resource owner:",
-  "d0f14a32e4082ea8": "Repositories:",
-  "f1c1709757804ab1": "Fine-grained personal access token settings",
+  "b3cf1d756d853b88": [
+    "Несколько организаций или аккаунтов GitHub находятся на одном хосте (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Токен fine-grained может быть выдан только для одного владельца ресурсов; классический (устаревший) токен может охватить несколько организаций на одном хосте."
+  ],
+  "8ec99c9b118a01e3": [
+    "Проекты команды относятся к нескольким организациям или аккаунтам GitHub (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Токен fine-grained поддерживает только одного владельца ресурсов. Используйте классический (устаревший) токен для доступа ко всем сразу или выберите основного владельца ресурсов ниже."
+  ],
+  "7e35238614d09609": "Перейти к руководству по классическому токену",
+  "a15eee0e8518c9d0": "Владелец ресурсов:",
+  "d0f14a32e4082ea8": "Репозитории:",
+  "f1c1709757804ab1": "Настройки персонального токена fine-grained",
   "f23f74aedfa5d5f5": [
-    "Set ",
+    "Укажите в ",
     {
       "t": "strong",
       "i": 1,
       "c": "Resource owner"
     },
-    " to the organization or account listed above (if an organization requires approval, an org admin may need to approve the token)."
+    " организацию или аккаунт из списка выше (если организация требует подтверждения, администратор должен одобрить токен)."
   ],
   "e1125500feba2080": [
-    "Under ",
+    "В разделе ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository access"
     },
-    ", select",
-    " ",
+    " выберите ",
     {
       "t": "strong",
       "i": 2,
       "c": "Only select repositories"
     },
-    " and pick the repositories listed above."
+    " и отметьте перечисленные выше репозитории."
   ],
   "fe8b3404bd52f572": [
-    "Under ",
+    "В разделе ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository permissions"
     },
-    ", grant:"
+    " выдайте права:"
   ],
   "014baf6f40c966a6": [
     {
@@ -24003,7 +24017,7 @@
       "i": 1,
       "c": "Contents"
     },
-    ": Read and write (clone, fetch, push commits and branches)"
+    ": Read and write (клонирование, fetch, отправка коммитов и веток)"
   ],
   "cf46b353f32cc460": [
     {
@@ -24011,7 +24025,7 @@
       "i": 1,
       "c": "Pull requests"
     },
-    ": Read and write (create, review, comment, and merge PRs)"
+    ": Read and write (создание, ревью, комментарии и слияние PR)"
   ],
   "e5b4777a84301622": [
     {
@@ -24019,7 +24033,45 @@
       "i": 1,
       "c": "Issues"
     },
-    ": Read and write (read and update issues)"
+    ": Read and write (чтение и обновление задач)"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only (чтение проверок PR и статуса CI)"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only (чтение внешних статусов коммитов CI)"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only (чтение запусков workflow и логов CI)"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write (необязательно, только для отправки изменений в ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    ")"
   ],
   "c2e9a8cea9e8a58c": [
     {
@@ -24027,53 +24079,32 @@
       "i": 1,
       "c": "Metadata"
     },
-    ": Read-only (selected automatically)"
-  ],
-  "b7795f462d901683": [
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "Actions"
-    },
-    " / ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "Workflows"
-    },
-    ": Read-only for CI checks, or Read and write if pushing changes under",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": ".github/workflows"
-    }
+    ": Read-only (выбирается автоматически)"
   ],
   "451641381baa038f": [
-    "Under ",
+    "В разделе ",
     {
       "t": "strong",
       "i": 1,
       "c": "Account permissions"
     },
-    " (optional), set",
-    " ",
+    " (необязательно) выберите Read-only для ",
     {
       "t": "strong",
       "i": 2,
       "c": "Email addresses"
     },
-    " to Read-only so T3 Code can auto-fill your verified git commit email."
+    ", чтобы T3 Code мог автоматически подставлять ваш подтвержденный email для коммитов Git."
   ],
-  "79aa3ed69ba69d47": "Classic (legacy) personal access token settings",
+  "79aa3ed69ba69d47": "Настройки классического (устаревшего) персонального токена",
   "62ca54896f6d8a6f": [
-    "Classic tokens (",
+    "Классические токены (",
     {
       "t": "code",
       "i": 1,
       "c": "ghp_…"
     },
-    " or legacy 40-character tokens) work across multiple GitHub organizations in a single token and on older GitHub Enterprise servers."
+    " или старые 40-символьные токены) работают сразу с несколькими организациями GitHub и на старых серверах GitHub Enterprise."
   ],
   "b7bba7ba57816649": [
     {
@@ -24081,13 +24112,13 @@
       "i": 1,
       "c": "repo"
     },
-    ": required for private repositories, pushing branches, pull requests, and issues (use ",
+    ": требуется для приватных репозиториев, отправки веток, pull request и issues (используйте ",
     {
       "t": "code",
       "i": 2,
       "c": "public_repo"
     },
-    " if all team repositories are public)."
+    ", если все репозитории команды публичные)."
   ],
   "5117b7f5b8590f88": [
     {
@@ -24095,8 +24126,7 @@
       "i": 1,
       "c": "workflow"
     },
-    ": optional, only needed when pushing edits to",
-    " ",
+    ": необязательно, требуется только для отправки правок в ",
     {
       "t": "code",
       "i": 2,
@@ -24110,38 +24140,36 @@
       "i": 1,
       "c": "read:org"
     },
-    " and ",
+    " и ",
     {
       "t": "code",
       "i": 2,
       "c": "user:email"
     },
-    ": optional, for organization metadata and auto-filling your verified git commit email."
+    ": необязательно, для метаданных организации и автозаполнения подтвержденного email коммитов Git."
   ],
   "94b7ee8018ceb3c2": [
-    "If ",
+    "Если в ",
     {
       "i": 1,
       "v": "v"
     },
-    " enforces SAML SSO, click",
-    " ",
+    " включен SAML SSO, после создания токена нажмите ",
     {
       "t": "strong",
       "i": 2,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " рядом с токеном на GitHub."
   ],
   "9c7dddd0f98164d4": [
-    "If your organization enforces SAML SSO, click",
-    " ",
+    "Если в вашей организации включен SAML SSO, после создания токена нажмите ",
     {
       "t": "strong",
       "i": 1,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " рядом с токеном на GitHub."
   ],
   "7137e9ff6a045eac": ["Выполнен вход в ", ["teamName"]],
   "7e93db46be187236": "Join team",

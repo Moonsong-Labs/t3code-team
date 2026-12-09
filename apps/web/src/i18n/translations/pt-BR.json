@@ -22340,7 +22340,7 @@
   "6d53dd2a4ecee34f": "Remover a configuração do GitHub OAuth / GitHub App?",
   "d30ce4be34ba1c5b": "O login com GitHub em um clique será desativado para esta equipe. Os membros ainda poderão conectar usando tokens de acesso pessoal.",
   "e20e53657b3ba883": "Configuração do GitHub OAuth removida",
-  "ce62afe455eec96e": "Members can still connect using personal access tokens (fine-grained or classic).",
+  "ce62afe455eec96e": "Os membros ainda podem se conectar usando tokens de acesso pessoal (fine-grained ou clássicos).",
   "1c45477f15cdd7cc": "Não foi possível remover a configuração do GitHub OAuth",
   "7badfbf0831bcada": "Could not disable GitHub auto-share on this device",
   "1d9a22ea0a2c5376": "Abra o GitHub para concluir o login",
@@ -22386,7 +22386,7 @@
   "411d302302f83051": "Sua autorização do GitHub expirou ou foi revogada. Entre novamente para restaurar o acesso ao GitHub por turno.",
   "21663a51f2c06dbb": "Código de confirmação",
   "5a5873fe2c387cee": "Do perfil do GitHub",
-  "7fbee08d4949b6e6": "github_pat_… or ghp_…",
+  "7fbee08d4949b6e6": "github_pat_… ou ghp_…",
   "a78b7905341298ad": "Login com GitHub OAuth / GitHub App",
   "04ff3af930ff7ce3": "Configure um GitHub App da equipe (recomendado para tokens de usuário de curta duração com renovação automática) ou um OAuth App para que os membros entrem com um clique ou código de dispositivo. Os segredos do cliente ficam criptografados no Team Server e nunca são enviados aos clientes.",
   "bc50774f06383477": "Iv1.… ou Ov23li…",
@@ -22394,8 +22394,8 @@
   "3ade8abce17c4b49": "Opcional para PKCE / fluxo de dispositivo",
   "d7f71e8aa4669e49": "Conta GitHub de automação da equipe (opcional)",
   "2958752489fce66c": "Conta dedicada do GitHub usada por tarefas agendadas da equipe. Tarefas agendadas nunca pegam emprestado o token de um membro humano; quando não configurada, a automação executa sem credenciais do GitHub.",
-  "a5326a585a7ebcf7": "Fine-grained PAT",
-  "f57f4a9a9208e3aa": "Classic PAT",
+  "a5326a585a7ebcf7": "PAT fine-grained",
+  "f57f4a9a9208e3aa": "PAT clássico",
   "0bc9965b68fd9d6e": "PAT",
   "ca05c14be16ef820": "OAuth",
   "fddf9cc407a8fc62": "GitHub App",
@@ -22404,19 +22404,19 @@
   "821cecadca691013": "Reconexão necessária",
   "a353fa63329261b6": "Renovação automática",
   "eb552c82c8ad8099": [
-    "This classic token does not include the ",
+    "Este token clássico não inclui o escopo ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Git push and pull requests may fail until you regenerate it with ",
+    ". Push no Git e pull requests podem falhar até que você o gere novamente com acesso ",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " access."
+    "."
   ],
   "aeec2d57940fdca9": "Entrar com o GitHub App da sua equipe",
   "919cd7abe971759c": "Entrar com o GitHub OAuth App da sua equipe",
@@ -22444,10 +22444,10 @@
   "85058b8e1471703a": "Nome do autor Git (opcional)",
   "9bfef6687f3a74af": "E-mail do autor Git (opcional)",
   "fc339e6e299073f9": "Usar um Token de Acesso Pessoal em vez disso",
-  "820666bcb1b60be0": "Personal access token (fine-grained or classic)",
-  "e3992481b8a66c22": "Rotate personal access token (fine-grained or classic)",
-  "549a49185a9b9e17": "Detected fine-grained personal access token.",
-  "ecece5fc648b859c": "Detected classic (legacy) personal access token.",
+  "820666bcb1b60be0": "Token de acesso pessoal (fine-grained ou clássico)",
+  "e3992481b8a66c22": "Rotacionar token de acesso pessoal (fine-grained ou clássico)",
+  "549a49185a9b9e17": "Token de acesso pessoal fine-grained detectado.",
+  "ecece5fc648b859c": "Token de acesso pessoal clássico (legado) detectado.",
   "3692f4e35b3dba13": "Ocultar URL da API do GitHub Enterprise",
   "22f7f412cb273f97": "URL da API do GitHub Enterprise",
   "240d4ea51dc1bb04": "Verificando…",
@@ -22478,84 +22478,98 @@
     }
   ],
   "c1dab763968625ff": [
-    "This classic token does not include the ",
+    "Este token clássico não inclui o escopo ",
     {
       "t": "code",
       "i": 1,
       "c": "repo"
     },
-    " scope. Scheduled task pushes and pull requests may fail until you regenerate it with ",
+    ". Pushes de tarefas agendadas e pull requests podem falhar até que você o gere novamente com acesso ",
     {
       "t": "code",
       "i": 2,
       "c": "repo"
     },
-    " ",
-    "access."
+    "."
   ],
-  "c788c6a07aee0a17": "Rotate automation personal access token (fine-grained or classic)",
-  "f07331f8a662af94": "Automation personal access token (fine-grained or classic)",
+  "c788c6a07aee0a17": "Rotacionar token de acesso pessoal de automação (fine-grained ou clássico)",
+  "f07331f8a662af94": "Token de acesso pessoal de automação (fine-grained ou clássico)",
   "8dc0889826d9916c": "Ocultar opções Enterprise / autor Git",
   "381435f0ee4f3c47": "URL de API Enterprise e opções de autor Git",
   "a09d04e960f82de8": "Atualizar conta de automação",
   "8135a929e48bfbe8": "Salvar conta de automação",
-  "5fa56b7f70511c23": "Clipboard API is unavailable while copying the repository list.",
-  "1d7b420f6930ea6e": "Failed to copy the repository list.",
-  "620380e14946cdbb": "Copy list",
-  "06818888f8defee7": "Hide token setup guide",
-  "db357b29bc93d3ee": "How to configure a GitHub token (fine-grained or classic)",
-  "5d1b1022782b2451": "Fine-grained token (recommended)",
-  "4fc0072e5a3a9fc9": "Classic (legacy) token",
-  "a2bad94883b5dc22": "Create fine-grained token",
-  "e24ca76bdf05d2e9": "Create classic token",
-  "b6fce3d5a6b15af0": "Inferred from your team's projects",
-  "8bac8ba09cba956b": "Detecting GitHub repositories from team projects…",
-  "0ccb4c7e91fb964f": "No GitHub repositories were detected from your team's projects yet. Choose the organization or account that owns your team's repositories and select each repository your team works on.",
-  "8ec99c9b118a01e3": [
-    "Your team's projects span multiple GitHub organizations or accounts (",
+  "5fa56b7f70511c23": "A API da área de transferência está indisponível ao copiar a lista de repositórios.",
+  "1d7b420f6930ea6e": "Falha ao copiar a lista de repositórios.",
+  "620380e14946cdbb": "Copiar lista",
+  "06818888f8defee7": "Ocultar guia de configuração do token",
+  "db357b29bc93d3ee": "Como configurar um token do GitHub (fine-grained ou clássico)",
+  "5d1b1022782b2451": "Token fine-grained (recomendado)",
+  "4fc0072e5a3a9fc9": "Token clássico (legado)",
+  "a2bad94883b5dc22": "Criar token fine-grained",
+  "e24ca76bdf05d2e9": "Criar token clássico",
+  "b6fce3d5a6b15af0": "Inferido dos projetos da sua equipe",
+  "8bac8ba09cba956b": "Detectando repositórios do GitHub nos projetos da equipe…",
+  "0ccb4c7e91fb964f": "Nenhum repositório do GitHub foi detectado ainda nos projetos da equipe. Escolha a organização ou conta proprietária dos repositórios e selecione cada repositório em que a equipe trabalha.",
+  "1cef3ba6b688cab2": [
+    "Os projetos da sua equipe abrangem vários hosts do GitHub (",
     {
       "i": 1,
       "v": "v"
     },
-    "). A fine-grained token can only target one resource owner. Use a classic (legacy) token to cover all of them with one token, or pick the primary resource owner below."
+    "). Cada token autentica apenas um host do GitHub, portanto configure credenciais separadas e a URL da API Enterprise correspondente para cada host."
   ],
-  "7e35238614d09609": "Switch to classic token guide",
-  "a15eee0e8518c9d0": "Resource owner:",
-  "d0f14a32e4082ea8": "Repositories:",
-  "f1c1709757804ab1": "Fine-grained personal access token settings",
+  "b3cf1d756d853b88": [
+    "Várias organizações ou contas do GitHub compartilham o mesmo host (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Um token fine-grained só pode mirar um proprietário de recursos; um token clássico (legado) pode cobrir várias organizações no mesmo host."
+  ],
+  "8ec99c9b118a01e3": [
+    "Os projetos da sua equipe abrangem várias organizações ou contas do GitHub (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Um token fine-grained só pode mirar um proprietário de recursos. Use um token clássico (legado) para cobrir todos com um único token ou escolha o proprietário principal abaixo."
+  ],
+  "7e35238614d09609": "Ir para o guia de token clássico",
+  "a15eee0e8518c9d0": "Proprietário do recurso:",
+  "d0f14a32e4082ea8": "Repositórios:",
+  "f1c1709757804ab1": "Configurações do token de acesso pessoal fine-grained",
   "f23f74aedfa5d5f5": [
-    "Set ",
+    "Defina ",
     {
       "t": "strong",
       "i": 1,
       "c": "Resource owner"
     },
-    " to the organization or account listed above (if an organization requires approval, an org admin may need to approve the token)."
+    " como a organização ou conta listada acima (se a organização exigir aprovação, um administrador poderá precisar aprovar o token)."
   ],
   "e1125500feba2080": [
-    "Under ",
+    "Em ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository access"
     },
-    ", select",
-    " ",
+    ", selecione ",
     {
       "t": "strong",
       "i": 2,
       "c": "Only select repositories"
     },
-    " and pick the repositories listed above."
+    " e escolha os repositórios listados acima."
   ],
   "fe8b3404bd52f572": [
-    "Under ",
+    "Em ",
     {
       "t": "strong",
       "i": 1,
       "c": "Repository permissions"
     },
-    ", grant:"
+    ", conceda:"
   ],
   "014baf6f40c966a6": [
     {
@@ -22563,7 +22577,7 @@
       "i": 1,
       "c": "Contents"
     },
-    ": Read and write (clone, fetch, push commits and branches)"
+    ": Read and write (clonar, fetch, enviar commits e branches)"
   ],
   "cf46b353f32cc460": [
     {
@@ -22571,7 +22585,7 @@
       "i": 1,
       "c": "Pull requests"
     },
-    ": Read and write (create, review, comment, and merge PRs)"
+    ": Read and write (criar, revisar, comentar e fazer merge de PRs)"
   ],
   "e5b4777a84301622": [
     {
@@ -22579,7 +22593,45 @@
       "i": 1,
       "c": "Issues"
     },
-    ": Read and write (read and update issues)"
+    ": Read and write (ler e atualizar issues)"
+  ],
+  "5ee76af86c72a9ae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Checks"
+    },
+    ": Read-only (ler execuções de checks de PR e status de CI)"
+  ],
+  "65c7fcd487448fac": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Commit statuses"
+    },
+    ": Read-only (ler status externos de commit de CI)"
+  ],
+  "b04cb8fcf9753bae": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Actions"
+    },
+    ": Read-only (ler execuções de workflows e logs de CI)"
+  ],
+  "7b86dfcaa2a9a00f": [
+    {
+      "t": "strong",
+      "i": 1,
+      "c": "Workflows"
+    },
+    ": Read and write (opcional, apenas para enviar alterações em ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": ".github/workflows"
+    },
+    ")"
   ],
   "c2e9a8cea9e8a58c": [
     {
@@ -22587,53 +22639,32 @@
       "i": 1,
       "c": "Metadata"
     },
-    ": Read-only (selected automatically)"
-  ],
-  "b7795f462d901683": [
-    {
-      "t": "strong",
-      "i": 1,
-      "c": "Actions"
-    },
-    " / ",
-    {
-      "t": "strong",
-      "i": 2,
-      "c": "Workflows"
-    },
-    ": Read-only for CI checks, or Read and write if pushing changes under",
-    " ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": ".github/workflows"
-    }
+    ": Read-only (selecionado automaticamente)"
   ],
   "451641381baa038f": [
-    "Under ",
+    "Em ",
     {
       "t": "strong",
       "i": 1,
       "c": "Account permissions"
     },
-    " (optional), set",
-    " ",
+    " (opcional), defina ",
     {
       "t": "strong",
       "i": 2,
       "c": "Email addresses"
     },
-    " to Read-only so T3 Code can auto-fill your verified git commit email."
+    " como Read-only para que o T3 Code preencha automaticamente seu e-mail verificado de commit Git."
   ],
-  "79aa3ed69ba69d47": "Classic (legacy) personal access token settings",
+  "79aa3ed69ba69d47": "Configurações do token de acesso pessoal clássico (legado)",
   "62ca54896f6d8a6f": [
-    "Classic tokens (",
+    "Tokens clássicos (",
     {
       "t": "code",
       "i": 1,
       "c": "ghp_…"
     },
-    " or legacy 40-character tokens) work across multiple GitHub organizations in a single token and on older GitHub Enterprise servers."
+    " ou tokens legados de 40 caracteres) funcionam em várias organizações do GitHub com um único token e em servidores GitHub Enterprise mais antigos."
   ],
   "b7bba7ba57816649": [
     {
@@ -22641,13 +22672,13 @@
       "i": 1,
       "c": "repo"
     },
-    ": required for private repositories, pushing branches, pull requests, and issues (use ",
+    ": obrigatório para repositórios privados, push de branches, pull requests e issues (use ",
     {
       "t": "code",
       "i": 2,
       "c": "public_repo"
     },
-    " if all team repositories are public)."
+    " se todos os repositórios da equipe forem públicos)."
   ],
   "5117b7f5b8590f88": [
     {
@@ -22655,8 +22686,7 @@
       "i": 1,
       "c": "workflow"
     },
-    ": optional, only needed when pushing edits to",
-    " ",
+    ": opcional, necessário apenas ao enviar edições em ",
     {
       "t": "code",
       "i": 2,
@@ -22670,38 +22700,36 @@
       "i": 1,
       "c": "read:org"
     },
-    " and ",
+    " e ",
     {
       "t": "code",
       "i": 2,
       "c": "user:email"
     },
-    ": optional, for organization metadata and auto-filling your verified git commit email."
+    ": opcionais, para metadados da organização e preenchimento automático do seu e-mail verificado de commit Git."
   ],
   "94b7ee8018ceb3c2": [
-    "If ",
+    "Se ",
     {
       "i": 1,
       "v": "v"
     },
-    " enforces SAML SSO, click",
-    " ",
+    " exigir SAML SSO, clique em ",
     {
       "t": "strong",
       "i": 2,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " ao lado do token no GitHub após gerá-lo."
   ],
   "9c7dddd0f98164d4": [
-    "If your organization enforces SAML SSO, click",
-    " ",
+    "Se a sua organização exigir SAML SSO, clique em ",
     {
       "t": "strong",
       "i": 1,
       "c": "Configure SSO → Authorize"
     },
-    " next to the token on GitHub after generating it."
+    " ao lado do token no GitHub após gerá-lo."
   ],
   "7137e9ff6a045eac": ["Conectado a ", ["teamName"]],
   "7e93db46be187236": "Join team",
