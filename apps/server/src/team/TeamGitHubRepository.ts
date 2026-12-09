@@ -5,6 +5,7 @@ import * as NodeNet from "node:net";
 
 import {
   AuthSessionId,
+  classifyGitHubPatKind,
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_WEB_BASE_URL,
   TeamId,
@@ -15,6 +16,7 @@ import {
   type TeamGitHubAuthMethod,
   type TeamGitHubIdentity,
   type TeamGitHubOAuthMode,
+  type TeamGitHubPatKind,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -670,11 +672,26 @@ const decodeGitHubUserEmailsResponse = Schema.decodeUnknownOption(
   Schema.fromJsonString(GitHubUserEmailsResponseSchema),
 );
 
+const decodeTokenScopesJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
+const encodeTokenScopesJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+
+function parseOAuthScopesHeader(raw: string | undefined): ReadonlyArray<string> | null {
+  if (raw === undefined) return null;
+  return raw
+    .split(",")
+    .map((scope) => scope.trim())
+    .filter((scope) => scope.length > 0);
+}
+
 export interface VerifiedGitHubProfile {
   readonly githubLogin: string;
   readonly githubName: string;
   readonly githubEmail: string;
   readonly apiBaseUrl: string;
+  readonly patKind: TeamGitHubPatKind | null;
+  readonly tokenScopes: ReadonlyArray<string> | null;
 }
 
 /**
@@ -744,7 +761,17 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
   if (userRes.status === 401) {
     return yield* new TeamOperationError({
       code: "github_verification_failed",
-      message: "GitHub rejected the token. Check that the PAT is valid and has not expired.",
+      message:
+        "GitHub rejected the token. Check that your fine-grained or classic personal access token is valid and has not expired.",
+    });
+  }
+  if (userRes.status === 403) {
+    const ssoHeader = userRes.headers["x-github-sso"];
+    return yield* new TeamOperationError({
+      code: "github_verification_failed",
+      message: ssoHeader
+        ? "GitHub requires SAML SSO authorization for this token. Authorize it for your organization in GitHub Settings → Developer settings → Personal access tokens and try again."
+        : "GitHub denied access for this token (HTTP 403). Check the token's permissions, organization approval, and SAML SSO status.",
     });
   }
   if (userRes.status < 200 || userRes.status >= 300) {
@@ -753,6 +780,10 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
       message: `GitHub API verification failed with HTTP ${userRes.status}.`,
     });
   }
+
+  const tokenScopes = parseOAuthScopesHeader(userRes.headers["x-oauth-scopes"]);
+  const patKind: TeamGitHubPatKind | null =
+    classifyGitHubPatKind(token) ?? (tokenScopes !== null ? "classic" : null);
 
   const rawBody = yield* userRes.text.pipe(
     Effect.mapError(
@@ -815,6 +846,8 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
     githubName,
     githubEmail,
     apiBaseUrl,
+    patKind,
+    tokenScopes,
   };
 });
 
@@ -846,6 +879,8 @@ export function stripMemberGitHubSecretKey(record: StoredMemberGitHubRecord): Te
   return {
     ...(record.ephemeral ? { ephemeral: true } : {}),
     authMethod: record.authMethod,
+    ...(record.patKind !== undefined ? { patKind: record.patKind } : {}),
+    ...(record.tokenScopes !== undefined ? { tokenScopes: record.tokenScopes } : {}),
     githubLogin: record.githubLogin,
     githubName: record.githubName,
     githubEmail: record.githubEmail,
@@ -881,6 +916,8 @@ export function stripAutomationGitHubSecretKey(
 ): TeamAutomationGitHubIdentity {
   return {
     authMethod: record.authMethod,
+    ...(record.patKind !== undefined ? { patKind: record.patKind } : {}),
+    ...(record.tokenScopes !== undefined ? { tokenScopes: record.tokenScopes } : {}),
     githubLogin: record.githubLogin,
     githubName: record.githubName,
     githubEmail: record.githubEmail,
@@ -895,6 +932,8 @@ interface MemberCredentialRow {
   readonly member_id: string;
   readonly team_id: string;
   readonly auth_method: TeamGitHubAuthMethod;
+  readonly pat_kind: TeamGitHubPatKind | null;
+  readonly token_scopes_json: string | null;
   readonly github_login: string;
   readonly github_name: string | null;
   readonly github_email: string | null;
@@ -911,6 +950,8 @@ interface MemberCredentialRow {
 interface AutomationCredentialRow {
   readonly team_id: string;
   readonly auth_method: TeamGitHubAuthMethod;
+  readonly pat_kind: TeamGitHubPatKind | null;
+  readonly token_scopes_json: string | null;
   readonly github_login: string;
   readonly github_name: string | null;
   readonly github_email: string | null;
@@ -934,35 +975,51 @@ interface GitHubAppConfigRow {
   readonly updated_at: string;
 }
 
-const mapMemberRow = (row: MemberCredentialRow): StoredMemberGitHubRecord => ({
-  memberId: TeamMemberId.make(row.member_id),
-  teamId: TeamId.make(row.team_id),
-  authMethod: row.auth_method,
-  githubLogin: row.github_login,
-  githubName: row.github_name,
-  githubEmail: row.github_email,
-  apiBaseUrl: row.api_base_url,
-  secretKey: row.secret_key,
-  connectedAt: row.connected_at,
-  updatedAt: row.updated_at,
-  ...(row.token_expires_at !== null ? { tokenExpiresAt: row.token_expires_at } : {}),
-  ...(row.has_refresh_token === 1 ? { hasRefreshToken: true } : {}),
-  ...(row.needs_reconnect === 1 ? { needsReconnect: true } : {}),
-  ...(row.reconnect_reason !== null ? { reconnectReason: row.reconnect_reason } : {}),
-});
+function parseStoredTokenScopes(raw: string | null): ReadonlyArray<string> | null {
+  if (raw === null) return null;
+  const decoded = decodeTokenScopesJson(raw);
+  return Option.isSome(decoded) ? decoded.value : null;
+}
 
-const mapAutomationRow = (row: AutomationCredentialRow): StoredAutomationGitHubRecord => ({
-  teamId: TeamId.make(row.team_id),
-  authMethod: row.auth_method,
-  githubLogin: row.github_login,
-  githubName: row.github_name,
-  githubEmail: row.github_email,
-  apiBaseUrl: row.api_base_url,
-  secretKey: row.secret_key,
-  updatedByMemberId: TeamMemberId.make(row.updated_by_member_id),
-  connectedAt: row.connected_at,
-  updatedAt: row.updated_at,
-});
+const mapMemberRow = (row: MemberCredentialRow): StoredMemberGitHubRecord => {
+  const tokenScopes = parseStoredTokenScopes(row.token_scopes_json);
+  return {
+    memberId: TeamMemberId.make(row.member_id),
+    teamId: TeamId.make(row.team_id),
+    authMethod: row.auth_method,
+    ...(row.pat_kind !== null ? { patKind: row.pat_kind } : {}),
+    ...(tokenScopes !== null ? { tokenScopes } : {}),
+    githubLogin: row.github_login,
+    githubName: row.github_name,
+    githubEmail: row.github_email,
+    apiBaseUrl: row.api_base_url,
+    secretKey: row.secret_key,
+    connectedAt: row.connected_at,
+    updatedAt: row.updated_at,
+    ...(row.token_expires_at !== null ? { tokenExpiresAt: row.token_expires_at } : {}),
+    ...(row.has_refresh_token === 1 ? { hasRefreshToken: true } : {}),
+    ...(row.needs_reconnect === 1 ? { needsReconnect: true } : {}),
+    ...(row.reconnect_reason !== null ? { reconnectReason: row.reconnect_reason } : {}),
+  };
+};
+
+const mapAutomationRow = (row: AutomationCredentialRow): StoredAutomationGitHubRecord => {
+  const tokenScopes = parseStoredTokenScopes(row.token_scopes_json);
+  return {
+    teamId: TeamId.make(row.team_id),
+    authMethod: row.auth_method,
+    ...(row.pat_kind !== null ? { patKind: row.pat_kind } : {}),
+    ...(tokenScopes !== null ? { tokenScopes } : {}),
+    githubLogin: row.github_login,
+    githubName: row.github_name,
+    githubEmail: row.github_email,
+    apiBaseUrl: row.api_base_url,
+    secretKey: row.secret_key,
+    updatedByMemberId: TeamMemberId.make(row.updated_by_member_id),
+    connectedAt: row.connected_at,
+    updatedAt: row.updated_at,
+  };
+};
 
 const mapAppConfigRow = (row: GitHubAppConfigRow): StoredGitHubAppConfigRecord => ({
   teamId: TeamId.make(row.team_id),
@@ -1109,7 +1166,7 @@ const make = Effect.gen(function* () {
         return yield* wrap(
           "getMemberCredential",
           sql<MemberCredentialRow>`
-          SELECT member_id, team_id, auth_method, github_login, github_name, github_email,
+          SELECT member_id, team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                  api_base_url, secret_key, connected_at, updated_at,
                  token_expires_at, has_refresh_token, needs_reconnect, reconnect_reason
           FROM team_github_member_credentials
@@ -1143,6 +1200,11 @@ const make = Effect.gen(function* () {
           shares.set(sessionId, next);
           return next;
         }
+        const patKind = record.patKind ?? null;
+        const tokenScopesJson =
+          record.tokenScopes !== undefined && record.tokenScopes !== null
+            ? encodeTokenScopesJson(record.tokenScopes)
+            : null;
         const tokenExpiresAt = record.tokenExpiresAt ?? null;
         const hasRefreshToken = record.hasRefreshToken === true ? 1 : 0;
         const needsReconnect = record.needsReconnect === true ? 1 : 0;
@@ -1153,7 +1215,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               yield* sql`
               INSERT INTO team_github_member_credentials (
-                member_id, team_id, auth_method, github_login, github_name, github_email,
+                member_id, team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                 api_base_url, secret_key, connected_at, updated_at,
                 token_expires_at, has_refresh_token, needs_reconnect, reconnect_reason
               )
@@ -1161,6 +1223,8 @@ const make = Effect.gen(function* () {
                 ${record.memberId},
                 ${record.teamId},
                 ${record.authMethod},
+                ${patKind},
+                ${tokenScopesJson},
                 ${record.githubLogin},
                 ${record.githubName},
                 ${record.githubEmail},
@@ -1175,6 +1239,8 @@ const make = Effect.gen(function* () {
               )
               ON CONFLICT(member_id) DO UPDATE SET
                 auth_method = excluded.auth_method,
+                pat_kind = excluded.pat_kind,
+                token_scopes_json = excluded.token_scopes_json,
                 github_login = excluded.github_login,
                 github_name = excluded.github_name,
                 github_email = excluded.github_email,
@@ -1195,7 +1261,7 @@ const make = Effect.gen(function* () {
               WHERE id = ${record.memberId}
             `;
               const rows = yield* sql<MemberCredentialRow>`
-              SELECT member_id, team_id, auth_method, github_login, github_name, github_email,
+              SELECT member_id, team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                      api_base_url, secret_key, connected_at, updated_at,
                      token_expires_at, has_refresh_token, needs_reconnect, reconnect_reason
               FROM team_github_member_credentials
@@ -1248,7 +1314,7 @@ const make = Effect.gen(function* () {
                 AND secret_key = ${input.expectedSecretKey}
             `;
             const rows = yield* sql<MemberCredentialRow>`
-              SELECT member_id, team_id, auth_method, github_login, github_name, github_email,
+              SELECT member_id, team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                      api_base_url, secret_key, connected_at, updated_at,
                      token_expires_at, has_refresh_token, needs_reconnect, reconnect_reason
               FROM team_github_member_credentials
@@ -1307,7 +1373,7 @@ const make = Effect.gen(function* () {
         return yield* wrap(
           "getAutomationCredential",
           sql<AutomationCredentialRow>`
-          SELECT team_id, auth_method, github_login, github_name, github_email,
+          SELECT team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                  api_base_url, secret_key, updated_by_member_id, connected_at, updated_at
           FROM team_github_automation_credentials
           WHERE team_id = ${teamId}
@@ -1323,18 +1389,25 @@ const make = Effect.gen(function* () {
 
     upsertAutomationCredential: Effect.fn("TeamGitHubRepository.upsertAutomationCredential")(
       function* (record) {
+        const patKind = record.patKind ?? null;
+        const tokenScopesJson =
+          record.tokenScopes !== undefined && record.tokenScopes !== null
+            ? encodeTokenScopesJson(record.tokenScopes)
+            : null;
         return yield* wrap(
           "upsertAutomationCredential",
           sql.withTransaction(
             Effect.gen(function* () {
               yield* sql`
                 INSERT INTO team_github_automation_credentials (
-                  team_id, auth_method, github_login, github_name, github_email,
+                  team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                   api_base_url, secret_key, updated_by_member_id, connected_at, updated_at
                 )
                 VALUES (
                   ${record.teamId},
                   ${record.authMethod},
+                  ${patKind},
+                  ${tokenScopesJson},
                   ${record.githubLogin},
                   ${record.githubName},
                   ${record.githubEmail},
@@ -1346,6 +1419,8 @@ const make = Effect.gen(function* () {
                 )
                 ON CONFLICT(team_id) DO UPDATE SET
                   auth_method = excluded.auth_method,
+                  pat_kind = excluded.pat_kind,
+                  token_scopes_json = excluded.token_scopes_json,
                   github_login = excluded.github_login,
                   github_name = excluded.github_name,
                   github_email = excluded.github_email,
@@ -1355,7 +1430,7 @@ const make = Effect.gen(function* () {
                   updated_at = excluded.updated_at
               `;
               const rows = yield* sql<AutomationCredentialRow>`
-                SELECT team_id, auth_method, github_login, github_name, github_email,
+                SELECT team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
                        api_base_url, secret_key, updated_by_member_id, connected_at, updated_at
                 FROM team_github_automation_credentials
                 WHERE team_id = ${record.teamId}

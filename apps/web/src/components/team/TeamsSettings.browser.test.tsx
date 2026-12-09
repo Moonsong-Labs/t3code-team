@@ -125,6 +125,7 @@ const mockState = vi.hoisted(() => ({
   startGitHubDeviceFlowHandler: vi.fn(),
   pollGitHubDeviceFlowHandler: vi.fn(),
   cancelGitHubDeviceFlowHandler: vi.fn(),
+  listGitHubRepositoriesHandler: vi.fn(),
   leaveTeamHandler: vi.fn(),
   deleteTeamHandler: vi.fn(),
   removeLocalBindingHandler: vi.fn(),
@@ -268,6 +269,10 @@ vi.mock(import("../../state/team"), async (original) => ({
       tag: "cancelGitHubDeviceFlow",
       permissionAtom: () => alwaysAllowedAtom,
     },
+    listGitHubRepositories: {
+      tag: "listGitHubRepositories",
+      permissionAtom: () => alwaysAllowedAtom,
+    },
   } as never,
 }));
 
@@ -320,6 +325,12 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       }
       if (tag === "cancelGitHubDeviceFlow") {
         return mockState.cancelGitHubDeviceFlowHandler(args);
+      }
+      if (tag === "listGitHubRepositories") {
+        return (
+          mockState.listGitHubRepositoriesHandler(args) ??
+          Promise.resolve(AsyncResult.success({ repositories: [] }))
+        );
       }
       if (tag === "leave") {
         return mockState.leaveTeamHandler(args);

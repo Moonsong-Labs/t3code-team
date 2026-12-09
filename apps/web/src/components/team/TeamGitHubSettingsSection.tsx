@@ -7,6 +7,7 @@ import {
 import {
   canManageTeamAutomationGitHub,
   canManageTeamGitHubAppConfig,
+  classifyGitHubPatKind,
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_OAUTH_SCOPES,
   DEFAULT_GITHUB_WEB_BASE_URL,
@@ -16,6 +17,8 @@ import {
   type TeamGitHubAuthMethod,
   type TeamGitHubIdentity,
   type TeamGitHubOAuthMode,
+  type TeamGitHubPatKind,
+  type TeamInferredGitHubRepository,
   type TeamMember,
   type TeamMemberId,
   type TeamStartGitHubDeviceFlowResult,
@@ -36,9 +39,10 @@ import {
   SmartphoneIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 
 import { isElectron } from "~/env";
+import { useProjects } from "~/state/entities";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
@@ -58,13 +62,25 @@ import {
   isTeamGitHubShareEnabled,
   setTeamGitHubShareEnabled,
 } from "./TeamGitHubShareCoordinator";
+import { TeamGitHubTokenHelp } from "./TeamGitHubTokenHelp";
+import {
+  hasClassicPatRepoScope,
+  mergeInferredGitHubRepositories,
+  resolveGitHubWebBaseUrl,
+} from "./teamGitHubTokenHelp.logic";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 
 const GITHUB_OAUTH_CALLBACK_PATH = "/api/team/github/oauth/callback";
 
-function formatAuthMethodBadge(method: TeamGitHubAuthMethod, gt: ReturnType<typeof useGT>): string {
+function formatAuthMethodBadge(
+  method: TeamGitHubAuthMethod,
+  patKind: TeamGitHubPatKind | null | undefined,
+  gt: ReturnType<typeof useGT>,
+): string {
   switch (method) {
     case "pat":
+      if (patKind === "fine_grained") return gt`Fine-grained PAT`;
+      if (patKind === "classic") return gt`Classic PAT`;
       return gt`PAT`;
     case "oauth":
       return gt`OAuth`;
@@ -120,7 +136,10 @@ export function TeamGitHubSettingsSection({
 }) {
   const gt = useGT();
   const localEnvironmentId = usePrimaryEnvironmentId();
-  const localTeamState = useTeamStatesByEnvironment().get(localEnvironmentId ?? environmentId);
+  const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const teamState = teamStatesByEnvironment.get(environmentId);
+  const localTeamState = teamStatesByEnvironment.get(localEnvironmentId ?? environmentId);
+  const allClientProjects = useProjects();
   const canRemember =
     isElectron &&
     localEnvironmentId !== null &&
@@ -210,6 +229,46 @@ export function TeamGitHubSettingsSection({
   const runCancelGitHubDeviceFlow = useAtomCommand(teamEnvironment.cancelGitHubDeviceFlow, {
     reportFailure: false,
   });
+  const runListGitHubRepositories = useAtomCommand(teamEnvironment.listGitHubRepositories, {
+    reportFailure: false,
+  });
+
+  const [inferredReposState, setInferredReposState] = useState<{
+    readonly key: string;
+    readonly repositories: ReadonlyArray<TeamInferredGitHubRepository>;
+  }>({ key: "", repositories: [] });
+  const teamProjectAssignments = teamState
+    ? [...teamState.projectAssignmentByProjectId.values()]
+    : [];
+  const teamProjectsSignature = teamProjectAssignments
+    .map((assignment) => `${assignment.projectId}:${assignment.repoIdentityKey ?? ""}`)
+    .join("|");
+  const inferredReposRequestKey = `${environmentId}:${teamProjectsSignature}:${allClientProjects.filter((project) => project.environmentId === environmentId).length}`;
+  const loadingInferredRepos = isActiveMember && inferredReposState.key !== inferredReposRequestKey;
+
+  const fetchInferredRepos = useEffectEvent(
+    (targetEnvironmentId: EnvironmentId, requestKey: string) =>
+      runListGitHubRepositories({
+        environmentId: targetEnvironmentId,
+        input: {},
+      }).then((result) => ({
+        key: requestKey,
+        repositories: result._tag === "Success" ? result.value.repositories : [],
+      })),
+  );
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Queries the team server for inferred GitHub repositories across team projects and multi-repo trackedFolders.
+  useEffect(() => {
+    if (!isActiveMember) return;
+    let active = true;
+    void fetchInferredRepos(environmentId, inferredReposRequestKey).then((next) => {
+      if (!active) return;
+      setInferredReposState(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [environmentId, inferredReposRequestKey, isActiveMember]);
 
   // Member PAT & author overrides state
   const [myTokenInput, setMyTokenInput] = useState("");
@@ -410,7 +469,7 @@ export function TeamGitHubSettingsSection({
       toastManager.add({
         type: "success",
         title: gt`GitHub OAuth configuration removed`,
-        description: gt`Members can still connect using fine-grained personal access tokens.`,
+        description: gt`Members can still connect using personal access tokens (fine-grained or classic).`,
       });
       return;
     }
@@ -806,6 +865,36 @@ export function TeamGitHubSettingsSection({
 
   const isOAuthEnabled = githubAppConfig !== null && githubAppConfig.enabled;
   const needsReconnect = myGitHubIdentity?.needsReconnect === true;
+  const myMissingClassicRepoScope = !hasClassicPatRepoScope(myGitHubIdentity);
+  const autoMissingClassicRepoScope = !hasClassicPatRepoScope(automationGitHubIdentity);
+  const myDetectedPatKind = classifyGitHubPatKind(myTokenInput);
+  const autoDetectedPatKind = classifyGitHubPatKind(autoTokenInput);
+  const inferredGitHubRepositories = mergeInferredGitHubRepositories({
+    serverRepositories:
+      inferredReposState.key === inferredReposRequestKey ? inferredReposState.repositories : [],
+    environmentId,
+    teamType: teamState?.team?.teamType,
+    projects: allClientProjects,
+    assignments: teamProjectAssignments,
+    gitHubBaseUrls: [
+      githubAppConfig?.webBaseUrl,
+      githubAppConfig?.apiBaseUrl,
+      myGitHubIdentity?.apiBaseUrl,
+      automationGitHubIdentity?.apiBaseUrl,
+      myApiBaseUrlInput,
+      autoApiBaseUrlInput,
+    ],
+  });
+  const myGitHubWebBaseUrl = resolveGitHubWebBaseUrl({
+    apiBaseUrl: myApiBaseUrlInput || myGitHubIdentity?.apiBaseUrl,
+    githubAppWebBaseUrl: githubAppConfig?.webBaseUrl,
+    inferredRepositories: inferredGitHubRepositories,
+  });
+  const autoGitHubWebBaseUrl = resolveGitHubWebBaseUrl({
+    apiBaseUrl: autoApiBaseUrlInput || automationGitHubIdentity?.apiBaseUrl,
+    githubAppWebBaseUrl: githubAppConfig?.webBaseUrl,
+    inferredRepositories: inferredGitHubRepositories,
+  });
 
   return (
     <SettingsSection
@@ -884,7 +973,11 @@ export function TeamGitHubSettingsSection({
                   </span>
                   <Badge variant="outline" size="sm" data-testid="team-my-github-method-badge">
                     <KeyRoundIcon className="mr-1 size-3" />
-                    {formatAuthMethodBadge(myGitHubIdentity.authMethod, gt)}
+                    {formatAuthMethodBadge(
+                      myGitHubIdentity.authMethod,
+                      myGitHubIdentity.patKind,
+                      gt,
+                    )}
                   </Badge>
                   {needsReconnect ? (
                     <Badge variant="warning" size="sm" data-testid="team-my-github-reconnect-badge">
@@ -926,6 +1019,17 @@ export function TeamGitHubSettingsSection({
               >
                 {myGitHubIdentity.reconnectReason ??
                   gt`Your GitHub authorization expired or was revoked. Sign in again to restore per-turn GitHub access.`}
+              </p>
+            ) : myMissingClassicRepoScope ? (
+              <p
+                className="rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning-foreground"
+                data-testid="team-my-github-missing-repo-scope"
+                role="alert"
+              >
+                <T>
+                  This classic token does not include the <code>repo</code> scope. Git push and pull
+                  requests may fail until you regenerate it with <code>repo</code> access.
+                </T>
               </p>
             ) : null}
           </div>
@@ -1212,11 +1316,11 @@ export function TeamGitHubSettingsSection({
                 htmlFor="team-my-github-token"
               >
                 {isOAuthEnabled ? (
-                  <T>Fine-grained personal access token</T>
+                  <T>Personal access token (fine-grained or classic)</T>
                 ) : myGitHubIdentity ? (
-                  <T>Rotate fine-grained personal access token</T>
+                  <T>Rotate personal access token (fine-grained or classic)</T>
                 ) : (
-                  <T>Fine-grained personal access token</T>
+                  <T>Personal access token (fine-grained or classic)</T>
                 )}
               </label>
               <Input
@@ -1226,10 +1330,31 @@ export function TeamGitHubSettingsSection({
                 autoComplete="off"
                 value={myTokenInput}
                 onChange={(event) => setMyTokenInput(event.currentTarget.value)}
-                placeholder={gt`github_pat_…`}
+                placeholder={gt`github_pat_… or ghp_…`}
                 disabled={savingMine || !canConnectMine}
               />
+              {myDetectedPatKind !== null ? (
+                <p
+                  className="text-2xs text-muted-foreground"
+                  data-testid="team-my-github-token-kind-hint"
+                >
+                  {myDetectedPatKind === "fine_grained" ? (
+                    <T>Detected fine-grained personal access token.</T>
+                  ) : (
+                    <T>Detected classic (legacy) personal access token.</T>
+                  )}
+                </p>
+              ) : null}
             </div>
+
+            <TeamGitHubTokenHelp
+              repositories={inferredGitHubRepositories}
+              loading={loadingInferredRepos}
+              webBaseUrl={myGitHubWebBaseUrl}
+              tokenKindHint={myDetectedPatKind}
+              audience="member"
+              testIdPrefix="team-my-github-token-help"
+            />
 
             <div className="flex items-center justify-between gap-2">
               <Button
@@ -1596,8 +1721,16 @@ export function TeamGitHubSettingsSection({
                   <span className="text-sm font-medium" data-testid="team-automation-github-login">
                     @{automationGitHubIdentity.githubLogin}
                   </span>
-                  <Badge variant="outline" size="sm">
-                    {formatAuthMethodBadge(automationGitHubIdentity.authMethod, gt)}
+                  <Badge
+                    variant="outline"
+                    size="sm"
+                    data-testid="team-automation-github-method-badge"
+                  >
+                    {formatAuthMethodBadge(
+                      automationGitHubIdentity.authMethod,
+                      automationGitHubIdentity.patKind,
+                      gt,
+                    )}
                   </Badge>
                 </div>
                 <p className="text-xs text-muted-foreground">
@@ -1628,6 +1761,19 @@ export function TeamGitHubSettingsSection({
               </Button>
             </div>
           ) : null}
+          {automationGitHubIdentity && autoMissingClassicRepoScope ? (
+            <p
+              className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning-foreground"
+              data-testid="team-automation-github-missing-repo-scope"
+              role="alert"
+            >
+              <T>
+                This classic token does not include the <code>repo</code> scope. Scheduled task
+                pushes and pull requests may fail until you regenerate it with <code>repo</code>{" "}
+                access.
+              </T>
+            </p>
+          ) : null}
 
           <form
             className="mt-3 space-y-3 pb-3"
@@ -1639,9 +1785,9 @@ export function TeamGitHubSettingsSection({
                 htmlFor="team-automation-github-token"
               >
                 {automationGitHubIdentity ? (
-                  <T>Rotate automation personal access token</T>
+                  <T>Rotate automation personal access token (fine-grained or classic)</T>
                 ) : (
-                  <T>Automation personal access token</T>
+                  <T>Automation personal access token (fine-grained or classic)</T>
                 )}
               </label>
               <Input
@@ -1651,10 +1797,31 @@ export function TeamGitHubSettingsSection({
                 autoComplete="off"
                 value={autoTokenInput}
                 onChange={(event) => setAutoTokenInput(event.currentTarget.value)}
-                placeholder={gt`github_pat_…`}
+                placeholder={gt`github_pat_… or ghp_…`}
                 disabled={savingAuto || !canManageAutomation}
               />
+              {autoDetectedPatKind !== null ? (
+                <p
+                  className="text-2xs text-muted-foreground"
+                  data-testid="team-automation-github-token-kind-hint"
+                >
+                  {autoDetectedPatKind === "fine_grained" ? (
+                    <T>Detected fine-grained personal access token.</T>
+                  ) : (
+                    <T>Detected classic (legacy) personal access token.</T>
+                  )}
+                </p>
+              ) : null}
             </div>
+
+            <TeamGitHubTokenHelp
+              repositories={inferredGitHubRepositories}
+              loading={loadingInferredRepos}
+              webBaseUrl={autoGitHubWebBaseUrl}
+              tokenKindHint={autoDetectedPatKind}
+              audience="automation"
+              testIdPrefix="team-automation-github-token-help"
+            />
 
             <div className="flex items-center justify-between gap-2">
               <Button

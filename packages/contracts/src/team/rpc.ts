@@ -50,6 +50,7 @@ import {
   TeamEnvironment,
   TeamGitHubAppConfig,
   TeamGitHubIdentity,
+  TeamListGitHubRepositoriesResult,
   TeamInitializeInput,
   TeamInitializeResult,
   TeamInviteCreatedResult,
@@ -206,6 +207,7 @@ export const TEAM_WS_METHODS = {
   teamStartGitHubDeviceFlow: "team.startGitHubDeviceFlow",
   teamPollGitHubDeviceFlow: "team.pollGitHubDeviceFlow",
   teamCancelGitHubDeviceFlow: "team.cancelGitHubDeviceFlow",
+  teamListGitHubRepositories: "team.listGitHubRepositories",
 } as const;
 
 export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
@@ -290,6 +292,7 @@ export const TEAM_RPC_REQUIRED_SCOPES = {
   [TEAM_WS_METHODS.teamListFollowedThreads]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamListThreadNotes]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamListMyMobilePairingLinks]: AuthOrchestrationReadScope,
+  [TEAM_WS_METHODS.teamListGitHubRepositories]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamListProviderUsage]: AuthAccessWriteScope,
   [TEAM_WS_METHODS.teamGetMyCodexLoginStatus]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamGetAutomationCodexLoginStatus]: AuthAccessWriteScope,
@@ -684,6 +687,12 @@ const WsTeamCancelGitHubDeviceFlowRpc = Rpc.make(TEAM_WS_METHODS.teamCancelGitHu
   error: TeamRpcError,
 });
 
+const WsTeamListGitHubRepositoriesRpc = Rpc.make(TEAM_WS_METHODS.teamListGitHubRepositories, {
+  payload: Schema.Struct({}),
+  success: TeamListGitHubRepositoriesResult,
+  error: TeamRpcError,
+});
+
 export const TeamWsRpcGroup = RpcGroup.make(
   Rpc.make(TEAM_WS_METHODS.teamReadLocalGitHubShare, {
     payload: Schema.Struct({ teamId: Schema.String }),
@@ -780,6 +789,7 @@ export const TeamWsRpcGroup = RpcGroup.make(
   WsTeamStartGitHubDeviceFlowRpc,
   WsTeamPollGitHubDeviceFlowRpc,
   WsTeamCancelGitHubDeviceFlowRpc,
+  WsTeamListGitHubRepositoriesRpc,
   Rpc.make(TEAM_WS_METHODS.teamSetAllowMemberCodexLogin, {
     payload: TeamSetAllowMemberCodexLoginInput,
     success: TeamWorkspace,

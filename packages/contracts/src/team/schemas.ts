@@ -1255,6 +1255,25 @@ export type TeamAssetsDeltaResponse = typeof TeamAssetsDeltaResponse.Type;
 export const TeamGitHubAuthMethod = Schema.Literals(["pat", "oauth", "github_app"]);
 export type TeamGitHubAuthMethod = typeof TeamGitHubAuthMethod.Type;
 
+export const TeamGitHubPatKind = Schema.Literals(["fine_grained", "classic"]);
+export type TeamGitHubPatKind = typeof TeamGitHubPatKind.Type;
+
+const LEGACY_CLASSIC_GITHUB_PAT_REGEX = /^[0-9a-f]{40}$/i;
+
+/**
+ * Classifies a GitHub personal access token prefix/shape without inspecting secrets on disk:
+ * - `github_pat_...` → `"fine_grained"`
+ * - `ghp_...` or legacy 40-char hex → `"classic"`
+ */
+export function classifyGitHubPatKind(token: string): TeamGitHubPatKind | null {
+  const trimmed = token.trim();
+  if (trimmed.startsWith("github_pat_")) return "fine_grained";
+  if (trimmed.startsWith("ghp_") || LEGACY_CLASSIC_GITHUB_PAT_REGEX.test(trimmed)) {
+    return "classic";
+  }
+  return null;
+}
+
 export const TeamGitHubOAuthMode = Schema.Literals(["oauth", "github_app"]);
 export type TeamGitHubOAuthMode = typeof TeamGitHubOAuthMode.Type;
 
@@ -1290,6 +1309,8 @@ export type TeamGitHubAppConfigUpdatedPayload = typeof TeamGitHubAppConfigUpdate
 export const TeamGitHubIdentity = Schema.Struct({
   ephemeral: Schema.optionalKey(Schema.Boolean),
   authMethod: TeamGitHubAuthMethod,
+  patKind: Schema.optionalKey(Schema.NullOr(TeamGitHubPatKind)),
+  tokenScopes: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
   githubLogin: TrimmedNonEmptyString,
   githubName: Schema.NullOr(TrimmedNonEmptyString),
   githubEmail: Schema.NullOr(TrimmedNonEmptyString),
@@ -1305,6 +1326,8 @@ export type TeamGitHubIdentity = typeof TeamGitHubIdentity.Type;
 
 export const TeamAutomationGitHubIdentity = Schema.Struct({
   authMethod: TeamGitHubAuthMethod,
+  patKind: Schema.optionalKey(Schema.NullOr(TeamGitHubPatKind)),
+  tokenScopes: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
   githubLogin: TrimmedNonEmptyString,
   githubName: Schema.NullOr(TrimmedNonEmptyString),
   githubEmail: Schema.NullOr(TrimmedNonEmptyString),
@@ -1314,6 +1337,21 @@ export const TeamAutomationGitHubIdentity = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type TeamAutomationGitHubIdentity = typeof TeamAutomationGitHubIdentity.Type;
+
+export const TeamInferredGitHubRepository = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  owner: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  fullName: TrimmedNonEmptyString,
+  webUrl: TrimmedNonEmptyString,
+  projectTitles: Schema.Array(TrimmedNonEmptyString),
+});
+export type TeamInferredGitHubRepository = typeof TeamInferredGitHubRepository.Type;
+
+export const TeamListGitHubRepositoriesResult = Schema.Struct({
+  repositories: Schema.Array(TeamInferredGitHubRepository),
+});
+export type TeamListGitHubRepositoriesResult = typeof TeamListGitHubRepositoriesResult.Type;
 
 export const TeamMyGitHubIdentityUpdatedPayload = Schema.Struct({
   memberId: TeamMemberId,

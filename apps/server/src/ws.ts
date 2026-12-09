@@ -6455,6 +6455,7 @@ export const layerWsRpc = (
           peerLinks,
           peerClientPairing,
           projectService,
+          repositoryIdentityResolver,
           scheduledTaskService: scheduledTasks,
           ...(Option.isSome(eventSinkOption) ? { eventSink: eventSinkOption.value } : {}),
           ...(Option.isSome(projectionStoreOption)

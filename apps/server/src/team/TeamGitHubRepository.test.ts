@@ -6,9 +6,13 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSessionId,
   DEFAULT_GITHUB_API_BASE_URL,
+  ProjectId,
+  SourceControlProviderKind,
   TeamId,
   TeamMemberId,
   TeamViewId,
+  type Project,
+  type RepositoryIdentity,
   type TeamPseudo,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -22,6 +26,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
+import { collectTeamInferredGitHubRepositories } from "./teamGitHubRepositories.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 
 interface MockGitHubServer {
@@ -498,5 +503,338 @@ describe("TeamGitHubRepository", () => {
         );
         expect(writeWithMalformed._tag).toBe("Failure");
       }).pipe(Effect.scoped, Effect.provide(testPersistenceLayer())),
+  );
+
+  it.live(
+    "classifies fine-grained, classic ghp_, and legacy 40-hex tokens, parses x-oauth-scopes, and surfaces SAML SSO 403 errors",
+    () =>
+      Effect.gen(function* () {
+        const legacyHexToken = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            startMockGitHubApi((req, res) => {
+              const auth = req.headers.authorization;
+              if (req.url === "/user" && auth === "Bearer github_pat_fine_alice") {
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(
+                  JSON.stringify({
+                    id: 101,
+                    login: "alice",
+                    name: "Alice",
+                    email: "alice@acme.dev",
+                  }),
+                );
+                return;
+              }
+              if (req.url === "/user" && auth === "Bearer ghp_classic_bob") {
+                res.writeHead(200, {
+                  "content-type": "application/json",
+                  "x-oauth-scopes": "repo, read:org, user:email",
+                });
+                res.end(
+                  JSON.stringify({ id: 102, login: "bob", name: "Bob", email: "bob@acme.dev" }),
+                );
+                return;
+              }
+              if (req.url === "/user" && auth === `Bearer ${legacyHexToken}`) {
+                res.writeHead(200, {
+                  "content-type": "application/json",
+                  "x-oauth-scopes": "read:user",
+                });
+                res.end(
+                  JSON.stringify({
+                    id: 103,
+                    login: "carol",
+                    name: "Carol",
+                    email: "carol@acme.dev",
+                  }),
+                );
+                return;
+              }
+              if (req.url === "/user" && auth === "Bearer ghp_sso_blocked") {
+                res.writeHead(403, {
+                  "content-type": "application/json",
+                  "x-github-sso": "required; url=https://github.com/orgs/acme/sso",
+                });
+                res.end(
+                  JSON.stringify({
+                    message: "Resource protected by organization SAML enforcement.",
+                  }),
+                );
+                return;
+              }
+              res.writeHead(401, { "content-type": "application/json" });
+              res.end(JSON.stringify({ message: "Bad credentials" }));
+            }),
+          ),
+          (srv) => Effect.promise(() => srv.close()),
+        );
+
+        const httpClient = yield* HttpClient.HttpClient;
+        const fineGrained = yield* TeamGitHubRepository.verifyGitHubToken({
+          httpClient,
+          token: "github_pat_fine_alice",
+          apiBaseUrl: server.baseUrl,
+          allowedApiOrigins: [server.baseUrl],
+        });
+        expect(fineGrained.patKind).toBe("fine_grained");
+        expect(fineGrained.tokenScopes).toBeNull();
+
+        const classic = yield* TeamGitHubRepository.verifyGitHubToken({
+          httpClient,
+          token: "ghp_classic_bob",
+          apiBaseUrl: server.baseUrl,
+          allowedApiOrigins: [server.baseUrl],
+        });
+        expect(classic.patKind).toBe("classic");
+        expect(classic.tokenScopes).toEqual(["repo", "read:org", "user:email"]);
+
+        const legacyHex = yield* TeamGitHubRepository.verifyGitHubToken({
+          httpClient,
+          token: legacyHexToken,
+          apiBaseUrl: server.baseUrl,
+          allowedApiOrigins: [server.baseUrl],
+        });
+        expect(legacyHex.patKind).toBe("classic");
+        expect(legacyHex.tokenScopes).toEqual(["read:user"]);
+
+        const ssoFailure = yield* Effect.flip(
+          TeamGitHubRepository.verifyGitHubToken({
+            httpClient,
+            token: "ghp_sso_blocked",
+            apiBaseUrl: server.baseUrl,
+            allowedApiOrigins: [server.baseUrl],
+          }),
+        );
+        expect(ssoFailure.message).toContain("SAML SSO");
+
+        // Verify patKind and tokenScopes persist through SQLite round-trip.
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const githubRepo = yield* TeamGitHubRepository.TeamGitHubRepository;
+        const now = "2026-12-09T10:00:00.000Z";
+        const teamId = TeamId.make("team-pat-meta");
+        const memberId = TeamMemberId.make("member-pat-bob");
+        yield* teamRepo.initializeWorkspace({
+          team: {
+            creatorMemberId: memberId,
+            teamType: "professional" as const,
+            id: teamId,
+            name: "Acme",
+            defaultViewId: TeamViewId.make("view-pat-meta"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          owner: {
+            id: memberId,
+            teamId,
+            pseudo: "bob" as TeamPseudo,
+            role: "owner",
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
+          ownerSessionId: AuthSessionId.make("sess-pat-meta"),
+        });
+        yield* githubRepo.upsertMemberCredential({
+          memberId,
+          teamId,
+          authMethod: "pat",
+          patKind: classic.patKind,
+          tokenScopes: classic.tokenScopes,
+          githubLogin: classic.githubLogin,
+          githubName: classic.githubName,
+          githubEmail: classic.githubEmail,
+          apiBaseUrl: classic.apiBaseUrl,
+          secretKey: "secret-bob-classic",
+          connectedAt: now,
+          updatedAt: now,
+        });
+        const reloaded = yield* githubRepo.getMemberCredential(memberId);
+        expect(Option.isSome(reloaded)).toBe(true);
+        if (Option.isSome(reloaded)) {
+          expect(reloaded.value.patKind).toBe("classic");
+          expect(reloaded.value.tokenScopes).toEqual(["repo", "read:org", "user:email"]);
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(testPersistenceLayer(), FetchHttpClient.layer)),
+      ),
+  );
+
+  it.effect(
+    "infers GitHub organizations and repositories across multi-repo trackedFolders, single-repo roots, and team project assignments",
+    () =>
+      Effect.gen(function* () {
+        const now = "2026-12-09T10:00:00.000Z";
+        const teamId = TeamId.make("team-infer");
+        const memberId = TeamMemberId.make("member-infer");
+        const multiRepoProject: Project = {
+          id: ProjectId.make("proj-multi"),
+          title: "Platform",
+          workspaceRoot: "/workspaces/platform",
+          repositoryIdentity: null,
+          defaultModelSelection: null,
+          scripts: [],
+          trackedFolders: [
+            { path: "/workspaces/platform/web", name: "web", discovered: true },
+            { path: "/workspaces/platform/api", name: "api", discovered: true },
+            { path: "/workspaces/platform/gitlab-mirror", name: "gitlab-mirror", discovered: true },
+          ],
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+        const singleRepoProject: Project = {
+          id: ProjectId.make("proj-single"),
+          title: "Docs",
+          workspaceRoot: "/workspaces/docs",
+          repositoryIdentity: {
+            canonicalKey: "github.com/moonsong-labs/docs",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://github.com/Moonsong-Labs/docs.git",
+            },
+            webUrl: "https://github.com/Moonsong-Labs/docs",
+            provider: SourceControlProviderKind.make("github"),
+            owner: "Moonsong-Labs",
+            name: "docs",
+          },
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+
+        const identitiesByPath = new Map<string, RepositoryIdentity | null>([
+          ["/workspaces/platform", null],
+          [
+            "/workspaces/platform/web",
+            {
+              canonicalKey: "github.com/moonsong-labs/platform-web",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@github.com:Moonsong-Labs/platform-web.git",
+              },
+              webUrl: "https://github.com/Moonsong-Labs/platform-web",
+              provider: SourceControlProviderKind.make("github"),
+              owner: "Moonsong-Labs",
+              name: "platform-web",
+            },
+          ],
+          [
+            "/workspaces/platform/api",
+            {
+              canonicalKey: "github.com/partner-org/platform-api",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://github.com/Partner-Org/platform-api.git",
+              },
+              webUrl: "https://github.com/Partner-Org/platform-api",
+              provider: SourceControlProviderKind.make("github"),
+              owner: "Partner-Org",
+              name: "platform-api",
+            },
+          ],
+          [
+            "/workspaces/platform/gitlab-mirror",
+            {
+              canonicalKey: "gitlab.com/acme/mirror",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "https://gitlab.com/acme/mirror.git",
+              },
+              webUrl: "https://gitlab.com/acme/mirror",
+              provider: SourceControlProviderKind.make("gitlab"),
+              owner: "acme",
+              name: "mirror",
+            },
+          ],
+        ]);
+
+        const repos = yield* collectTeamInferredGitHubRepositories({
+          projects: [multiRepoProject, singleRepoProject],
+          assignments: [
+            {
+              projectId: ProjectId.make("proj-remote"),
+              teamId,
+              defaultViewId: null,
+              repoIdentityKey: "github.com/moonsong-labs/mobile-app",
+              assignedByMemberId: memberId,
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              projectId: ProjectId.make("proj-ghe"),
+              teamId,
+              defaultViewId: null,
+              repoIdentityKey: "ghe.acme.corp/infra/deploy",
+              assignedByMemberId: memberId,
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              projectId: ProjectId.make("proj-gitlab"),
+              teamId,
+              defaultViewId: null,
+              repoIdentityKey: "gitlab.com/other/ignored",
+              assignedByMemberId: memberId,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          repositoryIdentityResolver: {
+            resolve: (cwd) => Effect.succeed(identitiesByPath.get(cwd) ?? null),
+          },
+          gitHubBaseUrls: ["https://ghe.acme.corp/api/v3"],
+        });
+
+        expect(repos).toEqual([
+          {
+            host: "ghe.acme.corp",
+            owner: "infra",
+            name: "deploy",
+            fullName: "infra/deploy",
+            webUrl: "https://ghe.acme.corp/infra/deploy",
+            projectTitles: [],
+          },
+          {
+            host: "github.com",
+            owner: "Moonsong-Labs",
+            name: "docs",
+            fullName: "Moonsong-Labs/docs",
+            webUrl: "https://github.com/Moonsong-Labs/docs",
+            projectTitles: ["Docs"],
+          },
+          {
+            host: "github.com",
+            owner: "moonsong-labs",
+            name: "mobile-app",
+            fullName: "moonsong-labs/mobile-app",
+            webUrl: "https://github.com/moonsong-labs/mobile-app",
+            projectTitles: [],
+          },
+          {
+            host: "github.com",
+            owner: "Moonsong-Labs",
+            name: "platform-web",
+            fullName: "Moonsong-Labs/platform-web",
+            webUrl: "https://github.com/Moonsong-Labs/platform-web",
+            projectTitles: ["Platform"],
+          },
+          {
+            host: "github.com",
+            owner: "Partner-Org",
+            name: "platform-api",
+            fullName: "Partner-Org/platform-api",
+            webUrl: "https://github.com/Partner-Org/platform-api",
+            projectTitles: ["Platform"],
+          },
+        ]);
+      }),
   );
 });
