@@ -10,6 +10,7 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -35,12 +36,25 @@ import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPoli
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        {hasCloudPublicConfig() ? (
+          deferred ? (
+            auth.isSignedIn ? (
+              <GuestLinksRow />
+            ) : (
+              <GuestLinksSignedOutRow onSignIn={requestSignIn} />
+            )
+          ) : (
+            <GuestLinksRowWithSignIn />
+          )
+        ) : (
+          <GuestLinksRow />
+        )}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
@@ -105,25 +119,29 @@ function BoringSidebarMultilineRow() {
   );
 }
 
-/** Signed out of T3 Connect, the row offers to sign in instead of its switch. */
-function GuestLinksRowWithSignIn() {
+function GuestLinksSignedOutRow({ onSignIn }: { readonly onSignIn: () => void }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { isSignedIn } = useAuth();
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  // `isSignedIn` is undefined until Clerk loads.
-  if (isSignedIn !== false) return <GuestLinksRow />;
   return (
     <SettingsRow
       {...searchableSetting("guest-links")}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.`}
       control={
-        <Button size="sm" variant="outline" onClick={openAuthPrompt}>
+        <Button size="sm" variant="outline" onClick={onSignIn}>
           <T>Sign in</T>
         </Button>
       }
     />
   );
+}
+
+/** Signed out of T3 Connect, the row offers to sign in instead of its switch. */
+function GuestLinksRowWithSignIn() {
+  const { isSignedIn } = useAuth();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  // `isSignedIn` is undefined until Clerk loads.
+  if (isSignedIn !== false) return <GuestLinksRow />;
+  return <GuestLinksSignedOutRow onSignIn={openAuthPrompt} />;
 }
 
 function GuestLinksRow() {

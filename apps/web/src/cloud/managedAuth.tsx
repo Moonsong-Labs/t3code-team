@@ -26,6 +26,9 @@ export function activateManagedRelayAuthentication(
   accountId: string,
   readClerkToken: () => Promise<string | null>,
 ): void {
+  if (typeof window !== "undefined") {
+    void window.desktopBridge?.enableClerkTokenPersistence?.();
+  }
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken,

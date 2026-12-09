@@ -103,6 +103,7 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useTeamStatesByEnvironment } from "../../state/team";
+import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -2248,10 +2249,14 @@ export function ThreadsSettingsPanel() {
                   {...(environmentId
                     ? {
                         onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
-                          void navigate({
-                            to: "/settings/providers",
-                            search: { environmentId, instanceId },
-                          });
+                          void navigate(
+                            resolveProviderSetupNavigationTarget({
+                              environmentId,
+                              instanceId,
+                              teamStates,
+                              teamAssignment: targetTeamAssignment,
+                            }),
+                          );
                         },
                       }
                     : {})}

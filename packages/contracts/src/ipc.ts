@@ -1194,6 +1194,10 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  /** True when a non-empty persisted Clerk token file exists on disk (plain fs check, no safeStorage). */
+  hasPersistedClerkTokens?: () => boolean;
+  /** Enables encrypted Clerk token persistence via safeStorage and flushes any in-memory session token. */
+  enableClerkTokenPersistence?: () => Promise<void>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

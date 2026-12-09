@@ -4,6 +4,10 @@ import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
+import {
+  useDeferredElectronClerk,
+  type DeferredClerkOpenUserProfile,
+} from "./deferredElectronClerk";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
@@ -33,20 +37,21 @@ export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number][
 
 type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
 
-/** Keep portals rendered while the modal can open; Clerk owns the custom-page DOM nodes. */
-export function useT3ConnectAccountPage(): {
+function useT3ConnectAccountPageWithSource(input: {
+  readonly isSignedIn: boolean | undefined;
+  readonly openUserProfile: DeferredClerkOpenUserProfile | null;
+}): {
   readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
   readonly portals: ReactNode;
 } {
-  const clerk = useClerk();
-  const { isSignedIn } = useAuth();
   const m = useMessages();
   const [targets, setTargets] = useState<PortalTargets>({});
 
   const open = (page: T3ConnectAccountPageUrl = "t3-connect") => {
+    if (!input.openUserProfile) return;
     const setTarget = (key: string, element: HTMLDivElement | undefined) =>
       setTargets((current) => ({ ...current, [key]: element }));
-    clerk.openUserProfile({
+    input.openUserProfile({
       __experimental_startPath: `/${page}`,
       customPages: T3_CONNECT_ACCOUNT_PAGES.map((page) => ({
         label: m(page.label),
@@ -68,5 +73,29 @@ export function useT3ConnectAccountPage(): {
     ];
   });
 
-  return { open: isSignedIn ? open : null, portals };
+  return { open: input.isSignedIn && input.openUserProfile ? open : null, portals };
+}
+
+/** Keep portals rendered while the modal can open; Clerk owns the custom-page DOM nodes. */
+export function useT3ConnectAccountPage(): {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} {
+  const clerk = useClerk();
+  const { isSignedIn } = useAuth();
+  return useT3ConnectAccountPageWithSource({
+    isSignedIn,
+    openUserProfile: (params) => clerk.openUserProfile(params),
+  });
+}
+
+export function useDeferredT3ConnectAccountPage(): {
+  readonly open: ((page?: T3ConnectAccountPageUrl) => void) | null;
+  readonly portals: ReactNode;
+} {
+  const { auth } = useDeferredElectronClerk();
+  return useT3ConnectAccountPageWithSource({
+    isSignedIn: auth.isSignedIn,
+    openUserProfile: auth.openUserProfile,
+  });
 }

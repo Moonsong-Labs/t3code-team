@@ -5,22 +5,58 @@ import { LogInIcon, RotateCwIcon } from "lucide-react";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerkLoadFailure";
+import { useDeferredElectronClerk } from "./deferredElectronClerk";
 import { T3_CONNECT_ACCOUNT_PAGES } from "./T3ConnectAccountPages";
 import { useT3ConnectAuthPrompt } from "./useT3ConnectAuthPrompt";
 
 export function T3ConnectSidebarSignIn() {
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
+  if (deferred) {
+    if (auth.loadFailed) {
+      return (
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={retryClerkLoad}>
+              <RotateCwIcon />
+              <span>
+                <T>Retry T3 Connect</T>
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      );
+    }
+    if (auth.isSignedIn) return null;
+    return (
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={requestSignIn}>
+            <LogInIcon />
+            <span>
+              <T>Sign in to T3 Connect</T>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    );
+  }
 
   return <ConfiguredT3ConnectSidebarSignIn />;
 }
 
 export function T3ConnectSidebarAvatar() {
+  const { deferred, auth, setAvatarHost } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
+  if (deferred) {
+    if (!auth.isLoaded || !auth.isSignedIn) return null;
+    return <div ref={setAvatarHost} className="contents" />;
+  }
 
   return <ConfiguredT3ConnectSidebarAvatar />;
 }
 
-function ConfiguredT3ConnectSidebarAvatar() {
+export function ConfiguredT3ConnectSidebarAvatar() {
   const { isLoaded, isSignedIn } = useAuth();
   const m = useMessages();
 

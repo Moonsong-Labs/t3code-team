@@ -27,7 +27,10 @@ import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
 import { isManagedTunnelActive } from "~/cloud/t3ConnectState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
-import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import {
+  useCloudLinkController,
+  useCloudLinkControllerWithAuth,
+} from "~/cloud/useCloudLinkController";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
@@ -50,6 +53,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { useEnvironmentScope, useEnvironmentSessionState } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { CommandBlock } from "../CommandBlock";
 import { AccessOption, accessConfig } from "../auth/ConnectAgentSurface";
@@ -66,13 +70,26 @@ import { closeUseInAnotherApp } from "./useInAnotherAppDialogStore";
 
 export function UseInAnotherAppDialog({ requested }: { readonly requested: EnvironmentId | null }) {
   const { environment, label } = useAccessEnvironment(requested);
+  const { deferred } = useDeferredElectronClerk();
   const gt = useGT();
   const title = `${gt`Use T3 Code in another app (MCP)`} · ${label ?? "T3 Code"}`;
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : closeUseInAnotherApp())}>
       <WizardPopup>
         {environment !== null && hasCloudPublicConfig() ? (
-          <Wizard key={environment.environmentId} environment={environment} title={title} />
+          deferred ? (
+            <DeferredWizard
+              key={environment.environmentId}
+              environment={environment}
+              title={title}
+            />
+          ) : (
+            <ConfiguredWizard
+              key={environment.environmentId}
+              environment={environment}
+              title={title}
+            />
+          )
         ) : (
           <>
             <WizardHeader title={title} />
@@ -101,16 +118,66 @@ const HOSTED_APPROVAL_STEPS = [STEPS[0], STEPS[2]] as const;
 type Step = 0 | 1 | 2;
 type Choice = McpApp | "other";
 
-function Wizard({
+function DeferredWizard({
   environment,
   title,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly title: string;
 }) {
+  const { auth, requestSignIn } = useDeferredElectronClerk();
+  const controller = useCloudLinkControllerWithAuth(environment.environmentId, {
+    getToken: auth.getToken,
+    isSignedIn: auth.isLoaded ? auth.isSignedIn : false,
+  });
+  return (
+    <Wizard
+      environment={environment}
+      title={title}
+      isSignedIn={auth.isLoaded ? auth.treatPendingIsSignedIn : false}
+      controller={controller}
+      openAuthPrompt={requestSignIn}
+    />
+  );
+}
+
+function ConfiguredWizard({
+  environment,
+  title,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly title: string;
+}) {
+  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const controller = useCloudLinkController(environment.environmentId);
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  return (
+    <Wizard
+      environment={environment}
+      title={title}
+      isSignedIn={isSignedIn}
+      controller={controller}
+      openAuthPrompt={openAuthPrompt}
+    />
+  );
+}
+
+function Wizard({
+  environment,
+  title,
+  isSignedIn,
+  controller,
+  openAuthPrompt,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly title: string;
+  readonly isSignedIn: boolean | undefined;
+  readonly controller: ReturnType<typeof useCloudLinkController>;
+  readonly openAuthPrompt: () => void;
+}) {
   const gt = useGT();
   const m = useMessages();
-  const gate = useGate(environment);
+  const gate = useGate(environment, isSignedIn, controller);
   const levels = useGrantableLevels(environment);
   const [step, setStep] = useState<Step>(0);
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -141,7 +208,7 @@ function Wizard({
       </WizardHeader>
       <WizardPanel>
         {gate.gate.kind !== "open" ? (
-          <GateScreen environment={environment} gate={gate} />
+          <GateScreen environment={environment} gate={gate} openAuthPrompt={openAuthPrompt} />
         ) : step === 0 ? (
           <AppStep choice={choice} onChoose={setChoice} />
         ) : step === 1 ? (
@@ -235,10 +302,12 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
   );
 }
 
-function useGate(environment: EnvironmentPresentation) {
+function useGate(
+  environment: EnvironmentPresentation,
+  isSignedIn: boolean | undefined,
+  controller: ReturnType<typeof useCloudLinkController>,
+) {
   const environmentId = environment.environmentId;
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const controller = useCloudLinkController(environmentId);
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
     environmentId === usePrimaryEnvironmentId() ||
@@ -365,14 +434,15 @@ type Gate = ReturnType<typeof useGate>;
 function GateScreen({
   environment,
   gate: { gate, connecting, check, refreshList, turnOn, operationError, tunnelLimit },
+  openAuthPrompt,
 }: {
   readonly environment: EnvironmentPresentation;
   readonly gate: Gate;
+  readonly openAuthPrompt: () => void;
 }) {
   const name = environment.label;
   const gt = useGT();
   const turnOnHere = useT3ConnectTurnOn(environment.environmentId);
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
   const retry = (onClick: () => void) => (
     <Button variant="outline" onClick={onClick}>
       <T>Check again</T>

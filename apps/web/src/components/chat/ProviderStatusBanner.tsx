@@ -2,6 +2,7 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   isManagedDriverAllowed,
+  isTeamProviderInstanceId,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -19,7 +20,9 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useTeamStatesByEnvironment } from "../../state/team";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -112,6 +115,7 @@ export function hasProviderSetup(status: ServerProvider): boolean {
  * installed, or sign in a signed-out one. Null for every other state, which keeps its usual banner.
  */
 export function welcomeSetupFor(status: ServerProvider): "install" | "signIn" | null {
+  if (isTeamProviderInstanceId(status.instanceId)) return null;
   if (!status.installed) return status.setup?.canInstall === true ? "install" : null;
   return status.auth.status === "unauthenticated" && status.setup?.canAuthenticate === true
     ? "signIn"
@@ -167,6 +171,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const messages = useMessages();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
+  const teamStates = useTeamStatesByEnvironment();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   // Welcome refuses Set up without this, so the banner offers it only with it.
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -193,7 +198,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  const isTeamManagedSetup =
+    resolveProviderSetupNavigationTarget({
+      environmentId,
+      instanceId: status.instanceId,
+      teamStates,
+    }).to === "/settings/teams";
+  const setup = canManageProviders && !isTeamManagedSetup ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -203,14 +214,22 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       appAtomRegistry.get(serverEnvironment.providersValueAtom(environmentId)) ?? []
     ).filter((provider) => isManagedDriverAllowed(policy, provider.driver));
     const instanceId = status.instanceId;
-    if (welcomeGuidesInstance(allowed, instanceId)) {
+    if (!isTeamManagedSetup && welcomeGuidesInstance(allowed, instanceId)) {
       void navigate({
         to: "/welcome",
         search: { setup: instanceId },
         hash: `agents:${environmentId}`,
       });
+    } else if (onOpenProviderSetup) {
+      onOpenProviderSetup(instanceId);
     } else {
-      void navigate({ to: "/settings/providers", search: { environmentId, instanceId } });
+      void navigate(
+        resolveProviderSetupNavigationTarget({
+          environmentId,
+          instanceId,
+          teamStates,
+        }),
+      );
     }
   };
   if (setup !== null) {

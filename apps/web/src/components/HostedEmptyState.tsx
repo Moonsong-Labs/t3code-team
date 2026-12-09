@@ -11,6 +11,7 @@ import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
+import { useDeferredElectronClerk } from "./clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
@@ -67,9 +68,45 @@ export function HostedEmptyState() {
 }
 
 function T3ConnectSteps() {
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
+  if (deferred) {
+    return (
+      <T3ConnectStepsBody
+        isLoaded
+        isSignedIn={auth.isLoaded ? auth.treatPendingIsSignedIn : false}
+        loadFailed={auth.loadFailed}
+        openAuthPrompt={requestSignIn}
+      />
+    );
+  }
+  return <ConfiguredT3ConnectSteps />;
+}
+
+function ConfiguredT3ConnectSteps() {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  return (
+    <T3ConnectStepsBody
+      isLoaded={isLoaded}
+      isSignedIn={isSignedIn}
+      loadFailed={loadFailed}
+      openAuthPrompt={openAuthPrompt}
+    />
+  );
+}
+
+function T3ConnectStepsBody({
+  isLoaded,
+  isSignedIn,
+  loadFailed,
+  openAuthPrompt,
+}: {
+  readonly isLoaded: boolean;
+  readonly isSignedIn: boolean | undefined;
+  readonly loadFailed: boolean;
+  readonly openAuthPrompt: () => void;
+}) {
   // The connection runtime adds compatible computers by itself, which unmounts this screen.
   // A checkbox adds one it left out: a computer removed on this device earlier.
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<EnvironmentId>>(() => new Set());

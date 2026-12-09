@@ -1,4 +1,8 @@
 import { createClerkBridge } from "@clerk/electron";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pre-ready sync check reads clerk-tokens.json without invoking safeStorage.
+import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pre-ready path resolution for clerk-tokens.json before Effect FS is ready.
+import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
 import * as Context from "effect/Context";
@@ -56,6 +60,8 @@ export class DesktopClerkBridgeCleanupError extends Schema.TaggedError<DesktopCl
 export class DesktopClerk extends Context.Service<
   DesktopClerk,
   {
+    readonly hasPersistedTokens: Effect.Effect<boolean>;
+    readonly enableTokenPersistence: Effect.Effect<void>;
     readonly configure: Effect.Effect<
       void,
       never,
@@ -86,9 +92,99 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+export const CLERK_CLIENT_JWT_KEY = "__clerk_client_jwt";
+export const CLERK_TOKENS_FILENAME = "clerk-tokens.json";
+
+export interface ClerkTokenStorage {
+  readonly getItem: (key: string) => Promise<string | null> | string | null;
+  readonly setItem: (key: string, value: string) => Promise<void> | void;
+  readonly removeItem: (key: string) => Promise<void> | void;
+}
+
+/** Plain filesystem check for persisted Clerk tokens; never invokes Electron safeStorage. */
+function hasPersistedClerkTokens(tokenDirectory: string): boolean {
+  const tokenFilePath = NodePath.join(tokenDirectory, CLERK_TOKENS_FILENAME);
+  if (!NodeFS.existsSync(tokenFilePath)) return false;
+  try {
+    const parsed: unknown = JSON.parse(NodeFS.readFileSync(tokenFilePath, "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+    return Object.values(parsed as Record<string, unknown>).some(
+      (value) => typeof value === "string" && value.length > 0,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Keeps anonymous `__clerk_client_jwt` values in memory until the user signs in (or a persisted
+ * token file already exists on disk), avoiding macOS Keychain prompts on fresh first boot.
+ */
+export function createDeferredClerkStorage(
+  tokenDirectory: string,
+  createPersistent: (directory: string) => ClerkTokenStorage = (directory) =>
+    storage({ path: directory }),
+): {
+  readonly storage: ClerkTokenStorage;
+  readonly hasPersistedTokens: () => boolean;
+  readonly enablePersistence: () => Promise<void>;
+} {
+  const memory = new Map<string, string>();
+  let persistenceEnabled = hasPersistedClerkTokens(tokenDirectory);
+  let persistent: ClerkTokenStorage | null = null;
+  const ensurePersistent = () => (persistent ??= createPersistent(tokenDirectory));
+
+  return {
+    storage: {
+      async getItem(key) {
+        const inMemory = memory.get(key);
+        if (inMemory !== undefined) return inMemory;
+        if (!persistenceEnabled && !hasPersistedClerkTokens(tokenDirectory)) return null;
+        persistenceEnabled = true;
+        return await ensurePersistent().getItem(key);
+      },
+      async setItem(key, value) {
+        if (
+          key === CLERK_CLIENT_JWT_KEY &&
+          !persistenceEnabled &&
+          !hasPersistedClerkTokens(tokenDirectory)
+        ) {
+          memory.set(key, value);
+          return;
+        }
+        persistenceEnabled = true;
+        memory.delete(key);
+        await ensurePersistent().setItem(key, value);
+      },
+      async removeItem(key) {
+        memory.delete(key);
+        if (persistent !== null || hasPersistedClerkTokens(tokenDirectory)) {
+          await ensurePersistent().removeItem(key);
+          if (!hasPersistedClerkTokens(tokenDirectory)) {
+            persistenceEnabled = false;
+          }
+        }
+      },
+    },
+    hasPersistedTokens: () => hasPersistedClerkTokens(tokenDirectory),
+    enablePersistence: async () => {
+      persistenceEnabled = true;
+      if (memory.size === 0) return;
+      const target = ensurePersistent();
+      const entries = [...memory.entries()];
+      for (const [key, value] of entries) {
+        await target.setItem(key, value);
+        if (memory.get(key) === value) {
+          memory.delete(key);
+        }
+      }
+    },
+  };
+}
+
+function createDesktopClerkBridge(tokenStorage: ClerkTokenStorage, isDevelopment: boolean) {
   return createClerkBridge({
-    storage: storage({ path: tokenDirectory }),
+    storage: tokenStorage,
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
@@ -137,13 +233,12 @@ export const make = Effect.gen(function* () {
     if (handleOpenUrl(url)) event.preventDefault();
   });
 
+  const tokenDirectory = path.resolve(environment.stateDir, "clerk");
+  const deferredStorage = createDeferredClerkStorage(tokenDirectory);
+
   yield* Effect.acquireRelease(
     Effect.try({
-      try: () =>
-        createDesktopClerkBridge(
-          path.resolve(environment.stateDir, "clerk"),
-          environment.isDevelopment,
-        ),
+      try: () => createDesktopClerkBridge(deferredStorage.storage, environment.isDevelopment),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({
           stateDir: environment.stateDir,
@@ -164,6 +259,10 @@ export const make = Effect.gen(function* () {
   );
 
   return DesktopClerk.of({
+    hasPersistedTokens: Effect.sync(() => deferredStorage.hasPersistedTokens()),
+    enableTokenPersistence: Effect.promise(() => deferredStorage.enablePersistence()).pipe(
+      Effect.catchDefect(() => Effect.void),
+    ),
     configure: Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronWindow = yield* ElectronWindow.ElectronWindow;

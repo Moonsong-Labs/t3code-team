@@ -198,6 +198,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
       sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
     ),
+  hasPersistedClerkTokens: () =>
+    ipcRenderer.sendSync(IpcChannels.GET_HAS_PERSISTED_CLERK_TOKENS_CHANNEL) === true,
+  enableClerkTokenPersistence: () =>
+    ipcRenderer.invoke(IpcChannels.ENABLE_CLERK_TOKEN_PERSISTENCE_CHANNEL),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
   ensureSshEnvironment: async (target, options) =>

@@ -19,7 +19,10 @@ import {
 } from "~/cloud/connectOnboarding";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import {
+  useCloudLinkController,
+  useCloudLinkControllerWithAuth,
+} from "~/cloud/useCloudLinkController";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
 import { isHostedStaticApp } from "~/hostedPairing";
@@ -36,8 +39,10 @@ import {
   useEnvironmentCanConfigureRelay,
   useEnvironmentScope,
 } from "~/state/session";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import {
   type T3ConnectAccountPageUrl,
+  useDeferredT3ConnectAccountPage,
   useT3ConnectAccountPage,
 } from "../clerk/T3ConnectAccountPages";
 import { CloudEnvironmentConnectRows } from "./CloudEnvironmentConnectList";
@@ -50,7 +55,11 @@ import { toastManager } from "../ui/toast";
 import { WizardSteps, WizardPopup, WizardHeader, WizardPanel, WizardFooter } from "../ui/wizard";
 
 export function ConnectOnboardingDialog() {
+  const { deferred } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
+  if (deferred) {
+    return <DeferredConnectOnboardingDialog />;
+  }
 
   return <ConfiguredConnectOnboardingDialog />;
 }
@@ -68,9 +77,59 @@ function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
   );
 }
 
+function DeferredConnectOnboardingDialog() {
+  const { auth } = useDeferredElectronClerk();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const controller = useCloudLinkControllerWithAuth(primaryEnvironmentId, {
+    getToken: auth.getToken,
+    isSignedIn: auth.isLoaded ? auth.isSignedIn : false,
+  });
+  const accountPage = useDeferredT3ConnectAccountPage();
+  return (
+    <ConnectOnboardingDialogContent
+      primaryEnvironmentId={primaryEnvironmentId}
+      isLoaded
+      isSignedIn={auth.isLoaded ? auth.treatPendingIsSignedIn : false}
+      userId={auth.isLoaded ? auth.treatPendingUserId : null}
+      controller={controller}
+      accountPage={accountPage}
+    />
+  );
+}
+
 function ConfiguredConnectOnboardingDialog() {
   // Pending Clerk sessions must not look signed out or activation would look like a new sign-in.
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const controller = useCloudLinkController(primaryEnvironmentId);
+  const accountPage = useT3ConnectAccountPage();
+  return (
+    <ConnectOnboardingDialogContent
+      primaryEnvironmentId={primaryEnvironmentId}
+      isLoaded={isLoaded}
+      isSignedIn={isSignedIn}
+      userId={userId}
+      controller={controller}
+      accountPage={accountPage}
+    />
+  );
+}
+
+function ConnectOnboardingDialogContent({
+  primaryEnvironmentId,
+  isLoaded,
+  isSignedIn,
+  userId,
+  controller,
+  accountPage,
+}: {
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly isLoaded: boolean;
+  readonly isSignedIn: boolean | undefined;
+  readonly userId: string | null | undefined;
+  readonly controller: ReturnType<typeof useCloudLinkController>;
+  readonly accountPage: ReturnType<typeof useT3ConnectAccountPage>;
+}) {
   const gt = useGT();
   const m = useMessages();
   const [optOutState, setOptOutState] = useLocalStorage(
@@ -83,7 +142,6 @@ function ConfiguredConnectOnboardingDialog() {
   // The empty hosted home already adds account computers after sign-in.
   const homeScreenAddsComputers =
     isHostedStaticApp() && environmentsReady && environments.length === 0;
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primarySessionState = useAtomValue(
     primaryEnvironmentId === null
       ? EMPTY_SESSION_STATE_ATOM
@@ -103,8 +161,6 @@ function ConfiguredConnectOnboardingDialog() {
   const sessionScopesKnown =
     primaryEnvironmentId === null ? environmentsReady : primarySessionState._tag !== "Initial";
 
-  const controller = useCloudLinkController(primaryEnvironmentId);
-  const accountPage = useT3ConnectAccountPage();
   const showPublishStep = canManageRelay && controller.linkState.target !== null;
   const steps: ReadonlyArray<OnboardingStep> = showPublishStep
     ? ["publish", "devices"]

@@ -64,11 +64,18 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
-import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import {
+  useCloudLinkController,
+  useCloudLinkControllerWithAuth,
+} from "~/cloud/useCloudLinkController";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
-import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
+import {
+  useDeferredT3ConnectAccountPage,
+  useT3ConnectAccountPage,
+} from "../clerk/T3ConnectAccountPages";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
 import { environmentCatalog } from "~/connection/catalog";
 import { isLoopbackHostname } from "~/environments/primary/target";
@@ -649,9 +656,14 @@ function CloudLinkSwitch({
 }
 
 /** Tunnel meter, plus the upgrade prompt after the relay refuses a tunnel at the cap. */
-function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | null }) {
+function T3ConnectTunnelUsage({
+  tunnelLimit,
+  accountPage,
+}: {
+  readonly tunnelLimit: number | null;
+  readonly accountPage: ReturnType<typeof useT3ConnectAccountPage>;
+}) {
   const usage = useManagedTunnelUsage();
-  const accountPage = useT3ConnectAccountPage();
   const openAccountPage = accountPage.open;
   // Usage when the relay refused. The relay also counts tunnels still being set up, so only
   // a freed tunnel or a higher cap clears the alert, not a meter that merely shows room.
@@ -706,6 +718,33 @@ function T3ConnectTunnelUsage({ tunnelLimit }: { readonly tunnelLimit: number | 
   );
 }
 
+function DeferredCloudLinkRow({
+  environmentId,
+  canManageRelay,
+  connectDeviceApproval,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly canManageRelay: boolean;
+  readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+}) {
+  const { auth, requestSignIn } = useDeferredElectronClerk();
+  const controller = useCloudLinkControllerWithAuth(environmentId, {
+    getToken: auth.getToken,
+    isSignedIn: auth.isLoaded ? auth.isSignedIn : false,
+  });
+  const accountPage = useDeferredT3ConnectAccountPage();
+  return (
+    <CloudLinkRowContent
+      environmentId={environmentId}
+      canManageRelay={canManageRelay}
+      connectDeviceApproval={connectDeviceApproval}
+      controller={controller}
+      accountPage={accountPage}
+      openAuthPrompt={requestSignIn}
+    />
+  );
+}
+
 function ConfiguredCloudLinkRow({
   environmentId,
   canManageRelay,
@@ -714,6 +753,36 @@ function ConfiguredCloudLinkRow({
   readonly environmentId: EnvironmentId;
   readonly canManageRelay: boolean;
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+}) {
+  const controller = useCloudLinkController(environmentId);
+  const accountPage = useT3ConnectAccountPage();
+  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  return (
+    <CloudLinkRowContent
+      environmentId={environmentId}
+      canManageRelay={canManageRelay}
+      connectDeviceApproval={connectDeviceApproval}
+      controller={controller}
+      accountPage={accountPage}
+      openAuthPrompt={openAuthPrompt}
+    />
+  );
+}
+
+function CloudLinkRowContent({
+  environmentId,
+  canManageRelay,
+  connectDeviceApproval,
+  controller,
+  accountPage,
+  openAuthPrompt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly canManageRelay: boolean;
+  readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
+  readonly controller: ReturnType<typeof useCloudLinkController>;
+  readonly accountPage: ReturnType<typeof useT3ConnectAccountPage>;
+  readonly openAuthPrompt: () => void;
 }) {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -730,8 +799,7 @@ function ConfiguredCloudLinkRow({
     tunnelLimit,
     needsRelayConfiguration,
     reconcileCloudState,
-  } = useCloudLinkController(environmentId);
-  const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  } = controller;
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
   const connectDenial = managedCapabilityDenial(
@@ -902,7 +970,7 @@ function ConfiguredCloudLinkRow({
           }
         >
           {signedOut || connectDenial !== undefined ? null : (
-            <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
+            <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} accountPage={accountPage} />
           )}
         </SettingsRow>
       ) : linkRevoked ? (
@@ -1000,12 +1068,22 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
+  const { deferred } = useDeferredElectronClerk();
   if (!hasCloudPublicConfig()) return null;
   if (!canReadRelay) {
     return (
       <SettingsRow
         title={gt`T3 Connect`}
         description={gt`To edit these settings, pair this connection with both View relay and Manage relay permissions.`}
+      />
+    );
+  }
+  if (deferred) {
+    return (
+      <DeferredCloudLinkRow
+        environmentId={environmentId}
+        canManageRelay={canManageRelay}
+        connectDeviceApproval={connectDeviceApproval}
       />
     );
   }

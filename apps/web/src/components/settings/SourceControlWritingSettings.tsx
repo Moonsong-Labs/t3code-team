@@ -36,6 +36,7 @@ import { useProjects } from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useTeamStatesByEnvironment } from "../../state/team";
+import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -576,10 +577,14 @@ export function SourceControlWritingSettingsSection() {
                     {...(environmentId
                       ? {
                           onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
-                            void navigate({
-                              to: "/settings/providers",
-                              search: { environmentId, instanceId },
-                            });
+                            void navigate(
+                              resolveProviderSetupNavigationTarget({
+                                environmentId,
+                                instanceId,
+                                teamStates,
+                                teamAssignment: targetTeamAssignment,
+                              }),
+                            );
                           },
                         }
                       : {})}

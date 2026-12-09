@@ -53,6 +53,7 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
@@ -1244,10 +1245,54 @@ function PhoneStep({ step, children }: { readonly step: number; readonly childre
 }
 
 function PhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const { deferred, auth, requestSignIn } = useDeferredElectronClerk();
+  if (deferred) {
+    return (
+      <PhoneConnectLinkBody
+        environmentId={environmentId}
+        isLoaded
+        isSignedIn={auth.isLoaded ? auth.treatPendingIsSignedIn : false}
+        userId={auth.isLoaded ? auth.treatPendingUserId : null}
+        loadFailed={auth.loadFailed}
+        openAuthPrompt={requestSignIn}
+      />
+    );
+  }
+  return <ConfiguredPhoneConnectLink environmentId={environmentId} />;
+}
+
+function ConfiguredPhoneConnectLink({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const { isLoaded, isSignedIn, userId } = useAuth({ treatPendingAsSignedOut: false });
-  const gt = useGT();
   const loadFailed = useClerkLoadFailed();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  return (
+    <PhoneConnectLinkBody
+      environmentId={environmentId}
+      isLoaded={isLoaded}
+      isSignedIn={isSignedIn}
+      userId={userId}
+      loadFailed={loadFailed}
+      openAuthPrompt={openAuthPrompt}
+    />
+  );
+}
+
+function PhoneConnectLinkBody({
+  environmentId,
+  isLoaded,
+  isSignedIn,
+  userId,
+  loadFailed,
+  openAuthPrompt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly isLoaded: boolean;
+  readonly isSignedIn: boolean | undefined;
+  readonly userId: string | null | undefined;
+  readonly loadFailed: boolean;
+  readonly openAuthPrompt: () => void;
+}) {
+  const gt = useGT();
   const linkState = useCloudLinkState(environmentId);
   const refreshLinkState = useEffectEvent(linkState.refresh);
   // The server rechecks the tunnel every 30 s; read its latest result while this panel is open.
