@@ -4,6 +4,7 @@ import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
+import { RUN_CJS_SUBCOMMAND, runCjsScript } from "./cli/runCjs.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
@@ -79,6 +80,10 @@ if (
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
+  } else if (process.argv[2] === RUN_CJS_SUBCOMMAND) {
+    // Single executables ignore ELECTRON_RUN_AS_NODE=1 and cannot execute external .cjs scripts
+    // directly, so broker shims dispatch through this pre-CLI bootstrap fast path.
+    runCjsScript(process.argv.slice(3));
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

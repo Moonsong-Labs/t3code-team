@@ -45,6 +45,7 @@ import * as Scope from "effect/Scope";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { RUN_CJS_SUBCOMMAND } from "../cli/runCjs.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
@@ -221,12 +222,32 @@ function posixSingleQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function buildPosixNodeShim(nodeExecPath: string, scriptPath: string): string {
-  return `#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 ${posixSingleQuote(nodeExecPath)} ${posixSingleQuote(scriptPath)} "$@"\n`;
+function escapeCmdPercent(value: string): string {
+  return value.replaceAll("%", "%%");
 }
 
-function buildWindowsNodeCmdShim(nodeExecPath: string, scriptPath: string): string {
-  return `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${nodeExecPath}" "${scriptPath}" %*\r\n`;
+export function buildPosixNodeShim(
+  nodeExecPath: string,
+  scriptPath: string,
+  isExecutable = false,
+): string {
+  if (isExecutable) {
+    return `#!/bin/sh\nunset NODE_OPTIONS\nexec ${posixSingleQuote(nodeExecPath)} ${RUN_CJS_SUBCOMMAND} ${posixSingleQuote(scriptPath)} "$@"\n`;
+  }
+  return `#!/bin/sh\nunset NODE_OPTIONS\nexec env ELECTRON_RUN_AS_NODE=1 ${posixSingleQuote(nodeExecPath)} ${posixSingleQuote(scriptPath)} "$@"\n`;
+}
+
+export function buildWindowsNodeCmdShim(
+  nodeExecPath: string,
+  scriptPath: string,
+  isExecutable = false,
+): string {
+  const escapedNode = escapeCmdPercent(nodeExecPath);
+  const escapedScript = escapeCmdPercent(scriptPath);
+  if (isExecutable) {
+    return `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\n"${escapedNode}" ${RUN_CJS_SUBCOMMAND} "${escapedScript}" %*\r\n`;
+  }
+  return `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${escapedNode}" "${escapedScript}" %*\r\n`;
 }
 
 function buildPosixSshGuardScript(): string {
@@ -1581,6 +1602,7 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const uid = yield* HostProcess.UserId;
   const nodeExecPath = yield* HostProcess.ExecutablePath;
+  const isExecutable = yield* HostProcess.IsExecutable;
   const hostEnv = yield* HostProcess.Environment;
   const secretsOption = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const teamRepoOption = yield* Effect.serviceOption(TeamRepository.TeamRepository);
@@ -2253,17 +2275,17 @@ const make = Effect.gen(function* () {
               if (platform === "win32") {
                 await NodeFSP.writeFile(
                   askpassPath,
-                  buildWindowsNodeCmdShim(nodeExecPath, askpassCjsPath),
+                  buildWindowsNodeCmdShim(nodeExecPath, askpassCjsPath, isExecutable),
                   { encoding: "utf8" },
                 );
                 await NodeFSP.writeFile(
                   ghWrapperPath,
-                  buildWindowsNodeCmdShim(nodeExecPath, ghCjsPath),
+                  buildWindowsNodeCmdShim(nodeExecPath, ghCjsPath, isExecutable),
                   { encoding: "utf8" },
                 );
                 await NodeFSP.writeFile(
                   gitWrapperPath,
-                  buildWindowsNodeCmdShim(nodeExecPath, gitCjsPath),
+                  buildWindowsNodeCmdShim(nodeExecPath, gitCjsPath, isExecutable),
                   { encoding: "utf8" },
                 );
                 await NodeFSP.writeFile(sshGuardPath, buildWindowsSshGuardScript(), {
@@ -2272,17 +2294,17 @@ const make = Effect.gen(function* () {
               } else {
                 await NodeFSP.writeFile(
                   askpassPath,
-                  buildPosixNodeShim(nodeExecPath, askpassCjsPath),
+                  buildPosixNodeShim(nodeExecPath, askpassCjsPath, isExecutable),
                   { encoding: "utf8", mode: 0o700 },
                 );
                 await NodeFSP.writeFile(
                   ghWrapperPath,
-                  buildPosixNodeShim(nodeExecPath, ghCjsPath),
+                  buildPosixNodeShim(nodeExecPath, ghCjsPath, isExecutable),
                   { encoding: "utf8", mode: 0o700 },
                 );
                 await NodeFSP.writeFile(
                   gitWrapperPath,
-                  buildPosixNodeShim(nodeExecPath, gitCjsPath),
+                  buildPosixNodeShim(nodeExecPath, gitCjsPath, isExecutable),
                   { encoding: "utf8", mode: 0o700 },
                 );
                 await NodeFSP.writeFile(sshGuardPath, buildPosixSshGuardScript(), {
