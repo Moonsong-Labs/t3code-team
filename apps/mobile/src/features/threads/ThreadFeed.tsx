@@ -70,7 +70,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import { handoffChangesModel, type HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
@@ -5076,13 +5076,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff ||
+              (props.pendingHandoff && handoffChangesModel(props.pendingHandoff)) ||
               props.statusLines?.length ||
               gapSeamsByRow.has(null) ||
               props.footer ? (
                 <>
                   {gapControls(null)}
-                  {props.pendingHandoff ? (
+                  {props.pendingHandoff && handoffChangesModel(props.pendingHandoff) ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}
                       endpoints={props.pendingHandoff}

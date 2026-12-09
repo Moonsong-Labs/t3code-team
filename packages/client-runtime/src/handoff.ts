@@ -49,7 +49,7 @@ export function resolvePendingHandoff(
   return needsHandoff ? { from: [from], to: selection } : null;
 }
 
-export function resolveHandoffEndpoints(
+function resolveHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
     "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
@@ -68,11 +68,44 @@ export function resolveHandoffEndpoints(
   }> =
     item.fromModelSelections !== undefined && item.fromModelSelections.length > 0
       ? item.fromModelSelections
-      : item.fromProviderInstanceIds.map((instanceId) => ({
+      : (item.fromProviderInstanceIds ?? []).map((instanceId) => ({
           instanceId,
           model: latestRunModelBefore(runs, instanceId, handoffRun?.ordinal),
         }));
   return { from: fromEndpoints, to: { instanceId: item.toProviderInstanceId, model: toModel } };
+}
+
+function normalizeHandoffModel(model: string | undefined): string | undefined {
+  const trimmed = model?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function handoffEndpointChangesModel(
+  from: { readonly instanceId: ProviderInstanceId; readonly model?: string | undefined },
+  to: { readonly instanceId: ProviderInstanceId; readonly model?: string | undefined },
+): boolean {
+  const fromModel = normalizeHandoffModel(from.model);
+  const toModel = normalizeHandoffModel(to.model);
+  if (fromModel !== undefined && toModel !== undefined) {
+    return fromModel !== toModel;
+  }
+  return from.instanceId !== to.instanceId;
+}
+
+/** Whether a context handoff changes models; same-model handoffs stay hidden in the timeline. */
+export function handoffChangesModel(endpoints: HandoffEndpoints): boolean {
+  return endpoints.from.some((endpoint) => handoffEndpointChangesModel(endpoint, endpoints.to));
+}
+
+export function resolveVisibleHandoffEndpoints(
+  item: Pick<
+    Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
+    "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
+  >,
+  runs: ReadonlyArray<HandoffTimelineRun>,
+): HandoffEndpoints | null {
+  const endpoints = resolveHandoffEndpoints(item, runs);
+  return handoffChangesModel(endpoints) ? endpoints : null;
 }
 
 function latestRunModelBefore(

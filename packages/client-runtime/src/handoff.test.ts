@@ -6,8 +6,10 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  handoffChangesModel,
   resolveModelSwitchChange,
   resolvePendingHandoff,
+  resolveVisibleHandoffEndpoints,
   type HandoffTimelineRun,
 } from "./handoff.ts";
 
@@ -48,6 +50,139 @@ describe("pending context handoff", () => {
     ).toBe("second");
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "source" }, [])).toBeNull();
     expect(resolvePendingHandoff(projection, { instanceId: from, model: "other" }, [])).toBeNull();
+  });
+});
+
+describe("visible context handoff", () => {
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const teamAntigravity = ProviderInstanceId.make("team:team-1:antigravity");
+
+  it("hides same-model handoffs and shows handoffs when the model changes", () => {
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("fork-run"),
+          fromProviderInstanceIds: [antigravity],
+          fromModelSelections: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+          toProviderInstanceId: antigravity,
+          toModel: "gemini-4-neon",
+        },
+        [],
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("team-handoff-run"),
+          fromProviderInstanceIds: [antigravity],
+          fromModelSelections: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+          toProviderInstanceId: teamAntigravity,
+          toModel: "gemini-4-neon",
+        },
+        [],
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("import-run"),
+          fromProviderInstanceIds: [],
+          fromModelSelections: [],
+          toProviderInstanceId: antigravity,
+          toModel: "gemini-4-neon",
+        },
+        [],
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("model-change-run"),
+          fromProviderInstanceIds: [antigravity],
+          fromModelSelections: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+          toProviderInstanceId: antigravity,
+          toModel: "gemini-4-flash",
+        },
+        [],
+      ),
+    ).toEqual({
+      from: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+      to: { instanceId: antigravity, model: "gemini-4-flash" },
+    });
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("multi-source-run"),
+          fromProviderInstanceIds: [from, to],
+          fromModelSelections: [
+            { instanceId: from, model: "gpt-5" },
+            { instanceId: to, model: "claude-sonnet-4-6" },
+          ],
+          toProviderInstanceId: from,
+          toModel: "gpt-5",
+        },
+        [],
+      ),
+    ).not.toBeNull();
+
+    expect(
+      handoffChangesModel({
+        from: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+        to: { instanceId: teamAntigravity, model: "gemini-4-neon" },
+      }),
+    ).toBe(false);
+    expect(
+      handoffChangesModel({
+        from: [{ instanceId: from, model: "gpt-5" }],
+        to: { instanceId: to, model: "claude-sonnet-4-6" },
+      }),
+    ).toBe(true);
+  });
+
+  it("falls back to runs and provider instance ids for legacy handoff items without models", () => {
+    const runs = [
+      run("run-1", 1, antigravity, "gemini-4-neon"),
+      run("run-2", 2, antigravity, "gemini-4-neon"),
+    ];
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("run-2"),
+          fromProviderInstanceIds: [antigravity],
+          toProviderInstanceId: antigravity,
+        },
+        runs,
+      ),
+    ).toBeNull();
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("run-2"),
+          fromProviderInstanceIds: [from],
+          toProviderInstanceId: to,
+        },
+        [],
+      ),
+    ).toEqual({
+      from: [{ instanceId: from, model: undefined }],
+      to: { instanceId: to, model: undefined },
+    });
+
+    expect(
+      resolveVisibleHandoffEndpoints(
+        {
+          runId: RunId.make("run-2"),
+          fromProviderInstanceIds: [antigravity],
+          toProviderInstanceId: antigravity,
+        },
+        [],
+      ),
+    ).toBeNull();
   });
 });
 
