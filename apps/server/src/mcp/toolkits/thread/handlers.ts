@@ -608,8 +608,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       if (
         yield* TeamMcpAccess.interceptThreadSnooze(command, {
           loadLatestRunCompletedAt: () =>
-            threads.getShellSnapshot({ location: "active", threadIds: [common.threadId] }).pipe(
-              Effect.map((snapshot) => snapshot.threads[0]?.latestRunCompletedAt ?? null),
+            threads.getThreadShell(common.threadId).pipe(
+              Effect.map((shell) => shell?.latestRunCompletedAt ?? null),
               Effect.orElseSucceed(() => null),
             ),
         })

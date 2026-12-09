@@ -62,6 +62,7 @@ const activeTeamState: TeamEnvironmentState = {
   followedThreadIds: new Set([ThreadId.make("thread-followed-1")]),
   pinnedByThreadId: new Map(),
   snoozedByThreadId: new Map(),
+  visitedByThreadId: new Map(),
   latestTurnByThreadId: new Map(),
   turnAuthorByTurnId: new Map(),
   memberById: new Map([[memberId, member]]),

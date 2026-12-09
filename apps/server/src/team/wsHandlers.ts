@@ -15,7 +15,6 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type PreviewEvent,
   type ProjectId,
@@ -1147,14 +1146,6 @@ export const withTeamShellAccessUpdates = <E, R>(
   stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>,
   options?: {
     readonly upstreamCompat?: boolean;
-    readonly loadThreadShell?: (threadId: ThreadId) => Effect.Effect<
-      {
-        readonly sequence: number;
-        readonly thread: OrchestrationV2ThreadShell;
-      } | null,
-      E,
-      R
-    >;
   },
 ): Stream.Stream<OrchestrationV2ShellStreamItem, E, R> => {
   const filteredStream = stream.pipe(
@@ -1186,33 +1177,14 @@ export const withTeamShellAccessUpdates = <E, R>(
           ? teamService.shouldRefreshShellForAccessChange(sessionId, change, options)
           : Effect.succeed(true),
       ),
-      Stream.mapEffect((change) =>
-        change.type === "memberVisit" && options?.loadThreadShell !== undefined
-          ? options.loadThreadShell(change.threadId).pipe(
-              Effect.flatMap((loaded) =>
-                loaded === null
-                  ? Effect.succeed(null)
-                  : filterShellStreamItemForSession(
-                      teamService,
-                      sessionId,
-                      {
-                        kind: "thread.updated",
-                        sequence: NonNegativeInt.make(loaded.sequence),
-                        location: "active",
-                        thread: loaded.thread,
-                      },
-                      options,
-                    ),
-              ),
-            )
-          : loadFilteredSnapshot().pipe(
-              Effect.map((snapshot): OrchestrationV2ShellStreamItem => ({
-                kind: "snapshot",
-                snapshot,
-              })),
-            ),
+      Stream.mapEffect(() =>
+        loadFilteredSnapshot().pipe(
+          Effect.map((snapshot): OrchestrationV2ShellStreamItem => ({
+            kind: "snapshot",
+            snapshot,
+          })),
+        ),
       ),
-      Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
     );
   return Stream.merge(filteredStream, accessSnapshots, { haltStrategy: "left" });
 };

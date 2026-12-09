@@ -188,6 +188,7 @@ function buildLocalSyncPayload(input: {
     interactionMode: shell.interactionMode,
     createdAt: shell.createdAt,
     updatedAt: shell.updatedAt,
+    ...(shell.lastVisitedAt != null ? { lastVisitedAt: shell.lastVisitedAt } : {}),
     ...(Option.isSome(detailState) && detailState.value.sequence > 0
       ? { syncSeq: NonNegativeInt.make(detailState.value.sequence) }
       : {}),
@@ -222,6 +223,7 @@ function buildShellFingerprint(input: {
     shell.title,
     shell.branch ?? "",
     shell.updatedAt,
+    shell.lastVisitedAt ?? "",
     shell.archivedAt ?? "",
     shell.deletedAt ?? "",
     shell.latestRun?.runId ?? "",

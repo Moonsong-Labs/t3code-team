@@ -1952,12 +1952,23 @@ describe("TeamService", () => {
             }
           }
         expect(new Set(errors).size).toBe(1);
+        const localVisitedAt = "2026-06-01T10:15:00.000Z";
         const synced = yield* team.syncLocalThread({
           sessionId: colleague.sessionId,
-          payload: { ...syncPayload, projectId: sharedId },
+          payload: { ...syncPayload, projectId: sharedId, lastVisitedAt: localVisitedAt },
         });
         expect(synced.attribution.creatorMemberId).toBe(joined.member.id);
         expect(synced.attribution.isLocalSynced).toBe(true);
+        expect(
+          yield* team.listActorThreadVisits({ kind: "session", sessionId: colleague.sessionId }, [
+            syncPayload.threadId,
+          ]),
+        ).toEqual([{ threadId: syncPayload.threadId, lastVisitedAt: localVisitedAt }]);
+        expect(
+          yield* team.listActorThreadVisits({ kind: "session", sessionId: creator.sessionId }, [
+            syncPayload.threadId,
+          ]),
+        ).toEqual([]);
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
@@ -3204,19 +3215,38 @@ describe("TeamService", () => {
           threadId,
         ]),
       ).toEqual([]);
+      expect((yield* team.getState(aliceMobile.sessionId)).threadVisits).toEqual([
+        { threadId, lastVisitedAt: "2026-06-01T10:04:59.999Z" },
+      ]);
+      expect((yield* team.getState(bob.session.sessionId)).threadVisits).toEqual([]);
       expect(
         yield* team.shouldRefreshShellForAccessChange(aliceMobile.sessionId, {
           type: "memberVisit",
           memberId: alice.member.id,
           threadId,
         }),
+      ).toBe(false);
+      expect(
+        yield* team.shouldRefreshShellForAccessChange(
+          aliceMobile.sessionId,
+          {
+            type: "memberVisit",
+            memberId: alice.member.id,
+            threadId,
+          },
+          { upstreamCompat: true },
+        ),
       ).toBe(true);
       expect(
-        yield* team.shouldRefreshShellForAccessChange(bob.session.sessionId, {
-          type: "memberVisit",
-          memberId: alice.member.id,
-          threadId,
-        }),
+        yield* team.shouldRefreshShellForAccessChange(
+          bob.session.sessionId,
+          {
+            type: "memberVisit",
+            memberId: alice.member.id,
+            threadId,
+          },
+          { upstreamCompat: true },
+        ),
       ).toBe(false);
       const secondThread = ThreadId.make("second-pinned-thread");
       yield* repo.recordThreadAttribution({
@@ -3253,7 +3283,7 @@ describe("TeamService", () => {
         Stream.tap((event) =>
           event.type === "snapshot" ? Deferred.succeed(aliceReady, undefined) : Effect.void,
         ),
-        Stream.take(2),
+        Stream.take(3),
         Stream.runCollect,
         Effect.forkChild,
       );
@@ -3271,6 +3301,11 @@ describe("TeamService", () => {
         sessionId: aliceMobile.sessionId,
         payload: { threadId: secondThread, orderKey: "a1" },
       });
+      yield* team.recordActorThreadVisit({
+        actor: { kind: "session", sessionId: alice.session.sessionId },
+        threadId: secondThread,
+        visitedAt: "2026-06-01T10:10:00.000Z",
+      });
       yield* team.followThread({
         sessionId: bob.session.sessionId,
         payload: { threadId: secondThread },
@@ -3278,6 +3313,7 @@ describe("TeamService", () => {
       expect((yield* Fiber.join(alicePins)).map((event) => event.type)).toEqual([
         "snapshot",
         "threadPinUpdated",
+        "threadVisitUpdated",
       ]);
       expect((yield* Fiber.join(bobPins)).map((event) => event.type)).toEqual([
         "snapshot",

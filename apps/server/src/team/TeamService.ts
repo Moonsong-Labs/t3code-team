@@ -2237,6 +2237,16 @@ const make = Effect.gen(function* () {
               readableThreadIds.has(snooze.threadId),
             )
           : [],
+      threadVisits:
+        currentMember?.status === "active"
+          ? (yield* repository
+              .listThreadVisits(team.id, currentMember.id)
+              .pipe(Effect.mapError(toInternalError))).filter((visit) =>
+              team.teamType === "personal"
+                ? readableThreadIds.has(visit.threadId)
+                : !attributedThreadIds.has(visit.threadId) || readableThreadIds.has(visit.threadId),
+            )
+          : [],
       latestTurnAttributions,
       teamProjects: visibleTeamProjects,
       environments: visibleEnvironments,
@@ -2347,13 +2357,14 @@ const make = Effect.gen(function* () {
               if (
                 event.type === "threadFollowChanged" ||
                 event.type === "threadSnoozeChanged" ||
-                event.type === "threadPinUpdated"
+                event.type === "threadPinUpdated" ||
+                event.type === "threadVisitUpdated"
               ) {
                 // Keep each member's follow updates scoped to their own connected sessions.
                 return currentMember !== null &&
                   currentMember.status === "active" &&
                   event.payload.memberId === currentMember.id &&
-                  (event.type !== "threadPinUpdated" ||
+                  ((event.type !== "threadPinUpdated" && event.type !== "threadVisitUpdated") ||
                     (yield* canReadThread(sessionId, event.payload.threadId)))
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
@@ -8394,6 +8405,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => []));
   });
 
+  const publishVisit = (memberId: TeamMemberId, threadId: ThreadId, lastVisitedAt: string) =>
+    publish({
+      version: 1,
+      type: "threadVisitUpdated",
+      payload: { memberId, threadId, lastVisitedAt },
+    }).pipe(Effect.andThen(publishAccessChange({ type: "memberVisit", memberId, threadId })));
+
   const recordActorThreadVisit = Effect.fn("TeamService.recordActorThreadVisit")(function* (input: {
     readonly actor: TeamActor;
     readonly threadId: ThreadId;
@@ -8442,11 +8460,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(toInternalError));
     if (changed) {
-      yield* publishAccessChange({
-        type: "memberVisit",
-        memberId: member.value.id,
-        threadId: input.threadId,
-      });
+      yield* publishVisit(member.value.id, input.threadId, normalizedVisitedAt);
     }
     return changed;
   });
@@ -8500,11 +8514,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(toInternalError));
     if (changed) {
-      yield* publishAccessChange({
-        type: "memberVisit",
-        memberId: member.value.id,
-        threadId: input.threadId,
-      });
+      yield* publishVisit(member.value.id, input.threadId, markUnreadVisitedAt);
     }
     return changed;
   });
@@ -12214,6 +12224,25 @@ const make = Effect.gen(function* () {
         updatedAt: nowIso,
       })
       .pipe(Effect.mapError(toInternalError));
+    if (input.payload.lastVisitedAt != null) {
+      const parsedVisitedAt = DateTime.make(input.payload.lastVisitedAt);
+      if (Option.isSome(parsedVisitedAt)) {
+        const normalizedVisitedAt = DateTime.formatIso(parsedVisitedAt.value);
+        const visitChanged = yield* repository
+          .upsertThreadVisit({
+            teamId: team.id,
+            memberId: actor.id,
+            threadId: input.payload.threadId,
+            lastVisitedAt: normalizedVisitedAt,
+            monotonic: false,
+            now: nowIso,
+          })
+          .pipe(Effect.mapError(toInternalError));
+        if (visitChanged) {
+          yield* publishVisit(actor.id, input.payload.threadId, normalizedVisitedAt);
+        }
+      }
+    }
     // Record turn attributions, relink msg:<userMessageId> note anchors to mirrored run IDs, and
     // re-anchor pending notes once for the highest-ordinal brand-new local run.
     let highestInsertedRun: {
@@ -14423,12 +14452,7 @@ const make = Effect.gen(function* () {
       change.type === "memberSnooze" ||
       change.type === "memberVisit"
     ) {
-      if (
-        change.type !== "memberSnooze" &&
-        change.type !== "memberPin" &&
-        change.type !== "memberVisit" &&
-        !upstreamCompat
-      )
+      if (change.type !== "memberSnooze" && change.type !== "memberPin" && !upstreamCompat)
         return false;
       const memberIdOption = yield* resolveMemberIdForSession(sessionId);
       return Option.isSome(memberIdOption) && memberIdOption.value === change.memberId;

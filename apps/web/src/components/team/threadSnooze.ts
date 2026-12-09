@@ -52,12 +52,23 @@ export function updateTeamThreadSnooze(
 export function overlayTeamThreadSnooze<T extends { readonly id: ThreadId }>(
   thread: T,
   teamState: TeamEnvironmentState | null | undefined,
+  options?: { readonly overlayVisit?: boolean },
 ): T {
   if (teamState?.team == null) return thread;
   const snooze = teamState.snoozedByThreadId.get(thread.id);
+  const attribution = teamState.attributionByThreadId.get(thread.id);
+  const isCorrelatedLocalThread =
+    "environmentId" in thread &&
+    attribution?.isLocalSynced === true &&
+    attribution.executionEnvironmentId === thread.environmentId;
+  const visitedAt =
+    options?.overlayVisit === false || isCorrelatedLocalThread
+      ? undefined
+      : teamState.visitedByThreadId.get(thread.id);
   return {
     ...thread,
     ...(teamState.pinnedByThreadId.has(thread.id) ? { settledOverride: null } : {}),
+    ...(visitedAt !== undefined ? { lastVisitedAt: visitedAt } : {}),
     pinnedAt: teamState.pinnedByThreadId.get(thread.id)?.pinnedAt ?? null,
     pinOrderKey: teamState.pinnedByThreadId.get(thread.id)?.pinOrderKey ?? null,
     snoozedUntil: snooze?.snoozedUntil ?? null,
@@ -69,7 +80,16 @@ export function overlayTeamThreadSnooze<T extends { readonly id: ThreadId }>(
 export function overlayTeamSidebarThreadSnooze<
   T extends { readonly id: ThreadId; readonly environmentId: EnvironmentId },
 >(thread: T, teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>): T {
-  return overlayTeamThreadSnooze(thread, resolveSidebarThreadTeamState(thread, teamStates));
+  const direct = teamStates.get(thread.environmentId);
+  if (direct?.team != null) {
+    return overlayTeamThreadSnooze(thread, direct, { overlayVisit: true });
+  }
+  const correlated = resolveCorrelatedLocalSyncedTeamThread({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+    teamStates,
+  })?.teamState;
+  return overlayTeamThreadSnooze(thread, correlated, { overlayVisit: false });
 }
 
 export function resolveSidebarThreadTeamState(

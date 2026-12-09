@@ -2495,6 +2495,30 @@ describe("team client-runtime state and presentation", () => {
       payload: { memberId: member.id, threadId: syncedThreadId, pin },
     });
     expect(pinned.pinnedByThreadId.get(syncedThreadId)).toEqual(pin);
+    const visited = applyTeamStreamEvent(hubState, {
+      version: 1,
+      type: "threadVisitUpdated",
+      payload: { memberId: member.id, threadId: syncedThreadId, lastVisitedAt: now },
+    });
+    expect(visited.visitedByThreadId.get(syncedThreadId)).toBe(now);
+    expect(
+      applyTeamStreamEvent(hubState, {
+        version: 1,
+        type: "threadVisitUpdated",
+        payload: {
+          memberId: TeamMemberId.make("other"),
+          threadId: syncedThreadId,
+          lastVisitedAt: now,
+        },
+      }),
+    ).toBe(hubState);
+    expect(
+      applyTeamStreamEvent(visited, {
+        version: 1,
+        type: "threadRemoved",
+        payload: { threadId: syncedThreadId },
+      }).visitedByThreadId.has(syncedThreadId),
+    ).toBe(false);
     expect(
       applyTeamStreamEvent(
         { ...EMPTY_TEAM_ENVIRONMENT_STATE, pinnedByThreadId: new Map([[syncedThreadId, pin]]) },

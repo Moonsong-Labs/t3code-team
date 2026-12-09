@@ -966,6 +966,12 @@ export const TeamThreadSnoozeState = Schema.Struct({
 });
 export type TeamThreadSnoozeState = typeof TeamThreadSnoozeState.Type;
 
+export const TeamThreadVisitState = Schema.Struct({
+  threadId: ThreadId,
+  lastVisitedAt: IsoDateTime,
+});
+export type TeamThreadVisitState = typeof TeamThreadVisitState.Type;
+
 export const TeamThreadSnoozeInput = Schema.Struct({
   threadId: ThreadId,
   snoozedUntil: IsoDateTime,
@@ -1614,6 +1620,7 @@ export const TeamStateSnapshot = Schema.Struct({
   followedThreadIds: Schema.Array(ThreadId),
   pinnedThreads: Schema.optionalKey(Schema.Array(TeamThreadPinState)),
   threadSnoozes: Schema.optionalKey(Schema.Array(TeamThreadSnoozeState)),
+  threadVisits: Schema.optionalKey(Schema.Array(TeamThreadVisitState)),
   latestTurnAttributions: Schema.Array(TeamTurnAttribution),
   teamProjects: Schema.optionalKey(Schema.Array(TeamProjectAssignment)),
   environments: Schema.optionalKey(Schema.Array(TeamEnvironment)),
@@ -1711,6 +1718,15 @@ export const TeamStateStreamEvent = Schema.Union([
       memberId: TeamMemberId,
       threadId: ThreadId,
       snooze: Schema.NullOr(TeamThreadSnoozeState),
+    }),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("threadVisitUpdated"),
+    payload: Schema.Struct({
+      memberId: TeamMemberId,
+      threadId: ThreadId,
+      lastVisitedAt: IsoDateTime,
     }),
   }),
   Schema.Struct({
@@ -2141,6 +2157,7 @@ export const TeamSyncLocalThreadInput = Schema.Struct({
   messages: Schema.Array(TeamSyncedMessageSnapshot),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
+  lastVisitedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   syncSeq: Schema.optionalKey(NonNegativeInt),
   archivedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   deletedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),

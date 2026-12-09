@@ -140,7 +140,10 @@ export function startThreadNotifications(
     return (
       isTeamThreadSnoozedForNotification(teamState, state.thread.id, now) ||
       isSnoozedForNotification(
-        overlayTeamThreadSnooze(state.thread, teamState),
+        overlayTeamThreadSnooze(state.thread, teamState, {
+          overlayVisit:
+            notificationTeamEnvironment(environmentId, state.thread.id) === environmentId,
+        }),
         state.completedAt,
         now,
       )
@@ -166,7 +169,18 @@ export function startThreadNotifications(
       threadId,
       notification,
       visitedAtMs:
-        typeof threadOrId === "string" ? Number.POSITIVE_INFINITY : visitedAtMs(threadOrId),
+        typeof threadOrId === "string"
+          ? Number.POSITIVE_INFINITY
+          : visitedAtMs(
+              overlayTeamThreadSnooze(
+                threadOrId,
+                notificationTeamState(environmentId, threadOrId.id),
+                {
+                  overlayVisit:
+                    notificationTeamEnvironment(environmentId, threadOrId.id) === environmentId,
+                },
+              ),
+            ),
       ...(options?.isQueuedMessage === true ? { isQueuedMessage: true } : {}),
     });
     setNotificationBadge(pending.size);
@@ -294,7 +308,9 @@ export function startThreadNotifications(
       teamState?.attributionByThreadId.has(thread.id) &&
       (isTeamThreadSnoozedForNotification(teamState, thread.id, now) ||
         isSnoozedForNotification(
-          overlayTeamThreadSnooze(thread, teamState),
+          overlayTeamThreadSnooze(thread, teamState, {
+            overlayVisit: notificationTeamEnvironment(environmentId, thread.id) === environmentId,
+          }),
           state.completedAt,
           now,
         ))
@@ -815,11 +831,16 @@ export function startThreadNotifications(
       const count = pending.size;
       for (const [tag, item] of pending) {
         if (!belongsToTeamUpdate(item.environmentId, item.threadId)) continue;
+        const visitedAt =
+          item.environmentId === environmentId
+            ? teamState.visitedByThreadId.get(item.threadId)
+            : undefined;
+        const visitedOnTeam = visitedAt !== undefined && Date.parse(visitedAt) > item.visitedAtMs;
         const shouldCloseItem =
           item.isQueuedMessage === true
             ? isRevokedTeamThread(item.threadId) ||
               isTeamSnoozeActive(teamState, item.threadId, Date.now())
-            : isSilenced(item.environmentId, item.threadId);
+            : visitedOnTeam || isSilenced(item.environmentId, item.threadId);
         if (shouldCloseItem) {
           item.notification.close();
           pending.delete(tag);

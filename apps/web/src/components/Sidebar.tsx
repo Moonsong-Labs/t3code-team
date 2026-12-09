@@ -863,7 +863,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           resolveSidebarThreadTeamState(thread, input.teamStates),
           thread.id,
           Date.parse(preciseNow),
-        )
+        ) &&
+        effectiveSnoozed(thread, { now: preciseNow })
       ) {
         return { section: "snoozed" as const, thread };
       }
