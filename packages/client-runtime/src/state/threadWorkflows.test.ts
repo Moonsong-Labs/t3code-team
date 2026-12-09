@@ -99,6 +99,18 @@ describe("thread workflows", () => {
         providerThreads: [{ ...projection.providerThreads[0]!, nativeThreadRef: null }],
       }),
     ).toBe(true);
+    expect(
+      threadSupportsProviderHandoff({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: {
+            instanceId: "team:team-1:cursor",
+            model: "grok-4.7",
+          },
+        } as unknown as OrchestrationV2ThreadProjection["thread"],
+      }),
+    ).toBe(true);
     expect(threadSupportsProviderHandoff({ ...projection, providerThreads: [] })).toBe(false);
   });
 
