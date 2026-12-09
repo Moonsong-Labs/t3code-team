@@ -24,6 +24,12 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly latestUserMessageAt?: string | null | undefined;
+  readonly hasPendingApprovals?: boolean | undefined;
+  readonly hasPendingUserInput?: boolean | undefined;
+  readonly pendingUserInputAt?: string | null | undefined;
+  readonly pendingSubagentRequest?: string | null | undefined;
+  readonly pendingGuestMessageCount?: number | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -280,18 +286,36 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         const hasUnseenCompletion =
           !Number.isNaN(completedAtMs) &&
           (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-        // A sent or accepted wake visit covers the wake before its echo lands,
+        // A sent or accepted visit covers the wake/message/request before its echo lands,
         // so streaming in that window stays throttled.
-        const wakeSeenAtMs = Math.max(
+        const seenAtMs = Math.max(
           Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
           lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
           lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
         );
-        const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
+        const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > seenAtMs;
+        const latestUserMessageAtMs = shell.latestUserMessageAt
+          ? Date.parse(shell.latestUserMessageAt)
+          : NaN;
+        const hasUnseenUserMessage =
+          !Number.isNaN(latestUserMessageAtMs) && latestUserMessageAtMs > seenAtMs;
+        const hasPendingAttention =
+          shell.hasPendingApprovals === true ||
+          shell.hasPendingUserInput === true ||
+          shell.pendingSubagentRequest != null ||
+          (shell.pendingGuestMessageCount ?? 0) > 0;
+        const attentionAtMs =
+          shell.hasPendingUserInput === true && shell.pendingUserInputAt
+            ? Date.parse(shell.pendingUserInputAt)
+            : shellUpdatedAtMs;
+        const hasUnseenAttention =
+          hasPendingAttention && !Number.isNaN(attentionAtMs) && attentionAtMs > seenAtMs;
         if (
           retryPending ||
           hasUnseenCompletion ||
           hasUnseenWake ||
+          hasUnseenUserMessage ||
+          hasUnseenAttention ||
           elapsed >= VISIT_DISPATCH_THROTTLE_MS
         ) {
           dispatch(shell, visitedAt, false);

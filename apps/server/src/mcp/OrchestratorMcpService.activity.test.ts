@@ -1639,6 +1639,7 @@ it("Personal shared history omits execution state and preserves message paginati
           filterReadableThreadIdsForActor: (_actor, ids) => Effect.succeed(new Set(ids)),
           listActorThreadPins: () => Effect.succeed([]),
           listActorThreadSnoozes: () => Effect.succeed([]),
+          listActorThreadVisits: () => Effect.succeed([]),
         }),
         ServerSettings.layerTest(),
         NodeCrypto.layer,

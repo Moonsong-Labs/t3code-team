@@ -403,7 +403,9 @@ export const layer = (
         command !== null &&
         (command.type === "thread.pin" ||
           command.type === "thread.unpin" ||
-          command.type === "thread.pin.reorder") &&
+          command.type === "thread.pin.reorder" ||
+          command.type === "thread.visit" ||
+          command.type === "thread.mark-unread") &&
         (yield* memberPinsEnabled)
       ) {
         if (!scopes.includes(AuthOrchestrationReadScope))

@@ -216,25 +216,54 @@ export function shouldNotifyForTeamThread(input: {
 }
 
 /**
+ * Returns true when a thread belongs to the current user (created by them, unattributed
+ * legacy, or local-only in a team-assigned project) or is followed by them.
+ */
+export function isTeamUserOrFollowedThread(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+}): boolean {
+  const teamState =
+    resolveOwningTeamEnvironment(input)?.teamState ??
+    resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
+  if (!teamState || teamState.team === null) {
+    return true;
+  }
+  if (teamState.currentMember === null) {
+    return false;
+  }
+  const attribution = teamState.attributionByThreadId.get(input.threadId);
+  if (!attribution) {
+    return true;
+  }
+  return (
+    attribution.creatorMemberId === teamState.currentMember.id ||
+    teamState.followedThreadIds.has(input.threadId)
+  );
+}
+
+/**
  * Evaluates whether a thread should appear in the sidebar given the user's
- * colleagues-thread and followed-only toggles. Personal environments and unattributed
- * legacy threads always remain visible unless `followedOnly` is active on a team env.
+ * colleagues-thread and unread-only toggles. When `unreadOnly` is active, only
+ * threads owned or followed by the user whose latest event is unread remain visible.
  */
 export function shouldShowThreadInTeamFilter(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
   readonly showColleaguesThreads: boolean;
-  readonly followedOnly?: boolean;
+  readonly unreadOnly?: boolean;
+  readonly hasUnreadLatestEvent?: boolean;
 }): boolean {
+  if (input.unreadOnly) {
+    return input.hasUnreadLatestEvent === true && isTeamUserOrFollowedThread(input);
+  }
   const teamState =
     resolveOwningTeamEnvironment(input)?.teamState ??
     resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
-    return !input.followedOnly;
-  }
-  if (input.followedOnly) {
-    return teamState.followedThreadIds.has(input.threadId);
+    return true;
   }
   if (input.showColleaguesThreads) {
     return true;

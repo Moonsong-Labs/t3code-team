@@ -375,6 +375,7 @@ export type TeamAccessChangeEvent =
   | { readonly type: "memberVisibility"; readonly memberId: TeamMemberId }
   | { readonly type: "memberPin"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberSnooze"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
+  | { readonly type: "memberVisit"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberFollow"; readonly memberId: TeamMemberId; readonly threadId: ThreadId }
   | { readonly type: "memberPseudo"; readonly memberId: TeamMemberId }
   | { readonly type: "threadView"; readonly threadId: ThreadId }
@@ -893,6 +894,20 @@ export class TeamService extends Context.Service<
       actor: TeamActor,
       threadIds?: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyArray<TeamThreadPinState> | null>;
+    readonly listActorThreadVisits: (
+      actor: TeamActor,
+      threadIds?: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<TeamRepository.TeamThreadVisitState> | null>;
+    readonly recordActorThreadVisit: (input: {
+      readonly actor: TeamActor;
+      readonly threadId: ThreadId;
+      readonly visitedAt: string;
+    }) => Effect.Effect<boolean, TeamOperationError>;
+    readonly markActorThreadUnread: (input: {
+      readonly actor: TeamActor;
+      readonly threadId: ThreadId;
+      readonly latestRunCompletedAt: DateTime.Utc | null;
+    }) => Effect.Effect<boolean, TeamOperationError>;
     readonly updateActorThreadPin: (input: {
       readonly actor: TeamActor;
       readonly threadId: ThreadId;
@@ -8365,6 +8380,136 @@ const make = Effect.gen(function* () {
     return yield* Effect.filter(pins, (pin) => canActorReadThread(actor, pin.threadId));
   });
 
+  const listActorThreadVisits = Effect.fn("TeamService.listActorThreadVisits")(function* (
+    actor: TeamActor,
+    threadIds?: ReadonlyArray<ThreadId>,
+  ) {
+    if (!(yield* isTeamConfigured())) return null;
+    const member = yield* resolveMemberForActor(actor).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    if (Option.isNone(member) || member.value.status !== "active") return [];
+    const visits = yield* repository
+      .listThreadVisits(member.value.teamId, member.value.id, threadIds)
+      .pipe(Effect.orElseSucceed(() => []));
+    return yield* Effect.filter(visits, (visit) => canActorReadThread(actor, visit.threadId));
+  });
+
+  const recordActorThreadVisit = Effect.fn("TeamService.recordActorThreadVisit")(function* (input: {
+    readonly actor: TeamActor;
+    readonly threadId: ThreadId;
+    readonly visitedAt: string;
+  }) {
+    const team = yield* requireWorkspace();
+    const member = yield* resolveMemberForActor(input.actor).pipe(Effect.mapError(toInternalError));
+    if (
+      Option.isNone(member) ||
+      member.value.status !== "active" ||
+      member.value.teamId !== team.id ||
+      !(yield* canActorReadThread(input.actor, input.threadId))
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to view this thread.",
+      });
+    }
+    if (
+      yield* repository
+        .isThreadDeletedInProjection(input.threadId)
+        .pipe(Effect.mapError(toInternalError))
+    ) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Thread ${input.threadId} is deleted.`,
+      });
+    }
+    const parsedVisitedAt = DateTime.make(input.visitedAt);
+    if (Option.isNone(parsedVisitedAt)) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Thread ${input.threadId} visit time ${input.visitedAt} is not a valid timestamp.`,
+      });
+    }
+    const normalizedVisitedAt = DateTime.formatIso(parsedVisitedAt.value);
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const changed = yield* repository
+      .upsertThreadVisit({
+        teamId: team.id,
+        memberId: member.value.id,
+        threadId: input.threadId,
+        lastVisitedAt: normalizedVisitedAt,
+        monotonic: true,
+        now,
+      })
+      .pipe(Effect.mapError(toInternalError));
+    if (changed) {
+      yield* publishAccessChange({
+        type: "memberVisit",
+        memberId: member.value.id,
+        threadId: input.threadId,
+      });
+    }
+    return changed;
+  });
+
+  const markActorThreadUnread = Effect.fn("TeamService.markActorThreadUnread")(function* (input: {
+    readonly actor: TeamActor;
+    readonly threadId: ThreadId;
+    readonly latestRunCompletedAt: DateTime.Utc | null;
+  }) {
+    const team = yield* requireWorkspace();
+    const member = yield* resolveMemberForActor(input.actor).pipe(Effect.mapError(toInternalError));
+    if (
+      Option.isNone(member) ||
+      member.value.status !== "active" ||
+      member.value.teamId !== team.id ||
+      !(yield* canActorReadThread(input.actor, input.threadId))
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "You do not have permission to view this thread.",
+      });
+    }
+    if (
+      yield* repository
+        .isThreadDeletedInProjection(input.threadId)
+        .pipe(Effect.mapError(toInternalError))
+    ) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Thread ${input.threadId} is deleted.`,
+      });
+    }
+    if (input.latestRunCompletedAt === null) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Thread ${input.threadId} has no completed run to mark unread.`,
+      });
+    }
+    const markUnreadVisitedAt = DateTime.formatIso(
+      DateTime.subtract(input.latestRunCompletedAt, { milliseconds: 1 }),
+    );
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const changed = yield* repository
+      .upsertThreadVisit({
+        teamId: team.id,
+        memberId: member.value.id,
+        threadId: input.threadId,
+        lastVisitedAt: markUnreadVisitedAt,
+        monotonic: false,
+        now,
+      })
+      .pipe(Effect.mapError(toInternalError));
+    if (changed) {
+      yield* publishAccessChange({
+        type: "memberVisit",
+        memberId: member.value.id,
+        threadId: input.threadId,
+      });
+    }
+    return changed;
+  });
+
   const updateActorThreadPin = Effect.fn("TeamService.updateActorThreadPin")(function* (input: {
     readonly actor: TeamActor;
     readonly threadId: ThreadId;
@@ -14276,9 +14421,15 @@ const make = Effect.gen(function* () {
       change.type === "memberVisibility" ||
       change.type === "memberFollow" ||
       change.type === "memberPin" ||
-      change.type === "memberSnooze"
+      change.type === "memberSnooze" ||
+      change.type === "memberVisit"
     ) {
-      if (change.type !== "memberSnooze" && change.type !== "memberPin" && !upstreamCompat)
+      if (
+        change.type !== "memberSnooze" &&
+        change.type !== "memberPin" &&
+        change.type !== "memberVisit" &&
+        !upstreamCompat
+      )
         return false;
       const memberIdOption = yield* resolveMemberIdForSession(sessionId);
       return Option.isSome(memberIdOption) && memberIdOption.value === change.memberId;
@@ -15824,6 +15975,9 @@ const make = Effect.gen(function* () {
     assertCanMutateScheduledTask,
     clearActorThreadPinAfterSettlement,
     listActorThreadPins,
+    listActorThreadVisits,
+    recordActorThreadVisit,
+    markActorThreadUnread,
     updateActorThreadPin,
     pinThread,
     unpinThread,

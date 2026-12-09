@@ -49,6 +49,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -56,6 +57,7 @@ import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
+import { hasUnreadLatestEvent } from "@t3tools/client-runtime/state/thread-status";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   filterSearchableThreads,
@@ -232,6 +234,7 @@ import {
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
   resolveSidebarReorderableThreadKeys,
+  resolveThreadLastVisitedAt,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
@@ -289,6 +292,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import {
   isDuplicateMirroredLocalTeamThread,
+  isTeamUserOrFollowedThread,
   shouldShowThreadInTeamFilter,
 } from "@t3tools/client-runtime/team";
 import {
@@ -298,7 +302,7 @@ import {
   readTeamThreadPostPermission,
   readTeamThreadWorkspacePermissions,
   useShowColleaguesThreads,
-  useShowFollowedThreadsOnly,
+  useShowUnreadThreadsOnly,
   useTeamStatesByEnvironment,
 } from "../state/team";
 import { TeamWorkspaceBar, useSidebarWorkspace } from "./team/TeamWorkspaceBar";
@@ -431,6 +435,7 @@ interface SidebarThreadPartitionInput {
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
   readonly clockKey: string;
+  readonly now: string;
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -538,8 +543,9 @@ function useSidebarThreads(input: {
 
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const showColleaguesThreads = useShowColleaguesThreads();
-  const showFollowedThreadsOnly = useShowFollowedThreadsOnly();
-  const teamFilteredThreads = (() => {
+  const showUnreadThreadsOnly = useShowUnreadThreadsOnly();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const workspaceTeamThreads = (() => {
     if (!input.teamWorkspaceActive) {
       return threads;
     }
@@ -557,19 +563,29 @@ function useSidebarThreads(input: {
             threadId: thread.id,
             teamStates: teamStatesByEnvironment,
             liveLocalThreadKeys,
-          }) &&
-          shouldShowThreadInTeamFilter({
-            environmentId: thread.environmentId,
-            threadId: thread.id,
-            teamStates: teamStatesByEnvironment,
-            showColleaguesThreads,
-            followedOnly: showFollowedThreadsOnly,
           }),
       )
       .map((thread) => overlayTeamSidebarThreadSnooze(thread, teamStatesByEnvironment));
   })();
 
-  const snoozeWakeClock = useSnoozeWakeClock(teamFilteredThreads);
+  const snoozeWakeClock = useSnoozeWakeClock(workspaceTeamThreads);
+  const clockKey = `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`;
+  const {
+    now: preciseNow,
+    unreadTeamThreadCount,
+    teamFilteredThreads,
+  } = resolveTeamSidebarThreads({
+    threads: workspaceTeamThreads,
+    teamWorkspaceActive: input.teamWorkspaceActive,
+    teamStates: teamStatesByEnvironment,
+    showColleaguesThreads,
+    showUnreadThreadsOnly,
+    localLastVisitedAtById,
+    scopedProjectKeys,
+    delegatedUnderParent,
+    serverConfigs,
+  });
+
   const partition = partitionSidebarThreads({
     threads: teamFilteredThreads,
     teamStates: teamStatesByEnvironment,
@@ -580,18 +596,20 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
-    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
+    clockKey,
+    now: preciseNow,
   });
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
+  const filteringUnreadOnly = input.teamWorkspaceActive && showUnreadThreadsOnly;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: resolveOlderSettledScopes({
       environmentIds: [...serverConfigs.keys()],
       scopedProjectKeys: scopedProjectKeys ?? input.workspaceProjectKeys,
     }),
-    expanded: settledShelfExpanded,
+    expanded: settledShelfExpanded && !filteringUnreadOnly,
     visibleCount: settledVisibleCount,
   });
   const shelves = deriveThreadListShelves({
@@ -604,8 +622,10 @@ function useSidebarThreads(input: {
     workingRouteThreadKey: routeRowThreadKey,
     parkedRouteThreadKey: shelfRouteThreadKey,
     settledLimit: settledVisibleCount,
-    isListedSettled: olderSettledShelf.isListed,
-    unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
+    isListedSettled: filteringUnreadOnly ? undefined : olderSettledShelf.isListed,
+    unloadedSettledCount: filteringUnreadOnly
+      ? 0
+      : olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
   const {
@@ -665,6 +685,7 @@ function useSidebarThreads(input: {
     ...partition,
     threads,
     overlaidThreads: teamFilteredThreads,
+    unreadTeamThreadCount,
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
@@ -728,6 +749,62 @@ function useSidebarThreads(input: {
   };
 }
 
+function resolveTeamSidebarThreads(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly teamWorkspaceActive: boolean;
+  readonly teamStates: ReturnType<typeof useTeamStatesByEnvironment>;
+  readonly showColleaguesThreads: boolean;
+  readonly showUnreadThreadsOnly: boolean;
+  readonly localLastVisitedAtById: Readonly<Record<string, string>>;
+  readonly scopedProjectKeys: ReadonlySet<string> | null;
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
+}) {
+  const now = new Date().toISOString();
+  if (!input.teamWorkspaceActive) {
+    return { now, unreadTeamThreadCount: 0, teamFilteredThreads: input.threads };
+  }
+  const isThreadUnread = (thread: EnvironmentThreadShell) =>
+    hasUnreadLatestEvent(
+      {
+        ...thread,
+        lastVisitedAt: resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          input.localLastVisitedAtById[threadShellKey(thread)],
+        ),
+      },
+      {
+        now,
+        supportsSnooze: input.serverConfigs.has(thread.environmentId),
+      },
+    );
+  const unreadTeamThreadCount = filterVisibleThreadListThreads(input.threads, {
+    scopedProjectKeys: input.scopedProjectKeys,
+    delegatedUnderParent: input.delegatedUnderParent,
+  }).reduce(
+    (count, thread) =>
+      isTeamUserOrFollowedThread({
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+        teamStates: input.teamStates,
+      }) && isThreadUnread(thread)
+        ? count + 1
+        : count,
+    0,
+  );
+  const teamFilteredThreads = input.threads.filter((thread) =>
+    shouldShowThreadInTeamFilter({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      teamStates: input.teamStates,
+      showColleaguesThreads: input.showColleaguesThreads,
+      unreadOnly: input.showUnreadThreadsOnly,
+      ...(input.showUnreadThreadsOnly ? { hasUnreadLatestEvent: isThreadUnread(thread) } : {}),
+    }),
+  );
+  return { now, unreadTeamThreadCount, teamFilteredThreads };
+}
+
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
@@ -737,8 +814,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    now: preciseNow,
   } = input;
-  const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   // Availability gates dragging only; sorting stays consistent across clients.
   const partition = partitionThreadList({
@@ -1458,6 +1535,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const {
     overlaidThreads,
+    unreadTeamThreadCount,
     pinnedThreads,
     draggableThreadKeys,
     activeThreads,
@@ -3513,7 +3591,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <TeamWorkspaceBar activeTeam={workspace.activeTeam} select={workspace.select} />
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
-              teamColleaguesToggle={workspace.activeTeam !== null ? <TeamColleaguesToggle /> : null}
+              teamColleaguesToggle={
+                workspace.activeTeam !== null ? (
+                  <TeamColleaguesToggle unreadCount={unreadTeamThreadCount} />
+                ) : null
+              }
               projectScope={
                 <Combobox
                   items={projectScopeItems}

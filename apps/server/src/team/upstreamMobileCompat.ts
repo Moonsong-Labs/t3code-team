@@ -27,6 +27,7 @@ import type { TeamService } from "./TeamService.ts";
 import {
   makeThreadPinOverlay,
   makeThreadSnoozeOverlay,
+  makeThreadVisitOverlay,
   overlayCompatRecoverySnooze,
 } from "./threadSnooze.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -156,6 +157,7 @@ export interface UpstreamCompatTitleLookup {
   readonly isThreadTextOnly?: TeamService["Service"]["isThreadTextOnly"];
   readonly listActorThreadPins?: TeamService["Service"]["listActorThreadPins"];
   readonly listActorThreadSnoozes?: TeamService["Service"]["listActorThreadSnoozes"];
+  readonly listActorThreadVisits?: TeamService["Service"]["listActorThreadVisits"];
   readonly isTeamConfigured: () => Effect.Effect<boolean>;
   readonly getThreadTitlePrefixContextMap: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -238,7 +240,12 @@ const loadSnoozeOverlay = (
               ? []
               : yield* lookup.listActorThreadPins({ kind: "session", sessionId }, threadIds),
         );
-        return <T extends { readonly id: ThreadId }>(thread: T): T => pin(snooze(thread));
+        const visit = makeThreadVisitOverlay(
+          !configured || sessionId === undefined || lookup.listActorThreadVisits === undefined
+            ? null
+            : yield* lookup.listActorThreadVisits({ kind: "session", sessionId }, threadIds),
+        );
+        return <T extends { readonly id: ThreadId }>(thread: T): T => visit(pin(snooze(thread)));
       }),
     ),
   );

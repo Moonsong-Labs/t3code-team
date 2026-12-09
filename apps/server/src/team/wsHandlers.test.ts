@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -120,19 +121,62 @@ describe("Team WS access enforcement helpers", () => {
         const threadId = ThreadId.make("creator-shared");
         yield* seedAssignedPersonalThread(threadId);
         yield* team.recordThreadCreated({ sessionId: owner.sessionId, threadId });
-        for (const command of [
-          {
-            type: "thread.visit" as const,
-            commandId: CommandId.make("visit"),
+        const fakeProjectionStore = {
+          getThreadShell: () =>
+            Effect.succeed({
+              latestRunCompletedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+            }),
+        } as never;
+        const visitCommand = {
+          type: "thread.visit" as const,
+          commandId: CommandId.make("visit"),
+          threadId,
+          visitedAt: "2026-12-01T00:00:00.000Z",
+          opened: true,
+        };
+        const markUnreadCommand = {
+          type: "thread.mark-unread" as const,
+          commandId: CommandId.make("unread"),
+          threadId,
+        };
+        expect(yield* interceptTeamThreadSnooze(team, colleague.sessionId, visitCommand)).toBe(
+          true,
+        );
+        expect(yield* interceptTeamThreadSnooze(team, owner.sessionId, visitCommand)).toBe(true);
+        expect(
+          yield* interceptTeamThreadSnooze(
+            team,
+            colleague.sessionId,
+            markUnreadCommand,
+            fakeProjectionStore,
+          ),
+        ).toBe(true);
+        expect(
+          yield* interceptTeamThreadSnooze(
+            team,
+            owner.sessionId,
+            markUnreadCommand,
+            fakeProjectionStore,
+          ),
+        ).toBe(true);
+        // Colleague's visit/unread updates do not overwrite owner's per-member watermark.
+        expect(
+          yield* team.recordActorThreadVisit({
+            actor: { kind: "session", sessionId: colleague.sessionId },
             threadId,
-            visitedAt: "2026-12-01T00:00:00.000Z",
-            opened: true,
-          },
-          { type: "thread.mark-unread" as const, commandId: CommandId.make("unread"), threadId },
-        ]) {
-          expect(yield* interceptTeamThreadSnooze(team, colleague.sessionId, command)).toBe(true);
-          expect(yield* interceptTeamThreadSnooze(team, owner.sessionId, command)).toBe(false);
-        }
+            visitedAt: "2026-12-02T00:00:00.000Z",
+          }),
+        ).toBe(true);
+        expect(
+          yield* team.listActorThreadVisits({ kind: "session", sessionId: colleague.sessionId }, [
+            threadId,
+          ]),
+        ).toEqual([{ threadId, lastVisitedAt: "2026-12-02T00:00:00.000Z" }]);
+        expect(
+          yield* team.listActorThreadVisits({ kind: "session", sessionId: owner.sessionId }, [
+            threadId,
+          ]),
+        ).toEqual([{ threadId, lastVisitedAt: "2026-11-30T23:59:59.999Z" }]);
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect(

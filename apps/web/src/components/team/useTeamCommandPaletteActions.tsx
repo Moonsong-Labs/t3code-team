@@ -44,7 +44,7 @@ import {
   setTeamThreadNoteMode,
   teamEnvironment,
   toggleShowColleaguesThreads,
-  toggleShowFollowedThreadsOnly,
+  toggleShowUnreadThreadsOnly,
   useTeamSidebarFilterMode,
   useTeamThreadLocation,
   useTeamStatesByEnvironment,
@@ -65,7 +65,7 @@ export function useTeamCommandPaletteActions(
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const sidebarFilterMode = useTeamSidebarFilterMode();
   const showColleaguesThreads = sidebarFilterMode === "all";
-  const showFollowedThreadsOnly = sidebarFilterMode === "followed";
+  const showUnreadThreadsOnly = sidebarFilterMode === "unread";
   const { setFollowing: setTeamThreadFollowing } = useTeamThreadFollowToggle();
   const { setThreadView, setThreadLocked } = useTeamThreadAccessActions();
   const activeLocation = useTeamThreadLocation(
@@ -279,11 +279,11 @@ export function useTeamCommandPaletteActions(
   if (hasActiveTeamEnvironment(teamStatesByEnvironment)) {
     const filterModeLabel = (mode: TeamSidebarFilterMode): string => {
       if (mode === "mine") return gt`My threads`;
-      if (mode === "followed") return gt`Followed`;
+      if (mode === "unread") return gt`Unread`;
       return gt`All team`;
     };
     const nextCycleMode: TeamSidebarFilterMode =
-      sidebarFilterMode === "mine" ? "followed" : sidebarFilterMode === "followed" ? "all" : "mine";
+      sidebarFilterMode === "mine" ? "unread" : sidebarFilterMode === "unread" ? "all" : "mine";
     items.push({
       kind: "action",
       value: "action:team-cycle-sidebar-filter",
@@ -293,6 +293,7 @@ export function useTeamCommandPaletteActions(
         "sidebar",
         "threads",
         "my threads",
+        "unread",
         "followed",
         "all team",
         "cycle",
@@ -317,13 +318,21 @@ export function useTeamCommandPaletteActions(
     items.push({
       kind: "action",
       value: "action:team-toggle-followed-filter",
-      searchTerms: ["team", "followed", "following", "filter", "sidebar", "notifications"],
-      title: showFollowedThreadsOnly
+      searchTerms: [
+        "team",
+        "unread",
+        "followed",
+        "following",
+        "filter",
+        "sidebar",
+        "notifications",
+      ],
+      title: showUnreadThreadsOnly
         ? gt`Filter sidebar to my threads`
-        : gt`Filter sidebar to followed threads`,
+        : gt`Filter sidebar to unread threads`,
       icon: <BellIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        toggleShowFollowedThreadsOnly();
+        toggleShowUnreadThreadsOnly();
       },
     });
     items.push({

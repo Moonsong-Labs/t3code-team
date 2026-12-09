@@ -1,4 +1,5 @@
 import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
+import { makeThreadVisitOverlay } from "./threadSnooze.ts";
 import * as PersonalTeamHub from "./hubOnly.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Local mock GitHub API server for TeamService GitHub identity tests.
 import * as NodeHttp from "node:http";
@@ -3148,6 +3149,75 @@ describe("TeamService", () => {
       expect((yield* team.getState(bob.session.sessionId)).threadSnoozes?.[0]?.snoozedUntil).toBe(
         payload.snoozedUntil,
       );
+      // Per-member read/visit state is isolated between members and monotonic except on mark-unread.
+      const visitedAt = "2026-06-01T10:05:00.000Z";
+      expect(
+        yield* team.recordActorThreadVisit({
+          actor: { kind: "session", sessionId: alice.session.sessionId },
+          threadId,
+          visitedAt,
+        }),
+      ).toBe(true);
+      // Older visit does not rewind.
+      expect(
+        yield* team.recordActorThreadVisit({
+          actor: { kind: "session", sessionId: alice.session.sessionId },
+          threadId,
+          visitedAt: "2026-06-01T10:04:00.000Z",
+        }),
+      ).toBe(false);
+      const aliceVisits = yield* team.listActorThreadVisits(
+        { kind: "session", sessionId: aliceMobile.sessionId },
+        [threadId],
+      );
+      const bobVisits = yield* team.listActorThreadVisits(
+        { kind: "session", sessionId: bob.session.sessionId },
+        [threadId],
+      );
+      expect(aliceVisits).toEqual([{ threadId, lastVisitedAt: visitedAt }]);
+      expect(bobVisits).toEqual([]);
+      const sharedShell = {
+        id: threadId,
+        lastVisitedAt: DateTime.makeUnsafe("2026-06-01T10:00:00.000Z"),
+      };
+      expect(
+        DateTime.formatIso(makeThreadVisitOverlay(aliceVisits)(sharedShell).lastVisitedAt),
+      ).toBe(visitedAt);
+      expect(DateTime.formatIso(makeThreadVisitOverlay(bobVisits)(sharedShell).lastVisitedAt)).toBe(
+        "2026-06-01T10:00:00.000Z",
+      );
+      // Mark-unread rewinds only the acting member's watermark to 1ms before completion.
+      expect(
+        yield* team.markActorThreadUnread({
+          actor: { kind: "session", sessionId: alice.session.sessionId },
+          threadId,
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-06-01T10:05:00.000Z"),
+        }),
+      ).toBe(true);
+      expect(
+        yield* team.listActorThreadVisits({ kind: "session", sessionId: aliceMobile.sessionId }, [
+          threadId,
+        ]),
+      ).toEqual([{ threadId, lastVisitedAt: "2026-06-01T10:04:59.999Z" }]);
+      expect(
+        yield* team.listActorThreadVisits({ kind: "session", sessionId: bob.session.sessionId }, [
+          threadId,
+        ]),
+      ).toEqual([]);
+      expect(
+        yield* team.shouldRefreshShellForAccessChange(aliceMobile.sessionId, {
+          type: "memberVisit",
+          memberId: alice.member.id,
+          threadId,
+        }),
+      ).toBe(true);
+      expect(
+        yield* team.shouldRefreshShellForAccessChange(bob.session.sessionId, {
+          type: "memberVisit",
+          memberId: alice.member.id,
+          threadId,
+        }),
+      ).toBe(false);
       const secondThread = ThreadId.make("second-pinned-thread");
       yield* repo.recordThreadAttribution({
         threadId: secondThread,

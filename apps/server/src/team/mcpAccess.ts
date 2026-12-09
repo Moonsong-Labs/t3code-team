@@ -14,6 +14,7 @@ import {
   type TeamViewId,
   type ThreadId,
 } from "@t3tools/contracts";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -1078,8 +1079,22 @@ export const loadThreadPins = Effect.fn("TeamMcpAccess.loadThreadPins")(function
     : yield* caller.value.teamService.listActorThreadPins(caller.value.actor, threadIds);
 });
 
+export const loadThreadVisits = Effect.fn("TeamMcpAccess.loadThreadVisits")(function* (
+  threadIds?: ReadonlyArray<ThreadId>,
+) {
+  const runner = yield* runnerMcpScope();
+  if (runner !== null) return null;
+  const caller = yield* resolveTeamMcpCaller();
+  return Option.isNone(caller)
+    ? null
+    : yield* caller.value.teamService.listActorThreadVisits(caller.value.actor, threadIds);
+});
+
 export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSnooze")(function* (
   command: OrchestrationV2Command,
+  options?: {
+    readonly loadLatestRunCompletedAt?: () => Effect.Effect<DateTime.Utc | null>;
+  },
 ) {
   if (
     command.type === "thread.pin" ||
@@ -1157,5 +1172,24 @@ export const interceptThreadSnooze = Effect.fn("TeamMcpAccess.interceptThreadSno
           }),
       ),
     );
+  if (command.type === "thread.mark-unread" && options?.loadLatestRunCompletedAt !== undefined) {
+    const latestRunCompletedAt = yield* options.loadLatestRunCompletedAt();
+    yield* caller.value.teamService
+      .markActorThreadUnread({
+        actor: caller.value.actor,
+        threadId: command.threadId,
+        latestRunCompletedAt,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: error.code === "invalid_input" ? "invalid_request" : "capability_denied",
+              message: error.message,
+            }),
+        ),
+      );
+    return true;
+  }
   return command.type !== "thread.mark-unread";
 });

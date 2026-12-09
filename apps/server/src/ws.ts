@@ -3108,7 +3108,12 @@ export const layerWsRpc = (
             Effect.flatMap((normalizedCommand) =>
               Effect.gen(function* () {
                 if (
-                  yield* interceptTeamThreadSnooze(teamService, currentSessionId, normalizedCommand)
+                  yield* interceptTeamThreadSnooze(
+                    teamService,
+                    currentSessionId,
+                    normalizedCommand,
+                    Option.getOrUndefined(projectionStoreOption),
+                  )
                 ) {
                   return { sequence: yield* applicationEvents.latestApplicationSequence };
                 }

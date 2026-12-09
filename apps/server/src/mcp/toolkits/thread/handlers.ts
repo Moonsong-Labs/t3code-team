@@ -605,7 +605,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
-      if (yield* TeamMcpAccess.interceptThreadSnooze(command)) {
+      if (
+        yield* TeamMcpAccess.interceptThreadSnooze(command, {
+          loadLatestRunCompletedAt: () =>
+            threads.getShellSnapshot({ location: "active", threadIds: [common.threadId] }).pipe(
+              Effect.map((snapshot) => snapshot.threads[0]?.latestRunCompletedAt ?? null),
+              Effect.orElseSucceed(() => null),
+            ),
+        })
+      ) {
         const snapshot = yield* threads
           .getThreadSnapshotWindow(common.threadId, { rowLimit: 0 })
           .pipe(Effect.mapError(dispatchFailure));

@@ -22,6 +22,7 @@ import {
   type TerminalMetadataStreamEvent,
 } from "@t3tools/contracts";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -474,11 +475,31 @@ export const recordTeamDispatchEvents = (
         });
       }
       if (event.type === "message.updated" && event.payload.role === "user") {
-        return teamService.recordTurnAuthored({
-          sessionId,
-          threadId: event.payload.threadId,
-          turnId: `msg:${event.payload.id}`,
-        });
+        const messageTimestamp = event.payload.updatedAt ?? event.occurredAt;
+        const visitedAt = DateTime.isDateTime(messageTimestamp)
+          ? DateTime.formatIso(messageTimestamp)
+          : typeof messageTimestamp === "string"
+            ? messageTimestamp
+            : null;
+        return teamService
+          .recordTurnAuthored({
+            sessionId,
+            threadId: event.payload.threadId,
+            turnId: `msg:${event.payload.id}`,
+          })
+          .pipe(
+            Effect.andThen(() =>
+              visitedAt !== null && typeof teamService.recordActorThreadVisit === "function"
+                ? teamService
+                    .recordActorThreadVisit({
+                      actor: { kind: "session", sessionId },
+                      threadId: event.payload.threadId,
+                      visitedAt,
+                    })
+                    .pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
       }
       return Effect.void;
     },
@@ -705,7 +726,9 @@ export const adaptThreadStreamForSession = <E, R>(
                 stream,
                 teamService.subscribeAccessChanges().pipe(
                   Stream.filterEffect((change) =>
-                    (change.type === "memberSnooze" || change.type === "memberPin") &&
+                    (change.type === "memberSnooze" ||
+                      change.type === "memberPin" ||
+                      change.type === "memberVisit") &&
                     change.threadId === threadId
                       ? teamService.shouldRefreshShellForAccessChange(sessionId, change)
                       : Effect.succeed(false),
@@ -758,6 +781,7 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
     teamService: TeamService.TeamService["Service"],
     sessionId: AuthSessionId,
     command: OrchestrationV2Command,
+    projectionStore?: ProjectionStore.ProjectionStoreV2["Service"],
   ) {
     if (
       command.type === "thread.pin" ||
@@ -811,6 +835,25 @@ export const interceptTeamThreadSnooze = Effect.fn("TeamWsHandlers.interceptTeam
       snoozedUntil: command.type === "thread.snooze" ? command.snoozedUntil : null,
       expiredOnly,
     });
+    if (command.type === "thread.visit") {
+      yield* teamService.recordActorThreadVisit({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        visitedAt: command.visitedAt,
+      });
+      return true;
+    }
+    if (command.type === "thread.mark-unread" && projectionStore !== undefined) {
+      const shell = yield* projectionStore
+        .getThreadShell(command.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      yield* teamService.markActorThreadUnread({
+        actor: { kind: "session", sessionId },
+        threadId: command.threadId,
+        latestRunCompletedAt: shell?.latestRunCompletedAt ?? null,
+      });
+      return true;
+    }
     return !expiredOnly || (yield* teamService.isThreadTextOnly(sessionId, command.threadId));
   },
 );
@@ -1010,6 +1053,7 @@ export const guardThreadScopedStreamForSession = <A, E, R>(
               change.type === "memberFollow" ||
               change.type === "memberPin" ||
               change.type === "memberSnooze" ||
+              change.type === "memberVisit" ||
               change.type === "memberPseudo" ||
               (change.type === "threadView" && change.threadId !== threadId)
             ) {

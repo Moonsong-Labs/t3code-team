@@ -10,7 +10,21 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import type { TeamThreadVisitState } from "./TeamRepository.ts";
 import type { TeamService } from "./TeamService.ts";
+
+export function makeThreadVisitOverlay(rows: ReadonlyArray<TeamThreadVisitState> | null) {
+  const byId = rows === null ? null : new Map(rows.map((row) => [row.threadId, row.lastVisitedAt]));
+  return <T extends { readonly id: ThreadId }>(thread: T): T => {
+    if (byId === null) return thread;
+    const visitedAt = byId.get(thread.id);
+    if (visitedAt === undefined) return thread;
+    return {
+      ...thread,
+      lastVisitedAt: DateTime.makeUnsafe(visitedAt),
+    };
+  };
+}
 
 export function makeThreadPinOverlay(rows: ReadonlyArray<TeamThreadPinState> | null) {
   const byId = rows === null ? null : new Map(rows.map((row) => [row.threadId, row]));
@@ -106,5 +120,6 @@ export const loadMemberSnoozeOverlay = Effect.fn("TeamThreadSnooze.loadMemberOve
   const actor = { kind: "session" as const, sessionId };
   const snooze = makeThreadSnoozeOverlay(yield* teamService.listActorThreadSnoozes(actor));
   const pin = makeThreadPinOverlay(yield* teamService.listActorThreadPins(actor));
-  return <T extends { readonly id: ThreadId }>(thread: T): T => pin(snooze(thread));
+  const visit = makeThreadVisitOverlay(yield* teamService.listActorThreadVisits(actor));
+  return <T extends { readonly id: ThreadId }>(thread: T): T => visit(pin(snooze(thread)));
 });

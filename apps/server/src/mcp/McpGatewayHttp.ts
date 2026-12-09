@@ -357,6 +357,7 @@ const layerPolicyWatch = Layer.effectDiscard(
             change.type !== "memberFollow" &&
             change.type !== "memberPin" &&
             change.type !== "memberSnooze" &&
+            change.type !== "memberVisit" &&
             change.type !== "memberPseudo",
         ),
         Stream.runForEach(() => gateway.policyChanged),

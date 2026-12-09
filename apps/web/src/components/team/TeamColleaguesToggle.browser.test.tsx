@@ -94,7 +94,7 @@ vi.mock(import("../../state/team"), async (original) => {
 });
 
 describe("TeamColleaguesToggle", () => {
-  it("renders mutually exclusive 3-state labels and aria-pressed semantics", async () => {
+  it("hides the badge when unreadCount is 0 and renders mutually exclusive 3-state labels", async () => {
     setTeamSidebarFilterMode("mine");
     using _reset = {
       [Symbol.dispose]() {
@@ -104,33 +104,32 @@ describe("TeamColleaguesToggle", () => {
     await using screen = await render(
       <RegistryContext.Provider value={appAtomRegistry}>
         <SidebarProvider>
-          <TeamColleaguesToggle />
+          <TeamColleaguesToggle unreadCount={0} />
         </SidebarProvider>
       </RegistryContext.Provider>,
     );
 
-    const followedToggle = screen.getByTestId("team-followed-filter-toggle");
+    const unreadToggle = screen.getByTestId("team-followed-filter-toggle");
     const colleaguesToggle = screen.getByTestId("team-colleagues-toggle");
 
-    // Default: "mine"
-    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "false");
-    await expect
-      .element(followedToggle)
-      .toHaveAttribute("aria-label", "Show followed threads only");
+    // Default: "mine", badge hidden when count is 0
+    await expect.element(screen.getByTestId("team-followed-count-badge")).not.toBeInTheDocument();
+    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
+    await expect.element(unreadToggle).toHaveAttribute("aria-label", "Show unread threads only");
     await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
     await expect.element(colleaguesToggle).toHaveAttribute("aria-label", "Show all team threads");
 
-    // Toggle followed -> "followed" (label clearly explains clicking returns to my threads)
-    await followedToggle.click();
-    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "true");
+    // Toggle unread -> "unread"
+    await unreadToggle.click();
+    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "true");
     await expect
-      .element(followedToggle)
-      .toHaveAttribute("aria-label", "Show my threads only (currently: Followed)");
+      .element(unreadToggle)
+      .toHaveAttribute("aria-label", "Show my threads only (currently: Unread)");
     await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
 
-    // Toggle colleagues -> "all" (turns off followed)
+    // Toggle colleagues -> "all" (turns off unread)
     await colleaguesToggle.click();
-    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "false");
+    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
     await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "true");
     await expect
       .element(colleaguesToggle)
@@ -139,6 +138,33 @@ describe("TeamColleaguesToggle", () => {
     // Toggle colleagues again -> back to "mine"
     await colleaguesToggle.click();
     await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
-    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "false");
+    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("shows the unread count badge when unreadCount > 0 and caps at 9+", async () => {
+    setTeamSidebarFilterMode("mine");
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SidebarProvider>
+          <TeamColleaguesToggle unreadCount={3} />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+
+    const unreadToggle = screen.getByTestId("team-followed-filter-toggle");
+    const badge = screen.getByTestId("team-followed-count-badge");
+    await expect.element(badge).toHaveTextContent("3");
+    await expect
+      .element(unreadToggle)
+      .toHaveAttribute("aria-label", "Show unread threads only (3)");
+
+    await screen.rerender(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SidebarProvider>
+          <TeamColleaguesToggle unreadCount={12} />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+    await expect.element(badge).toHaveTextContent("9+");
   });
 });
