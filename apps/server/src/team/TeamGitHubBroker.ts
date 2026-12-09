@@ -222,15 +222,19 @@ function posixSingleQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+function escapeCmdPercent(value: string): string {
+  return value.replaceAll("%", "%%");
+}
+
 export function buildPosixNodeShim(
   nodeExecPath: string,
   scriptPath: string,
   isExecutable = false,
 ): string {
   if (isExecutable) {
-    return `#!/bin/sh\nexec ${posixSingleQuote(nodeExecPath)} ${RUN_CJS_SUBCOMMAND} ${posixSingleQuote(scriptPath)} "$@"\n`;
+    return `#!/bin/sh\nunset NODE_OPTIONS\nexec ${posixSingleQuote(nodeExecPath)} ${RUN_CJS_SUBCOMMAND} ${posixSingleQuote(scriptPath)} "$@"\n`;
   }
-  return `#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 ${posixSingleQuote(nodeExecPath)} ${posixSingleQuote(scriptPath)} "$@"\n`;
+  return `#!/bin/sh\nunset NODE_OPTIONS\nexec env ELECTRON_RUN_AS_NODE=1 ${posixSingleQuote(nodeExecPath)} ${posixSingleQuote(scriptPath)} "$@"\n`;
 }
 
 export function buildWindowsNodeCmdShim(
@@ -238,10 +242,12 @@ export function buildWindowsNodeCmdShim(
   scriptPath: string,
   isExecutable = false,
 ): string {
+  const escapedNode = escapeCmdPercent(nodeExecPath);
+  const escapedScript = escapeCmdPercent(scriptPath);
   if (isExecutable) {
-    return `@echo off\r\nsetlocal\r\n"${nodeExecPath}" ${RUN_CJS_SUBCOMMAND} "${scriptPath}" %*\r\n`;
+    return `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\n"${escapedNode}" ${RUN_CJS_SUBCOMMAND} "${escapedScript}" %*\r\n`;
   }
-  return `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${nodeExecPath}" "${scriptPath}" %*\r\n`;
+  return `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${escapedNode}" "${escapedScript}" %*\r\n`;
 }
 
 function buildPosixSshGuardScript(): string {

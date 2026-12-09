@@ -2593,7 +2593,7 @@ describe("TeamGitHubBroker", () => {
         false,
       ),
     ).toBe(
-      `#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 '/opt/t3'\\''s app/node' '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
+      `#!/bin/sh\nunset NODE_OPTIONS\nexec env ELECTRON_RUN_AS_NODE=1 '/opt/t3'\\''s app/node' '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
     );
     expect(
       TeamGitHubBroker.buildPosixNodeShim(
@@ -2602,25 +2602,25 @@ describe("TeamGitHubBroker", () => {
         true,
       ),
     ).toBe(
-      `#!/bin/sh\nexec '/home/user/.t3/runtime/versions/0.1.4/t3' ${RUN_CJS_SUBCOMMAND} '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
+      `#!/bin/sh\nunset NODE_OPTIONS\nexec '/home/user/.t3/runtime/versions/0.1.4/t3' ${RUN_CJS_SUBCOMMAND} '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
     );
     expect(
       TeamGitHubBroker.buildWindowsNodeCmdShim(
-        "C:\\Program Files\\T3\\Electron.exe",
+        "C:\\Program Files\\T3%1\\Electron.exe",
         "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs",
         false,
       ),
     ).toBe(
-      `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\Program Files\\T3\\Electron.exe" "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs" %*\r\n`,
+      `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\Program Files\\T3%%1\\Electron.exe" "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs" %*\r\n`,
     );
     expect(
       TeamGitHubBroker.buildWindowsNodeCmdShim(
         "C:\\Users\\user\\.t3\\runtime\\versions\\0.1.4\\t3.exe",
-        "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs",
+        "C:\\Temp\\t3%2-gh\\bin\\git-wrapper.cjs",
         true,
       ),
     ).toBe(
-      `@echo off\r\nsetlocal\r\n"C:\\Users\\user\\.t3\\runtime\\versions\\0.1.4\\t3.exe" ${RUN_CJS_SUBCOMMAND} "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs" %*\r\n`,
+      `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "NODE_OPTIONS="\r\n"C:\\Users\\user\\.t3\\runtime\\versions\\0.1.4\\t3.exe" ${RUN_CJS_SUBCOMMAND} "C:\\Temp\\t3%%2-gh\\bin\\git-wrapper.cjs" %*\r\n`,
     );
   });
 
@@ -2631,6 +2631,15 @@ describe("TeamGitHubBroker", () => {
         const platform = yield* HostProcess.Platform;
         const hostEnv = yield* HostProcess.Environment;
         const binEntryPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
+        const runShim = (
+          shimPath: string,
+          args: ReadonlyArray<string>,
+          env: NodeJS.ProcessEnv,
+          cwd?: string,
+        ) =>
+          platform === "win32"
+            ? runHelper(env.ComSpec || "cmd.exe", ["/d", "/c", shimPath, ...args], env, cwd)
+            : runHelper(shimPath, args, env, cwd);
 
         // Verify missing script path fails cleanly instead of falling through to the main CLI.
         const missingArg = yield* runHelper(
@@ -2662,12 +2671,7 @@ describe("TeamGitHubBroker", () => {
           if (platform === "win32") {
             await NodeFSP.writeFile(
               fakeSeaPath,
-              `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE="\r\n"${process.execPath}" "${binEntryPath}" %*\r\n`,
-              "utf8",
-            );
-            await NodeFSP.writeFile(
-              NodePath.join(fakeGhDir, "gh.cmd"),
-              `@echo off\r\necho FAKE_GH_VERSION %*\r\n`,
+              `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nset "ELECTRON_RUN_AS_NODE="\r\n"${process.execPath.replaceAll("%", "%%")}" "${binEntryPath.replaceAll("%", "%%")}" %*\r\n`,
               "utf8",
             );
           } else {
@@ -2743,27 +2747,34 @@ describe("TeamGitHubBroker", () => {
             authorMemberId: init.owner.id,
           });
 
-          const childEnv = applyProviderSessionEnvironmentOverride(seaHostEnv, override);
+          // Include an invalid ambient NODE_OPTIONS to verify shims clear it before running Node/SEA.
+          const childEnv: NodeJS.ProcessEnv = {
+            ...applyProviderSessionEnvironmentOverride(seaHostEnv, override),
+            NODE_OPTIONS: "--invalid-t3-broker-node-option",
+          };
           expect(childEnv.T3_TEAM_GH_BROKER_NODE).toBe(fakeSeaPath);
 
           const brokerBinDir = childEnv.PATH!.split(NodePath.delimiter)[0]!;
-          for (const shimPath of [
-            childEnv.GIT_ASKPASS!,
-            NodePath.join(brokerBinDir, platform === "win32" ? "git.cmd" : "git"),
-            NodePath.join(brokerBinDir, platform === "win32" ? "gh.cmd" : "gh"),
-          ]) {
+          const gitShimPath = NodePath.join(brokerBinDir, platform === "win32" ? "git.cmd" : "git");
+          const ghShimPath = NodePath.join(brokerBinDir, platform === "win32" ? "gh.cmd" : "gh");
+          for (const shimPath of [childEnv.GIT_ASKPASS!, gitShimPath, ghShimPath]) {
             const shimText = yield* Effect.promise(() => NodeFSP.readFile(shimPath, "utf8"));
             expect(shimText).toContain(RUN_CJS_SUBCOMMAND);
             expect(shimText).not.toContain("ELECTRON_RUN_AS_NODE");
           }
 
           // git status and git config --get must execute git-wrapper.cjs instead of failing in t3 CLI.
-          const gitStatus = yield* runHelper("git", ["status", "--short"], childEnv, fakeRepoDir);
+          const gitStatus = yield* runShim(
+            gitShimPath,
+            ["status", "--short"],
+            childEnv,
+            fakeRepoDir,
+          );
           expect(gitStatus.status).toBe(0);
           expect(gitStatus.stderr).not.toContain("Unexpected positional argument");
 
-          const gitConfig = yield* runHelper(
-            "git",
+          const gitConfig = yield* runShim(
+            gitShimPath,
             ["config", "--get", "user.name"],
             childEnv,
             fakeRepoDir,
@@ -2772,18 +2783,18 @@ describe("TeamGitHubBroker", () => {
           expect(gitConfig.stdout.trim()).toBe("SEA Tester");
 
           // gh auth token and gh --version must execute gh-wrapper.cjs instead of printing t3 version.
-          const ghToken = yield* runHelper("gh", ["auth", "token"], childEnv);
+          const ghToken = yield* runShim(ghShimPath, ["auth", "token"], childEnv);
           expect(ghToken.status).toBe(0);
           expect(ghToken.stdout.trim()).toBe("PAT_ALICE");
 
           if (platform !== "win32") {
-            const ghVersion = yield* runHelper("gh", ["--version"], childEnv);
+            const ghVersion = yield* runShim(ghShimPath, ["--version"], childEnv);
             expect(ghVersion.status).toBe(0);
             expect(ghVersion.stdout.trim()).toBe("FAKE_GH_VERSION --version");
           }
 
           // GIT_ASKPASS must execute t3-git-askpass.cjs and return the leased credentials.
-          const askpassUser = yield* runHelper(
+          const askpassUser = yield* runShim(
             childEnv.GIT_ASKPASS!,
             [`Username for '${fakeGitHub.baseUrl}': `],
             childEnv,
@@ -2791,7 +2802,7 @@ describe("TeamGitHubBroker", () => {
           expect(askpassUser.status).toBe(0);
           expect(askpassUser.stdout.trim()).toBe("alice-gh");
 
-          const askpassPass = yield* runHelper(
+          const askpassPass = yield* runShim(
             childEnv.GIT_ASKPASS!,
             [`Password for '${fakeGitHub.baseUrl}': `],
             childEnv,

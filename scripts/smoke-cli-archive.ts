@@ -145,6 +145,24 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
 
+  // Team GitHub broker shims run external .cjs scripts via the pre-CLI __run-cjs bootstrap.
+  const cjsProbePath = path.join(scratch, "probe.cjs");
+  yield* fs.writeFileString(
+    cjsProbePath,
+    'process.stdout.write(JSON.stringify(process.argv.slice(2)) + "\\n");\n',
+  );
+  const runCjs = yield* runExecutable(
+    executable,
+    ["__run-cjs", cjsProbePath, "--version", "status"],
+    contentDir,
+  );
+  if (runCjs.exitCode !== 0 || runCjs.stdout.trim() !== '["--version","status"]') {
+    return yield* new CliArchiveSmokeError({
+      step: "running __run-cjs",
+      detail: `exit ${String(runCjs.exitCode)}\n${runCjs.stdout}${runCjs.stderr}`,
+    });
+  }
+
   const net = yield* NetService.NetService;
   const port = yield* net.findAvailablePort(47700);
   const home = path.join(scratch, "home");

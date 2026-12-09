@@ -13,5 +13,6 @@ export function runCjsScript(args: ReadonlyArray<string>): void {
   }
   const resolvedPath = NodePath.resolve(scriptPath);
   process.argv = [process.argv[0] ?? process.execPath, resolvedPath, ...scriptArgs];
+  // Loaded via createRequire so require.main is not the target module; broker shims run unconditionally.
   NodeModule.createRequire(resolvedPath)(resolvedPath);
 }
