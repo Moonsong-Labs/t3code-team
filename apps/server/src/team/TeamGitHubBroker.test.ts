@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -47,6 +48,7 @@ import * as BwrapSandbox from "./bwrapSandbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
+import { RUN_CJS_SUBCOMMAND } from "../cli/runCjs.ts";
 import * as TeamGitHubHttp from "./githubBrokerHttp.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
@@ -2580,6 +2582,223 @@ describe("TeamGitHubBroker", () => {
             }),
           ).toBe(false);
         }).pipe(Effect.provide(teamFullLayer));
+      }).pipe(Effect.scoped),
+  );
+
+  it("generates ELECTRON_RUN_AS_NODE shims for Node/Electron and __run-cjs shims for SEA executables", () => {
+    expect(
+      TeamGitHubBroker.buildPosixNodeShim(
+        "/opt/t3's app/node",
+        "/tmp/t3-gh/bin/git-wrapper.cjs",
+        false,
+      ),
+    ).toBe(
+      `#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 '/opt/t3'\\''s app/node' '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
+    );
+    expect(
+      TeamGitHubBroker.buildPosixNodeShim(
+        "/home/user/.t3/runtime/versions/0.1.4/t3",
+        "/tmp/t3-gh/bin/git-wrapper.cjs",
+        true,
+      ),
+    ).toBe(
+      `#!/bin/sh\nexec '/home/user/.t3/runtime/versions/0.1.4/t3' ${RUN_CJS_SUBCOMMAND} '/tmp/t3-gh/bin/git-wrapper.cjs' "$@"\n`,
+    );
+    expect(
+      TeamGitHubBroker.buildWindowsNodeCmdShim(
+        "C:\\Program Files\\T3\\Electron.exe",
+        "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs",
+        false,
+      ),
+    ).toBe(
+      `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\Program Files\\T3\\Electron.exe" "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs" %*\r\n`,
+    );
+    expect(
+      TeamGitHubBroker.buildWindowsNodeCmdShim(
+        "C:\\Users\\user\\.t3\\runtime\\versions\\0.1.4\\t3.exe",
+        "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs",
+        true,
+      ),
+    ).toBe(
+      `@echo off\r\nsetlocal\r\n"C:\\Users\\user\\.t3\\runtime\\versions\\0.1.4\\t3.exe" ${RUN_CJS_SUBCOMMAND} "C:\\Temp\\t3-gh\\bin\\git-wrapper.cjs" %*\r\n`,
+    );
+  });
+
+  it.effect(
+    "executes git, gh, and GIT_ASKPASS shims through bin.ts __run-cjs when running as a standalone SEA binary",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        const hostEnv = yield* HostProcess.Environment;
+        const binEntryPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
+
+        // Verify missing script path fails cleanly instead of falling through to the main CLI.
+        const missingArg = yield* runHelper(
+          process.execPath,
+          [binEntryPath, RUN_CJS_SUBCOMMAND],
+          hostEnv,
+        );
+        expect(missingArg.status).toBe(1);
+        expect(missingArg.stderr).toContain(RUN_CJS_SUBCOMMAND);
+
+        const fakeGitHub = yield* Effect.acquireRelease(
+          Effect.promise(() => startFakeGitHubServer()),
+          (m) => Effect.promise(() => m.close()),
+        );
+        yield* withAllowedGitHubOrigins([fakeGitHub.baseUrl]);
+
+        const tempDir = yield* Effect.acquireRelease(
+          Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-sea-broker-"))),
+          (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+        );
+
+        // Simulate a Node.js SEA binary: ignores ELECTRON_RUN_AS_NODE=1 and always runs bin.ts.
+        const fakeSeaPath = NodePath.join(tempDir, platform === "win32" ? "t3.cmd" : "t3");
+        const fakeGhDir = NodePath.join(tempDir, "fake-gh-bin");
+        const fakeRepoDir = NodePath.join(tempDir, "repo");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(fakeGhDir, { recursive: true });
+          await NodeFSP.mkdir(fakeRepoDir, { recursive: true });
+          if (platform === "win32") {
+            await NodeFSP.writeFile(
+              fakeSeaPath,
+              `@echo off\r\nsetlocal\r\nset "ELECTRON_RUN_AS_NODE="\r\n"${process.execPath}" "${binEntryPath}" %*\r\n`,
+              "utf8",
+            );
+            await NodeFSP.writeFile(
+              NodePath.join(fakeGhDir, "gh.cmd"),
+              `@echo off\r\necho FAKE_GH_VERSION %*\r\n`,
+              "utf8",
+            );
+          } else {
+            await NodeFSP.writeFile(
+              fakeSeaPath,
+              `#!/bin/sh\nunset ELECTRON_RUN_AS_NODE\nexec '${process.execPath.replaceAll("'", "'\\''")}' '${binEntryPath.replaceAll("'", "'\\''")}' "$@"\n`,
+              { encoding: "utf8", mode: 0o700 },
+            );
+            await NodeFSP.writeFile(
+              NodePath.join(fakeGhDir, "gh"),
+              `#!/bin/sh\nprintf 'FAKE_GH_VERSION %s\\n' "$*"\n`,
+              { encoding: "utf8", mode: 0o700 },
+            );
+          }
+        });
+
+        const initRepo = yield* runHelper("git", ["init"], hostEnv, fakeRepoDir);
+        expect(initRepo.status).toBe(0);
+        const setName = yield* runHelper(
+          "git",
+          ["config", "user.name", "SEA Tester"],
+          hostEnv,
+          fakeRepoDir,
+        );
+        expect(setName.status).toBe(0);
+
+        const seaHostEnv: NodeJS.ProcessEnv = {
+          ...hostEnv,
+          PATH: `${fakeGhDir}${NodePath.delimiter}${hostEnv.PATH ?? ""}`,
+        };
+        const seaBrokerStack = makeBrokerStack().pipe(
+          Layer.provide(Layer.succeed(HostProcess.ExecutablePath, fakeSeaPath)),
+          Layer.provide(Layer.succeed(HostProcess.IsExecutable, true)),
+          Layer.provide(Layer.succeed(HostProcess.Environment, seaHostEnv)),
+        );
+
+        yield* Effect.gen(function* () {
+          const teamService = yield* TeamService.TeamService;
+          const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+          const sessionStore = yield* SessionStore.SessionStore;
+
+          const ownerSession = yield* sessionStore.issue({
+            subject: "alice",
+            scopes: ["orchestration:read", "orchestration:operate", "access:write"],
+            client: { label: "Alice", deviceType: "desktop", os: "linux" },
+          });
+          const init = yield* teamService.initializeTeam({
+            sessionId: ownerSession.sessionId,
+            payload: {
+              teamType: "professional" as const,
+              name: "Acme",
+              ownerPseudo: "alice",
+            },
+          });
+          yield* teamService.connectMyGitHub({
+            sessionId: ownerSession.sessionId,
+            payload: { token: "PAT_ALICE", apiBaseUrl: fakeGitHub.baseUrl },
+          });
+
+          const threadId = ThreadId.make("thread-sea-wrappers");
+          const sessionId = ProviderSessionId.make("ps-sea-wrappers");
+          const override = yield* broker.prepareSessionEnvironment({
+            providerSessionId: sessionId,
+            threadId,
+            authorKind: "member",
+            authorMemberId: init.owner.id,
+          });
+          yield* broker.activateLocalTurnLease({
+            threadId,
+            turnId: "turn-sea-1",
+            providerSessionId: sessionId,
+            authorKind: "member",
+            authorMemberId: init.owner.id,
+          });
+
+          const childEnv = applyProviderSessionEnvironmentOverride(seaHostEnv, override);
+          expect(childEnv.T3_TEAM_GH_BROKER_NODE).toBe(fakeSeaPath);
+
+          const brokerBinDir = childEnv.PATH!.split(NodePath.delimiter)[0]!;
+          for (const shimPath of [
+            childEnv.GIT_ASKPASS!,
+            NodePath.join(brokerBinDir, platform === "win32" ? "git.cmd" : "git"),
+            NodePath.join(brokerBinDir, platform === "win32" ? "gh.cmd" : "gh"),
+          ]) {
+            const shimText = yield* Effect.promise(() => NodeFSP.readFile(shimPath, "utf8"));
+            expect(shimText).toContain(RUN_CJS_SUBCOMMAND);
+            expect(shimText).not.toContain("ELECTRON_RUN_AS_NODE");
+          }
+
+          // git status and git config --get must execute git-wrapper.cjs instead of failing in t3 CLI.
+          const gitStatus = yield* runHelper("git", ["status", "--short"], childEnv, fakeRepoDir);
+          expect(gitStatus.status).toBe(0);
+          expect(gitStatus.stderr).not.toContain("Unexpected positional argument");
+
+          const gitConfig = yield* runHelper(
+            "git",
+            ["config", "--get", "user.name"],
+            childEnv,
+            fakeRepoDir,
+          );
+          expect(gitConfig.status).toBe(0);
+          expect(gitConfig.stdout.trim()).toBe("SEA Tester");
+
+          // gh auth token and gh --version must execute gh-wrapper.cjs instead of printing t3 version.
+          const ghToken = yield* runHelper("gh", ["auth", "token"], childEnv);
+          expect(ghToken.status).toBe(0);
+          expect(ghToken.stdout.trim()).toBe("PAT_ALICE");
+
+          if (platform !== "win32") {
+            const ghVersion = yield* runHelper("gh", ["--version"], childEnv);
+            expect(ghVersion.status).toBe(0);
+            expect(ghVersion.stdout.trim()).toBe("FAKE_GH_VERSION --version");
+          }
+
+          // GIT_ASKPASS must execute t3-git-askpass.cjs and return the leased credentials.
+          const askpassUser = yield* runHelper(
+            childEnv.GIT_ASKPASS!,
+            [`Username for '${fakeGitHub.baseUrl}': `],
+            childEnv,
+          );
+          expect(askpassUser.status).toBe(0);
+          expect(askpassUser.stdout.trim()).toBe("alice-gh");
+
+          const askpassPass = yield* runHelper(
+            childEnv.GIT_ASKPASS!,
+            [`Password for '${fakeGitHub.baseUrl}': `],
+            childEnv,
+          );
+          expect(askpassPass.status).toBe(0);
+          expect(askpassPass.stdout.trim()).toBe("PAT_ALICE");
+        }).pipe(Effect.provide(seaBrokerStack));
       }).pipe(Effect.scoped),
   );
 });
