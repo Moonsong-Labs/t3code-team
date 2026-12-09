@@ -91,6 +91,7 @@ import {
   type AuthClientMetadata,
   type AuthEnvironmentScope,
   type AuthSessionId,
+  type OrchestrationMessageContext,
   type OrchestrationV2Command,
   ProjectId,
   type ProviderInstanceId,
@@ -99,6 +100,7 @@ import {
   type ScheduledTaskUpsertInput,
   type TeamAcceptedNoteRef,
   type TeamAccessRule,
+  type TeamMessageAttribution,
   type TeamAssignProjectInput,
   type TeamAttachEnvironmentInput,
   type TeamAutomationCodexAuthStatus,
@@ -7952,13 +7954,96 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const stripTeamAuthorFromContext = (
+    context: OrchestrationMessageContext | undefined,
+  ): OrchestrationMessageContext | undefined => {
+    if (context?.teamAuthor === undefined) return context;
+    const { teamAuthor: _stripped, ...rest } = context;
+    return rest;
+  };
+
+  const stripTeamAuthorFromCommand = (command: OrchestrationV2Command): OrchestrationV2Command => {
+    if (command.type === "message.dispatch" && command.context?.teamAuthor !== undefined) {
+      return { ...command, context: stripTeamAuthorFromContext(command.context) };
+    }
+    if (
+      command.type === "thread.create" &&
+      command.initialMessage?.context?.teamAuthor !== undefined
+    ) {
+      return {
+        ...command,
+        initialMessage: {
+          ...command.initialMessage,
+          context: stripTeamAuthorFromContext(command.initialMessage.context),
+        },
+      };
+    }
+    if (command.type === "queued-run.edit" && command.context?.teamAuthor !== undefined) {
+      return { ...command, context: stripTeamAuthorFromContext(command.context) };
+    }
+    return command;
+  };
+
+  const withTeamAuthorInContext = (
+    context: OrchestrationMessageContext | undefined,
+    teamAuthor: TeamMessageAttribution,
+  ): OrchestrationMessageContext => ({
+    version: 1,
+    records: context?.records ?? [],
+    ...(context?.guest === undefined ? {} : { guest: context.guest }),
+    teamAuthor,
+  });
+
+  const resolveAuthoritativeTeamMessageAttribution = Effect.fn(
+    "TeamService.resolveAuthoritativeTeamMessageAttribution",
+  )(function* (
+    actor: TeamActor,
+    threadId?: ThreadId,
+  ): Effect.fn.Return<TeamMessageAttribution | undefined> {
+    const [workspaceOption, memberOption] = yield* Effect.all([
+      repository.getWorkspace().pipe(Effect.orElseSucceed(() => Option.none<TeamWorkspace>())),
+      resolveMemberForActor(actor).pipe(Effect.orElseSucceed(() => Option.none<TeamMember>())),
+    ]);
+    if (Option.isNone(workspaceOption) || Option.isNone(memberOption)) return undefined;
+    const workspace = workspaceOption.value;
+    const member = memberOption.value;
+    if (member.teamId !== workspace.id || member.status !== "active") return undefined;
+    if (threadId !== undefined) {
+      const attributionOption = yield* repository
+        .getThreadAttribution(threadId)
+        .pipe(Effect.orElseSucceed(() => Option.none<TeamThreadAttribution>()));
+      const creatorMemberId = Option.isSome(attributionOption)
+        ? attributionOption.value.creatorMemberId
+        : null;
+      if (creatorMemberId !== null && creatorMemberId !== member.id) {
+        const creatorOption = yield* repository
+          .getMemberById(creatorMemberId)
+          .pipe(Effect.orElseSucceed(() => Option.none<TeamMember>()));
+        const threadCreatorPseudo = Option.isSome(creatorOption)
+          ? creatorOption.value.pseudo
+          : undefined;
+        return {
+          memberId: member.id,
+          pseudo: member.pseudo,
+          ...(threadCreatorPseudo === undefined ? {} : { threadCreatorPseudo }),
+        };
+      }
+    }
+    if (workspace.teamType !== "professional") return undefined;
+    return {
+      memberId: member.id,
+      pseudo: member.pseudo,
+    };
+  });
+
   const assertAndNormalizeDispatchCommand = Effect.fn(
     "TeamService.assertAndNormalizeDispatchCommand",
   )(function* (
     sessionId: AuthSessionId,
-    command: OrchestrationV2Command,
+    rawCommand: OrchestrationV2Command,
     options?: { readonly upstreamCompat?: boolean },
   ): Effect.fn.Return<OrchestrationV2Command, EnvironmentAuthorizationError> {
+    const command = stripTeamAuthorFromCommand(rawCommand);
     if (!(yield* isTeamConfigured())) {
       return command;
     }
@@ -8007,6 +8092,18 @@ const make = Effect.gen(function* () {
           actor,
           ...(defaultViewId !== undefined ? { viewId: defaultViewId } : {}),
         });
+        if (command.initialMessage !== undefined) {
+          const teamAuthor = yield* resolveAuthoritativeTeamMessageAttribution(actor);
+          if (teamAuthor !== undefined) {
+            return {
+              ...command,
+              initialMessage: {
+                ...command.initialMessage,
+                context: withTeamAuthorInContext(command.initialMessage.context, teamAuthor),
+              },
+            };
+          }
+        }
         return command;
       }
       case "thread.snooze":
@@ -8101,7 +8198,17 @@ const make = Effect.gen(function* () {
       case "message.dispatch": {
         yield* assertActorCanPostInThread(actor, command.threadId, compatOptions);
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
-        const effectiveCommand = command;
+        const teamAuthor =
+          command.guestMessageId === undefined
+            ? yield* resolveAuthoritativeTeamMessageAttribution(actor, command.threadId)
+            : undefined;
+        const effectiveCommand =
+          teamAuthor === undefined
+            ? command
+            : {
+                ...command,
+                context: withTeamAuthorInContext(command.context, teamAuthor),
+              };
         if (
           effectiveCommand.dispatchMode.type === "steer_active" ||
           effectiveCommand.dispatchMode.type === "restart_active" ||

@@ -2398,6 +2398,16 @@ code {
   font-variant-ligatures: none;
 }
 
+/* Keep the team member pseudo prefix inline with the prompt's opening paragraph. */
+.user-message-with-author-prefix > .chat-markdown,
+.user-message-with-author-prefix > .chat-markdown > p:first-child {
+  display: inline;
+}
+
+.user-message-with-author-prefix > .chat-markdown > p:first-child + * {
+  margin-top: 0.75em;
+}
+
 /* Sent messages color prose with the message foreground, which is not chosen
    for the code surface, so their plain-text fences keep the global foreground. */
 .chat-markdown.user-message-markdown

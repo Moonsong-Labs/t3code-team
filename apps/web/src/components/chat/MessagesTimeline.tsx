@@ -17,6 +17,7 @@ import {
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
+import { useTeamEnvironmentState, useTeamThreadLocation } from "../../state/team";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
@@ -558,6 +559,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
+  const activeEnvironmentTeamState = useTeamEnvironmentState(activeThreadEnvironmentId);
+  const teamThreadLocation = useTeamThreadLocation(
+    activeThreadEnvironmentId,
+    citationThreadRef?.threadId ?? null,
+  );
+  const timelineTeamState =
+    teamThreadLocation?.teamState ??
+    (activeEnvironmentTeamState.team !== null ? activeEnvironmentTeamState : null);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
@@ -1388,6 +1397,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    teamState: timelineTeamState,
     teamNoteContext,
   };
   const compactionAwaitingRow =

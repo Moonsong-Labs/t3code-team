@@ -327,10 +327,24 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+/**
+ * Marks a user message as authored by a team member. Only the server sets it
+ * authoritatively from the authenticated session; clients use it to display the
+ * author prefix and providers receive the author identity via `withMessageSenderNote`.
+ */
+export const TeamMessageAttribution = Schema.Struct({
+  memberId: TrimmedNonEmptyString,
+  pseudo: TrimmedNonEmptyString,
+  /** Thread creator's pseudo when a different member posted on their thread. */
+  threadCreatorPseudo: Schema.optional(TrimmedNonEmptyString),
+});
+export type TeamMessageAttribution = typeof TeamMessageAttribution.Type;
+
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
+  teamAuthor: Schema.optional(TeamMessageAttribution),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
