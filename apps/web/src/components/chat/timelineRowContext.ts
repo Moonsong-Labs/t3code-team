@@ -1,6 +1,7 @@
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { TeamEnvironmentState } from "@t3tools/client-runtime/team";
 import type {
   ProviderApprovalDecision,
   ResponseContextRecord,
@@ -110,6 +111,7 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  teamState?: TeamEnvironmentState | null | undefined;
   teamNoteContext?: {
     readonly teamEnvironmentId: EnvironmentId;
     readonly currentMember: TeamMember | null;

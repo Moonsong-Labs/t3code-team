@@ -13644,6 +13644,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
+    const editedContext = (() => {
+      if (command.context === undefined) return undefined;
+      const { teamAuthor: _strippedTeamAuthor, ...sanitizedContext } = command.context;
+      return queuedMessage.context?.teamAuthor !== undefined
+        ? { ...sanitizedContext, teamAuthor: queuedMessage.context.teamAuthor }
+        : sanitizedContext;
+    })();
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",
@@ -13656,7 +13663,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...(editedContext ? { context: editedContext } : {}),
         updatedAt: now,
       }),
     });
@@ -13672,7 +13679,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...queuedTurnItem,
           text: command.text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...(editedContext ? { context: editedContext } : {}),
           updatedAt: now,
         }),
       });

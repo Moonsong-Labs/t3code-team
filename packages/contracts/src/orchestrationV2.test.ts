@@ -638,6 +638,33 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
+    [
+      {
+        createdBy: "user",
+        creationSource: "web",
+        context: { teamAuthor: { pseudo: "elois" } },
+      },
+      "Hi",
+      '[T3 Code Team: team member "elois" sent this prompt.]\n\nHi',
+    ],
+    [
+      {
+        createdBy: "user",
+        creationSource: "web",
+        context: { teamAuthor: { pseudo: "elois", threadCreatorPseudo: "alan" } },
+      },
+      "Hi",
+      '[T3 Code Team: team member "elois" sent this prompt on "alan"\'s thread.]\n\nHi',
+    ],
+    [
+      {
+        createdBy: "user",
+        creationSource: "web",
+        context: { teamAuthor: { pseudo: "elois", threadCreatorPseudo: "alan" } },
+      },
+      "/compact",
+      "/compact",
+    ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);

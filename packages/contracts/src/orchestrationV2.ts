@@ -733,10 +733,23 @@ export function withMessageSenderNote(
     readonly scheduledTaskId?: ScheduledTaskId | undefined;
     readonly senderThreadId?: ThreadId | undefined;
     readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+    readonly context?:
+      | {
+          readonly guest?: unknown;
+          readonly teamAuthor?:
+            | {
+                readonly pseudo: string;
+                readonly threadCreatorPseudo?: string | undefined;
+              }
+            | undefined;
+        }
+      | undefined;
   },
   text: string,
 ): string {
   const agent = message.createdBy === "agent";
+  const teamAuthor =
+    !agent && message.context?.guest === undefined ? message.context?.teamAuthor : undefined;
   const note =
     agent && message.linkedSender !== undefined
       ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
@@ -746,7 +759,11 @@ export function withMessageSenderNote(
           ? `[T3 Code: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
           : agent && message.creationSource === "mcp"
             ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
-            : undefined;
+            : teamAuthor !== undefined
+              ? teamAuthor.threadCreatorPseudo !== undefined
+                ? `[T3 Code Team: team member ${JSON.stringify(teamAuthor.pseudo)} sent this prompt on ${JSON.stringify(teamAuthor.threadCreatorPseudo)}'s thread.]`
+                : `[T3 Code Team: team member ${JSON.stringify(teamAuthor.pseudo)} sent this prompt.]`
+              : undefined;
   if (note === undefined || LEADING_COMMAND.test(text)) return text;
   return text === "" ? note : `${note}\n\n${text}`;
 }

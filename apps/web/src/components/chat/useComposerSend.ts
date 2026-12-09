@@ -1630,12 +1630,41 @@ export function useComposerSend(input: ComposerSendInput) {
         messageIdForSend,
       );
     }
+    const teamStateForSend = isServerThread
+      ? readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId)
+      : null;
+    const optimisticTeamAuthor = (() => {
+      if (!teamStateForSend?.team || !teamStateForSend.currentMember) return undefined;
+      const attribution = teamStateForSend.attributionByThreadId.get(threadIdForSend);
+      const isNonCreator =
+        attribution !== undefined &&
+        attribution.creatorMemberId !== null &&
+        attribution.creatorMemberId !== teamStateForSend.currentMember.id;
+      if (!isNonCreator && teamStateForSend.team.teamType !== "professional") return undefined;
+      const creatorPseudo = isNonCreator
+        ? teamStateForSend.memberById.get(attribution.creatorMemberId)?.pseudo
+        : undefined;
+      return {
+        memberId: teamStateForSend.currentMember.id,
+        pseudo: teamStateForSend.currentMember.pseudo,
+        ...(creatorPseudo ? { threadCreatorPseudo: creatorPseudo } : {}),
+      };
+    })();
+    const optimisticMessageContext =
+      optimisticTeamAuthor === undefined
+        ? outgoingMessageContext
+        : {
+            version: 1 as const,
+            records: outgoingMessageContext?.records ?? [],
+            ...(outgoingMessageContext?.guest ? { guest: outgoingMessageContext.guest } : {}),
+            teamAuthor: optimisticTeamAuthor,
+          };
     const optimisticMessage: ChatMessage = {
       id: messageIdForSend,
       role: "user",
       text: outgoingMessageText,
       ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
-      ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
+      ...(optimisticMessageContext !== undefined ? { context: optimisticMessageContext } : {}),
       runId: null,
       createdAt: messageCreatedAt,
       updatedAt: messageCreatedAt,

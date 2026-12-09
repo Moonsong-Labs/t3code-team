@@ -21,6 +21,7 @@ import {
   type KeybindingShortcut,
   type MessageId,
   type RunId,
+  TeamMemberId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -178,12 +179,17 @@ export function QueuedRunsControl({
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
-      authorPseudo: resolveTeamQueuedRunAuthorPseudo({
-        teamState,
-        threadId: props.threadId,
-        runId: run.id,
-        userMessageId: run.userMessageId,
-      }),
+      authorPseudo:
+        resolveTeamQueuedRunAuthorPseudo({
+          teamState,
+          threadId: props.threadId,
+          runId: run.id,
+          userMessageId: run.userMessageId,
+        }) ??
+        (context?.teamAuthor
+          ? (teamState?.memberById.get(TeamMemberId.make(context.teamAuthor.memberId))?.pseudo ??
+            context.teamAuthor.pseudo)
+          : null),
       canManage: canCurrentMemberManageQueuedRun({
         teamState,
         threadId: props.threadId,

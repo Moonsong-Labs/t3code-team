@@ -48,6 +48,7 @@ export {
   resolveProjectTeamAssignment,
   resolveTeamDefaultView,
   resolveTeamForkModelSelection,
+  resolveTeamMessageAuthorPrefix,
   resolveTeamNotificationSoundPreset,
   resolveTeamQueuedRunAuthorPseudo,
   resolveTeamScheduledTaskMeta,

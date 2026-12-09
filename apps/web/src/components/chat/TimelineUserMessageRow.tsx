@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { resolveTeamMessageAuthorPrefix } from "@t3tools/client-runtime/team";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
@@ -543,6 +544,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
+  const teamAuthorPseudo =
+    userMessage.attribution === null
+      ? resolveTeamMessageAuthorPrefix({
+          teamState: ctx.teamState,
+          threadId: ctx.threadRef?.threadId ?? null,
+          message: row.message,
+        })
+      : null;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -654,6 +663,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+  const hasVisibleTextBody = !fileCardsOnly && !audioOnly && resolvedContext.text.trim().length > 0;
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -977,6 +987,16 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
+      {teamAuthorPseudo !== null && !hasVisibleTextBody ? (
+        <p
+          aria-hidden
+          data-thread-find-ignore
+          data-testid="team-message-author"
+          className="me-1 text-2xs font-medium text-muted-foreground/80"
+        >
+          <bdi>{teamAuthorPseudo}</bdi>:
+        </p>
+      ) : null}
       {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
       !row.continuesSteer ? (
@@ -989,7 +1009,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
           <MessageAuthorHeading>
-            {gt({ context: "author of the user's own message" })`You`}
+            {teamAuthorPseudo ?? gt({ context: "author of the user's own message" })`You`}
           </MessageAuthorHeading>
           {mediaBlock}
         </div>
@@ -1013,9 +1033,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <MessageAuthorHeading>
             {folded
               ? senderLabel
-              : userMessage.guestName === undefined
-                ? gt({ context: "author of the user's own message" })`You`
-                : gt`${{ name: userMessage.guestName }} (guest)`}
+              : userMessage.guestName !== undefined
+                ? gt`${{ name: userMessage.guestName }} (guest)`
+                : (teamAuthorPseudo ?? gt({ context: "author of the user's own message" })`You`)}
           </MessageAuthorHeading>
         )}
         {folded ? (
@@ -1157,6 +1177,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               <div onCopyCapture={onBodyCopyCapture}>
                 <CollapsibleUserMessageBody
                   text={resolvedContext.text}
+                  authorPrefix={teamAuthorPseudo}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
@@ -1268,6 +1289,7 @@ const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(
 
 const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
   text: string;
+  authorPrefix?: string | null;
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
@@ -1304,7 +1326,20 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               : undefined
           }
         >
-          <div ref={contentRef}>
+          <div
+            ref={contentRef}
+            className={cn(props.authorPrefix && "user-message-with-author-prefix")}
+          >
+            {props.authorPrefix ? (
+              <span
+                aria-hidden
+                data-thread-find-ignore
+                data-testid="team-message-author"
+                className="me-1 text-sm leading-relaxed font-semibold text-message-foreground/85"
+              >
+                <bdi>{props.authorPrefix}</bdi>:
+              </span>
+            ) : null}
             <UserMessageBody
               text={props.text}
               renderContextReference={props.renderContextReference}

@@ -66,7 +66,12 @@ export function resolveUserMessagePresentation(message: {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
-  readonly context?: { readonly guest?: GuestMessageAttribution | undefined } | undefined;
+  readonly context?:
+    | {
+        readonly guest?: GuestMessageAttribution | undefined;
+        readonly teamAuthor?: { readonly memberId: string } | undefined;
+      }
+    | undefined;
 }): {
   readonly text: string;
   readonly attribution: "automation" | "agent" | "t3code" | "guest" | null;
@@ -119,7 +124,7 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
 };
 
 export function resolveUserMessageGrouping(
@@ -129,12 +134,17 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
+  const sameTeamAuthor = (
+    a: GroupableUserMessage | undefined,
+    b: GroupableUserMessage | undefined,
+  ) => a?.context?.teamAuthor?.memberId === b?.context?.teamAuthor?.memberId;
   const isSteer = (value: GroupableUserMessage | undefined) =>
     value?.inputIntent === "steer" || value?.inputIntent === "promoted_queued_to_steer";
-  const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
+  const groupedWithPrevious =
+    isOwnMessage(message) && isOwnMessage(previous) && sameTeamAuthor(message, previous);
   return {
     groupedWithPrevious,
-    groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
+    groupedWithNext: isOwnMessage(message) && isOwnMessage(next) && sameTeamAuthor(message, next),
     continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
   };
 }

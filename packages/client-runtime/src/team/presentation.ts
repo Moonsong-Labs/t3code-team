@@ -493,6 +493,72 @@ export function resolveTeamQueuedRunAuthorPseudo(input: {
   return teamState.memberById.get(turn.authorMemberId)?.pseudo ?? turn.authorPseudo;
 }
 
+/**
+ * Returns the author's pseudo to prefix a user message in the timeline when someone
+ * other than the thread creator posted on the thread (or any member posted on a
+ * team-owned / scheduled thread). Returns null for the thread creator's own messages.
+ */
+export function resolveTeamMessageAuthorPrefix(input: {
+  readonly teamState: TeamEnvironmentState | null | undefined;
+  readonly threadId: ThreadId | null | undefined;
+  readonly message: {
+    readonly id: string;
+    readonly runId?: string | null | undefined;
+    readonly context?:
+      | {
+          readonly guest?: unknown;
+          readonly teamAuthor?:
+            | {
+                readonly memberId: string;
+                readonly pseudo: string;
+                readonly threadCreatorPseudo?: string | undefined;
+              }
+            | undefined;
+        }
+      | undefined;
+  };
+}): string | null {
+  const { teamState, threadId, message } = input;
+  if (message.context?.guest !== undefined) return null;
+
+  const contextAuthor = message.context?.teamAuthor;
+  let authorMemberId: string | null = null;
+  let authorPseudo: string | null = null;
+
+  if (contextAuthor !== undefined) {
+    authorMemberId = contextAuthor.memberId;
+    authorPseudo =
+      teamState?.memberById.get(contextAuthor.memberId as TeamMemberId)?.pseudo ??
+      contextAuthor.pseudo;
+  } else if (teamState && teamState.team !== null && threadId != null) {
+    const turn = resolveTurnAttribution({
+      teamState,
+      threadId,
+      runId: message.runId,
+      userMessageId: message.id,
+    });
+    if (turn && turn.authorKind !== "team_automation" && turn.authorMemberId !== null) {
+      authorMemberId = turn.authorMemberId;
+      authorPseudo = teamState.memberById.get(turn.authorMemberId)?.pseudo ?? turn.authorPseudo;
+    }
+  }
+
+  if (authorPseudo === null) return null;
+
+  const attribution =
+    teamState && teamState.team !== null && threadId != null
+      ? teamState.attributionByThreadId.get(threadId)
+      : undefined;
+  if (attribution !== undefined) {
+    if (attribution.creatorMemberId !== null && attribution.creatorMemberId === authorMemberId) {
+      return null;
+    }
+    return authorPseudo;
+  }
+
+  return contextAuthor?.threadCreatorPseudo !== undefined ? authorPseudo : null;
+}
+
 function resolveActiveTurnAuthorKindForClient(input: {
   readonly teamState: TeamEnvironmentState;
   readonly threadId: ThreadId;

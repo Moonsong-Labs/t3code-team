@@ -234,8 +234,13 @@ export const readForkHistoryItems = Effect.fn(
 
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
-    case "user_message":
-      return `- User: ${compactText(item.text)}`;
+    case "user_message": {
+      const author =
+        item.createdBy !== "agent" && item.context?.guest === undefined
+          ? item.context?.teamAuthor?.pseudo
+          : undefined;
+      return `- ${author ? `User (${author})` : "User"}: ${compactText(item.text)}`;
+    }
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":
@@ -315,8 +320,13 @@ export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff)
 function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>): string {
   const sections = items.flatMap((item) => {
     switch (item.type) {
-      case "user_message":
-        return [{ label: "User", body: item.text }];
+      case "user_message": {
+        const author =
+          item.createdBy !== "agent" && item.context?.guest === undefined
+            ? item.context?.teamAuthor?.pseudo
+            : undefined;
+        return [{ label: author ? `User (${author})` : "User", body: item.text }];
+      }
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       default:

@@ -2398,6 +2398,28 @@ code {
   font-variant-ligatures: none;
 }
 
+/* Keep the team member pseudo prefix inline when the prompt opens with a paragraph,
+   and stack it above block-opening prompts (code fences, lists, headings, quotes). */
+.user-message-with-author-prefix:has(> .chat-markdown > p:first-child) > .chat-markdown,
+.user-message-with-author-prefix:has(> .chat-markdown > p:first-child)
+  > .chat-markdown
+  > p:first-child {
+  display: inline;
+}
+
+.user-message-with-author-prefix:has(> .chat-markdown > p:first-child)
+  > .chat-markdown
+  > p:first-child
+  + * {
+  margin-top: 0.75em;
+}
+
+.user-message-with-author-prefix:not(:has(> .chat-markdown > p:first-child))
+  > [data-testid="team-message-author"] {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
 /* Sent messages color prose with the message foreground, which is not chosen
    for the code surface, so their plain-text fences keep the global foreground. */
 .chat-markdown.user-message-markdown

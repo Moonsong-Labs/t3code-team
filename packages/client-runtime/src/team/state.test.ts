@@ -13,6 +13,7 @@ import {
   TeamMemberId,
   TeamPrepromptId,
   TeamProviderId,
+  TeamPseudo,
   TeamSkillId,
   TeamSkillSlug,
   TeamThreadNoteId,
@@ -20,7 +21,6 @@ import {
   ThreadId,
   makeTeamProviderInstanceId,
   type TeamMember,
-  type TeamPseudo,
   type TeamStateStreamEvent,
   type TeamView,
   type TeamWorkspace,
@@ -67,6 +67,7 @@ import {
   resolveTeamForkModelSelection,
   resolveTeamNotificationSoundPreset,
   resolveTeamQueuedRunAuthorPseudo,
+  resolveTeamMessageAuthorPrefix,
   resolveTeamScheduledTaskMeta,
   resolveTeamThreadAcceptedNotes,
   resolveThreadTeamId,
@@ -2483,5 +2484,151 @@ describe("team client-runtime state and presentation", () => {
         payload: { memberId: member.id, threadId: syncedThreadId, isFollowing: false },
       }).snoozedByThreadId.has(syncedThreadId),
     ).toBe(false);
+  });
+
+  it("resolves pseudo prefix for non-creator messages on colleague and team threads", () => {
+    const teamId = TeamId.make("team-msg-author");
+    const viewId = TeamViewId.make("view-msg-author");
+    const alanId = TeamMemberId.make("member-alan");
+    const eloisId = TeamMemberId.make("member-elois");
+    const alanThreadId = ThreadId.make("thread-alan");
+    const teamThreadId = ThreadId.make("thread-team-owned");
+
+    const state = applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
+      version: 1,
+      type: "snapshot",
+      payload: {
+        team: {
+          id: teamId,
+          name: "Moonsong",
+          teamType: "professional",
+          creatorMemberId: alanId,
+          defaultViewId: viewId,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        currentMember: {
+          id: eloisId,
+          teamId,
+          pseudo: TeamPseudo.make("elois"),
+          role: "admin",
+          status: "active",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        members: [
+          {
+            id: alanId,
+            teamId,
+            pseudo: TeamPseudo.make("alan"),
+            role: "owner",
+            status: "active",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            id: eloisId,
+            teamId,
+            pseudo: TeamPseudo.make("elois"),
+            role: "admin",
+            status: "active",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        views: [],
+        invites: [],
+        threadAttributions: [
+          {
+            threadId: alanThreadId,
+            teamId,
+            ownerKind: "member",
+            creatorMemberId: alanId,
+            creatorPseudo: TeamPseudo.make("alan"),
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            executionEnvironmentId: EnvironmentId.make("env-1"),
+            executionEnvironmentLabel: "Main",
+            isLocalSynced: false,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            threadId: teamThreadId,
+            teamId,
+            ownerKind: "team",
+            creatorMemberId: null,
+            creatorPseudo: null,
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            executionEnvironmentId: EnvironmentId.make("env-1"),
+            executionEnvironmentLabel: "Main",
+            isLocalSynced: false,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        followedThreadIds: [],
+        latestTurnAttributions: [
+          {
+            turnId: "run-legacy-elois",
+            threadId: alanThreadId,
+            authorMemberId: eloisId,
+            authorPseudo: TeamPseudo.make("elois"),
+            createdAt: "2026-01-01T00:01:00.000Z",
+          },
+        ],
+      },
+    });
+
+    // Creator's own message on their thread has no prefix.
+    expect(
+      resolveTeamMessageAuthorPrefix({
+        teamState: state,
+        threadId: alanThreadId,
+        message: {
+          id: "msg-1",
+          context: { teamAuthor: { memberId: alanId, pseudo: "alan" } },
+        },
+      }),
+    ).toBeNull();
+
+    // Colleague posting on Alan's thread gets prefixed with their pseudo.
+    expect(
+      resolveTeamMessageAuthorPrefix({
+        teamState: state,
+        threadId: alanThreadId,
+        message: {
+          id: "msg-2",
+          context: {
+            teamAuthor: { memberId: eloisId, pseudo: "elois", threadCreatorPseudo: "alan" },
+          },
+        },
+      }),
+    ).toBe("elois");
+
+    // Pre-existing turn without message.context.teamAuthor falls back to turnAuthorByTurnId.
+    expect(
+      resolveTeamMessageAuthorPrefix({
+        teamState: state,
+        threadId: alanThreadId,
+        message: {
+          id: "msg-legacy",
+          runId: "run-legacy-elois",
+        },
+      }),
+    ).toBe("elois");
+
+    // Member posting on a team-owned thread gets prefixed too.
+    expect(
+      resolveTeamMessageAuthorPrefix({
+        teamState: state,
+        threadId: teamThreadId,
+        message: {
+          id: "msg-3",
+          context: { teamAuthor: { memberId: alanId, pseudo: "alan" } },
+        },
+      }),
+    ).toBe("alan");
   });
 });
