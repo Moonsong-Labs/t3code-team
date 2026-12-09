@@ -1,6 +1,7 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  ContextHandoffId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -3498,3 +3499,67 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("omits same-model handoff items from the feed without breaking adjacent work grouping", () => {
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const firstCmd: OrchestrationV2TurnItem = {
+    ...command(),
+    id: TurnItemId.make("cmd-1"),
+    ordinal: 1,
+  };
+  const sameModelHandoff: OrchestrationV2TurnItem = {
+    ...base("handoff-same", "2026-06-20T00:00:02.000Z", 2),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff-same"),
+    fromProviderThreadIds: [ProviderThreadId.make("pt-1")],
+    toProviderThreadId: ProviderThreadId.make("pt-2"),
+    fromProviderInstanceIds: [antigravity],
+    toProviderInstanceId: antigravity,
+    fromModelSelections: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+    toModel: "gemini-4-neon",
+    strategy: "full_thread_summary",
+  };
+  const secondCmd: OrchestrationV2TurnItem = {
+    ...command(),
+    id: TurnItemId.make("cmd-2"),
+    ordinal: 3,
+  };
+  const crossModelHandoff: OrchestrationV2TurnItem = {
+    ...base("handoff-cross", "2026-06-20T00:00:04.000Z", 4),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff-cross"),
+    fromProviderThreadIds: [ProviderThreadId.make("pt-2")],
+    toProviderThreadId: ProviderThreadId.make("pt-3"),
+    fromProviderInstanceIds: [antigravity],
+    toProviderInstanceId: claude,
+    fromModelSelections: [{ instanceId: antigravity, model: "gemini-4-neon" }],
+    toModel: "claude-sonnet-4-6",
+    strategy: "full_thread_summary",
+  };
+
+  const cache = createThreadFeedCache();
+  const rows = [
+    projected(userMessage(), 0),
+    projected(firstCmd, 1),
+    projected(sameModelHandoff, 2),
+    projected(secondCmd, 3),
+    projected(crossModelHandoff, 4),
+  ];
+  const feed = buildThreadFeed(rows, { cache });
+  expect(feed).toHaveLength(3);
+  expect(feed[1]?.type).toBe("activity-group");
+  if (feed[1]?.type === "activity-group") {
+    expect(feed[1].activities.map((activity) => activity.projectedItem.item.id)).toEqual([
+      TurnItemId.make("cmd-1"),
+      TurnItemId.make("cmd-2"),
+    ]);
+  }
+  expect(feed[2]?.type).toBe("activity-group");
+  if (feed[2]?.type === "activity-group") {
+    expect(feed[2].activities.map((activity) => activity.projectedItem.item.id)).toEqual([
+      TurnItemId.make("handoff-cross"),
+    ]);
+  }
+  expect(buildThreadFeed(rows, { cache, runs: [] })).toBe(feed);
+});

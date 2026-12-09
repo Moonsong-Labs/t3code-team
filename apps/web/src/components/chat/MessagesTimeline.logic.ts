@@ -21,7 +21,10 @@ import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
 } from "@t3tools/client-runtime/user-message";
-import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
+import {
+  resolveVisibleHandoffEndpoints,
+  type HandoffTimelineRun,
+} from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
   commandDisplayText,
@@ -1701,6 +1704,7 @@ function timelineRowEntries(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "runs"
     | "toolCallVisibility"
     | "revealedMessageId"
     | "isWorking"
@@ -1710,7 +1714,13 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = withoutSupersededBlankReplies(input.timelineEntries);
+  const runs = input.runs ?? [];
+  const entries = withoutSupersededBlankReplies(input.timelineEntries).filter(
+    (entry) =>
+      entry.kind !== "event" ||
+      entry.projectedItem.item.type !== "handoff" ||
+      resolveVisibleHandoffEndpoints(entry.projectedItem.item, runs) !== null,
+  );
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1753,6 +1763,7 @@ function deriveTimelineTurnFolds(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "runs"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"
@@ -1787,6 +1798,7 @@ function deriveTimelineTurnFolds(
 export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
+    runs?: ReadonlyArray<HandoffTimelineRun>;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
     latestRun?: TimelineLatestRun | null;
     runningRunId?: RunId | null;
@@ -2768,6 +2780,7 @@ export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "runs"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"

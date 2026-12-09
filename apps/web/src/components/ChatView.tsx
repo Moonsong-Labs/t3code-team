@@ -131,7 +131,7 @@ import {
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import { handoffChangesModel, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -3981,21 +3981,23 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
+  const visiblePendingHandoff =
+    pendingHandoff !== null && handoffChangesModel(pendingHandoff) ? pendingHandoff : null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
   const timelineFooter =
-    pendingHandoff === null &&
+    visiblePendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns &&
     missingWorkspace === null ? null : (
       <>
-        {pendingHandoff === null ? null : (
+        {visiblePendingHandoff === null ? null : (
           <div className="chat-content-lane">
             <HandoffRow
               environmentId={environmentId}
-              endpoints={pendingHandoff}
+              endpoints={visiblePendingHandoff}
               providers={providerStatuses}
               pending
             />

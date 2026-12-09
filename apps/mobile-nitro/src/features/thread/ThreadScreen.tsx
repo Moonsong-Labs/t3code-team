@@ -1066,7 +1066,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
-      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
+      ...(projection
+        ? { runs: projection.runs, attempts: projection.attempts, nodes: projection.nodes }
+        : {}),
       cache: feedCache,
       resolve: m,
       locale,

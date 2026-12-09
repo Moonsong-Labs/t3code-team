@@ -70,7 +70,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import { handoffChangesModel, type HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
@@ -4943,6 +4943,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     );
   }
 
+  const visiblePendingHandoff =
+    props.pendingHandoff && handoffChangesModel(props.pendingHandoff) ? props.pendingHandoff : null;
+
   return (
     <PresentationSource identifier={fileShareSourceIdentifier} style={{ flex: 1 }}>
       <View ref={viewportRef} className="flex-1" onLayout={handleViewportLayout}>
@@ -5076,16 +5079,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               </>
             }
             ListFooterComponent={
-              props.pendingHandoff ||
+              visiblePendingHandoff ||
               props.statusLines?.length ||
               gapSeamsByRow.has(null) ||
               props.footer ? (
                 <>
                   {gapControls(null)}
-                  {props.pendingHandoff ? (
+                  {visiblePendingHandoff ? (
                     <ThreadHandoffDivider
                       environmentId={props.environmentId}
-                      endpoints={props.pendingHandoff}
+                      endpoints={visiblePendingHandoff}
                       iconColor={iconSubtleColor}
                       surfaceColor={screenColor}
                       label={gt`Context handoff pending`}

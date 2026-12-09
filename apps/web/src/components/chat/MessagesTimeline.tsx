@@ -661,10 +661,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
+  // Run status/timestamps change per stream event; keep them out of shared row context.
+  const runs = useStableHandoffRuns(runsProp);
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        runs,
         latestRun,
         runningRunId,
         isWorking,
@@ -710,6 +713,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        runs,
         latestRun,
         runningRunId,
         isWorking,
@@ -760,6 +764,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
+    runs,
     pendingApprovalRequestIds,
     latestRun,
     runningRunId,
@@ -843,8 +848,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     (approval) =>
       isVisiblePendingApproval(approval) && !matchedApprovalRequestIds.has(approval.requestId),
   );
-  // Run status/timestamps change per stream event; keep them out of shared row context.
-  const runs = useStableHandoffRuns(runsProp);
   const minimapItems = deriveTimelineMinimapItems(rows);
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
@@ -1577,6 +1580,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timelineViewportElement,
     findFoldRunIds,
     timelineEntries,
+    runs,
     latestRun,
     runningRunId,
     isWorking,

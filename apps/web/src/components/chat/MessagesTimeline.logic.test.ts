@@ -1600,7 +1600,14 @@ describe("v2 run and attempt history", () => {
         createdAt: "2026-01-01T00:00:00Z",
         attempt: supersededAttempt,
         projectedItem: {
-          item: { type: "handoff", runId },
+          item: {
+            type: "handoff",
+            runId,
+            fromProviderInstanceIds: ["codex"],
+            fromModelSelections: [{ instanceId: "codex", model: "gpt-5" }],
+            toProviderInstanceId: "claudeAgent",
+            toModel: "claude-sonnet-4-6",
+          },
         } as never,
       },
       {
@@ -3765,4 +3772,48 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
+
+describe("context handoff visibility", () => {
+  it("omits same-model handoff rows while keeping cross-model handoff rows", () => {
+    const runId = "run-fork-handoff" as RunId;
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        {
+          id: "same-model-handoff",
+          kind: "event",
+          createdAt: "2026-01-01T00:00:00Z",
+          projectedItem: {
+            item: {
+              type: "handoff",
+              runId,
+              fromProviderInstanceIds: ["antigravity"],
+              fromModelSelections: [{ instanceId: "antigravity", model: "gemini-4-neon" }],
+              toProviderInstanceId: "antigravity",
+              toModel: "gemini-4-neon",
+            },
+          } as never,
+        },
+        {
+          id: "changed-model-handoff",
+          kind: "event",
+          createdAt: "2026-01-01T00:00:01Z",
+          projectedItem: {
+            item: {
+              type: "handoff",
+              runId,
+              fromProviderInstanceIds: ["antigravity"],
+              fromModelSelections: [{ instanceId: "antigravity", model: "gemini-4-neon" }],
+              toProviderInstanceId: "claudeAgent",
+              toModel: "claude-sonnet-4-6",
+            },
+          } as never,
+        },
+      ],
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows.map((row) => row.id)).toEqual(["changed-model-handoff"]);
+  });
 });

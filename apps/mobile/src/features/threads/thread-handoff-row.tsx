@@ -2,7 +2,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  resolveHandoffEndpoints,
+  resolveVisibleHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
@@ -43,12 +43,12 @@ function handoffEndpointsAtom(
   environmentId: EnvironmentId,
   { item, sourceThreadId }: OrchestrationV2ProjectedTurnItem,
 ) {
-  let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
+  let previous: HandoffEndpoints | null = null;
   const ref = scopeThreadRef(environmentId, sourceThreadId);
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
     const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
-    const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
+    const next = resolveVisibleHandoffEndpoints(item, projection?.runs ?? []);
     // Run activity changes frequently; only endpoint changes affect this row.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;
