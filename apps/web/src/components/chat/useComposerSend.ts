@@ -1638,12 +1638,12 @@ export function useComposerSend(input: ComposerSendInput) {
       const attribution = teamStateForSend.attributionByThreadId.get(threadIdForSend);
       const isNonCreator =
         attribution !== undefined &&
+        attribution.creatorMemberId !== null &&
         attribution.creatorMemberId !== teamStateForSend.currentMember.id;
       if (!isNonCreator && teamStateForSend.team.teamType !== "professional") return undefined;
-      const creatorPseudo =
-        isNonCreator && attribution?.creatorMemberId !== null
-          ? teamStateForSend.memberById.get(attribution.creatorMemberId)?.pseudo
-          : undefined;
+      const creatorPseudo = isNonCreator
+        ? teamStateForSend.memberById.get(attribution.creatorMemberId)?.pseudo
+        : undefined;
       return {
         memberId: teamStateForSend.currentMember.id,
         pseudo: teamStateForSend.currentMember.pseudo,

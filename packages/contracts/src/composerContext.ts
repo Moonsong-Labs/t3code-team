@@ -327,16 +327,21 @@ export const GuestMessageAttribution = Schema.Struct({
 });
 export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
+const TEAM_AUTHOR_MEMBER_ID_MAX_LENGTH = 128;
+const TEAM_AUTHOR_PSEUDO_MAX_LENGTH = 64;
+
 /**
  * Marks a user message as authored by a team member. Only the server sets it
  * authoritatively from the authenticated session; clients use it to display the
  * author prefix and providers receive the author identity via `withMessageSenderNote`.
  */
 export const TeamMessageAttribution = Schema.Struct({
-  memberId: TrimmedNonEmptyString,
-  pseudo: TrimmedNonEmptyString,
+  memberId: TrimmedNonEmptyString.check(Schema.isMaxLength(TEAM_AUTHOR_MEMBER_ID_MAX_LENGTH)),
+  pseudo: TrimmedNonEmptyString.check(Schema.isMaxLength(TEAM_AUTHOR_PSEUDO_MAX_LENGTH)),
   /** Thread creator's pseudo when a different member posted on their thread. */
-  threadCreatorPseudo: Schema.optional(TrimmedNonEmptyString),
+  threadCreatorPseudo: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(TEAM_AUTHOR_PSEUDO_MAX_LENGTH)),
+  ),
 });
 export type TeamMessageAttribution = typeof TeamMessageAttribution.Type;
 

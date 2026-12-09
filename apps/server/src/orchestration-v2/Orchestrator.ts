@@ -13644,13 +13644,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const editedContext =
-      command.context !== undefined
-        ? queuedMessage.context?.teamAuthor !== undefined &&
-          command.context.teamAuthor === undefined
-          ? { ...command.context, teamAuthor: queuedMessage.context.teamAuthor }
-          : command.context
-        : undefined;
+    const editedContext = (() => {
+      if (command.context === undefined) return undefined;
+      const { teamAuthor: _strippedTeamAuthor, ...sanitizedContext } = command.context;
+      return queuedMessage.context?.teamAuthor !== undefined
+        ? { ...sanitizedContext, teamAuthor: queuedMessage.context.teamAuthor }
+        : sanitizedContext;
+    })();
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
     yield* emitEvent({
       type: "message.updated",

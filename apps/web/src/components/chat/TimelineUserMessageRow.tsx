@@ -663,6 +663,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
+  const hasVisibleTextBody = !fileCardsOnly && !audioOnly && resolvedContext.text.trim().length > 0;
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -986,13 +987,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {teamAuthorPseudo !== null && (mediaOnly || fileCardsOnly || audioOnly) ? (
+      {teamAuthorPseudo !== null && !hasVisibleTextBody ? (
         <p
           aria-hidden
+          data-thread-find-ignore
           data-testid="team-message-author"
           className="me-1 text-2xs font-medium text-muted-foreground/80"
         >
-          {teamAuthorPseudo}:
+          <bdi>{teamAuthorPseudo}</bdi>:
         </p>
       ) : null}
       {(row.message.inputIntent === "steer" ||
@@ -1330,10 +1332,12 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           >
             {props.authorPrefix ? (
               <span
+                aria-hidden
+                data-thread-find-ignore
                 data-testid="team-message-author"
-                className="me-1 font-semibold text-foreground/85"
+                className="me-1 text-sm leading-relaxed font-semibold text-message-foreground/85"
               >
-                {props.authorPrefix}:
+                <bdi>{props.authorPrefix}</bdi>:
               </span>
             ) : null}
             <UserMessageBody

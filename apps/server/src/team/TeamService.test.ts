@@ -2428,6 +2428,16 @@ describe("TeamService", () => {
       yield* team.recordThreadCreated({ sessionId, threadId });
       yield* team.recordTurnAuthored({ sessionId, threadId, turnId: "turn-1" });
       expect(Option.isNone(yield* repo.getThreadAttribution(threadId))).toBe(true);
+
+      const strippedLaunchCtx = yield* team.normalizeLaunchThreadInitialMessageContext({
+        sessionId,
+        context: {
+          version: 1,
+          records: [],
+          teamAuthor: { memberId: "spoofed", pseudo: "spoofed" },
+        },
+      });
+      expect(strippedLaunchCtx).toEqual({ version: 1, records: [] });
     }).pipe(Effect.provide(makeTestLayer())),
   );
 
@@ -4531,6 +4541,30 @@ describe("TeamService", () => {
             pseudo: "bob",
           });
         }
+
+        // launchThread initialMessage context strips spoofed teamAuthor and stamps authoritative member.
+        const normalizedLaunchNew = yield* team.normalizeLaunchThreadInitialMessageContext({
+          sessionId: aliceSession.sessionId,
+          context: {
+            version: 1,
+            records: [],
+            teamAuthor: { memberId: "spoofed", pseudo: "spoofed" },
+          },
+        });
+        expect(normalizedLaunchNew?.teamAuthor).toEqual({
+          memberId: init.owner.id,
+          pseudo: "alice",
+        });
+        const normalizedLaunchReuse = yield* team.normalizeLaunchThreadInitialMessageContext({
+          sessionId: aliceSession.sessionId,
+          threadId: bobThreadId,
+          context: undefined,
+        });
+        expect(normalizedLaunchReuse?.teamAuthor).toEqual({
+          memberId: init.owner.id,
+          pseudo: "alice",
+          threadCreatorPseudo: "bob",
+        });
 
         // 2. Non-creator steer_active, restart_active, and deliveryIntent steer/restart are rejected even for owner/admin.
         for (const policy of ["steer_active", "restart_active"] as const) {

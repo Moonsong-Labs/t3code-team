@@ -235,7 +235,10 @@ export const readForkHistoryItems = Effect.fn(
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message": {
-      const author = item.context?.teamAuthor?.pseudo;
+      const author =
+        item.createdBy !== "agent" && item.context?.guest === undefined
+          ? item.context?.teamAuthor?.pseudo
+          : undefined;
       return `- ${author ? `User (${author})` : "User"}: ${compactText(item.text)}`;
     }
     case "assistant_message":
@@ -318,7 +321,10 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message": {
-        const author = item.context?.teamAuthor?.pseudo;
+        const author =
+          item.createdBy !== "agent" && item.context?.guest === undefined
+            ? item.context?.teamAuthor?.pseudo
+            : undefined;
         return [{ label: author ? `User (${author})` : "User", body: item.text }];
       }
       case "assistant_message":

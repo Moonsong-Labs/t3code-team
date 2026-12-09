@@ -124,7 +124,7 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
 };
 
 export function resolveUserMessageGrouping(

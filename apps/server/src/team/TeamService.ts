@@ -729,6 +729,11 @@ export class TeamService extends Context.Service<
       readonly viewId?: TeamViewId;
       readonly locked?: boolean;
     }) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly normalizeLaunchThreadInitialMessageContext: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly context: OrchestrationMessageContext | undefined;
+      readonly threadId?: ThreadId;
+    }) => Effect.Effect<OrchestrationMessageContext | undefined>;
     readonly assertCanDispatchCommand: (
       sessionId: AuthSessionId,
       command: OrchestrationV2Command,
@@ -8034,6 +8039,24 @@ const make = Effect.gen(function* () {
       memberId: member.id,
       pseudo: member.pseudo,
     };
+  });
+
+  const normalizeLaunchThreadInitialMessageContext = Effect.fn(
+    "TeamService.normalizeLaunchThreadInitialMessageContext",
+  )(function* (input: {
+    readonly sessionId: AuthSessionId;
+    readonly context: OrchestrationMessageContext | undefined;
+    readonly threadId?: ThreadId;
+  }): Effect.fn.Return<OrchestrationMessageContext | undefined> {
+    const cleaned = stripTeamAuthorFromContext(input.context);
+    if (!(yield* isTeamConfigured())) {
+      return cleaned;
+    }
+    const teamAuthor = yield* resolveAuthoritativeTeamMessageAttribution(
+      sessionActor(input.sessionId),
+      input.threadId,
+    );
+    return teamAuthor === undefined ? cleaned : withTeamAuthorInContext(cleaned, teamAuthor);
   });
 
   const assertAndNormalizeDispatchCommand = Effect.fn(
@@ -15769,6 +15792,7 @@ const make = Effect.gen(function* () {
     canPostInThread,
     assertCanPostInThread,
     assertCanLaunchThread,
+    normalizeLaunchThreadInitialMessageContext,
     assertCanDispatchCommand,
     assertAndNormalizeDispatchCommand,
     assertCanInterruptThread,

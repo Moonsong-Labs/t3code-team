@@ -3742,6 +3742,16 @@ export const layerWsRpc = (
                     turnId: `msg:${resolvedInitialMessageId}`,
                   });
                 }
+                const normalizedInitialMessageContext =
+                  input.initialMessage === undefined
+                    ? undefined
+                    : yield* teamService.normalizeLaunchThreadInitialMessageContext({
+                        sessionId: currentSessionId,
+                        context: input.initialMessage.context,
+                        ...(input.reuseExistingThread === true && resolvedThreadId !== undefined
+                          ? { threadId: resolvedThreadId }
+                          : {}),
+                      });
                 return yield* startup
                   .enqueueCommand(
                     threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
@@ -3777,9 +3787,9 @@ export const layerWsRpc = (
                                     : { messageId: resolvedInitialMessageId }),
                                   text: input.initialMessage.text,
                                   attachments: input.initialMessage.attachments,
-                                  ...(input.initialMessage.context === undefined
+                                  ...(normalizedInitialMessageContext === undefined
                                     ? {}
-                                    : { context: input.initialMessage.context }),
+                                    : { context: normalizedInitialMessageContext }),
                                 },
                               }),
                           createdBy: "user",
