@@ -81,6 +81,19 @@ describe("collectComposerModelMentions", () => {
     ]);
   });
 
+  it("matches virtual team provider instance ids", () => {
+    const mention = formatComposerModelMention("team:team_abc123:team-agy", "gemini-4-neon");
+    expect(collectComposerModelMentions(`ask ${mention}.`)).toEqual([
+      {
+        instanceId: "team:team_abc123:team-agy",
+        model: "gemini-4-neon",
+        source: "model:team:team_abc123:team-agy/gemini-4-neon",
+        start: 4,
+        end: 49,
+      },
+    ]);
+  });
+
   it.each([
     ["(model:codex/gpt-6.1).", ["codex/gpt-6.1"]],
     ["(model:codex/GPT-6.1-Sol[1m]).", ["codex/GPT-6.1-Sol[1m]"]],

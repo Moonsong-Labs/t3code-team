@@ -13,6 +13,7 @@ import {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  PROVIDER_INSTANCE_ID_PATTERN,
   ProviderInstanceId,
   ProviderInteractionMode,
   ProviderDriverKind,
@@ -1056,9 +1057,6 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
 function normalizeProviderDriverKind(value: unknown): ProviderDriverKind | null {
   return isProviderDriverKind(value) ? value : null;
 }
-
-/** The schema owns validation; this permissive pattern keeps Effect Schema off the hot path. */
-const PROVIDER_INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 
 function normalizeProviderInstanceId(value: unknown): ProviderInstanceId | null {
   if (typeof value !== "string") return null;

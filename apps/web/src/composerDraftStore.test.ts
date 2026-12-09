@@ -21,11 +21,13 @@ import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  makeTeamProviderInstanceId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
+  TeamId,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
@@ -1350,6 +1352,70 @@ describe("composerDraftStore modelSelection", () => {
         thinking: false,
       }),
     );
+  });
+
+  it("persists and resolves model selections for virtual team provider instance ids", () => {
+    const store = useComposerDraftStore.getState();
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const teamInstanceId = makeTeamProviderInstanceId(
+      TeamId.make("team_0123456789abcdef0123456789abcdef"),
+      ProviderInstanceId.make("team-antigravity"),
+    );
+    const teamSelection: ModelSelection = {
+      instanceId: teamInstanceId,
+      model: "gemini-4-neon",
+    };
+
+    store.setModelSelection(threadRef, teamSelection, { explicit: true, replaceOptions: true });
+    store.setStickyModelSelection(teamSelection);
+
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.activeProvider).toBe(teamInstanceId);
+    expect(draft?.modelSelectionByProvider[teamInstanceId]).toEqual(teamSelection);
+    expect(useComposerDraftStore.getState().stickyActiveProvider).toBe(teamInstanceId);
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider[teamInstanceId]).toEqual(
+      teamSelection,
+    );
+
+    const effective = deriveEffectiveComposerModelState({
+      threadStarted: false,
+      draft,
+      providers: [
+        {
+          instanceId: teamInstanceId,
+          driver: antigravityDriver,
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [
+            {
+              slug: "gemini-3.8-flash",
+              name: "Gemini 3.8 Flash",
+              isCustom: false,
+              isDefault: true,
+              capabilities: {},
+            },
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              capabilities: {},
+            },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ],
+      selectedProvider: antigravityDriver,
+      selectedInstanceId: teamInstanceId,
+      threadModelSelection: { instanceId: teamInstanceId, model: "gemini-3.8-flash" },
+      projectModelSelection: null,
+      settings: DEFAULT_UNIFIED_SETTINGS,
+    });
+    expect(effective.selectedModel).toBe("gemini-4-neon");
   });
 
   describe("seeded draft model on a started thread", () => {
