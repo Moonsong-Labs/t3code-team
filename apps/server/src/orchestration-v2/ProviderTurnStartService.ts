@@ -95,11 +95,16 @@ import {
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type { McpTeamAutomationPrincipal } from "../mcp/McpInvocationContext.ts";
 import * as TeamAssetsRepository from "../team/TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "../team/TeamGitHubBroker.ts";
+import * as TeamGitHubRepository from "../team/TeamGitHubRepository.ts";
+import { isGhCliInstalled } from "../team/ghCliAvailability.ts";
+import { safeGitHubHost } from "../team/mcpGitHubAccess.ts";
+import { formatTeamGitHubCapabilityBlock } from "../team/teamGitHubPromptContext.ts";
 import { claimScheduledRunnerTurn } from "../team/RunnerTurnStart.ts";
 import { TeamRepository } from "../team/TeamRepository.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
@@ -535,6 +540,12 @@ export const layer: Layer.Layer<
       TeamProviderManager.TeamProviderManager,
     );
     const teamGitHubBrokerOption = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+    const teamGitHubRepoOption = yield* Effect.serviceOption(
+      TeamGitHubRepository.TeamGitHubRepository,
+    );
+    const pullRequestServiceOption = yield* Effect.serviceOption(
+      PullRequestService.PullRequestService,
+    );
     const teamAssetsRepoOption = yield* Effect.serviceOption(
       TeamAssetsRepository.TeamAssetsRepository,
     );
@@ -1276,7 +1287,15 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      const forgeToolsAvailable = Option.isSome(pullRequestServiceOption)
+        ? yield* pullRequestServiceOption.value
+            .servesProject(projection.thread.projectId)
+            .pipe(Effect.orElseSucceed(() => true))
+        : undefined;
+      const resolvedRuntimePolicy =
+        forgeToolsAvailable === false
+          ? { ...resolvedPolicy.success, forgeToolsAvailable: false }
+          : resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1609,6 +1628,7 @@ export const layer: Layer.Layer<
         }
       }
       const projectOptForTeam =
+        isTeamConfigured ||
         Option.isSome(teamProviderManagerOption) ||
         (!isTeamConfigured && Option.isSome(teamAssetsRepoOption))
           ? yield* projects
@@ -1687,6 +1707,7 @@ export const layer: Layer.Layer<
         runnerPlan?.authorKind ?? (isScheduledAutomationRun ? "team_automation" : "member");
       let matchedRemoteTeamBinding =
         runnerPlan !== null || (!isTeamConfigured && teamPrep.teamId !== null);
+      let matchedLocalBindingTeamType: "professional" | "personal" | null = null;
       let remoteGitHubLeasePlan: {
         readonly teamServerUrl: string;
         readonly environmentId: EnvironmentId;
@@ -1720,6 +1741,7 @@ export const layer: Layer.Layer<
         );
         if (matchedBinding !== undefined) {
           matchedRemoteTeamBinding = true;
+          matchedLocalBindingTeamType = matchedBinding.teamType;
           if (
             matchedBinding.tokenSecretKey !== null &&
             Option.isSome(secretStoreOption) &&
@@ -1770,6 +1792,115 @@ export const layer: Layer.Layer<
           }
         }
       }
+      const projectIdentityForTeam = Option.isSome(projectOptForTeam)
+        ? projectOptForTeam.value.repositoryIdentity
+        : null;
+      const projectGitHubRepo =
+        projectIdentityForTeam?.provider === "github" &&
+        projectIdentityForTeam.owner !== undefined &&
+        projectIdentityForTeam.name !== undefined
+          ? `${projectIdentityForTeam.owner}/${projectIdentityForTeam.name}`
+          : null;
+      let teamGitHubCapabilityText = "";
+      if (
+        isTeamConfigured &&
+        teamTurnPrincipal !== null &&
+        Option.isSome(teamRepositoryOption) &&
+        Option.isSome(teamGitHubRepoOption)
+      ) {
+        const workspaceOpt = yield* teamRepositoryOption.value
+          .getWorkspace()
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isSome(workspaceOpt) && workspaceOpt.value.teamType !== "personal") {
+          let actorLabel = "team automation";
+          let connected = false;
+          let host: string | null = null;
+          let login: string | null = null;
+          let authMethod: string | null = null;
+          let needsReconnect = false;
+          if (teamTurnPrincipal.kind === "member") {
+            const memberOpt = yield* teamRepositoryOption.value
+              .getMemberById(teamTurnPrincipal.memberId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            actorLabel = Option.isSome(memberOpt)
+              ? `team member: ${memberOpt.value.pseudo}`
+              : "team member";
+          }
+          const resolvedCred = Option.isSome(teamGitHubBrokerOption)
+            ? yield* teamGitHubBrokerOption.value
+                .resolveMcpCredential({
+                  authorKind: teamTurnPrincipal.kind,
+                  authorMemberId:
+                    teamTurnPrincipal.kind === "member" ? teamTurnPrincipal.memberId : null,
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+          if (resolvedCred !== null) {
+            const resolvedHost = safeGitHubHost(resolvedCred.apiBaseUrl);
+            if (resolvedHost !== null) {
+              connected = true;
+              host = resolvedHost;
+              login = resolvedCred.githubLogin;
+              authMethod = resolvedCred.authMethod;
+            }
+          } else if (teamTurnPrincipal.kind === "member") {
+            const recordOpt = yield* teamGitHubRepoOption.value
+              .getMemberCredential(teamTurnPrincipal.memberId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(recordOpt)) {
+              needsReconnect = recordOpt.value.needsReconnect === true;
+            }
+          }
+          teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
+            actorLabel,
+            connected,
+            host,
+            login,
+            authMethod,
+            needsReconnect,
+            projectRepository: projectGitHubRepo,
+            ghCliInstalled: yield* isGhCliInstalled(),
+            hasPullRequestTools: forgeToolsAvailable ?? projectGitHubRepo !== null,
+          });
+        }
+      } else if (matchedRemoteTeamBinding) {
+        let isPersonalRemoteTeam = matchedLocalBindingTeamType === "personal";
+        if (
+          !isPersonalRemoteTeam &&
+          matchedLocalBindingTeamType === null &&
+          runnerPlan === null &&
+          teamPrep.teamId !== null &&
+          Option.isSome(teamAssetsRepoOption)
+        ) {
+          const remoteBindingOpt = yield* teamAssetsRepoOption.value
+            .getLocalBinding(teamPrep.teamId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          isPersonalRemoteTeam =
+            Option.isSome(remoteBindingOpt) && remoteBindingOpt.value.teamType === "personal";
+        }
+        if (!isPersonalRemoteTeam) {
+          const identity = remoteGitHubLeasePlan?.issued?.identity ?? null;
+          const resolvedHost = identity === null ? null : safeGitHubHost(identity.apiBaseUrl);
+          const connected =
+            remoteGitHubLeasePlan?.issued?.hasCredential === true &&
+            identity !== null &&
+            resolvedHost !== null;
+          teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
+            actorLabel: remoteAuthorKind === "team_automation" ? "team automation" : "team member",
+            connected,
+            host: resolvedHost,
+            login: identity?.githubLogin ?? null,
+            authMethod: identity?.authMethod ?? null,
+            needsReconnect: false,
+            projectRepository: projectGitHubRepo,
+            ghCliInstalled: yield* isGhCliInstalled(),
+            hasPullRequestTools: forgeToolsAvailable ?? projectGitHubRepo !== null,
+          });
+        }
+      }
+      const effectiveTurnPrepromptText = [teamGitHubCapabilityText, teamPrep.turnPrepromptText]
+        .filter((part) => part !== "")
+        .join("\n\n");
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -2912,7 +3043,7 @@ export const layer: Layer.Layer<
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       const carriesTeamTurnInstructions =
-        teamPrep.turnPrepromptText !== "" || teamPrep.genericThreadPrepromptText !== "";
+        effectiveTurnPrepromptText !== "" || teamPrep.genericThreadPrepromptText !== "";
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
@@ -3208,17 +3339,17 @@ export const layer: Layer.Layer<
               : "";
           const nonCodexTeamTurnBlock =
             session.driver !== "codex" &&
-            teamPrep.turnPrepromptText !== "" &&
+            effectiveTurnPrepromptText !== "" &&
             !compact &&
             !slashCommand
-              ? `<team_turn_instructions>\n${teamPrep.turnPrepromptText}\n</team_turn_instructions>`
+              ? `<team_turn_instructions>\n${effectiveTurnPrepromptText}\n</team_turn_instructions>`
               : "";
           const codexTeamTurnInstructions =
             session.driver === "codex" &&
-            teamPrep.turnPrepromptText !== "" &&
+            effectiveTurnPrepromptText !== "" &&
             !compact &&
             !slashCommand
-              ? teamPrep.turnPrepromptText
+              ? effectiveTurnPrepromptText
               : undefined;
           const context = [
             genericTeamThreadBlock,

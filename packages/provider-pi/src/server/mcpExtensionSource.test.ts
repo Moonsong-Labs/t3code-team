@@ -107,6 +107,18 @@ describe("Pi orchestration prompt section", () => {
     assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
+
+  it("omits pull_request_* / ci_* preference when T3_PI_FORGE_TOOLS_AVAILABLE is 0", async () => {
+    const bridge = await loadMcpBridge({ forgeToolsAvailable: false });
+    const result = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isDefined(result);
+    assert.include(result!.systemPrompt, "link_pull_request");
+    assert.notInclude(result!.systemPrompt, "prefer pull_request_*");
+    assert.notInclude(result!.systemPrompt, "pull_request_create");
+  });
 });
 
 describe("Pi image media types", () => {

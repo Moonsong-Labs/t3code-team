@@ -36,6 +36,7 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
+  readonly forgeToolsAvailable?: boolean | undefined;
 }
 
 /** Splits UTF-8 text into chunks whose byte length never exceeds maxBytes without breaking code points. */

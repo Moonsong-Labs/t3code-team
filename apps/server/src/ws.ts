@@ -3,6 +3,8 @@ import {
   AgentToolsListError,
   DEFAULT_SERVER_SETTINGS,
   GitCommandError,
+  IssueTrackerKind,
+  IssueUnavailableError,
   OrchestrationDispatchCommandError,
   type ServerConfig as ServerConfigPayload,
 } from "@t3tools/contracts";
@@ -354,6 +356,12 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+import * as TeamGitHubBroker from "./team/TeamGitHubBroker.ts";
+import {
+  safeGitHubHost,
+  withFailClosedTeamGitHubCredential,
+  withResolvedTeamGitHubCredential,
+} from "./team/mcpGitHubAccess.ts";
 import * as TeamProviderManager from "./team/TeamProviderManager.ts";
 import * as TeamService from "./team/TeamService.ts";
 import {
@@ -2368,6 +2376,52 @@ export const layerWsRpc = (
       const teamProviderManagerOption = yield* Effect.serviceOption(
         TeamProviderManager.TeamProviderManager,
       );
+      const teamGitHubBrokerOption = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+      const withTeamMemberGitHubCredential = Effect.fn("Ws.withTeamMemberGitHubCredential")(
+        function* <A, E, R>(
+          effect: Effect.Effect<A, E, R>,
+          options?: { readonly tracker?: IssueTrackerKind },
+        ) {
+          const configured = yield* teamService
+            .isTeamConfigured()
+            .pipe(Effect.orElseSucceed(() => false));
+          if (!configured) return yield* effect;
+          const workspaceOpt =
+            teamRepository === undefined
+              ? Option.none()
+              : yield* teamRepository
+                  .getWorkspace()
+                  .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(workspaceOpt) && workspaceOpt.value.teamType === "personal") {
+            return yield* effect;
+          }
+          const failClosed = () =>
+            options?.tracker === IssueTrackerKind.make("github")
+              ? Effect.fail(
+                  new IssueUnavailableError({
+                    reason: "unauthenticated",
+                    tracker: IssueTrackerKind.make("github"),
+                  }),
+                )
+              : withFailClosedTeamGitHubCredential(effect);
+          if (Option.isNone(teamGitHubBrokerOption)) {
+            return yield* failClosed();
+          }
+          const memberOpt = yield* teamService
+            .resolveMemberIdForSession(currentSessionId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isNone(memberOpt)) {
+            return yield* failClosed();
+          }
+          const cred = yield* teamGitHubBrokerOption.value
+            .resolveMcpCredential({ authorKind: "member", authorMemberId: memberOpt.value })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (cred === null || safeGitHubHost(cred.apiBaseUrl) === null) {
+            return yield* failClosed();
+          }
+          return yield* withResolvedTeamGitHubCredential(cred, effect);
+        },
+      );
       const assertTeamProviderAllowedForProject = Effect.fn(
         "Ws.assertTeamProviderAllowedForProject",
       )(function* (
@@ -2968,11 +3022,15 @@ export const layerWsRpc = (
       );
 
       const handlers = ServerWsRpcGroup.of({
-        [WS_METHODS.issuesList]: (input) => issues.list(input),
-        [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
-        [WS_METHODS.issuesComments]: (input) => issues.comments(input),
-        [WS_METHODS.issuesTemplates]: (input) => issues.templates(input),
-        [WS_METHODS.issuesCandidates]: (input) => issues.candidates(input),
+        [WS_METHODS.issuesList]: (input) => withTeamMemberGitHubCredential(issues.list(input)),
+        [WS_METHODS.issuesDetail]: (input) =>
+          withTeamMemberGitHubCredential(issues.detail(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesComments]: (input) =>
+          withTeamMemberGitHubCredential(issues.comments(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesTemplates]: (input) =>
+          withTeamMemberGitHubCredential(issues.templates(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesCandidates]: (input) =>
+          withTeamMemberGitHubCredential(issues.candidates(input), { tracker: input.tracker }),
         [WS_METHODS.issuesLinkedThreads]: (input) =>
           threadIssues.linkedThreads(input).pipe(
             Effect.flatMap((result) =>
@@ -3004,11 +3062,16 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [WS_METHODS.issuesCreate]: (input) => issues.create(input),
-        [WS_METHODS.issuesComment]: (input) => issues.comment(input),
-        [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
-        [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
-        [WS_METHODS.issuesReact]: (input) => issues.react(input),
+        [WS_METHODS.issuesCreate]: (input) =>
+          withTeamMemberGitHubCredential(issues.create(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesComment]: (input) =>
+          withTeamMemberGitHubCredential(issues.comment(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesUpdate]: (input) =>
+          withTeamMemberGitHubCredential(issues.update(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesSetState]: (input) =>
+          withTeamMemberGitHubCredential(issues.setState(input), { tracker: input.tracker }),
+        [WS_METHODS.issuesReact]: (input) =>
+          withTeamMemberGitHubCredential(issues.react(input), { tracker: input.tracker }),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) =>
           teamService

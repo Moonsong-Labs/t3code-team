@@ -1,12 +1,14 @@
 import {
   IssueOperationError,
+  IssueTrackerKind,
+  ProjectId,
   threadIssueKeysEqual,
   type IssueDetail,
   type IssueRef,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,6 +16,7 @@ import * as Option from "effect/Option";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
@@ -29,11 +32,15 @@ import {
   type ListThreadIssuesResult,
 } from "./tools.ts";
 
+const GITHUB_TRACKER = IssueTrackerKind.make("github");
+
 /** A resolved reference, with the host the link stores and whether it may be written. */
 interface ResolvedTarget extends IssueRef {
   readonly host: string;
   readonly url: string | null;
   readonly writable: boolean;
+  /** True when the caller addressed an explicit GitHub `owner/repo` directly. */
+  readonly directRepository?: boolean;
   /** Present when resolving the URL already read the issue. */
   readonly issue?: IssueDetail;
 }
@@ -59,8 +66,66 @@ function listThreadIssues(
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* ProjectService.ProjectService;
   const issues = yield* IssueService.IssueService;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+
+  const resolveExplicitRepository = Effect.fn("IssuesToolkit.resolveExplicitRepository")(
+    function* (input: {
+      readonly repository: string;
+      readonly host?: string | undefined;
+      readonly projectId?: ProjectId | undefined;
+      readonly operation: string;
+    }) {
+      yield* McpInvocationContext.requireMcpCapability("issues");
+      const repository = IssueService.normalizeExplicitGitHubRepository(input.repository);
+      if (repository === null) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Invalid repository "${input.repository}". Expected "owner/repo".`,
+        });
+      }
+      const requestedHost =
+        input.host === undefined ? undefined : IssueService.normalizeExplicitGitHubHost(input.host);
+      if (input.host !== undefined && requestedHost === null) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Invalid GitHub host "${input.host}". Expected a bare hostname or hostname:port.`,
+        });
+      }
+      const projectId = input.projectId ?? (yield* callerThread())?.projectId;
+      if (projectId === undefined) return yield* new IssueProjectRequiredError();
+      yield* TeamMcpAccess.assertCanAccessProject(projectId).pipe(
+        Effect.mapError(() => new IssueProjectNotFoundError({ projectId })),
+      );
+      const projectOpt = yield* projects
+        .getShell(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(projectOpt)) {
+        return yield* new IssueProjectNotFoundError({ projectId });
+      }
+      const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      if (
+        requestedHost !== undefined &&
+        requestedHost !== null &&
+        pinned !== null &&
+        !GitHubRequestPolicy.matchesPinnedGitHubHost(requestedHost, pinned)
+      ) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Active GitHub credential is scoped to "${pinned.host}" and cannot target host "${requestedHost}".`,
+        });
+      }
+      const host = requestedHost ?? pinned?.host ?? "github.com";
+      return {
+        projectId,
+        projectTitle: projectOpt.value.title,
+        tracker: GITHUB_TRACKER,
+        host,
+        scope: repository,
+      };
+    },
+  );
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -104,9 +169,21 @@ const make = Effect.gen(function* () {
     yield* TeamMcpAccess.assertCanAccessProject(projectId).pipe(
       Effect.mapError(() => new IssueProjectNotFoundError({ projectId })),
     );
+    const project = yield* projects
+      .getShell(projectId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(project)) {
+      return yield* new IssueProjectNotFoundError({ projectId });
+    }
     return yield* issues.projectScope(projectId, select).pipe(
       Effect.catchTags({
-        IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
+        IssueUnavailableError: () =>
+          Effect.fail(
+            new IssueOperationError({
+              operation: "scope",
+              detail: `Project ${projectId} has no configured issue tracker or git forge remote. Pass 'repository' ("owner/repo") to target a GitHub repository directly, or bind an issue tracker in project settings.`,
+            }),
+          ),
       }),
     );
   });
@@ -135,6 +212,24 @@ const make = Effect.gen(function* () {
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
+    if (input.repository !== undefined) {
+      const explicit = yield* resolveExplicitRepository({
+        repository: input.repository,
+        host: input.host,
+        projectId: input.projectId,
+        operation: "resolveTarget",
+      });
+      return {
+        projectId: explicit.projectId,
+        tracker: explicit.tracker,
+        host: explicit.host,
+        scope: explicit.scope,
+        key: input.key,
+        url: null,
+        writable: true,
+        directRepository: true,
+      } satisfies ResolvedTarget;
+    }
     const scope = yield* requireProjectScope(input.projectId, { key: input.key });
     return {
       ...scope,
@@ -163,7 +258,16 @@ const make = Effect.gen(function* () {
   });
 
   const readIssue = (target: ResolvedTarget) =>
-    target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
+    target.issue !== undefined
+      ? Effect.succeed(target.issue)
+      : target.directRepository === true
+        ? issues.detailRepository({
+            host: target.host,
+            repository: target.scope,
+            key: target.key,
+            projectId: target.projectId,
+          })
+        : issues.detail(refOf(target));
 
   /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
   const linkFailure = <E>(cause: Cause.Cause<E>) =>
@@ -191,14 +295,40 @@ const make = Effect.gen(function* () {
   return {
     list_issues: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { projectId } = yield* requireProjectScope(input.projectId);
-        const result = yield* issues.list({
-          projectId,
-          state: input.state ?? "open",
-          ...(input.query === undefined ? {} : { query: input.query }),
-          ...(input.limit === undefined ? {} : { limit: input.limit }),
-          ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
-        });
+        const result =
+          input.repository !== undefined
+            ? yield* Effect.gen(function* () {
+                const explicit = yield* resolveExplicitRepository({
+                  repository: input.repository!,
+                  host: input.host,
+                  projectId: input.projectId,
+                  operation: "list",
+                });
+                const cursorKey = `${explicit.host} ${explicit.scope.toLowerCase()}`;
+                const cursor = input.cursors?.[cursorKey] ?? Object.values(input.cursors ?? {})[0];
+                return yield* issues.listRepository({
+                  host: explicit.host,
+                  repository: explicit.scope,
+                  state: input.state ?? "open",
+                  projectId: explicit.projectId,
+                  ...(explicit.projectTitle === undefined
+                    ? {}
+                    : { projectTitle: explicit.projectTitle }),
+                  ...(input.query === undefined ? {} : { query: input.query }),
+                  ...(input.limit === undefined ? {} : { limit: input.limit }),
+                  ...(cursor === undefined ? {} : { cursor }),
+                });
+              })
+            : yield* Effect.gen(function* () {
+                const { projectId } = yield* requireProjectScope(input.projectId);
+                return yield* issues.list({
+                  projectId,
+                  state: input.state ?? "open",
+                  ...(input.query === undefined ? {} : { query: input.query }),
+                  ...(input.limit === undefined ? {} : { limit: input.limit }),
+                  ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
+                });
+              });
         return {
           issues: result.entries.map((entry) => ({
             projectId: entry.projectId,
@@ -263,6 +393,32 @@ const make = Effect.gen(function* () {
     ),
     create_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
+        if (input.repository !== undefined) {
+          const explicit = yield* resolveExplicitRepository({
+            repository: input.repository,
+            host: input.host,
+            projectId: input.projectId,
+            operation: "create",
+          });
+          const created = yield* issues.createRepository({
+            host: explicit.host,
+            repository: explicit.scope,
+            projectId: explicit.projectId,
+            title: input.title,
+            body: input.body ?? "",
+            labels: input.labels ?? [],
+            assignees: input.assignees ?? [],
+          });
+          return {
+            projectId: explicit.projectId,
+            tracker: explicit.tracker,
+            host: explicit.host,
+            scope: explicit.scope,
+            key: created.key,
+            url: created.url,
+            displayKey: created.displayKey,
+          };
+        }
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
         const created = yield* issues.create({
           ...scope,
@@ -282,17 +438,38 @@ const make = Effect.gen(function* () {
     comment_on_issue: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+        if (target.directRepository === true) {
+          yield* issues.commentRepository({
+            host: target.host,
+            repository: target.scope,
+            projectId: target.projectId,
+            key: target.key,
+            body: input.body,
+            audience: input.audience,
+          });
+        } else {
+          yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+        }
         return identityOf(target);
       }),
     ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
-        yield* issues.setState({
-          ...refOf(target),
-          state: input.state,
-        });
+        if (target.directRepository === true) {
+          yield* issues.setStateRepository({
+            host: target.host,
+            repository: target.scope,
+            projectId: target.projectId,
+            key: target.key,
+            state: input.state,
+          });
+        } else {
+          yield* issues.setState({
+            ...refOf(target),
+            state: input.state,
+          });
+        }
         return identityOf(target);
       }),
     ),
@@ -310,7 +487,15 @@ const make = Effect.gen(function* () {
           });
         }
         // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        const issue =
+          target.issue ??
+          (target.directRepository === true
+            ? yield* issues.linkMetadataRepository({
+                host: target.host,
+                repository: target.scope,
+                key: target.key,
+              })
+            : yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({

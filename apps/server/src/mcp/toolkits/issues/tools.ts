@@ -39,28 +39,28 @@ const dependencies = [
  * here is a checkout of that repository, read-only when none is.
  */
 export const IssueTargetInput = Schema.Struct({
-  url: Schema.optional(
-    TrimmedNonEmptyString.annotate({
-      description: "The issue's web URL. Preferred when you have it.",
-    }),
-  ),
-  key: Schema.optional(
-    TrimmedNonEmptyString.annotate({
-      description: "The issue's key in the project's tracker, such as its number.",
-    }),
-  ),
-  projectId: Schema.optional(
-    ProjectId.annotate({
-      description: "Project whose tracker holds key. Defaults to this thread's project.",
-    }),
-  ),
+  url: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Issue web URL (preferred when known).",
+  }),
+  key: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: 'Issue key or number (e.g. "42" or "ENG-7").',
+  }),
+  repository: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: 'Explicit GitHub "owner/repo" (use with key).',
+  }),
+  host: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: 'GitHub host for repository (defaults to active host or "github.com").',
+  }),
+  projectId: Schema.optional(ProjectId).annotate({
+    description: "Project holding key; defaults to this thread's project.",
+  }),
 });
 export type IssueTargetInput = typeof IssueTargetInput.Type;
 
 const ThreadTargetInput = Schema.Struct({
-  threadId: Schema.optional(
-    ThreadId.annotate({ description: "Thread to act on. Omit for this thread." }),
-  ),
+  threadId: Schema.optional(ThreadId).annotate({
+    description: "Thread to act on. Omit for this thread.",
+  }),
 });
 
 export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIncompleteError>()(
@@ -68,7 +68,7 @@ export class IssueTargetIncompleteError extends Schema.TaggedError<IssueTargetIn
   {},
 ) {
   override get message(): string {
-    return "Pass either url, or key (with projectId when not running inside a T3 thread).";
+    return 'Pass url, or key (with repository "owner/repo", or projectId when not running inside a T3 thread).';
   }
 }
 
@@ -104,7 +104,7 @@ export class IssueProjectNotFoundError extends Schema.TaggedError<IssueProjectNo
   { projectId: Schema.String },
 ) {
   override get message(): string {
-    return `Project ${this.projectId} was not found or has no issue tracker.`;
+    return `Project ${this.projectId} was not found.`;
   }
 }
 
@@ -243,19 +243,27 @@ export type ListThreadIssuesResult = typeof ListThreadIssuesResult.Type;
 
 const ListIssuesTool = Tool.make("list_issues", {
   description:
-    "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
+    'List issues in a project tracker or explicit GitHub repository ("owner/repo"), newest first. Pass nextCursors as cursors for the next page.',
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
-    ),
-    state: Schema.optional(IssueListState.annotate({ description: "Defaults to open." })),
-    query: Schema.optional(
-      TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
-        description: "Free text the tracker matches itself.",
-      }),
-    ),
-    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-    cursors: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    projectId: Schema.optional(ProjectId).annotate({
+      description: "Defaults to this thread's project.",
+    }),
+    repository: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: 'Explicit GitHub "owner/repo".',
+    }),
+    host: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: 'GitHub host for repository (defaults to active host or "github.com").',
+    }),
+    state: Schema.optional(IssueListState).annotate({ description: "Defaults to open." }),
+    query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).annotate({
+      description: "Free text matched by the tracker.",
+    }),
+    limit: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })),
+    ).annotate({ description: "Max issues (1–100)." }),
+    cursors: Schema.optional(Schema.Record(Schema.String, Schema.String)).annotate({
+      description: "Pagination cursors from nextCursors.",
+    }),
   }),
   success: ListIssuesResult,
   failure: IssueToolError,
@@ -269,7 +277,7 @@ const ListIssuesTool = Tool.make("list_issues", {
 
 const ReadIssueTool = Tool.make("read_issue", {
   description:
-    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key.",
+    'Read an issue: body, state, labels, assignees, comments and linked PRs. Pass url, or key (with repository "owner/repo" if needed).',
   parameters: IssueTargetInput,
   success: ReadIssueResult,
   failure: IssueToolError,
@@ -282,20 +290,33 @@ const ReadIssueTool = Tool.make("read_issue", {
   .annotate(Tool.OpenWorld, true);
 
 const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project's tracker.",
+  description: 'File an issue in a project tracker or explicit GitHub repository ("owner/repo").',
   parameters: Schema.Struct({
-    projectId: Schema.optional(
-      ProjectId.annotate({ description: "Defaults to this thread's project." }),
+    projectId: Schema.optional(ProjectId).annotate({
+      description: "Defaults to this thread's project.",
+    }),
+    repository: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: 'Explicit GitHub "owner/repo" (works without a local GitHub remote).',
+    }),
+    host: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: 'GitHub host for repository (defaults to active host or "github.com").',
+    }),
+    scope: Schema.optional(TrimmedNonEmptyString).annotate({
+      description:
+        'Bound tracker scope: GitHub "owner/repo", Linear team key (e.g. "OPS"), or Jira project key.',
+    }),
+    title: Schema.String.annotate({ description: "Issue title." }).pipe(
+      Schema.decodeTo(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
     ),
-    scope: Schema.optional(
-      TrimmedNonEmptyString.annotate({
-        description: "A bound team or repository, such as OPS. Defaults to the project's first.",
-      }),
-    ),
-    title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
-    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
-    labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
-    assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
+    body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))).annotate({
+      description: "Markdown issue body.",
+    }),
+    labels: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50)),
+    ).annotate({ description: "Label names." }),
+    assignees: Schema.optional(
+      Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25)),
+    ).annotate({ description: "Assignee logins." }),
   }),
   success: CreateIssueResult,
   failure: IssueToolError,
@@ -312,13 +333,13 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
     "Post a comment on an issue. On a Jira Service Management issue it is an internal note the customer never sees unless audience is public. Never resend a refused internal note as public.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
-    body: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536)),
-    audience: Schema.optional(
-      IssueCommentAudience.annotate({
-        description:
-          "Defaults to internal. public replies to the customer; set it only when the user asked to reply to them.",
-      }),
-    ),
+    body: Schema.String.check(Schema.isNonEmpty())
+      .check(Schema.isMaxLength(65_536))
+      .annotate({ description: "Markdown comment body." }),
+    audience: Schema.optional(IssueCommentAudience).annotate({
+      description:
+        "Defaults to internal. public replies to the customer; set it only when the user asked to reply to them.",
+    }),
   }),
   success: IssueWriteResult,
   failure: IssueToolError,
@@ -334,9 +355,9 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
   description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
-    state: TrimmedNonEmptyString.annotate({
-      description: "A state name from read_issue's states.",
-    }),
+    state: Schema.String.annotate({
+      description: 'Target state name from read_issue\'s states (e.g. "open" or "closed").',
+    }).pipe(Schema.decodeTo(TrimmedNonEmptyString)),
   }),
   success: IssueWriteResult,
   failure: IssueToolError,

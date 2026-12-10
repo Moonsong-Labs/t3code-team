@@ -15,6 +15,18 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
+/** Used when the thread's project has no git forge remote, so pull_request_* / ci_* are not registered. */
+const PULL_REQUEST_LINKING_INSTRUCTIONS_WITHOUT_FORGE_TOOLS = `<pull_request_linking>
+Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch.
+If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
+</pull_request_linking>`;
+
+export function pullRequestLinkingInstructions(forgeToolsAvailable?: boolean): string {
+  return forgeToolsAvailable === false
+    ? PULL_REQUEST_LINKING_INSTRUCTIONS_WITHOUT_FORGE_TOOLS
+    : PULL_REQUEST_LINKING_INSTRUCTIONS;
+}
+
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -24,8 +36,12 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
+  /** False when pull_request_* / ci_* tools are hidden because the project has no git forge remote. */
+  readonly forgeToolsAvailable?: boolean | undefined;
   /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "forgeToolsAvailable">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,10 +56,12 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const forgeToolsAvailable =
+    runtime.forgeToolsAvailable ?? runtime.runtimePolicy?.forgeToolsAvailable;
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
-      : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
+      : `${runtimeInfo}\n\n${pullRequestLinkingInstructions(forgeToolsAvailable)}`;
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 

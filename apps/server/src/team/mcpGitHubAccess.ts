@@ -85,7 +85,7 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
   },
 );
 
-export function githubHost(apiBaseUrl: string) {
+function githubHost(apiBaseUrl: string) {
   const api = new URL(apiBaseUrl);
   const hostname = api.hostname.toLowerCase();
   const host =
@@ -95,6 +95,57 @@ export function githubHost(apiBaseUrl: string) {
         ? hostname.slice(4)
         : hostname;
   return api.port === "" ? host : `${host}:${api.port}`;
+}
+
+export function safeGitHubHost(apiBaseUrl: string): string | null {
+  try {
+    return githubHost(apiBaseUrl);
+  } catch {
+    return null;
+  }
+}
+
+const FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL = {
+  host: "unauthenticated.invalid",
+  token: Redacted.make(""),
+  apiBaseUrl: "https://unauthenticated.invalid",
+  credentialFingerprint: "team:unauthenticated",
+} as const;
+
+export function withFailClosedTeamGitHubCredential<A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return effect.pipe(
+    Effect.provideService(
+      GitHubRequestPolicy.PinnedGitHubCredential,
+      FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL,
+    ),
+    Effect.provideService(
+      SourceControlRateLimit.CredentialScope,
+      FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL.credentialFingerprint,
+    ),
+  );
+}
+
+export function withResolvedTeamGitHubCredential<A, E, R>(
+  cred: { readonly token: string; readonly apiBaseUrl: string },
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  const host = safeGitHubHost(cred.apiBaseUrl);
+  if (host === null) return withFailClosedTeamGitHubCredential(effect);
+  const pinned = {
+    host,
+    token: Redacted.make(cred.token),
+    apiBaseUrl: cred.apiBaseUrl,
+    credentialFingerprint: NodeCrypto.createHash("sha256").update(cred.token).digest("hex"),
+  };
+  return effect.pipe(
+    Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned),
+    Effect.provideService(
+      SourceControlRateLimit.CredentialScope,
+      `team:${pinned.credentialFingerprint}`,
+    ),
+  );
 }
 
 export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withCredential")(
@@ -107,8 +158,14 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
         code: "capability_denied",
         message: resolved.hint,
       });
+    const host = safeGitHubHost(cred.apiBaseUrl);
+    if (host === null)
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "The configured team GitHub server URL is invalid.",
+      });
     const pinned = {
-      host: githubHost(cred.apiBaseUrl),
+      host,
       token: Redacted.make(cred.token),
       apiBaseUrl: cred.apiBaseUrl,
       credentialFingerprint: NodeCrypto.createHash("sha256").update(cred.token).digest("hex"),
@@ -234,6 +291,7 @@ const PINNED_TOOLS = new Set([
   "comment_on_issue",
   "set_issue_state",
   "link_issue",
+  "unlink_issue",
   "link_pull_request",
   "link_pull_requests",
   "read_pull_request_guide",

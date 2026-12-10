@@ -14,9 +14,11 @@ import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
@@ -32,6 +34,8 @@ import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentity
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
+import { TeamGitHubToolkit } from "../../../team/mcpGitHubTools.ts";
 import * as IssuesHandlers from "./handlers.ts";
 import { IssuesToolkit } from "./tools.ts";
 
@@ -459,4 +463,331 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  it.effect(
+    "supports explicit repository across issue tools and explains missing project tracker",
+    () =>
+      Effect.gen(function* () {
+        const noRemoteProject: OrchestrationProjectShell = {
+          ...project,
+          repositoryIdentity: null,
+        };
+        const noRemoteProjectLayer = Layer.mock(ProjectService.ProjectService)({
+          getShell: (id) =>
+            Effect.succeed(id === PROJECT_ID ? Option.some(noRemoteProject) : Option.none()),
+          listShells: () => Effect.succeed([noRemoteProject]),
+        });
+        const calls: Array<string> = [];
+        const githubTracker = {
+          kind: GITHUB,
+          capabilities: detail.capabilities,
+          getViewer: () => Effect.succeed("librelois"),
+          listIssues: ({ scope }: { readonly scope: string }) => {
+            calls.push(`list:${scope}`);
+            return Effect.succeed({
+              items: [
+                {
+                  key: "12",
+                  displayKey: "#12",
+                  title: "Track cross-repo work",
+                  url: `https://github.com/${scope}/issues/12`,
+                  author: null,
+                  state: { category: "open" as const, name: "open" },
+                  createdAt: "2026-08-01T00:00:00.000Z",
+                  updatedAt: "2026-08-02T00:00:00.000Z",
+                  closedAt: null,
+                  assignees: [],
+                  labels: [],
+                  commentCount: 0,
+                },
+              ],
+              nextCursor: null,
+            });
+          },
+          getIssue: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+            calls.push(`get:${scope}#${key}`);
+            return Effect.succeed({
+              ...detail,
+              reactions: [],
+              key,
+              displayKey: `#${key}`,
+              url: `https://github.com/${scope}/issues/${key}`,
+              body: "Cross-repo body",
+            });
+          },
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          create: ({ scope, title }: { readonly scope: string; readonly title: string }) => {
+            calls.push(`create:${scope}:${title}`);
+            return Effect.succeed({
+              key: "13",
+              displayKey: "#13",
+              url: `https://github.com/${scope}/issues/13`,
+            });
+          },
+          comment: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+            calls.push(`comment:${scope}#${key}`);
+            return Effect.void;
+          },
+          setState: ({
+            scope,
+            key,
+            state,
+          }: {
+            readonly scope: string;
+            readonly key: string;
+            readonly state: string;
+          }) => {
+            calls.push(`state:${scope}#${key}:${state}`);
+            return Effect.void;
+          },
+        };
+        const issueLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              noRemoteProjectLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([githubTracker]),
+              ),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness([], issueLayer);
+
+        const noTracker = yield* harness
+          .call("create_issue", { title: "Missing remote" })
+          .pipe(Effect.flip);
+        expect(noTracker).toMatchObject({ _tag: "IssueOperationError" });
+        expect(noTracker.message).toContain("has no configured issue tracker or git forge remote");
+        expect(noTracker.message).toContain("repository");
+
+        const created = yield* harness.call("create_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          title: "File cross-repo issue",
+          body: "Details",
+        });
+        expect(created).toMatchObject({
+          tracker: "github",
+          host: "github.com",
+          scope: "Moonsong-Labs/solana-tsv",
+          key: "13",
+          url: "https://github.com/Moonsong-Labs/solana-tsv/issues/13",
+        });
+
+        const listed = yield* harness.call("list_issues", {
+          repository: "Moonsong-Labs/solana-tsv",
+        });
+        expect(listed.issues).toMatchObject([
+          { scope: "Moonsong-Labs/solana-tsv", key: "12", title: "Track cross-repo work" },
+        ]);
+
+        const read = yield* harness.call("read_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+        });
+        expect(read).toMatchObject({
+          scope: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          writable: true,
+          body: "Cross-repo body",
+        });
+
+        yield* harness.call("comment_on_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          body: "Looks good",
+        });
+        yield* harness.call("set_issue_state", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          state: "closed",
+        });
+
+        expect(calls).toEqual([
+          "create:Moonsong-Labs/solana-tsv:File cross-repo issue",
+          "list:Moonsong-Labs/solana-tsv",
+          "get:Moonsong-Labs/solana-tsv#12",
+          "comment:Moonsong-Labs/solana-tsv#12",
+          "state:Moonsong-Labs/solana-tsv#12:closed",
+        ]);
+
+        const badHost = yield* harness
+          .call("create_issue", {
+            repository: "Moonsong-Labs/solana-tsv",
+            host: "evil.example/x#",
+            title: "Bad host",
+          })
+          .pipe(Effect.flip);
+        expect(badHost).toMatchObject({ _tag: "IssueOperationError" });
+        expect(badHost.message).toContain("Invalid GitHub host");
+      }),
+  );
+
+  it.effect(
+    "enforces requireWritable for unrelated explicit repos in non-team mode and resolves URLs on no-remote team projects even when another project has a GitHub remote",
+    () =>
+      Effect.gen(function* () {
+        const noRemoteId = ProjectId.make("project-no-remote");
+        const noRemoteProject: OrchestrationProjectShell = {
+          ...project,
+          id: noRemoteId,
+          title: "Stub",
+          repositoryIdentity: null,
+        };
+        const twoProjectsLayer = Layer.mock(ProjectService.ProjectService)({
+          getShell: (id) =>
+            Effect.succeed(
+              id === PROJECT_ID
+                ? Option.some(project)
+                : id === noRemoteId
+                  ? Option.some(noRemoteProject)
+                  : Option.none(),
+            ),
+          listShells: () => Effect.succeed([project, noRemoteProject]),
+        });
+        const githubTracker = {
+          kind: GITHUB,
+          capabilities: detail.capabilities,
+          getViewer: () => Effect.succeed("librelois"),
+          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+          getIssue: ({ scope, key }: { readonly scope: string; readonly key: string }) =>
+            Effect.succeed({
+              ...detail,
+              reactions: [],
+              key,
+              displayKey: `#${key}`,
+              url: `https://github.com/${scope}/issues/${key}`,
+            }),
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          create: ({ scope }: { readonly scope: string }) =>
+            Effect.succeed({
+              key: "99",
+              displayKey: "#99",
+              url: `https://github.com/${scope}/issues/99`,
+            }),
+        };
+        const issueLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              twoProjectsLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([githubTracker]),
+              ),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness([], issueLayer);
+
+        // Non-team mode on a project that owns T3Tools/T3Code cannot write to an unrelated repo.
+        const refused = yield* harness
+          .call("create_issue", {
+            repository: "other/repo",
+            title: "Should be read-only",
+          })
+          .pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+
+        // With a pinned team GitHub credential, cross-repo explicit writes and URL resolution on a no-remote project succeed without borrowing project-1.
+        const pinned = {
+          host: "github.com",
+          token: Redacted.make("ghp_test"),
+          apiBaseUrl: "https://api.github.com",
+          credentialFingerprint: "fp-test",
+        };
+        const created = yield* harness
+          .call("create_issue", {
+            repository: "other/repo",
+            title: "Allowed with team PAT",
+          })
+          .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned));
+        expect(created).toMatchObject({ scope: "other/repo", key: "99" });
+
+        const resolved = yield* IssueService.IssueService.pipe(
+          Effect.flatMap((svc) =>
+            svc.resolveUrl("https://github.com/other/repo/issues/12", noRemoteId),
+          ),
+          Effect.provide(issueLayer),
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned),
+        );
+        expect(resolved).toMatchObject({
+          projectId: noRemoteId,
+          scope: "other/repo",
+          key: "12",
+          writable: true,
+        });
+
+        // URL-based comment on an unrelated repo from a project that ALREADY owns T3Tools/T3Code succeeds with pinned team credential.
+        const commentCalls: Array<string> = [];
+        const commentLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              twoProjectsLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([
+                  {
+                    ...githubTracker,
+                    comment: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+                      commentCalls.push(`${scope}#${key}`);
+                      return Effect.void;
+                    },
+                  },
+                ]),
+              ),
+            ),
+          ),
+        );
+        const commentHarness = yield* makeHarness([], commentLayer);
+        yield* commentHarness
+          .call("comment_on_issue", {
+            url: "https://github.com/other/repo/issues/12",
+            body: "Cross-repo URL comment with team PAT",
+          })
+          .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned));
+        expect(commentCalls).toEqual(["other/repo#12"]);
+
+        // Strict host normalization strips :443 and rejects flag-like / trailing-dot hosts.
+        expect(IssueService.normalizeExplicitGitHubHost("github.com:443")).toBe("github.com");
+        expect(IssueService.normalizeExplicitGitHubHost("--help")).toBeNull();
+        expect(IssueService.normalizeExplicitGitHubHost("github.com.")).toBeNull();
+      }),
+  );
+
+  it("advertises descriptions for all issue and GitHub tool parameters", () => {
+    for (const [name, tool] of [
+      ...Object.entries(IssuesToolkit.tools),
+      ...Object.entries(TeamGitHubToolkit.tools),
+    ]) {
+      const schema = advertisedJsonSchema(tool) as {
+        properties?: Record<string, { description?: string }>;
+      };
+      for (const [field, prop] of Object.entries(schema.properties ?? {})) {
+        expect(prop.description?.trim().length ?? 0, `${name}.${field}`).toBeGreaterThan(0);
+      }
+    }
+    const createSchema = advertisedJsonSchema(IssuesToolkit.tools.create_issue) as {
+      properties: Record<string, { description?: string }>;
+    };
+    expect(createSchema.properties.scope?.description).toContain("owner/repo");
+    expect(createSchema.properties.repository?.description).toContain("owner/repo");
+  });
 });

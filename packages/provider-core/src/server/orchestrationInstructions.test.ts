@@ -72,6 +72,9 @@ describe("T3 device instructions", () => {
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
+    assert.include(withProxy, "`github_status`");
+    assert.include(withProxy, "`github_search`");
+    assert.include(withProxy, "`create_issue`");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });
