@@ -86,4 +86,21 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("omits pull_request_* / ci_* preference when forgeToolsAvailable is false", () => {
+    const base = {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      cwd: "/work/app",
+    } as const;
+    const withoutForge = buildRuntimeInstructions({
+      harness: "Antigravity",
+      runtimePolicy: { ...base, forgeToolsAvailable: false },
+    });
+    assert.include(withoutForge, "link_pull_request");
+    assert.include(withoutForge, "link_issue");
+    assert.notInclude(withoutForge, "prefer pull_request_*");
+    assert.notInclude(withoutForge, "pull_request_create");
+    assert.notInclude(withoutForge, "ci_logs");
+  });
 });

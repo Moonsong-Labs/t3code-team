@@ -32,6 +32,8 @@ import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentity
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
+import { TeamGitHubToolkit } from "../../../team/mcpGitHubTools.ts";
 import * as IssuesHandlers from "./handlers.ts";
 import { IssuesToolkit } from "./tools.ts";
 
@@ -459,4 +461,178 @@ describe("issue toolkit handlers", () => {
       expect(unlinked.wasLinked).toBe(true);
     }),
   );
+
+  it.effect(
+    "supports explicit repository across issue tools and explains missing project tracker",
+    () =>
+      Effect.gen(function* () {
+        const noRemoteProject: OrchestrationProjectShell = {
+          ...project,
+          repositoryIdentity: null,
+        };
+        const noRemoteProjectLayer = Layer.mock(ProjectService.ProjectService)({
+          getShell: (id) =>
+            Effect.succeed(id === PROJECT_ID ? Option.some(noRemoteProject) : Option.none()),
+          listShells: () => Effect.succeed([noRemoteProject]),
+        });
+        const calls: Array<string> = [];
+        const githubTracker = {
+          kind: GITHUB,
+          capabilities: detail.capabilities,
+          getViewer: () => Effect.succeed("librelois"),
+          listIssues: ({ scope }: { readonly scope: string }) => {
+            calls.push(`list:${scope}`);
+            return Effect.succeed({
+              items: [
+                {
+                  key: "12",
+                  displayKey: "#12",
+                  title: "Track cross-repo work",
+                  url: `https://github.com/${scope}/issues/12`,
+                  author: null,
+                  state: { category: "open" as const, name: "open" },
+                  createdAt: "2026-08-01T00:00:00.000Z",
+                  updatedAt: "2026-08-02T00:00:00.000Z",
+                  closedAt: null,
+                  assignees: [],
+                  labels: [],
+                  commentCount: 0,
+                },
+              ],
+              nextCursor: null,
+            });
+          },
+          getIssue: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+            calls.push(`get:${scope}#${key}`);
+            return Effect.succeed({
+              ...detail,
+              reactions: [],
+              key,
+              displayKey: `#${key}`,
+              url: `https://github.com/${scope}/issues/${key}`,
+              body: "Cross-repo body",
+            });
+          },
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          create: ({ scope, title }: { readonly scope: string; readonly title: string }) => {
+            calls.push(`create:${scope}:${title}`);
+            return Effect.succeed({
+              key: "13",
+              displayKey: "#13",
+              url: `https://github.com/${scope}/issues/13`,
+            });
+          },
+          comment: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+            calls.push(`comment:${scope}#${key}`);
+            return Effect.void;
+          },
+          setState: ({
+            scope,
+            key,
+            state,
+          }: {
+            readonly scope: string;
+            readonly key: string;
+            readonly state: string;
+          }) => {
+            calls.push(`state:${scope}#${key}:${state}`);
+            return Effect.void;
+          },
+        };
+        const issueLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              noRemoteProjectLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([githubTracker]),
+              ),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness([], issueLayer);
+
+        const noTracker = yield* harness
+          .call("create_issue", { title: "Missing remote" })
+          .pipe(Effect.flip);
+        expect(noTracker).toMatchObject({ _tag: "IssueOperationError" });
+        expect(noTracker.message).toContain("has no configured issue tracker or git forge remote");
+        expect(noTracker.message).toContain("repository");
+
+        const created = yield* harness.call("create_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          title: "File cross-repo issue",
+          body: "Details",
+        });
+        expect(created).toMatchObject({
+          tracker: "github",
+          host: "github.com",
+          scope: "Moonsong-Labs/solana-tsv",
+          key: "13",
+          url: "https://github.com/Moonsong-Labs/solana-tsv/issues/13",
+        });
+
+        const listed = yield* harness.call("list_issues", {
+          repository: "Moonsong-Labs/solana-tsv",
+        });
+        expect(listed.issues).toMatchObject([
+          { scope: "Moonsong-Labs/solana-tsv", key: "12", title: "Track cross-repo work" },
+        ]);
+
+        const read = yield* harness.call("read_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+        });
+        expect(read).toMatchObject({
+          scope: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          writable: true,
+          body: "Cross-repo body",
+        });
+
+        yield* harness.call("comment_on_issue", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          body: "Looks good",
+        });
+        yield* harness.call("set_issue_state", {
+          repository: "Moonsong-Labs/solana-tsv",
+          key: "12",
+          state: "closed",
+        });
+
+        expect(calls).toEqual([
+          "create:Moonsong-Labs/solana-tsv:File cross-repo issue",
+          "list:Moonsong-Labs/solana-tsv",
+          "get:Moonsong-Labs/solana-tsv#12",
+          "comment:Moonsong-Labs/solana-tsv#12",
+          "state:Moonsong-Labs/solana-tsv#12:closed",
+        ]);
+      }),
+  );
+
+  it("advertises descriptions for all issue and GitHub tool parameters", () => {
+    for (const [name, tool] of [
+      ...Object.entries(IssuesToolkit.tools),
+      ...Object.entries(TeamGitHubToolkit.tools),
+    ]) {
+      const schema = advertisedJsonSchema(tool) as {
+        properties?: Record<string, { description?: string }>;
+      };
+      for (const [field, prop] of Object.entries(schema.properties ?? {})) {
+        expect(prop.description?.trim().length ?? 0, `${name}.${field}`).toBeGreaterThan(0);
+      }
+    }
+    const createSchema = advertisedJsonSchema(IssuesToolkit.tools.create_issue) as {
+      properties: Record<string, { description?: string }>;
+    };
+    expect(createSchema.properties.scope?.description).toContain("owner/repo");
+    expect(createSchema.properties.repository?.description).toContain("owner/repo");
+  });
 });

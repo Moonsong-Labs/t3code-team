@@ -8,12 +8,14 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as GitHubRest from "@t3tools/source-control-github/server/GitHubRest";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { builtInSourceControlDefinitions } from "@t3tools/source-control-definitions/registry";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { isGhCliInstalled } from "./ghCliAvailability.ts";
 import {
   githubHost,
   resolveTeamTurnGitHubCredential,
@@ -49,11 +51,49 @@ const decodeViewer = Schema.decodeEffect(Viewer);
 const decodeSearch = Schema.decodeEffect(SearchResponse);
 const isMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isCapabilityFailure = Schema.is(McpCapabilityUnavailableError);
-const failed = () =>
-  new OrchestratorMcpFailure({
+const isAuthFailure = Schema.is(GitHubRequestPolicy.GitHubApiAuthenticationError);
+const isRateLimitFailure = Schema.is(GitHubRequestPolicy.GitHubApiRateLimitError);
+const isNotFoundFailure = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
+const isResponseFailure = Schema.is(GitHubRequestPolicy.GitHubApiResponseError);
+const isRequestFailure = Schema.is(GitHubRequestPolicy.GitHubApiRequestError);
+
+const failed = (cause?: unknown) => {
+  if (isAuthFailure(cause)) {
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message:
+        "GitHub rejected the active credential. Check github_status and reconnect if needed.",
+    });
+  }
+  if (isRateLimitFailure(cause)) {
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: "GitHub API rate limit exceeded. Wait before retrying.",
+    });
+  }
+  if (isNotFoundFailure(cause)) {
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: cause.message,
+    });
+  }
+  if (isResponseFailure(cause)) {
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: `GitHub search request failed: ${cause.message}`,
+    });
+  }
+  if (isRequestFailure(cause)) {
+    return new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: cause.message,
+    });
+  }
+  return new OrchestratorMcpFailure({
     code: "orchestration_error",
     message: "GitHub request failed. Check github_status and your GitHub access.",
   });
+};
 const make = Effect.gen(function* () {
   const services = yield* Effect.all({
     http: Effect.serviceOption(HttpClient.HttpClient),
@@ -114,36 +154,60 @@ const make = Effect.gen(function* () {
     github_status: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         yield* McpInvocationContext.requireMcpCapability("pull-requests");
-        const team = yield* resolveTeamTurnGitHubCredential();
+        const [team, repo, ghCliInstalled] = yield* Effect.all([
+          resolveTeamTurnGitHubCredential(),
+          threadRepository(),
+          isGhCliInstalled(),
+        ]);
         if (team !== null) {
           const cred = team.credential;
+          const connected = cred !== null;
           return {
-            connected: cred !== null,
+            connected,
             authMethod: cred?.authMethod ?? null,
             authorKind: team.authorKind,
             login: cred?.githubLogin ?? null,
             name: cred?.githubName ?? null,
             email: cred?.githubEmail ?? null,
             host: cred === null ? null : githubHost(cred.apiBaseUrl),
+            defaultRepository: repo?.repository ?? null,
+            ghCliInstalled,
+            capabilities: {
+              git: connected,
+              ghCli: connected && ghCliInstalled,
+              ghApi: connected,
+              issueTracker: connected,
+              pullRequestTools: repo !== null,
+            },
             needsReconnect: team.needsReconnect,
             hint: cred === null ? team.hint : null,
           };
         }
-        const host = input.host ?? (yield* threadRepository())?.host ?? "github.com";
+        const host = input.host ?? repo?.host ?? "github.com";
         const viewer = yield* rest({ host, operation: "github_status", path: "user" }).pipe(
           Effect.flatMap((r) => decodeViewer(r.body)),
           Effect.option,
         );
+        const connected = Option.isSome(viewer);
         return {
-          connected: Option.isSome(viewer),
-          authMethod: Option.isSome(viewer) ? "personal" : null,
+          connected,
+          authMethod: connected ? "personal" : null,
           authorKind: "personal",
           login: Option.getOrUndefined(viewer)?.login ?? null,
           name: Option.getOrUndefined(viewer)?.name ?? null,
           email: Option.getOrUndefined(viewer)?.email ?? null,
           host,
+          defaultRepository: repo?.repository ?? null,
+          ghCliInstalled,
+          capabilities: {
+            git: connected,
+            ghCli: ghCliInstalled,
+            ghApi: ghCliInstalled,
+            issueTracker: connected,
+            pullRequestTools: repo !== null,
+          },
           needsReconnect: false,
-          hint: Option.isSome(viewer) ? null : "Connect GitHub in Settings → Providers & GitHub.",
+          hint: connected ? null : "Connect GitHub in Settings → Providers & GitHub.",
         };
       }),
     ),
@@ -157,12 +221,19 @@ const make = Effect.gen(function* () {
             team?.credential == null
               ? (repo?.host ?? "github.com")
               : githubHost(team.credential.apiBaseUrl);
+          const hasQueryScopeQualifier = /\b(?:repo|org|user):/.test(input.query);
+          const repository =
+            input.repository ?? (hasQueryScopeQualifier ? undefined : repo?.repository);
+          if (repository === undefined && !hasQueryScopeQualifier) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "No GitHub repository is associated with this project. Pass 'repository' (\"owner/repo\") or include 'repo:owner/repo' (or 'org:' / 'user:') in the query.",
+            });
+          }
           const query = [input.query];
           if (input.kind !== undefined && input.kind !== "all") query.push(`is:${input.kind}`);
           if (input.state !== undefined && input.state !== "all") query.push(`is:${input.state}`);
-          const repository =
-            input.repository ??
-            (/\b(?:repo|org|user):/.test(input.query) ? undefined : repo?.repository);
           if (repository !== undefined) query.push(`repo:${repository}`);
           const params = new URLSearchParams({
             q: query.join(" "),
@@ -192,7 +263,7 @@ const make = Effect.gen(function* () {
         }),
       ).pipe(
         Effect.mapError((cause) =>
-          isMcpFailure(cause) || isCapabilityFailure(cause) ? cause : failed(),
+          isMcpFailure(cause) || isCapabilityFailure(cause) ? cause : failed(cause),
         ),
       ),
     ),

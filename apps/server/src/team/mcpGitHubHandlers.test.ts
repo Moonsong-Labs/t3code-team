@@ -241,6 +241,14 @@ describe("team GitHub MCP tools", () => {
           );
         expect(status.at(-1)?.result).toMatchObject({
           connected: false,
+          defaultRepository: null,
+          capabilities: {
+            git: false,
+            ghCli: false,
+            ghApi: false,
+            issueTracker: false,
+            pullRequestTools: false,
+          },
           hint: expect.stringContaining("Connect GitHub"),
         });
         yield* toolkit
@@ -251,6 +259,109 @@ describe("team GitHub MCP tools", () => {
             Effect.provideService(McpInvocationContext.McpInvocationContext, context),
           );
         expect(hits).toHaveLength(2);
+      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "diagnoses missing project repository on github_search instead of reporting an auth failure",
+    () =>
+      Effect.gen(function* () {
+        const restCalls: Array<string> = [];
+        const deps = Layer.mergeAll(
+          Layer.mock(TeamRepository)({
+            getWorkspace: () =>
+              Effect.succeedSome({
+                creatorMemberId: null,
+                id: TeamId.make("github-team"),
+                name: "GitHub team",
+                teamType: "professional",
+                defaultViewId: TeamViewId.make("default"),
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              }),
+          }),
+          Layer.mock(TeamService.TeamService)({
+            isTeamConfigured: () => Effect.succeed(true),
+            isActorPersonalThread: () => Effect.succeed(false),
+            assertActorIsActiveMember: () => Effect.void,
+          }),
+          Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
+            resolveMcpContext: () => Effect.succeed(null),
+            resolveMcpCredential: () =>
+              Effect.succeed({
+                token: "token-elois",
+                authMethod: "pat",
+                githubLogin: "librelois",
+                githubName: "Elois",
+                githubEmail: null,
+                apiBaseUrl: "https://api.github.com",
+              }),
+          }),
+          Layer.mock(GitHubRest.GitHubRest)({
+            rest: (input) => {
+              restCalls.push(input.path);
+              return Effect.succeed({
+                status: 200,
+                headers: {},
+                truncated: false,
+                invalidUtf8: false,
+                body: JSON.stringify({ total_count: 0, items: [] }),
+              });
+            },
+          }),
+        );
+        const toolkit = yield* TeamGitHubToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(Handlers.layer).pipe(Layer.provide(deps)),
+          ),
+        );
+        const ctx = invocation(TeamMemberId.make("elois"));
+
+        const status = yield* toolkit
+          .handle("github_status", {})
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provideService(McpInvocationContext.McpInvocationContext, ctx),
+          );
+        expect(status.at(-1)?.result).toMatchObject({
+          connected: true,
+          login: "librelois",
+          defaultRepository: null,
+          capabilities: {
+            git: true,
+            ghApi: true,
+            issueTracker: true,
+            pullRequestTools: false,
+          },
+        });
+
+        const missingRepo = yield* toolkit
+          .handle("github_search", { query: "is:open" })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provideService(McpInvocationContext.McpInvocationContext, ctx),
+          );
+        expect(missingRepo.at(-1)?.result).toMatchObject({
+          _tag: "OrchestratorMcpFailure",
+          code: "invalid_request",
+          message: expect.stringContaining("No GitHub repository is associated with this project"),
+        });
+        expect(restCalls).toEqual([]);
+
+        const explicitRepo = yield* toolkit
+          .handle("github_search", { query: "is:open", repository: "Moonsong-Labs/solana-tsv" })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provideService(McpInvocationContext.McpInvocationContext, ctx),
+          );
+        expect(explicitRepo.at(-1)?.result).toMatchObject({ totalCount: 0, results: [] });
+        expect(restCalls).toHaveLength(1);
+        expect(new URL(`https://api.github.com/${restCalls[0]}`).searchParams.get("q")).toBe(
+          "is:open repo:Moonsong-Labs/solana-tsv",
+        );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

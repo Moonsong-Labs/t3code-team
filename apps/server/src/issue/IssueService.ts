@@ -53,6 +53,7 @@ import {
   type TrackerIssueLink,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import { parseUrl } from "@t3tools/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
@@ -61,6 +62,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
+const GITHUB_TRACKER = IssueTrackerKind.make("github");
 const DEFAULT_LIST_LIMIT = 50;
 const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
@@ -197,8 +199,31 @@ export class IssueService extends Context.Service<
   IssueService,
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
+    readonly listRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly state: IssueListInput["state"];
+      readonly projectId: ProjectId;
+      readonly projectTitle?: string;
+      readonly query?: string;
+      readonly limit?: number;
+      readonly cursor?: string;
+    }) => Effect.Effect<IssueListResult, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
+    readonly detailRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly key: string;
+      readonly projectId: ProjectId;
+      readonly projectTitle?: string;
+      readonly refresh?: boolean;
+    }) => Effect.Effect<IssueDetail, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
+    readonly linkMetadataRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly key: string;
+    }) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
@@ -207,9 +232,30 @@ export class IssueService extends Context.Service<
       input: IssueCandidatesInput,
     ) => Effect.Effect<IssueCandidates, IssueError>;
     readonly create: (input: IssueCreateInput) => Effect.Effect<IssueCreateResult, IssueError>;
+    readonly createRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly title: string;
+      readonly body: string;
+      readonly labels: ReadonlyArray<string>;
+      readonly assignees: ReadonlyArray<string>;
+    }) => Effect.Effect<IssueCreateResult, IssueError>;
     readonly comment: (input: IssueCommentInput) => Effect.Effect<void, IssueError>;
+    readonly commentRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly key: string;
+      readonly body: string;
+      readonly audience?: IssueCommentInput["audience"];
+    }) => Effect.Effect<void, IssueError>;
     readonly update: (input: IssueUpdateInput) => Effect.Effect<void, IssueError>;
     readonly setState: (input: IssueSetStateInput) => Effect.Effect<void, IssueError>;
+    readonly setStateRepository: (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly key: string;
+      readonly state: string;
+    }) => Effect.Effect<void, IssueError>;
     readonly react: (input: IssueReactionInput) => Effect.Effect<void, IssueError>;
     /**
      * The tracker and container a project's own issues live in: the bound `scope` when named, else
@@ -419,6 +465,54 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const requireDirectGitHubApi = () =>
+    registry.get(GITHUB_TRACKER).pipe(
+      Effect.filterOrFail(
+        (api): api is IssueTrackerApi => api !== null,
+        () =>
+          new IssueUnavailableError({
+            reason: "tracker-unsupported",
+            tracker: GITHUB_TRACKER,
+          }),
+      ),
+    );
+
+  const requirePinnedGitHubProject = Effect.fn("IssueService.requirePinnedGitHubProject")(
+    function* (ref: IssueScopeRef, api: IssueTrackerApi) {
+      const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      const requestedHost = ref.host?.trim().toLowerCase();
+      if (
+        pinned === null ||
+        (requestedHost !== undefined &&
+          !GitHubRequestPolicy.matchesPinnedGitHubHost(requestedHost, pinned))
+      ) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      const projectOpt = yield* projects.getShell(ref.projectId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new IssueOperationError({
+              operation: "listProjects",
+              detail: "The project list could not be read.",
+              cause,
+            }),
+        ),
+      );
+      if (Option.isNone(projectOpt)) {
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+      }
+      return {
+        project: projectOpt.value,
+        api,
+        accountId: null,
+        tracker: GITHUB_TRACKER,
+        host: pinned.host,
+        scope: ref.scope.trim(),
+        writable: true,
+      } satisfies SupportedProject & { readonly writable: boolean };
+    },
+  );
+
   /**
    * The project whose checkout and credentials serve a reference, and whether the reference is
    * one of the project's own scopes. A reference naming another scope on the same tracker and
@@ -436,6 +530,9 @@ const make = Effect.gen(function* () {
           const api = yield* registry.get(ref.tracker);
           if (onTracker.length === 0 && api !== null && isStandaloneIssueTracker(api)) {
             return yield* requireStandaloneProject(ref, api);
+          }
+          if (onTracker.length === 0 && api !== null && ref.tracker === GITHUB_TRACKER) {
+            return yield* requirePinnedGitHubProject(ref, api);
           }
           const onHost = onTracker.filter(
             (candidate) => host === undefined || candidate.host === host,
@@ -966,9 +1063,25 @@ const make = Effect.gen(function* () {
       if (standalone === null) {
         const found = serve(onTracker);
         if (found === null) {
+          if (tracker === GITHUB_TRACKER && preferredProjectId !== undefined) {
+            const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+            if (GitHubRequestPolicy.matchesPinnedGitHubHost(link.host, pinned)) {
+              const api = yield* registry.get(GITHUB_TRACKER);
+              if (api !== null) {
+                return {
+                  projectId: preferredProjectId,
+                  tracker: GITHUB_TRACKER,
+                  host: pinned!.host,
+                  scope: link.scope,
+                  key: link.key,
+                  writable: true,
+                };
+              }
+            }
+          }
           return yield* new IssueOperationError({
             operation: "resolveUrl",
-            detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
+            detail: `No project in T3 Code is on ${link.host}. Add a ${link.host} project or pass 'repository' ("owner/repo") directly.`,
           });
         }
         return found.resolved;
@@ -1054,17 +1167,209 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const directBinding = (host: string, repository: string): ProjectTrackerBinding => ({
+    tracker: GITHUB_TRACKER,
+    host: host.trim().toLowerCase(),
+    scope: repository.trim(),
+    accountId: null,
+  });
+
+  const listRepository: IssueService["Service"]["listRepository"] = Effect.fn(
+    "IssueService.listRepository",
+  )(function* (input) {
+    const api = yield* requireDirectGitHubApi();
+    const binding = directBinding(input.host, input.repository);
+    const page = yield* api
+      .listIssues({
+        cwd: "",
+        host: binding.host,
+        scope: binding.scope,
+        state: input.state,
+        limit: input.limit ?? DEFAULT_LIST_LIMIT,
+        query: input.query,
+        sort: "updated",
+        involvement: "all",
+        cursor: input.cursor,
+      })
+      .pipe(Effect.mapError(toIssueError("list")));
+    const projectTitle = input.projectTitle ?? binding.scope;
+    const cursorKey = listCursorKey(binding);
+    return {
+      viewers: {},
+      trackers: [
+        {
+          tracker: GITHUB_TRACKER,
+          host: binding.host,
+          projectCount: 1,
+          capabilities: api.capabilities,
+          configured: true,
+          detail: null,
+        },
+      ],
+      entries: page.items.map((item) => ({
+        ...item,
+        tracker: GITHUB_TRACKER,
+        host: binding.host,
+        scope: binding.scope,
+        projectId: input.projectId,
+        projectTitle,
+      })),
+      errors: [],
+      nextCursors: page.nextCursor === null ? {} : { [cursorKey]: page.nextCursor },
+      scopes: [
+        {
+          projectId: input.projectId,
+          tracker: GITHUB_TRACKER,
+          host: binding.host,
+          scope: binding.scope,
+        },
+      ],
+    };
+  });
+
+  const detailRepository: IssueService["Service"]["detailRepository"] = Effect.fn(
+    "IssueService.detailRepository",
+  )(function* (input) {
+    const api = yield* requireDirectGitHubApi();
+    const binding = directBinding(input.host, input.repository);
+    const credentialScope = yield* SourceControlRateLimit.CredentialScope;
+    if (input.refresh === true) {
+      yield* invalidateDetail(binding, input.key);
+    }
+    const issue = yield* Cache.get(
+      details,
+      new DetailRead(
+        detailCacheKey(binding, input.key, credentialScope),
+        api
+          .getIssue({
+            cwd: "",
+            host: binding.host,
+            scope: binding.scope,
+            key: input.key,
+          })
+          .pipe(Effect.mapError(toIssueError("detail"))),
+      ),
+    );
+    return {
+      ...issue,
+      tracker: GITHUB_TRACKER,
+      host: binding.host,
+      scope: binding.scope,
+      projectId: input.projectId,
+      projectTitle: input.projectTitle ?? binding.scope,
+      writable: true,
+      capabilities: api.capabilities,
+    };
+  });
+
+  const linkMetadataRepository: IssueService["Service"]["linkMetadataRepository"] = Effect.fn(
+    "IssueService.linkMetadataRepository",
+  )(function* (input) {
+    const api = yield* requireDirectGitHubApi();
+    const binding = directBinding(input.host, input.repository);
+    const read = api.getIssueLink ?? api.getIssue;
+    return yield* read({
+      cwd: "",
+      host: binding.host,
+      scope: binding.scope,
+      key: input.key,
+    }).pipe(
+      Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
+      Effect.mapError(toIssueError("detail")),
+    );
+  });
+
+  const createRepository: IssueService["Service"]["createRepository"] = (input) =>
+    requireDirectGitHubApi().pipe(
+      Effect.flatMap((api) => {
+        if (api.create === undefined || !api.capabilities.create) {
+          return Effect.fail(unsupported("create", "filing issues"));
+        }
+        const binding = directBinding(input.host, input.repository);
+        return api
+          .create({
+            cwd: "",
+            host: binding.host,
+            scope: binding.scope,
+            title: input.title,
+            body: input.body,
+            labels: input.labels,
+            assignees: input.assignees,
+          })
+          .pipe(Effect.mapError(toIssueError("create")));
+      }),
+    );
+
+  const commentRepository: IssueService["Service"]["commentRepository"] = (input) =>
+    requireDirectGitHubApi().pipe(
+      Effect.flatMap((api) => {
+        if (input.body.trim().length === 0) {
+          return Effect.fail(
+            new IssueOperationError({ operation: "comment", detail: "A comment needs some text." }),
+          );
+        }
+        if (input.audience === "internal" && api.capabilities.internalComments !== true) {
+          return Effect.fail(unsupported("comment", "internal notes"));
+        }
+        if (api.comment === undefined || !api.capabilities.comment) {
+          return Effect.fail(unsupported("comment", "comments"));
+        }
+        const binding = directBinding(input.host, input.repository);
+        return api
+          .comment({
+            cwd: "",
+            host: binding.host,
+            scope: binding.scope,
+            key: input.key,
+            body: input.body,
+            audience: input.audience,
+          })
+          .pipe(
+            Effect.mapError(toIssueError("comment")),
+            Effect.ensuring(invalidateDetail(binding, input.key)),
+          );
+      }),
+    );
+
+  const setStateRepository: IssueService["Service"]["setStateRepository"] = (input) =>
+    requireDirectGitHubApi().pipe(
+      Effect.flatMap((api) => {
+        if (api.setState === undefined) {
+          return Effect.fail(unsupported("setState", "changing an issue's state"));
+        }
+        const binding = directBinding(input.host, input.repository);
+        return api
+          .setState({
+            cwd: "",
+            host: binding.host,
+            scope: binding.scope,
+            key: input.key,
+            state: input.state,
+          })
+          .pipe(
+            Effect.mapError(toIssueError("setState")),
+            Effect.ensuring(invalidateDetail(binding, input.key)),
+          );
+      }),
+    );
+
   return IssueService.of({
     list,
+    listRepository,
     detail: traced("detail", detail),
+    detailRepository: traced("detailRepository", detailRepository),
     linkMetadata: traced("linkMetadata", linkMetadata),
+    linkMetadataRepository: traced("linkMetadataRepository", linkMetadataRepository),
     comments: traced("comments", comments),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),
+    createRepository: interactive(traced("createRepository", createRepository)),
     comment: interactive(traced("comment", comment)),
+    commentRepository: interactive(traced("commentRepository", commentRepository)),
     update: interactive(traced("update", update)),
     setState: interactive(traced("setState", setState)),
+    setStateRepository: interactive(traced("setStateRepository", setStateRepository)),
     react: interactive(traced("react", react)),
     projectScope,
     resolveUrl,

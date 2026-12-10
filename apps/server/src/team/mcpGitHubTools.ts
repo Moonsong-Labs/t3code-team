@@ -10,8 +10,14 @@ const shared = {
 const status = Tool.make("github_status", {
   ...shared,
   description:
-    "Read active GitHub identity and authentication status. In a team workspace authentication belongs to the acting member. Follow the setup hint when disconnected.",
-  parameters: Schema.Struct({ host: Schema.optionalKey(Schema.String) }),
+    "Read active GitHub identity, auth status, default repo, gh CLI availability, and capabilities. Follow hint when disconnected.",
+  parameters: Schema.Struct({
+    host: Schema.optionalKey(
+      Schema.String.annotate({
+        description: 'GitHub host (defaults to thread repo host or "github.com").',
+      }),
+    ),
+  }),
   success: Schema.Struct({
     connected: Schema.Boolean,
     authMethod: Schema.NullOr(Schema.String),
@@ -20,6 +26,15 @@ const status = Tool.make("github_status", {
     name: Schema.NullOr(Schema.String),
     email: Schema.NullOr(Schema.String),
     host: Schema.NullOr(Schema.String),
+    defaultRepository: Schema.NullOr(Schema.String),
+    ghCliInstalled: Schema.Boolean,
+    capabilities: Schema.Struct({
+      git: Schema.Boolean,
+      ghCli: Schema.Boolean,
+      ghApi: Schema.Boolean,
+      issueTracker: Schema.Boolean,
+      pullRequestTools: Schema.Boolean,
+    }),
     needsReconnect: Schema.Boolean,
     hint: Schema.NullOr(Schema.String),
   }),
@@ -29,14 +44,36 @@ const status = Tool.make("github_status", {
 const search = Tool.make("github_search", {
   ...shared,
   description:
-    "Search GitHub issues and pull requests using the active GitHub account. Defaults to this thread's repository; qualify query with repo:, org:, or user: for wider searches.",
+    'Search GitHub issues and PRs. Defaults to thread repo; pass repository ("owner/repo") or repo:/org:/user: in query otherwise.',
   parameters: Schema.Struct({
-    query: Schema.NonEmptyString,
-    kind: Schema.optionalKey(Schema.Literals(["all", "issue", "pr"])),
-    state: Schema.optionalKey(Schema.Literals(["all", "open", "closed"])),
-    repository: Schema.optionalKey(Schema.NonEmptyString),
-    limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-    page: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+    query: Schema.NonEmptyString.annotate({
+      description: 'Search query (e.g. "reconnect" or "org:acme bug").',
+    }),
+    kind: Schema.optionalKey(
+      Schema.Literals(["all", "issue", "pr"]).annotate({
+        description: 'Item type: "all", "issue", or "pr".',
+      }),
+    ),
+    state: Schema.optionalKey(
+      Schema.Literals(["all", "open", "closed"]).annotate({
+        description: 'State filter: "all", "open", or "closed".',
+      }),
+    ),
+    repository: Schema.optionalKey(
+      Schema.NonEmptyString.annotate({
+        description: 'Target "owner/repo" when project has no GitHub remote.',
+      }),
+    ),
+    limit: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 })).annotate({
+        description: "Results per page (1–100, default 20).",
+      }),
+    ),
+    page: Schema.optionalKey(
+      Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).annotate({
+        description: "1-based page number.",
+      }),
+    ),
   }),
   success: Schema.Struct({
     totalCount: Schema.Number,
