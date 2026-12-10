@@ -682,6 +682,111 @@ it("gates team thread notifications by creator, follow state, and completing tur
   expect(TestNotification.sent[1]?.options.body).toBe("alice: Test thread");
 });
 
+it("ignores raw shell lastVisitedAt on team servers and closes only on per-member visitedByThreadId", async () => {
+  await using app = setup();
+  const teamId = TeamId.make("team-visit-guard");
+  const viewId = TeamViewId.make("view-visit-guard");
+  const aliceId = TeamMemberId.make("member-alice-visit");
+  const bobId = TeamMemberId.make("member-bob-visit");
+  const threadId = ThreadId.make("thread");
+  const alice: TeamMember = {
+    id: aliceId,
+    teamId,
+    pseudo: "alice" as TeamPseudo,
+    role: "owner",
+    status: "active",
+    createdAt: "2026-09-13T07:00:00.000Z",
+    updatedAt: "2026-09-13T07:00:00.000Z",
+  };
+  const bob: TeamMember = {
+    id: bobId,
+    teamId,
+    pseudo: "bob" as TeamPseudo,
+    role: "regular",
+    status: "active",
+    createdAt: "2026-09-13T07:00:00.000Z",
+    updatedAt: "2026-09-13T07:00:00.000Z",
+  };
+  const attribution = {
+    threadId,
+    teamId,
+    creatorMemberId: aliceId,
+    creatorPseudo: alice.pseudo,
+    viewId,
+    locked: false,
+    lockedByMemberId: null,
+    createdAt: "2026-09-13T07:00:00.000Z",
+  };
+  const aliceRun = {
+    turnId: "run-visit-1",
+    threadId,
+    authorMemberId: aliceId,
+    authorPseudo: alice.pseudo,
+    createdAt: "2026-09-13T07:00:30.000Z",
+  };
+  const baseTeamState: TeamEnvironmentState = {
+    ...EMPTY_TEAM_ENVIRONMENT_STATE,
+    team: {
+      creatorMemberId: null,
+      teamType: "professional" as const,
+      id: teamId,
+      name: "Core",
+      defaultViewId: viewId,
+      createdAt: "2026-09-13T07:00:00.000Z",
+      updatedAt: "2026-09-13T07:00:00.000Z",
+    },
+    currentMember: bob,
+    members: [alice, bob],
+    threadAttributions: [attribution],
+    followedThreadIds: new Set([threadId]),
+    visitedByThreadId: new Map([[threadId, "2026-09-13T07:00:45.000Z"]]),
+    latestTurnByThreadId: new Map([[threadId, aliceRun]]),
+    turnAuthorByTurnId: new Map([[aliceRun.turnId, aliceRun]]),
+    memberById: new Map([
+      [aliceId, alice],
+      [bobId, bob],
+    ]),
+    attributionByThreadId: new Map([[threadId, attribution]]),
+  };
+
+  state.teamStates.set("one", baseTeamState);
+  app.start();
+
+  const completedAt = "2026-09-13T07:01:00.000Z";
+  const completedWithShellVisit = (lastVisitedAt: string | null) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({
+            ...thread,
+            latestTurn: { turnId: "run-visit-1", state: "completed", completedAt },
+          }),
+          lastVisitedAt: lastVisitedAt === null ? null : DateTime.makeUnsafe(lastVisitedAt),
+        },
+      ],
+    }),
+  });
+
+  state.shells.set("one", completedWithShellVisit("2026-09-13T07:00:45.000Z"));
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // A shared shell lastVisitedAt update (e.g. colleague viewing their own thread on <= v0.1.4)
+  // must NOT close Bob's notification or clear his badge.
+  state.shells.set("one", completedWithShellVisit("2026-09-13T07:01:05.000Z"));
+  expect(TestNotification.sent[0]?.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  // Bob's own per-member visit on another client DOES close his notification and clear the badge.
+  state.teamStates.set("one", {
+    ...baseTeamState,
+    visitedByThreadId: new Map([[threadId, "2026-09-13T07:01:10.000Z"]]),
+  });
+  expect(TestNotification.sent[0]?.close).toHaveBeenCalledTimes(1);
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+});
+
 it("defers notifications and sound across team stream races without leaking colleague alerts or dropping own turns", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";

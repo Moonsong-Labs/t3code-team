@@ -131,7 +131,7 @@ function buildLocalSyncPayload(input: {
   readonly defaultViewId: TeamSyncLocalThreadInput["viewId"];
   readonly initialLocked?: boolean;
   readonly shell: ReturnType<typeof useThreadShells>[number];
-}): TeamSyncLocalThreadInput {
+}): { readonly payload: TeamSyncLocalThreadInput; readonly hasLoadedDetail: boolean } {
   const {
     localEnvironmentId,
     localEnvironmentLabel,
@@ -175,27 +175,30 @@ function buildLocalSyncPayload(input: {
     : [];
 
   return {
-    threadId: shell.id,
-    projectId: teamProjectId,
-    ...(defaultViewId ? { viewId: defaultViewId } : {}),
-    ...(initialLocked ? { locked: true } : {}),
-    executionEnvironmentId: localEnvironmentId,
-    executionEnvironmentLabel: localEnvironmentLabel,
-    title: shell.title.trim() || m(msg("Untitled thread")),
-    branch: shell.branch,
-    modelSelection: shell.modelSelection,
-    runtimeMode: shell.runtimeMode,
-    interactionMode: shell.interactionMode,
-    createdAt: shell.createdAt,
-    updatedAt: shell.updatedAt,
-    ...(shell.lastVisitedAt != null ? { lastVisitedAt: shell.lastVisitedAt } : {}),
-    ...(Option.isSome(detailState) && detailState.value.sequence > 0
-      ? { syncSeq: NonNegativeInt.make(detailState.value.sequence) }
-      : {}),
-    ...(shell.archivedAt !== null ? { archivedAt: shell.archivedAt } : { archivedAt: null }),
-    ...(shell.deletedAt !== null ? { deletedAt: shell.deletedAt } : { deletedAt: null }),
-    runs,
-    messages,
+    hasLoadedDetail: detail !== null,
+    payload: {
+      threadId: shell.id,
+      projectId: teamProjectId,
+      ...(defaultViewId ? { viewId: defaultViewId } : {}),
+      ...(initialLocked ? { locked: true } : {}),
+      executionEnvironmentId: localEnvironmentId,
+      executionEnvironmentLabel: localEnvironmentLabel,
+      title: shell.title.trim() || m(msg("Untitled thread")),
+      branch: shell.branch,
+      modelSelection: shell.modelSelection,
+      runtimeMode: shell.runtimeMode,
+      interactionMode: shell.interactionMode,
+      createdAt: shell.createdAt,
+      updatedAt: shell.updatedAt,
+      ...(shell.lastVisitedAt != null ? { lastVisitedAt: shell.lastVisitedAt } : {}),
+      ...(Option.isSome(detailState) && detailState.value.sequence > 0
+        ? { syncSeq: NonNegativeInt.make(detailState.value.sequence) }
+        : {}),
+      ...(shell.archivedAt !== null ? { archivedAt: shell.archivedAt } : { archivedAt: null }),
+      ...(shell.deletedAt !== null ? { deletedAt: shell.deletedAt } : { deletedAt: null }),
+      runs,
+      messages,
+    },
   };
 }
 
@@ -207,6 +210,32 @@ function isRunActive(status: string | null | undefined): boolean {
     status === "running" ||
     status === "waiting"
   );
+}
+
+/**
+ * Ensures the thread detail stream has caught up with a settled shell before releasing the sync
+ * subscription; otherwise a shell update landing ahead of `run.updated` would leave the mirrored
+ * team thread stuck in `running`.
+ */
+export function isLocalSyncDetailSettledForShell(
+  shell: Pick<ReturnType<typeof useThreadShells>[number], "deletedAt" | "latestRun">,
+  detail: {
+    readonly runs: ReadonlyArray<{
+      readonly id: string;
+      readonly status: string;
+      readonly completedAt: unknown;
+    }>;
+  } | null,
+): boolean {
+  if (shell.deletedAt !== null) return true;
+  if (detail === null) return false;
+  const latestRun = shell.latestRun;
+  if (latestRun === null) return true;
+  const matchedRun = detail.runs.find((run) => run.id === latestRun.runId);
+  if (matchedRun === undefined) return false;
+  if (!isRunActive(latestRun.status) && matchedRun.status !== latestRun.status) return false;
+  if (latestRun.completedAt !== null && matchedRun.completedAt === null) return false;
+  return true;
 }
 
 function buildShellFingerprint(input: {
@@ -527,16 +556,37 @@ export function TeamLocalThreadSyncCoordinator() {
       }
     }
 
-    const releaseSubscriptionIfSettled = (syncKey: string) => {
+    const releaseSubscriptionIfSettled = (
+      syncKey: string,
+      syncedDetail?: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null,
+    ) => {
       const latest = latestEntryByKeyRef.current.get(syncKey);
       if (!latest || latest.isActive) return;
+      if (
+        syncInFlightFingerprintByKeyRef.current.has(syncKey) ||
+        pendingRetryByKeyRef.current.has(syncKey) ||
+        retryTimerByKeyRef.current.has(syncKey)
+      ) {
+        return;
+      }
       if (syncedShellFingerprintByKeyRef.current.get(syncKey) !== latest.shellFingerprint) return;
-      const detailResult = appAtomRegistry.get(
-        environmentThreadStateAtom(latest.localEnvironmentId, latest.shell.id),
-      );
-      const detailState = AsyncResult.value(detailResult);
-      const hasLoadedDetail = Option.isSome(detailState) && Option.isSome(detailState.value.data);
-      if (!hasLoadedDetail && latest.shell.deletedAt === null) return;
+      let detailToCheck: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null;
+      if (syncedDetail !== undefined) {
+        detailToCheck = syncedDetail;
+      } else {
+        const current = buildLocalSyncPayload({
+          localEnvironmentId: latest.localEnvironmentId,
+          localEnvironmentLabel: latest.localEnvironmentLabel,
+          teamProjectId: latest.teamProjectId,
+          defaultViewId: latest.defaultViewId,
+          initialLocked: latest.initialLocked,
+          shell: latest.shell,
+        });
+        const currentFingerprint = JSON.stringify({ ...current.payload, syncSeq: undefined });
+        if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) !== currentFingerprint) return;
+        detailToCheck = current.hasLoadedDetail ? { runs: current.payload.runs } : null;
+      }
+      if (!isLocalSyncDetailSettledForShell(latest.shell, detailToCheck)) return;
       const unsubscribe = subscriptionsByKeyRef.current.get(syncKey);
       if (unsubscribe) {
         unsubscribe();
@@ -551,7 +601,7 @@ export function TeamLocalThreadSyncCoordinator() {
       if (!liveTeamEnvIdsRef.current.has(entry.teamEnvironmentId)) {
         return;
       }
-      const basePayload = buildLocalSyncPayload({
+      const { payload: basePayload, hasLoadedDetail } = buildLocalSyncPayload({
         localEnvironmentId: entry.localEnvironmentId,
         localEnvironmentLabel: entry.localEnvironmentLabel,
         teamProjectId: entry.teamProjectId,
@@ -559,6 +609,7 @@ export function TeamLocalThreadSyncCoordinator() {
         initialLocked: entry.initialLocked,
         shell: entry.shell,
       });
+      const syncedDetail = hasLoadedDetail ? { runs: basePayload.runs } : null;
       const fingerprint = JSON.stringify({ ...basePayload, syncSeq: undefined });
       if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) === fingerprint) {
         syncedShellFingerprintByKeyRef.current.set(syncKey, entry.shellFingerprint);
@@ -573,7 +624,7 @@ export function TeamLocalThreadSyncCoordinator() {
           retryAttemptsByKeyRef.current.delete(syncKey);
           retryScheduledFingerprintByKeyRef.current.delete(syncKey);
         } else {
-          releaseSubscriptionIfSettled(syncKey);
+          releaseSubscriptionIfSettled(syncKey, syncedDetail);
         }
         return;
       }
@@ -601,6 +652,7 @@ export function TeamLocalThreadSyncCoordinator() {
       }
       syncInFlightFingerprintByKeyRef.current.set(syncKey, fingerprint);
       pendingRetryByKeyRef.current.delete(syncKey);
+      let shouldRelease = false;
       void syncLocalThread({
         environmentId: entry.teamEnvironmentId,
         input: basePayload,
@@ -622,7 +674,7 @@ export function TeamLocalThreadSyncCoordinator() {
                 streamingThrottleRef.current?.clear(syncKey);
               }
             } else {
-              releaseSubscriptionIfSettled(syncKey);
+              shouldRelease = true;
             }
           } else {
             const squashed = squashAtomCommandFailure(result);
@@ -659,6 +711,8 @@ export function TeamLocalThreadSyncCoordinator() {
           if (pending) {
             pendingRetryByKeyRef.current.delete(syncKey);
             scheduleSync(pending.syncKey);
+          } else if (shouldRelease) {
+            releaseSubscriptionIfSettled(syncKey, syncedDetail);
           }
         });
     };
