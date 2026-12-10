@@ -209,6 +209,32 @@ function isRunActive(status: string | null | undefined): boolean {
   );
 }
 
+/**
+ * Ensures the thread detail stream has caught up with a settled shell before releasing the sync
+ * subscription; otherwise a shell update landing ahead of `run.updated` would leave the mirrored
+ * team thread stuck in `running`.
+ */
+export function isLocalSyncDetailSettledForShell(
+  shell: Pick<ReturnType<typeof useThreadShells>[number], "deletedAt" | "latestRun">,
+  detail: {
+    readonly runs: ReadonlyArray<{
+      readonly id: string;
+      readonly status: string;
+      readonly completedAt: unknown;
+    }>;
+  } | null,
+): boolean {
+  if (shell.deletedAt !== null) return true;
+  if (detail === null) return false;
+  const latestRun = shell.latestRun;
+  if (latestRun === null) return true;
+  const matchedRun = detail.runs.find((run) => run.id === latestRun.runId);
+  if (matchedRun === undefined) return false;
+  if (!isRunActive(latestRun.status) && isRunActive(matchedRun.status)) return false;
+  if (latestRun.completedAt !== null && matchedRun.completedAt === null) return false;
+  return true;
+}
+
 function buildShellFingerprint(input: {
   readonly shell: ReturnType<typeof useThreadShells>[number];
   readonly teamProjectId: TeamSyncLocalThreadInput["projectId"];
@@ -535,8 +561,11 @@ export function TeamLocalThreadSyncCoordinator() {
         environmentThreadStateAtom(latest.localEnvironmentId, latest.shell.id),
       );
       const detailState = AsyncResult.value(detailResult);
-      const hasLoadedDetail = Option.isSome(detailState) && Option.isSome(detailState.value.data);
-      if (!hasLoadedDetail && latest.shell.deletedAt === null) return;
+      const detail =
+        Option.isSome(detailState) && Option.isSome(detailState.value.data)
+          ? detailState.value.data.value
+          : null;
+      if (!isLocalSyncDetailSettledForShell(latest.shell, detail)) return;
       const unsubscribe = subscriptionsByKeyRef.current.get(syncKey);
       if (unsubscribe) {
         unsubscribe();

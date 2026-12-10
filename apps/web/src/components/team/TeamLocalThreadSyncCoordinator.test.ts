@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { m } from "~/i18n/messages";
@@ -14,6 +14,7 @@ import {
 import {
   createStreamingSyncThrottleController,
   isLocalSyncConversationMessage,
+  isLocalSyncDetailSettledForShell,
   STREAMING_SYNC_THROTTLE_MS,
 } from "./TeamLocalThreadSyncCoordinator";
 
@@ -147,6 +148,45 @@ describe("Team creator-aware own_local_mirror banner (P1-7)", () => {
       m,
     );
     expect(colleagueReason).toContain("alice's local machine");
+  });
+});
+
+describe("isLocalSyncDetailSettledForShell", () => {
+  it("keeps the detail subscription open until the detail stream catches up with a completed shell run", () => {
+    const completedShell = {
+      deletedAt: null,
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "completed" as const,
+        requestedAt: "2026-09-13T07:00:00.000Z",
+        startedAt: "2026-09-13T07:00:01.000Z",
+        completedAt: "2026-09-13T07:01:00.000Z",
+        assistantMessageId: null,
+      },
+    };
+    expect(isLocalSyncDetailSettledForShell(completedShell, null)).toBe(false);
+    expect(isLocalSyncDetailSettledForShell(completedShell, { runs: [] })).toBe(false);
+    expect(
+      isLocalSyncDetailSettledForShell(completedShell, {
+        runs: [{ id: "run-1", status: "running", completedAt: null }],
+      }),
+    ).toBe(false);
+    expect(
+      isLocalSyncDetailSettledForShell(completedShell, {
+        runs: [{ id: "run-1", status: "completed", completedAt: null }],
+      }),
+    ).toBe(false);
+    expect(
+      isLocalSyncDetailSettledForShell(completedShell, {
+        runs: [{ id: "run-1", status: "completed", completedAt: "2026-09-13T07:01:00.000Z" }],
+      }),
+    ).toBe(true);
+    expect(
+      isLocalSyncDetailSettledForShell(
+        { deletedAt: "2026-09-13T07:02:00.000Z", latestRun: completedShell.latestRun },
+        null,
+      ),
+    ).toBe(true);
   });
 });
 

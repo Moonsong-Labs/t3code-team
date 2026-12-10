@@ -186,7 +186,11 @@ export function startThreadNotifications(
     setNotificationBadge(pending.size);
   };
   // Visits are only recorded while a window is focused, so a later visit means another client read it.
+  // Team server environments track visits per member via `teamState.visitedByThreadId` (handled in
+  // `unsubscribeTeam`), so ignore raw shell `lastVisitedAt` there to avoid shared colleague visits
+  // on older servers closing a follower's notification.
   const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    if (readTeamEnvironmentStateFromRegistry(registry, environmentId)?.team != null) return;
     const tag = threadNotificationTag(environmentId, thread.id);
     const entry = pending.get(tag);
     if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
