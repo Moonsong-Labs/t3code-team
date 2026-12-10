@@ -336,6 +336,48 @@ test("following a colleague's working thread mid-turn and unfocusing notifies as
   const probeScriptPath = NodePath.join(topology.teamServer.home, "held-turn-probe.mjs");
   NodeFS.writeFileSync(probeScriptPath, HELD_TURN_ACP_SCRIPT, "utf8");
 
+  // Observe Charlie's Team Server WS frames so we can deterministically await Charlie's
+  // post-completion `thread.visit` acknowledgement instead of sleeping.
+  let trackCharliePostReleaseVisit = false;
+  let charlieVisitAckCount = 0;
+  const pendingCharlieVisitIds = new Set<string>();
+  const unwrapRpcFrames = (raw: string): ReadonlyArray<Record<string, unknown>> => {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null,
+        );
+      }
+      if (typeof parsed === "object" && parsed !== null) {
+        return [parsed as Record<string, unknown>];
+      }
+    } catch {
+      // Ignore non-JSON frames.
+    }
+    return [];
+  };
+  charlie.page.on("websocket", (ws) => {
+    ws.on("framesent", (frame) => {
+      if (!trackCharliePostReleaseVisit || typeof frame.payload !== "string") return;
+      if (!frame.payload.includes('"thread.visit"')) return;
+      for (const message of unwrapRpcFrames(frame.payload)) {
+        if (JSON.stringify(message).includes('"thread.visit"') && message.id !== undefined) {
+          pendingCharlieVisitIds.add(String(message.id));
+        }
+      }
+    });
+    ws.on("framereceived", (frame) => {
+      if (pendingCharlieVisitIds.size === 0 || typeof frame.payload !== "string") return;
+      for (const message of unwrapRpcFrames(frame.payload)) {
+        const ackId = message.requestId ?? message.id;
+        if (ackId !== undefined && pendingCharlieVisitIds.delete(String(ackId))) {
+          charlieVisitAckCount += 1;
+        }
+      }
+    });
+  });
+
   await charlie.pairWithRemoteServer({
     host: topology.teamServer.origin,
     pairingToken: topology.teamServer.pairingToken,
@@ -397,15 +439,9 @@ test("following a colleague's working thread mid-turn and unfocusing notifies as
   await expect.poll(() => NodeFS.existsSync(startedFlag), { timeout: 25_000 }).toBe(true);
 
   const bobSidebar = bob.page.locator("aside, [data-sidebar='sidebar']").first();
-  await expect
-    .poll(async () => (await bobSidebar.textContent({ timeout: 1000 }).catch(() => "")) ?? "", {
-      timeout: 20_000,
-    })
-    .toContain("Working1");
-  await bobSidebar
-    .getByRole("button", { name: /Working/ })
-    .first()
-    .click();
+  const workingToggle = bobSidebar.getByRole("button", { name: /Working/ }).first();
+  await workingToggle.waitFor({ state: "visible", timeout: 20_000 });
+  await workingToggle.click();
   await expect
     .poll(async () => (await bobSidebar.textContent({ timeout: 1000 }).catch(() => "")) ?? "", {
       timeout: 20_000,
@@ -441,25 +477,33 @@ test("following a colleague's working thread mid-turn and unfocusing notifies as
   });
 
   await charlie.setWindowFocused(true);
+  await charlie.page.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  trackCharliePostReleaseVisit = true;
   NodeFS.writeFileSync(NodePath.join(project, "held-turn-release-1"), "go", "utf8");
 
   await bob.page
     .locator('[data-message-role="assistant"]', { hasText: "HELD_TURN_DONE_1" })
     .waitFor({ state: "visible", timeout: 25_000 });
+  await charlie.page
+    .locator('[data-message-role="assistant"]', { hasText: "HELD_TURN_DONE_1" })
+    .waitFor({ state: "visible", timeout: 25_000 });
+
+  await expect.poll(() => charlieVisitAckCount, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
 
   await expect
     .poll(async () => (await bob.notifications()).length, { timeout: 10_000 })
     .toBeGreaterThanOrEqual(1);
   const notifs = await bob.notifications();
   expect(notifs.some((n) => n.body.includes("charlie: Long running deployment"))).toBe(true);
-  await bob.page.waitForTimeout(1000);
-  const closedTags = await bob.page.evaluate(
-    () => (globalThis as unknown as { __t3ClosedTags?: string[] }).__t3ClosedTags ?? [],
-  );
-  expect(closedTags).toEqual([]);
   await expect
     .poll(async () => (await bobThreadRow.textContent({ timeout: 1000 }).catch(() => "")) ?? "", {
       timeout: 5_000,
     })
     .toContain("Done");
+  const closedTags = await bob.page.evaluate(
+    () => (globalThis as unknown as { __t3ClosedTags?: string[] }).__t3ClosedTags ?? [],
+  );
+  expect(closedTags).toEqual([]);
 });

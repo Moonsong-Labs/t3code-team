@@ -183,6 +183,17 @@ describe("isLocalSyncDetailSettledForShell", () => {
     ).toBe(true);
     expect(
       isLocalSyncDetailSettledForShell(
+        {
+          deletedAt: null,
+          latestRun: { ...completedShell.latestRun, status: "rolled_back" as const },
+        },
+        {
+          runs: [{ id: "run-1", status: "completed", completedAt: "2026-09-13T07:01:00.000Z" }],
+        },
+      ),
+    ).toBe(false);
+    expect(
+      isLocalSyncDetailSettledForShell(
         { deletedAt: "2026-09-13T07:02:00.000Z", latestRun: completedShell.latestRun },
         null,
       ),

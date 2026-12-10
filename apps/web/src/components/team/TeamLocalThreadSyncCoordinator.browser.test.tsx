@@ -43,6 +43,7 @@ const mockState = vi.hoisted(() => ({
     readonly environmentId: EnvironmentId;
     readonly input: TeamSyncLocalThreadInput;
   }>,
+  syncLocalThreadGate: null as (() => Promise<void>) | null,
   detailAtoms: new Map<string, ReturnType<typeof Atom.make<unknown>>>(),
   playSound: vi.fn(),
   navigate: vi.fn(),
@@ -98,6 +99,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
               readonly input: TeamSyncLocalThreadInput;
             },
           );
+          const gate = mockState.syncLocalThreadGate;
+          if (gate !== null) {
+            await gate();
+          }
         }
         return { _tag: "Success", value: undefined };
       })) as never,
@@ -276,10 +281,13 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
     expect(mockState.playSound).toHaveBeenCalledTimes(3);
     expect(mockState.playSound).toHaveBeenLastCalledWith("input", expect.any(Function), "pulse");
   });
+});
 
-  it("keeps the detail subscription open when a local shell completes before the thread detail stream catches up", async () => {
+describe("TeamLocalThreadSyncCoordinator local-sync completion", () => {
+  it("keeps the detail subscription open across stale and in-flight syncs until the completed run is transmitted, then unsubscribes", async () => {
     vi.clearAllMocks();
     mockState.syncLocalThreadCalls = [];
+    mockState.syncLocalThreadGate = null;
     mockState.detailAtoms.clear();
 
     const localEnvId = EnvironmentId.make("env-local-sync");
@@ -301,6 +309,7 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
         mockState.environments = [];
         mockState.primaryEnvironmentId = null;
         mockState.syncLocalThreadCalls = [];
+        mockState.syncLocalThreadGate = null;
         mockState.detailAtoms.clear();
       },
     };
@@ -422,7 +431,12 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
       completedAt: null,
     });
 
-    // 2. Shell transitions to completed BEFORE the thread detail stream receives run.updated.
+    // 2. Shell transitions to completed while detail is still running; hold sync #2 in flight.
+    let releaseStaleSync!: () => void;
+    const staleSyncHeld = new Promise<void>((resolve) => {
+      releaseStaleSync = resolve;
+    });
+    mockState.syncLocalThreadGate = () => staleSyncHeld;
     mockState.threadShells = [
       makeShell("completed", "2026-09-13T07:01:00.000Z", "2026-09-13T07:01:00.000Z"),
     ];
@@ -430,7 +444,7 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
     await vi.waitFor(() => expect(mockState.syncLocalThreadCalls).toHaveLength(2));
     expect(mockState.syncLocalThreadCalls[1]?.input.runs[0]?.status).toBe("running");
 
-    // 3. Detail stream catches up with completed run -> subscription must still be active and sync it!
+    // 3. While stale sync #2 is still in flight, detail catches up with completed run.
     appAtomRegistry.set(
       detailAtom,
       AsyncResult.success({
@@ -451,11 +465,50 @@ describe("TeamLocalThreadSyncCoordinator note alert sounds", () => {
         }),
       }),
     );
+
+    // 4. Releasing stale sync #2 must NOT tear down the subscription before sync #3 sends completed.
+    mockState.syncLocalThreadGate = null;
+    releaseStaleSync();
     await vi.waitFor(() => expect(mockState.syncLocalThreadCalls).toHaveLength(3));
     expect(mockState.syncLocalThreadCalls[2]?.input.runs[0]).toMatchObject({
       id: runId,
       status: "completed",
       completedAt: "2026-09-13T07:01:00.000Z",
     });
+
+    // 5. Once settled sync #3 finishes, the detail subscription is released (no 4th sync on later detail changes).
+    await Promise.resolve();
+    await Promise.resolve();
+    appAtomRegistry.set(
+      detailAtom,
+      AsyncResult.success({
+        status: "live",
+        sequence: 3,
+        data: Option.some({
+          runs: [
+            {
+              id: runId,
+              ordinal: 1,
+              status: "completed",
+              userMessageId: "msg-1",
+              requestedAt: DateTime.makeUnsafe("2026-09-13T07:00:00.000Z"),
+              completedAt: DateTime.makeUnsafe("2026-09-13T07:01:00.000Z"),
+            },
+          ],
+          messages: [
+            {
+              id: "msg-after-unsubscribe",
+              role: "assistant",
+              text: "Late detail tick",
+              runId,
+              createdAt: DateTime.makeUnsafe("2026-09-13T07:01:01.000Z"),
+              updatedAt: DateTime.makeUnsafe("2026-09-13T07:01:01.000Z"),
+            },
+          ],
+        }),
+      }),
+    );
+    await Promise.resolve();
+    expect(mockState.syncLocalThreadCalls).toHaveLength(3);
   });
 });
