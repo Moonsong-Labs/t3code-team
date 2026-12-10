@@ -1825,12 +1825,6 @@ export const layer: Layer.Layer<
             actorLabel = Option.isSome(memberOpt)
               ? `team member: ${memberOpt.value.pseudo}`
               : "team member";
-            const recordOpt = yield* teamGitHubRepoOption.value
-              .getMemberCredential(teamTurnPrincipal.memberId)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isSome(recordOpt)) {
-              needsReconnect = recordOpt.value.needsReconnect === true;
-            }
           }
           const resolvedCred = Option.isSome(teamGitHubBrokerOption)
             ? yield* teamGitHubBrokerOption.value
@@ -1841,13 +1835,20 @@ export const layer: Layer.Layer<
                 })
                 .pipe(Effect.orElseSucceed(() => null))
             : null;
-          if (resolvedCred !== null && !needsReconnect) {
+          if (resolvedCred !== null) {
             const resolvedHost = safeGitHubHost(resolvedCred.apiBaseUrl);
             if (resolvedHost !== null) {
               connected = true;
               host = resolvedHost;
               login = resolvedCred.githubLogin;
               authMethod = resolvedCred.authMethod;
+            }
+          } else if (teamTurnPrincipal.kind === "member") {
+            const recordOpt = yield* teamGitHubRepoOption.value
+              .getMemberCredential(teamTurnPrincipal.memberId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(recordOpt)) {
+              needsReconnect = recordOpt.value.needsReconnect === true;
             }
           }
           teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({

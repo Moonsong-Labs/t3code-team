@@ -185,15 +185,16 @@ const make = Effect.gen(function* () {
         );
         if (team !== null) {
           const cred = team.credential;
-          const connected = cred !== null;
+          const resolvedHost = cred === null ? null : safeGitHubHost(cred.apiBaseUrl);
+          const connected = cred !== null && resolvedHost !== null;
           return {
             connected,
-            authMethod: cred?.authMethod ?? null,
+            authMethod: connected ? cred.authMethod : null,
             authorKind: team.authorKind,
-            login: cred?.githubLogin ?? null,
-            name: cred?.githubName ?? null,
-            email: cred?.githubEmail ?? null,
-            host: cred === null ? null : safeGitHubHost(cred.apiBaseUrl),
+            login: connected ? cred.githubLogin : null,
+            name: connected ? cred.githubName : null,
+            email: connected ? cred.githubEmail : null,
+            host: resolvedHost,
             defaultRepository: repo?.repository ?? null,
             ghCliInstalled,
             capabilities: {
@@ -204,7 +205,11 @@ const make = Effect.gen(function* () {
               pullRequestTools,
             },
             needsReconnect: team.needsReconnect,
-            hint: cred === null ? team.hint : null,
+            hint: connected
+              ? null
+              : cred === null
+                ? team.hint
+                : "The configured team GitHub server URL is invalid.",
           };
         }
         const host = input.host ?? repo?.host ?? "github.com";

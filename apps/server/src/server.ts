@@ -835,7 +835,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
   Layer.provideMerge(layerServerSettings),
-  Layer.provideMerge(layerSourceControlProviderRegistry),
+  Layer.provideMerge(
+    Layer.merge(
+      layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
+      layerSourceControlProviderRegistry,
+    ),
+  ),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
   Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),

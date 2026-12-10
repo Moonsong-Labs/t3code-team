@@ -105,12 +105,34 @@ export function safeGitHubHost(apiBaseUrl: string): string | null {
   }
 }
 
+const FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL = {
+  host: "unauthenticated.invalid",
+  token: Redacted.make(""),
+  apiBaseUrl: "https://unauthenticated.invalid",
+  credentialFingerprint: "team:unauthenticated",
+} as const;
+
+export function withFailClosedTeamGitHubCredential<A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return effect.pipe(
+    Effect.provideService(
+      GitHubRequestPolicy.PinnedGitHubCredential,
+      FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL,
+    ),
+    Effect.provideService(
+      SourceControlRateLimit.CredentialScope,
+      FAIL_CLOSED_TEAM_GITHUB_CREDENTIAL.credentialFingerprint,
+    ),
+  );
+}
+
 export function withResolvedTeamGitHubCredential<A, E, R>(
   cred: { readonly token: string; readonly apiBaseUrl: string },
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> {
   const host = safeGitHubHost(cred.apiBaseUrl);
-  if (host === null) return effect;
+  if (host === null) return withFailClosedTeamGitHubCredential(effect);
   const pinned = {
     host,
     token: Redacted.make(cred.token),
@@ -136,8 +158,14 @@ export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withC
         code: "capability_denied",
         message: resolved.hint,
       });
+    const host = safeGitHubHost(cred.apiBaseUrl);
+    if (host === null)
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "The configured team GitHub server URL is invalid.",
+      });
     const pinned = {
-      host: githubHost(cred.apiBaseUrl),
+      host,
       token: Redacted.make(cred.token),
       apiBaseUrl: cred.apiBaseUrl,
       credentialFingerprint: NodeCrypto.createHash("sha256").update(cred.token).digest("hex"),

@@ -728,6 +728,47 @@ describe("issue toolkit handlers", () => {
           key: "12",
           writable: true,
         });
+
+        // URL-based comment on an unrelated repo from a project that ALREADY owns T3Tools/T3Code succeeds with pinned team credential.
+        const commentCalls: Array<string> = [];
+        const commentLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              twoProjectsLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([
+                  {
+                    ...githubTracker,
+                    comment: ({ scope, key }: { readonly scope: string; readonly key: string }) => {
+                      commentCalls.push(`${scope}#${key}`);
+                      return Effect.void;
+                    },
+                  },
+                ]),
+              ),
+            ),
+          ),
+        );
+        const commentHarness = yield* makeHarness([], commentLayer);
+        yield* commentHarness
+          .call("comment_on_issue", {
+            url: "https://github.com/other/repo/issues/12",
+            body: "Cross-repo URL comment with team PAT",
+          })
+          .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned));
+        expect(commentCalls).toEqual(["other/repo#12"]);
+
+        // Strict host normalization strips :443 and rejects flag-like / trailing-dot hosts.
+        expect(IssueService.normalizeExplicitGitHubHost("github.com:443")).toBe("github.com");
+        expect(IssueService.normalizeExplicitGitHubHost("--help")).toBeNull();
+        expect(IssueService.normalizeExplicitGitHubHost("github.com.")).toBeNull();
       }),
   );
 

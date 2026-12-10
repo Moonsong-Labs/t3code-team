@@ -64,6 +64,7 @@ import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB_TRACKER = IssueTrackerKind.make("github");
 const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
+const RFC_HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const DEFAULT_LIST_LIMIT = 50;
 
 /** Strictly validates a bare `hostname` or `hostname:port` (no scheme, path, query, fragment, userinfo, or whitespace). */
@@ -85,14 +86,19 @@ export function normalizeExplicitGitHubHost(rawHost: string): string | null {
       parsed.pathname !== "/" ||
       parsed.search !== "" ||
       parsed.hash !== "" ||
-      parsed.hostname.length === 0
+      parsed.hostname.length === 0 ||
+      parsed.hostname.endsWith(".")
     ) {
       return null;
     }
+    const labels = parsed.hostname.split(".");
+    if (labels.some((label) => !RFC_HOSTNAME_LABEL.test(label))) {
+      return null;
+    }
+    const canonicalHost = parsed.host.toLowerCase();
     const defaultPortStripped = trimmed.replace(/:443$/, "");
-    return parsed.host.toLowerCase() === trimmed ||
-      parsed.host.toLowerCase() === defaultPortStripped
-      ? trimmed
+    return canonicalHost === trimmed || canonicalHost === defaultPortStripped
+      ? canonicalHost
       : null;
   } catch {
     return null;
@@ -609,11 +615,20 @@ const make = Effect.gen(function* () {
           const own = onHost.find(
             (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
           );
-          const served = own ?? onHost[0];
+          if (own !== undefined) {
+            return { ...own, scope, writable: true };
+          }
+          if (api !== null && ref.tracker === GITHUB_TRACKER) {
+            const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+            if (pinned !== null) {
+              return yield* requirePinnedGitHubProject(ref, api);
+            }
+          }
+          const served = onHost[0];
           if (served === undefined) {
             return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
           }
-          return { ...served, scope, writable: own !== undefined };
+          return { ...served, scope, writable: false };
         }),
       ),
     );
@@ -1141,7 +1156,7 @@ const make = Effect.gen(function* () {
       if (standalone === null) {
         if (tracker === GITHUB_TRACKER && preferredProjectId !== undefined) {
           const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-          if (GitHubRequestPolicy.matchesPinnedGitHubHost(link.host, pinned)) {
+          if (GitHubRequestPolicy.matchesPinnedGitHubHost(authority, pinned)) {
             const preferredOwn = serve(
               onTracker.filter(
                 (project) =>
@@ -1151,8 +1166,13 @@ const make = Effect.gen(function* () {
               ),
             );
             if (preferredOwn !== null) return preferredOwn.resolved;
+            const preferredExists = Option.isSome(
+              yield* projects
+                .getShell(preferredProjectId)
+                .pipe(Effect.orElseSucceed(() => Option.none())),
+            );
             const api = yield* registry.get(GITHUB_TRACKER);
-            if (api !== null) {
+            if (preferredExists && api !== null) {
               return {
                 projectId: preferredProjectId,
                 tracker: GITHUB_TRACKER,
@@ -1285,15 +1305,27 @@ const make = Effect.gen(function* () {
       }
       const effectiveHost = pinned?.host ?? normalizedHost;
       const api = yield* requireDirectGitHubApi();
-      // Preserve requireWritable in non-team mode when the project already owns a different git-forge repo.
+      // Preserve requireWritable in non-team mode when the project already owns a different git-forge repo
+      // (including forges without an issue-tracker driver, such as Bitbucket).
       let writable = pinned !== null;
       if (!writable && input.projectId !== undefined) {
-        const { supported } = yield* listProjects({ projectId: input.projectId });
+        const [{ supported, unimplemented }, projectOpt] = yield* Effect.all([
+          listProjects({ projectId: input.projectId }),
+          projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+        ]);
         const gitHostTrackers = supported.filter(
           (candidate) => !isStandaloneIssueTracker(candidate.api),
         );
+        const resolvedIdentity = Option.isSome(projectOpt)
+          ? (projectOpt.value.repositoryIdentity ??
+            (yield* repositoryIdentities
+              .resolve(projectOpt.value.workspaceRoot)
+              .pipe(Effect.orElseSucceed(() => null))))
+          : null;
+        const hasAnyGitForgeRemote =
+          unimplemented.size > 0 || gitHostTrackers.length > 0 || resolvedIdentity !== null;
         writable =
-          gitHostTrackers.length === 0 ||
+          !hasAnyGitForgeRemote ||
           gitHostTrackers.some(
             (candidate) =>
               candidate.tracker === GITHUB_TRACKER &&
