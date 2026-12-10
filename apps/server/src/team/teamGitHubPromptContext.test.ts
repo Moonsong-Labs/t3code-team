@@ -26,11 +26,14 @@ describe("formatTeamGitHubCapabilityBlock", () => {
 
     expect(block).toContain("## GitHub (team member: elois)");
     expect(block).toContain("connected to github.com as `librelois` (PAT)");
-    expect(block).toContain("GIT_AUTHOR_IDENT");
+    expect(block).toContain("GIT_AUTHOR_NAME");
+    expect(block).toContain("GIT_COMMITTER_EMAIL");
     expect(block).toContain('pass explicit `repository` ("owner/repo")');
     expect(block).toContain("`gh` is NOT installed on this host");
     expect(block).toContain("`github_status`");
     expect(block).toContain("`create_issue`");
+    expect(block).toContain("`unlink_issue`");
+    expect(block).toContain("`list_thread_issues`");
     expect(block).not.toContain("`pull_request_create`");
     expect(block).not.toContain("`ci_logs`");
   });
@@ -121,6 +124,15 @@ describe("ghCliAvailability", () => {
             }),
           ),
         ).toBe(true);
+        expect(
+          yield* isGhCliInstalled().pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: wrapperDir,
+              T3_TEAM_GH_BROKER_ENDPOINT: NodePath.join(wrapperDir, "s"),
+            }),
+          ),
+        ).toBe(false);
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }

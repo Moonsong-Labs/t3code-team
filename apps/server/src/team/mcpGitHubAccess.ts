@@ -85,7 +85,7 @@ export const resolveTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.re
   },
 );
 
-export function githubHost(apiBaseUrl: string) {
+function githubHost(apiBaseUrl: string) {
   const api = new URL(apiBaseUrl);
   const hostname = api.hostname.toLowerCase();
   const host =
@@ -95,6 +95,35 @@ export function githubHost(apiBaseUrl: string) {
         ? hostname.slice(4)
         : hostname;
   return api.port === "" ? host : `${host}:${api.port}`;
+}
+
+export function safeGitHubHost(apiBaseUrl: string): string | null {
+  try {
+    return githubHost(apiBaseUrl);
+  } catch {
+    return null;
+  }
+}
+
+export function withResolvedTeamGitHubCredential<A, E, R>(
+  cred: { readonly token: string; readonly apiBaseUrl: string },
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  const host = safeGitHubHost(cred.apiBaseUrl);
+  if (host === null) return effect;
+  const pinned = {
+    host,
+    token: Redacted.make(cred.token),
+    apiBaseUrl: cred.apiBaseUrl,
+    credentialFingerprint: NodeCrypto.createHash("sha256").update(cred.token).digest("hex"),
+  };
+  return effect.pipe(
+    Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned),
+    Effect.provideService(
+      SourceControlRateLimit.CredentialScope,
+      `team:${pinned.credentialFingerprint}`,
+    ),
+  );
 }
 
 export const withTeamTurnGitHubCredential = Effect.fn("TeamMcpGitHubAccess.withCredential")(
@@ -234,6 +263,7 @@ const PINNED_TOOLS = new Set([
   "comment_on_issue",
   "set_issue_state",
   "link_issue",
+  "unlink_issue",
   "link_pull_request",
   "link_pull_requests",
   "read_pull_request_guide",

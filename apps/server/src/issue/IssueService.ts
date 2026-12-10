@@ -63,7 +63,53 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const GITHUB_TRACKER = IssueTrackerKind.make("github");
+const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
 const DEFAULT_LIST_LIMIT = 50;
+
+/** Strictly validates a bare `hostname` or `hostname:port` (no scheme, path, query, fragment, userinfo, or whitespace). */
+export function normalizeExplicitGitHubHost(rawHost: string): string | null {
+  const trimmed = rawHost.trim().toLowerCase();
+  if (
+    trimmed.length === 0 ||
+    /\s/.test(trimmed) ||
+    /[/?#@\\]/.test(trimmed) ||
+    trimmed.includes("://")
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(`https://${trimmed}`);
+    if (
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.pathname !== "/" ||
+      parsed.search !== "" ||
+      parsed.hash !== "" ||
+      parsed.hostname.length === 0
+    ) {
+      return null;
+    }
+    const defaultPortStripped = trimmed.replace(/:443$/, "");
+    return parsed.host.toLowerCase() === trimmed ||
+      parsed.host.toLowerCase() === defaultPortStripped
+      ? trimmed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeExplicitGitHubRepository(rawRepository: string): string | null {
+  const trimmed = rawRepository.trim();
+  if (
+    !GITHUB_REPOSITORY_PATTERN.test(trimmed) ||
+    trimmed.endsWith("/.") ||
+    trimmed.endsWith("/..")
+  ) {
+    return null;
+  }
+  return trimmed;
+}
 const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
@@ -235,6 +281,7 @@ export class IssueService extends Context.Service<
     readonly createRepository: (input: {
       readonly host: string;
       readonly repository: string;
+      readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
@@ -244,6 +291,7 @@ export class IssueService extends Context.Service<
     readonly commentRepository: (input: {
       readonly host: string;
       readonly repository: string;
+      readonly projectId: ProjectId;
       readonly key: string;
       readonly body: string;
       readonly audience?: IssueCommentInput["audience"];
@@ -253,6 +301,7 @@ export class IssueService extends Context.Service<
     readonly setStateRepository: (input: {
       readonly host: string;
       readonly repository: string;
+      readonly projectId: ProjectId;
       readonly key: string;
       readonly state: string;
     }) => Effect.Effect<void, IssueError>;
@@ -480,12 +529,9 @@ const make = Effect.gen(function* () {
   const requirePinnedGitHubProject = Effect.fn("IssueService.requirePinnedGitHubProject")(
     function* (ref: IssueScopeRef, api: IssueTrackerApi) {
       const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-      const requestedHost = ref.host?.trim().toLowerCase();
-      if (
-        pinned === null ||
-        (requestedHost !== undefined &&
-          !GitHubRequestPolicy.matchesPinnedGitHubHost(requestedHost, pinned))
-      ) {
+      const requestedHost =
+        ref.host === undefined ? undefined : normalizeExplicitGitHubHost(ref.host);
+      if (ref.host !== undefined && requestedHost === null) {
         return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
       }
       const projectOpt = yield* projects.getShell(ref.projectId).pipe(
@@ -501,15 +547,37 @@ const make = Effect.gen(function* () {
       if (Option.isNone(projectOpt)) {
         return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
       }
-      return {
-        project: projectOpt.value,
-        api,
-        accountId: null,
-        tracker: GITHUB_TRACKER,
-        host: pinned.host,
-        scope: ref.scope.trim(),
-        writable: true,
-      } satisfies SupportedProject & { readonly writable: boolean };
+      if (pinned !== null) {
+        if (
+          requestedHost !== undefined &&
+          requestedHost !== null &&
+          !GitHubRequestPolicy.matchesPinnedGitHubHost(requestedHost, pinned)
+        ) {
+          return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+        }
+        return {
+          project: projectOpt.value,
+          api,
+          accountId: null,
+          tracker: GITHUB_TRACKER,
+          host: pinned.host,
+          scope: ref.scope.trim(),
+          writable: true,
+        } satisfies SupportedProject & { readonly writable: boolean };
+      }
+      // Personal/client read fallback for a project with no git remote: allow read-only github.com reads.
+      if (requestedHost === undefined || requestedHost === "github.com") {
+        return {
+          project: projectOpt.value,
+          api,
+          accountId: null,
+          tracker: GITHUB_TRACKER,
+          host: "github.com",
+          scope: ref.scope.trim(),
+          writable: false,
+        } satisfies SupportedProject & { readonly writable: boolean };
+      }
+      return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     },
   );
 
@@ -990,23 +1058,33 @@ const make = Effect.gen(function* () {
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
   });
 
-  /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
-  const parseOnProjectHost = (value: string) => {
+  /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it or the active pinned GitHub credential. */
+  const parseOnProjectHost = Effect.fn("IssueService.parseOnProjectHost")(function* (
+    value: string,
+  ) {
     const url = parseUrl(value);
-    if (url === null) return Effect.succeed(null);
-    return listProjects({ host: url.hostname, authority: url.host.toLowerCase() }).pipe(
-      Effect.map(({ supported }) => {
-        for (const project of supported) {
-          const parsed = sourceControlDefinitions.parseIssueUrl(
-            value,
-            SourceControlProviderKind.make(project.tracker),
-          );
-          if (parsed !== null) return parsed;
-        }
-        return null;
-      }),
-    );
-  };
+    if (url === null) return null;
+    const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+    if (GitHubRequestPolicy.matchesPinnedGitHubHost(url.host, pinned)) {
+      const parsed = sourceControlDefinitions.parseIssueUrl(
+        value,
+        SourceControlProviderKind.make("github"),
+      );
+      if (parsed !== null) return parsed;
+    }
+    const { supported } = yield* listProjects({
+      host: url.hostname,
+      authority: url.host.toLowerCase(),
+    });
+    for (const project of supported) {
+      const parsed = sourceControlDefinitions.parseIssueUrl(
+        value,
+        SourceControlProviderKind.make(project.tracker),
+      );
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  });
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
     function* (url, preferredProjectId) {
@@ -1061,24 +1139,33 @@ const make = Effect.gen(function* () {
         return { lender, served, resolved };
       };
       if (standalone === null) {
-        const found = serve(onTracker);
-        if (found === null) {
-          if (tracker === GITHUB_TRACKER && preferredProjectId !== undefined) {
-            const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-            if (GitHubRequestPolicy.matchesPinnedGitHubHost(link.host, pinned)) {
-              const api = yield* registry.get(GITHUB_TRACKER);
-              if (api !== null) {
-                return {
-                  projectId: preferredProjectId,
-                  tracker: GITHUB_TRACKER,
-                  host: pinned!.host,
-                  scope: link.scope,
-                  key: link.key,
-                  writable: true,
-                };
-              }
+        if (tracker === GITHUB_TRACKER && preferredProjectId !== undefined) {
+          const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+          if (GitHubRequestPolicy.matchesPinnedGitHubHost(link.host, pinned)) {
+            const preferredOwn = serve(
+              onTracker.filter(
+                (project) =>
+                  project.project.id === preferredProjectId &&
+                  (project.scope.toLowerCase() === scope ||
+                    project.scope.toLowerCase() === gitHost?.link.scopeAlias),
+              ),
+            );
+            if (preferredOwn !== null) return preferredOwn.resolved;
+            const api = yield* registry.get(GITHUB_TRACKER);
+            if (api !== null) {
+              return {
+                projectId: preferredProjectId,
+                tracker: GITHUB_TRACKER,
+                host: pinned!.host,
+                scope: link.scope,
+                key: link.key,
+                writable: true,
+              };
             }
           }
+        }
+        const found = serve(onTracker);
+        if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
             detail: `No project in T3 Code is on ${link.host}. Add a ${link.host} project or pass 'repository' ("owner/repo") directly.`,
@@ -1167,18 +1254,78 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const directBinding = (host: string, repository: string): ProjectTrackerBinding => ({
-    tracker: GITHUB_TRACKER,
-    host: host.trim().toLowerCase(),
-    scope: repository.trim(),
-    accountId: null,
-  });
+  const resolveDirectGitHubTarget = Effect.fn("IssueService.resolveDirectGitHubTarget")(
+    function* (input: {
+      readonly host: string;
+      readonly repository: string;
+      readonly projectId?: ProjectId | undefined;
+      readonly operation: string;
+      readonly requireWrite?: boolean;
+    }) {
+      const normalizedHost = normalizeExplicitGitHubHost(input.host);
+      if (normalizedHost === null) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Invalid GitHub host "${input.host}". Expected a bare hostname or hostname:port.`,
+        });
+      }
+      const normalizedRepo = normalizeExplicitGitHubRepository(input.repository);
+      if (normalizedRepo === null) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Invalid repository "${input.repository}". Expected "owner/repo".`,
+        });
+      }
+      const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+      if (pinned !== null && !GitHubRequestPolicy.matchesPinnedGitHubHost(normalizedHost, pinned)) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Active GitHub credential is scoped to "${pinned.host}" and cannot target host "${normalizedHost}".`,
+        });
+      }
+      const effectiveHost = pinned?.host ?? normalizedHost;
+      const api = yield* requireDirectGitHubApi();
+      // Preserve requireWritable in non-team mode when the project already owns a different git-forge repo.
+      let writable = pinned !== null;
+      if (!writable && input.projectId !== undefined) {
+        const { supported } = yield* listProjects({ projectId: input.projectId });
+        const gitHostTrackers = supported.filter(
+          (candidate) => !isStandaloneIssueTracker(candidate.api),
+        );
+        writable =
+          gitHostTrackers.length === 0 ||
+          gitHostTrackers.some(
+            (candidate) =>
+              candidate.tracker === GITHUB_TRACKER &&
+              candidate.host === effectiveHost &&
+              candidate.scope.toLowerCase() === normalizedRepo.toLowerCase(),
+          );
+      }
+      if (input.requireWrite === true && !writable) {
+        return yield* readOnly(input.operation);
+      }
+      return {
+        api,
+        writable,
+        binding: {
+          tracker: GITHUB_TRACKER,
+          host: effectiveHost,
+          scope: normalizedRepo,
+          accountId: null,
+        } satisfies ProjectTrackerBinding,
+      };
+    },
+  );
 
   const listRepository: IssueService["Service"]["listRepository"] = Effect.fn(
     "IssueService.listRepository",
   )(function* (input) {
-    const api = yield* requireDirectGitHubApi();
-    const binding = directBinding(input.host, input.repository);
+    const { api, binding } = yield* resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      projectId: input.projectId,
+      operation: "list",
+    });
     const page = yield* api
       .listIssues({
         cwd: "",
@@ -1230,8 +1377,12 @@ const make = Effect.gen(function* () {
   const detailRepository: IssueService["Service"]["detailRepository"] = Effect.fn(
     "IssueService.detailRepository",
   )(function* (input) {
-    const api = yield* requireDirectGitHubApi();
-    const binding = directBinding(input.host, input.repository);
+    const { api, binding, writable } = yield* resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      projectId: input.projectId,
+      operation: "detail",
+    });
     const credentialScope = yield* SourceControlRateLimit.CredentialScope;
     if (input.refresh === true) {
       yield* invalidateDetail(binding, input.key);
@@ -1257,7 +1408,7 @@ const make = Effect.gen(function* () {
       scope: binding.scope,
       projectId: input.projectId,
       projectTitle: input.projectTitle ?? binding.scope,
-      writable: true,
+      writable,
       capabilities: api.capabilities,
     };
   });
@@ -1265,8 +1416,11 @@ const make = Effect.gen(function* () {
   const linkMetadataRepository: IssueService["Service"]["linkMetadataRepository"] = Effect.fn(
     "IssueService.linkMetadataRepository",
   )(function* (input) {
-    const api = yield* requireDirectGitHubApi();
-    const binding = directBinding(input.host, input.repository);
+    const { api, binding } = yield* resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      operation: "detail",
+    });
     const read = api.getIssueLink ?? api.getIssue;
     return yield* read({
       cwd: "",
@@ -1280,12 +1434,17 @@ const make = Effect.gen(function* () {
   });
 
   const createRepository: IssueService["Service"]["createRepository"] = (input) =>
-    requireDirectGitHubApi().pipe(
-      Effect.flatMap((api) => {
+    resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      projectId: input.projectId,
+      operation: "create",
+      requireWrite: true,
+    }).pipe(
+      Effect.flatMap(({ api, binding }) => {
         if (api.create === undefined || !api.capabilities.create) {
           return Effect.fail(unsupported("create", "filing issues"));
         }
-        const binding = directBinding(input.host, input.repository);
         return api
           .create({
             cwd: "",
@@ -1301,8 +1460,14 @@ const make = Effect.gen(function* () {
     );
 
   const commentRepository: IssueService["Service"]["commentRepository"] = (input) =>
-    requireDirectGitHubApi().pipe(
-      Effect.flatMap((api) => {
+    resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      projectId: input.projectId,
+      operation: "comment",
+      requireWrite: true,
+    }).pipe(
+      Effect.flatMap(({ api, binding }) => {
         if (input.body.trim().length === 0) {
           return Effect.fail(
             new IssueOperationError({ operation: "comment", detail: "A comment needs some text." }),
@@ -1314,7 +1479,6 @@ const make = Effect.gen(function* () {
         if (api.comment === undefined || !api.capabilities.comment) {
           return Effect.fail(unsupported("comment", "comments"));
         }
-        const binding = directBinding(input.host, input.repository);
         return api
           .comment({
             cwd: "",
@@ -1332,12 +1496,17 @@ const make = Effect.gen(function* () {
     );
 
   const setStateRepository: IssueService["Service"]["setStateRepository"] = (input) =>
-    requireDirectGitHubApi().pipe(
-      Effect.flatMap((api) => {
+    resolveDirectGitHubTarget({
+      host: input.host,
+      repository: input.repository,
+      projectId: input.projectId,
+      operation: "setState",
+      requireWrite: true,
+    }).pipe(
+      Effect.flatMap(({ api, binding }) => {
         if (api.setState === undefined) {
           return Effect.fail(unsupported("setState", "changing an issue's state"));
         }
-        const binding = directBinding(input.host, input.repository);
         return api
           .setState({
             cwd: "",

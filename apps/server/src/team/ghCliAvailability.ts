@@ -39,11 +39,16 @@ export const isGhCliInstalled = Effect.fn("TeamGitHub.isGhCliInstalled")(functio
 ) {
   const platform = yield* HostProcess.Platform;
   const env = yield* HostProcess.Environment;
+  const brokerEndpoint = env.T3_TEAM_GH_BROKER_ENDPOINT?.trim();
+  const brokerExcludeDirs =
+    brokerEndpoint && brokerEndpoint.length > 0 && !brokerEndpoint.startsWith("http")
+      ? [NodePath.dirname(brokerEndpoint), NodePath.join(NodePath.dirname(brokerEndpoint), "bin")]
+      : [];
   return (
     findHostGhBinary({
       platform,
       pathEnv: env.PATH ?? "",
-      excludeDirs,
+      excludeDirs: [...(excludeDirs ?? []), ...brokerExcludeDirs],
     }) !== null
   );
 });

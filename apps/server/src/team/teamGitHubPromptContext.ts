@@ -19,7 +19,7 @@ function formatAuthMethod(authMethod: string | null): string {
     case "github_app":
       return "GitHub App";
     default:
-      return authMethod ?? "token";
+      return authMethod === null ? "token" : sanitizeInline(authMethod) || "token";
   }
 }
 
@@ -36,6 +36,8 @@ const BASE_GITHUB_MCP_TOOLS = [
   "comment_on_issue",
   "set_issue_state",
   "link_issue",
+  "unlink_issue",
+  "list_thread_issues",
 ] as const;
 
 const FORGE_PULL_REQUEST_MCP_TOOLS = [
@@ -64,7 +66,7 @@ export function formatTeamGitHubCapabilityBlock(input: TeamGitHubCapabilityBlock
       : "- Auth: not connected. Connect GitHub in Settings → Teams → Providers & GitHub.";
 
   const gitLine = input.connected
-    ? "- Git: HTTPS credentials and `GIT_AUTHOR_IDENT` / `GIT_COMMITTER_IDENT` are injected automatically by T3's git broker. Use standard `git` commands over HTTPS; do not look for `git config user.name` or tokens."
+    ? "- Git: HTTPS credentials and `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL` / `GIT_COMMITTER_NAME` / `GIT_COMMITTER_EMAIL` are injected automatically by T3's git broker. Use standard `git` commands over HTTPS; do not look for `git config user.name` or tokens."
     : "- Git: no GitHub credentials are active for this turn. Do not run `gh auth login` or rely on ambient `GH_TOKEN`.";
 
   const repoLine =

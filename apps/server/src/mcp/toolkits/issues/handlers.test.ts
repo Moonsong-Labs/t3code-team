@@ -14,9 +14,11 @@ import {
   IssueTrackerError,
   type StandaloneIssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
@@ -614,6 +616,118 @@ describe("issue toolkit handlers", () => {
           "comment:Moonsong-Labs/solana-tsv#12",
           "state:Moonsong-Labs/solana-tsv#12:closed",
         ]);
+
+        const badHost = yield* harness
+          .call("create_issue", {
+            repository: "Moonsong-Labs/solana-tsv",
+            host: "evil.example/x#",
+            title: "Bad host",
+          })
+          .pipe(Effect.flip);
+        expect(badHost).toMatchObject({ _tag: "IssueOperationError" });
+        expect(badHost.message).toContain("Invalid GitHub host");
+      }),
+  );
+
+  it.effect(
+    "enforces requireWritable for unrelated explicit repos in non-team mode and resolves URLs on no-remote team projects even when another project has a GitHub remote",
+    () =>
+      Effect.gen(function* () {
+        const noRemoteId = ProjectId.make("project-no-remote");
+        const noRemoteProject: OrchestrationProjectShell = {
+          ...project,
+          id: noRemoteId,
+          title: "Stub",
+          repositoryIdentity: null,
+        };
+        const twoProjectsLayer = Layer.mock(ProjectService.ProjectService)({
+          getShell: (id) =>
+            Effect.succeed(
+              id === PROJECT_ID
+                ? Option.some(project)
+                : id === noRemoteId
+                  ? Option.some(noRemoteProject)
+                  : Option.none(),
+            ),
+          listShells: () => Effect.succeed([project, noRemoteProject]),
+        });
+        const githubTracker = {
+          kind: GITHUB,
+          capabilities: detail.capabilities,
+          getViewer: () => Effect.succeed("librelois"),
+          listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+          getIssue: ({ scope, key }: { readonly scope: string; readonly key: string }) =>
+            Effect.succeed({
+              ...detail,
+              reactions: [],
+              key,
+              displayKey: `#${key}`,
+              url: `https://github.com/${scope}/issues/${key}`,
+            }),
+          getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+          create: ({ scope }: { readonly scope: string }) =>
+            Effect.succeed({
+              key: "99",
+              displayKey: "#99",
+              url: `https://github.com/${scope}/issues/99`,
+            }),
+        };
+        const issueLayer = IssueService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              twoProjectsLayer,
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                resolve: () => Effect.succeed(null),
+              }),
+              Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                list: () => Effect.succeed(new Map()),
+              }),
+              Layer.succeed(
+                IssueTrackerRegistry.IssueTrackerRegistry,
+                IssueTrackerRegistry.fromTrackers([githubTracker]),
+              ),
+            ),
+          ),
+        );
+        const harness = yield* makeHarness([], issueLayer);
+
+        // Non-team mode on a project that owns T3Tools/T3Code cannot write to an unrelated repo.
+        const refused = yield* harness
+          .call("create_issue", {
+            repository: "other/repo",
+            title: "Should be read-only",
+          })
+          .pipe(Effect.flip);
+        expect(refused).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+
+        // With a pinned team GitHub credential, cross-repo explicit writes and URL resolution on a no-remote project succeed without borrowing project-1.
+        const pinned = {
+          host: "github.com",
+          token: Redacted.make("ghp_test"),
+          apiBaseUrl: "https://api.github.com",
+          credentialFingerprint: "fp-test",
+        };
+        const created = yield* harness
+          .call("create_issue", {
+            repository: "other/repo",
+            title: "Allowed with team PAT",
+          })
+          .pipe(Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned));
+        expect(created).toMatchObject({ scope: "other/repo", key: "99" });
+
+        const resolved = yield* IssueService.IssueService.pipe(
+          Effect.flatMap((svc) =>
+            svc.resolveUrl("https://github.com/other/repo/issues/12", noRemoteId),
+          ),
+          Effect.provide(issueLayer),
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, pinned),
+        );
+        expect(resolved).toMatchObject({
+          projectId: noRemoteId,
+          scope: "other/repo",
+          key: "12",
+          writable: true,
+        });
       }),
   );
 

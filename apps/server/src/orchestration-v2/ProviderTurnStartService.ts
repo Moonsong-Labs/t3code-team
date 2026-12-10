@@ -103,7 +103,7 @@ import * as TeamAssetsRepository from "../team/TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "../team/TeamGitHubBroker.ts";
 import * as TeamGitHubRepository from "../team/TeamGitHubRepository.ts";
 import { isGhCliInstalled } from "../team/ghCliAvailability.ts";
-import { githubHost } from "../team/mcpGitHubAccess.ts";
+import { safeGitHubHost } from "../team/mcpGitHubAccess.ts";
 import { formatTeamGitHubCapabilityBlock } from "../team/teamGitHubPromptContext.ts";
 import { claimScheduledRunnerTurn } from "../team/RunnerTurnStart.ts";
 import { TeamRepository } from "../team/TeamRepository.ts";
@@ -1707,6 +1707,7 @@ export const layer: Layer.Layer<
         runnerPlan?.authorKind ?? (isScheduledAutomationRun ? "team_automation" : "member");
       let matchedRemoteTeamBinding =
         runnerPlan !== null || (!isTeamConfigured && teamPrep.teamId !== null);
+      let matchedLocalBindingTeamType: "professional" | "personal" | null = null;
       let remoteGitHubLeasePlan: {
         readonly teamServerUrl: string;
         readonly environmentId: EnvironmentId;
@@ -1740,6 +1741,7 @@ export const layer: Layer.Layer<
         );
         if (matchedBinding !== undefined) {
           matchedRemoteTeamBinding = true;
+          matchedLocalBindingTeamType = matchedBinding.teamType;
           if (
             matchedBinding.tokenSecretKey !== null &&
             Option.isSome(secretStoreOption) &&
@@ -1823,27 +1825,29 @@ export const layer: Layer.Layer<
             actorLabel = Option.isSome(memberOpt)
               ? `team member: ${memberOpt.value.pseudo}`
               : "team member";
-            if (Option.isSome(teamGitHubRepoOption)) {
-              const recordOpt = yield* teamGitHubRepoOption.value
-                .getMemberCredential(teamTurnPrincipal.memberId)
-                .pipe(Effect.orElseSucceed(() => Option.none()));
-              if (Option.isSome(recordOpt)) {
-                needsReconnect = recordOpt.value.needsReconnect === true;
-                connected = !needsReconnect;
-                host = githubHost(recordOpt.value.apiBaseUrl);
-                login = recordOpt.value.githubLogin;
-                authMethod = recordOpt.value.authMethod;
-              }
-            }
-          } else if (Option.isSome(teamGitHubRepoOption)) {
             const recordOpt = yield* teamGitHubRepoOption.value
-              .getAutomationCredential(workspaceOpt.value.id)
+              .getMemberCredential(teamTurnPrincipal.memberId)
               .pipe(Effect.orElseSucceed(() => Option.none()));
             if (Option.isSome(recordOpt)) {
+              needsReconnect = recordOpt.value.needsReconnect === true;
+            }
+          }
+          const resolvedCred = Option.isSome(teamGitHubBrokerOption)
+            ? yield* teamGitHubBrokerOption.value
+                .resolveMcpCredential({
+                  authorKind: teamTurnPrincipal.kind,
+                  authorMemberId:
+                    teamTurnPrincipal.kind === "member" ? teamTurnPrincipal.memberId : null,
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
+          if (resolvedCred !== null && !needsReconnect) {
+            const resolvedHost = safeGitHubHost(resolvedCred.apiBaseUrl);
+            if (resolvedHost !== null) {
               connected = true;
-              host = githubHost(recordOpt.value.apiBaseUrl);
-              login = recordOpt.value.githubLogin;
-              authMethod = recordOpt.value.authMethod;
+              host = resolvedHost;
+              login = resolvedCred.githubLogin;
+              authMethod = resolvedCred.authMethod;
             }
           }
           teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
@@ -1858,21 +1862,32 @@ export const layer: Layer.Layer<
             hasPullRequestTools: forgeToolsAvailable ?? projectGitHubRepo !== null,
           });
         }
-      } else if (matchedRemoteTeamBinding && remoteGitHubLeasePlan !== null) {
-        const remoteBindingOpt =
-          runnerPlan === null && teamPrep.teamId !== null && Option.isSome(teamAssetsRepoOption)
-            ? yield* teamAssetsRepoOption.value
-                .getLocalBinding(teamPrep.teamId)
-                .pipe(Effect.orElseSucceed(() => Option.none()))
-            : Option.none();
-        if (Option.isNone(remoteBindingOpt) || remoteBindingOpt.value.teamType !== "personal") {
-          const identity = remoteGitHubLeasePlan.issued?.identity ?? null;
+      } else if (matchedRemoteTeamBinding) {
+        let isPersonalRemoteTeam = matchedLocalBindingTeamType === "personal";
+        if (
+          !isPersonalRemoteTeam &&
+          matchedLocalBindingTeamType === null &&
+          runnerPlan === null &&
+          teamPrep.teamId !== null &&
+          Option.isSome(teamAssetsRepoOption)
+        ) {
+          const remoteBindingOpt = yield* teamAssetsRepoOption.value
+            .getLocalBinding(teamPrep.teamId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          isPersonalRemoteTeam =
+            Option.isSome(remoteBindingOpt) && remoteBindingOpt.value.teamType === "personal";
+        }
+        if (!isPersonalRemoteTeam) {
+          const identity = remoteGitHubLeasePlan?.issued?.identity ?? null;
+          const resolvedHost = identity === null ? null : safeGitHubHost(identity.apiBaseUrl);
           const connected =
-            remoteGitHubLeasePlan.issued?.hasCredential === true && identity !== null;
+            remoteGitHubLeasePlan?.issued?.hasCredential === true &&
+            identity !== null &&
+            resolvedHost !== null;
           teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
             actorLabel: remoteAuthorKind === "team_automation" ? "team automation" : "team member",
             connected,
-            host: identity === null ? null : githubHost(identity.apiBaseUrl),
+            host: resolvedHost,
             login: identity?.githubLogin ?? null,
             authMethod: identity?.authMethod ?? null,
             needsReconnect: false,

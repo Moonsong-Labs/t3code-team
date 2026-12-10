@@ -697,6 +697,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            ...(input.runtimePolicy.forgeToolsAvailable === undefined
+              ? {}
+              : { forgeToolsAvailable: input.runtimePolicy.forgeToolsAvailable }),
           });
           const resolvedAgentDir =
             sandboxPiAgentDir !== undefined ? path.resolve(sandboxPiAgentDir) : undefined;

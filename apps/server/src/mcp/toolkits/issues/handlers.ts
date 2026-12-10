@@ -33,7 +33,6 @@ import {
 } from "./tools.ts";
 
 const GITHUB_TRACKER = IssueTrackerKind.make("github");
-const GITHUB_REPOSITORY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
 
 /** A resolved reference, with the host the link stores and whether it may be written. */
 interface ResolvedTarget extends IssueRef {
@@ -79,27 +78,36 @@ const make = Effect.gen(function* () {
       readonly operation: string;
     }) {
       yield* McpInvocationContext.requireMcpCapability("issues");
-      const repository = input.repository.trim();
-      if (
-        !GITHUB_REPOSITORY_PATTERN.test(repository) ||
-        repository.endsWith("/.") ||
-        repository.endsWith("/..")
-      ) {
+      const repository = IssueService.normalizeExplicitGitHubRepository(input.repository);
+      if (repository === null) {
         return yield* new IssueOperationError({
           operation: input.operation,
           detail: `Invalid repository "${input.repository}". Expected "owner/repo".`,
         });
       }
-      if (input.projectId !== undefined) {
-        const requestedProjectId = input.projectId;
-        yield* TeamMcpAccess.assertCanAccessProject(requestedProjectId).pipe(
-          Effect.mapError(() => new IssueProjectNotFoundError({ projectId: requestedProjectId })),
-        );
+      const requestedHost =
+        input.host === undefined ? undefined : IssueService.normalizeExplicitGitHubHost(input.host);
+      if (input.host !== undefined && requestedHost === null) {
+        return yield* new IssueOperationError({
+          operation: input.operation,
+          detail: `Invalid GitHub host "${input.host}". Expected a bare hostname or hostname:port.`,
+        });
+      }
+      const projectId = input.projectId ?? (yield* callerThread())?.projectId;
+      if (projectId === undefined) return yield* new IssueProjectRequiredError();
+      yield* TeamMcpAccess.assertCanAccessProject(projectId).pipe(
+        Effect.mapError(() => new IssueProjectNotFoundError({ projectId })),
+      );
+      const projectOpt = yield* projects
+        .getShell(projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(projectOpt)) {
+        return yield* new IssueProjectNotFoundError({ projectId });
       }
       const pinned = yield* GitHubRequestPolicy.PinnedGitHubCredential;
-      const requestedHost = input.host?.trim().toLowerCase();
       if (
         requestedHost !== undefined &&
+        requestedHost !== null &&
         pinned !== null &&
         !GitHubRequestPolicy.matchesPinnedGitHubHost(requestedHost, pinned)
       ) {
@@ -109,14 +117,9 @@ const make = Effect.gen(function* () {
         });
       }
       const host = requestedHost ?? pinned?.host ?? "github.com";
-      const projectId =
-        input.projectId ?? (yield* callerThread())?.projectId ?? ProjectId.make("github");
-      const projectTitle = Option.getOrUndefined(
-        yield* projects.getShell(projectId).pipe(Effect.orElseSucceed(() => Option.none())),
-      )?.title;
       return {
         projectId,
-        ...(projectTitle === undefined ? {} : { projectTitle }),
+        projectTitle: projectOpt.value.title,
         tracker: GITHUB_TRACKER,
         host,
         scope: repository,
@@ -400,6 +403,7 @@ const make = Effect.gen(function* () {
           const created = yield* issues.createRepository({
             host: explicit.host,
             repository: explicit.scope,
+            projectId: explicit.projectId,
             title: input.title,
             body: input.body ?? "",
             labels: input.labels ?? [],
@@ -438,6 +442,7 @@ const make = Effect.gen(function* () {
           yield* issues.commentRepository({
             host: target.host,
             repository: target.scope,
+            projectId: target.projectId,
             key: target.key,
             body: input.body,
             audience: input.audience,
@@ -455,6 +460,7 @@ const make = Effect.gen(function* () {
           yield* issues.setStateRepository({
             host: target.host,
             repository: target.scope,
+            projectId: target.projectId,
             key: target.key,
             state: input.state,
           });

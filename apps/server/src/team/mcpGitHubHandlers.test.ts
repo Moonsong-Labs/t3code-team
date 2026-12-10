@@ -350,6 +350,20 @@ describe("team GitHub MCP tools", () => {
         });
         expect(restCalls).toEqual([]);
 
+        const invalidRepo = yield* toolkit
+          .handle("github_search", { query: "is:open", repository: "bad/repo extra:term" })
+          .pipe(
+            Stream.unwrap,
+            Stream.runCollect,
+            Effect.provideService(McpInvocationContext.McpInvocationContext, ctx),
+          );
+        expect(invalidRepo.at(-1)?.result).toMatchObject({
+          _tag: "OrchestratorMcpFailure",
+          code: "invalid_request",
+          message: expect.stringContaining("Invalid repository"),
+        });
+        expect(restCalls).toEqual([]);
+
         const explicitRepo = yield* toolkit
           .handle("github_search", { query: "is:open", repository: "Moonsong-Labs/solana-tsv" })
           .pipe(
