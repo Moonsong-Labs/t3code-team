@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -32,12 +33,23 @@ import {
   parseGitCloneProgressLine,
   type GitCloneProgressLine,
 } from "../project/gitCloneProgress.ts";
+import {
+  parseConfiguredRemoteUrls,
+  parseRemoteFetchUrls,
+} from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import {
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  withoutRemoteUrlCredentials,
+} from "@t3tools/shared/cloneUrl";
+import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import * as ProcessRunner from "../processRunner.ts";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -51,6 +63,10 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
+    readonly validateExistingClone: (input: {
+      readonly destinationPath: string;
+      readonly remoteUrl: string;
+    }) => Effect.Effect<SourceControlValidatedExistingClone, SourceControlRepositoryError>;
     readonly cloneRepository: (
       input: SourceControlCloneRepositoryInput,
       options?: SourceControlCloneOptions,
@@ -69,6 +85,11 @@ export interface SourceControlPreparedClone {
   readonly remoteUrl: string;
   readonly cloneUrl: string;
   readonly repository: SourceControlRepositoryInfo | null;
+}
+
+export interface SourceControlValidatedExistingClone {
+  readonly destinationPath: string;
+  readonly repoRoot: string;
 }
 
 export interface SourceControlCloneOptions {
@@ -262,6 +283,7 @@ export const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
   const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
+  const processRunnerOption = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
 
   const ensureConcreteProvider = (input: {
     readonly operation: string;
@@ -387,6 +409,196 @@ export const make = Effect.gen(function* () {
       repository,
     } satisfies SourceControlPreparedClone;
   });
+
+  const SSH_REMOTE =
+    /^((?:ssh:\/\/)?)((?:[^-@/:][^@/:]*@)?)([A-Za-z0-9][A-Za-z0-9._-]*)([:/].*)$/su;
+  const SSH_HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/u;
+  const IPV4 = /^[\d.]+$/u;
+
+  const resolveSshAliasRemoteUrl = Effect.fn(
+    "SourceControlRepositoryService.resolveSshAliasRemoteUrl",
+  )(function* (remoteUrl: string) {
+    if (Option.isNone(processRunnerOption)) return remoteUrl;
+    const match = isSshRemoteUrl(remoteUrl) ? SSH_REMOTE.exec(remoteUrl.trim()) : null;
+    if (!match) return remoteUrl;
+    const [, scheme = "", user = "", host = "", rest = ""] = match;
+    if (sourceControlDefinitions.findByPublicHost(host)) return remoteUrl;
+    const result = yield* processRunnerOption.value
+      .run({
+        command: "ssh",
+        args: ["-G", `${user}${host}`],
+        timeout: Duration.seconds(5),
+        maxOutputBytes: 64_000,
+        outputMode: "truncate",
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(Effect.option);
+    if (result._tag === "None" || result.value.code !== 0) return remoteUrl;
+    const hostName = result.value.stdout
+      .split("\n")
+      .find((line) => line.startsWith("hostname "))
+      ?.slice("hostname ".length)
+      .trim()
+      .toLowerCase();
+    if (
+      hostName === undefined ||
+      !SSH_HOST_NAME.test(hostName) ||
+      IPV4.test(hostName) ||
+      hostName === host.toLowerCase() ||
+      (host.includes(".") && !sourceControlDefinitions.findByPublicHost(hostName))
+    ) {
+      return remoteUrl;
+    }
+    return `${scheme}${user}${hostName}${rest}`;
+  });
+
+  const validateExistingClone = Effect.fn("SourceControlRepositoryService.validateExistingClone")(
+    function* (input: { readonly destinationPath: string; readonly remoteUrl: string }) {
+      const unknownProvider = SourceControlProviderKind.make("unknown");
+      const expectedRemoteRaw = input.remoteUrl.trim();
+      if (expectedRemoteRaw.length === 0) {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "Project remote URL is missing.",
+        });
+      }
+      const normalizedDestination = yield* normalizeDestinationPath(input.destinationPath);
+      const stat = yield* fileSystem.stat(normalizedDestination).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new SourceControlRepositoryError({
+              operation: "attachExistingClone",
+              provider: unknownProvider,
+              detail: "Could not inspect the selected folder.",
+              cause,
+            }),
+        ),
+      );
+      if (stat === null) {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "The selected folder does not exist.",
+        });
+      }
+      if (stat.type !== "Directory") {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "The selected path is not a directory.",
+        });
+      }
+
+      const topLevelResult = yield* git
+        .execute({
+          operation: "SourceControlRepositoryService.validateExistingClone.topLevel",
+          cwd: normalizedDestination,
+          args: ["rev-parse", "--show-toplevel"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new SourceControlRepositoryError({
+                operation: "attachExistingClone",
+                provider: unknownProvider,
+                detail: "The selected folder is not a git repository.",
+                cause,
+              }),
+          ),
+        );
+      const repoRoot = topLevelResult.stdout.replace(/\r?\n$/, "");
+      if (repoRoot.length === 0) {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "The selected folder is not a git repository.",
+        });
+      }
+
+      const [remoteVerbose, remoteConfig] = yield* Effect.all(
+        [
+          git
+            .execute({
+              operation: "SourceControlRepositoryService.validateExistingClone.remotes",
+              cwd: repoRoot,
+              args: ["remote", "-v"],
+            })
+            .pipe(Effect.option),
+          git
+            .execute({
+              operation: "SourceControlRepositoryService.validateExistingClone.remoteConfig",
+              cwd: repoRoot,
+              args: ["config", "--get-regexp", "^remote\\..*\\.url$"],
+            })
+            .pipe(Effect.option),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      const configuredUrls = Option.isSome(remoteConfig)
+        ? parseConfiguredRemoteUrls(remoteConfig.value.stdout)
+        : new Map<string, string>();
+      const candidateUrls = new Set<string>();
+      if (Option.isSome(remoteVerbose)) {
+        for (const url of parseRemoteFetchUrls(
+          remoteVerbose.value.stdout,
+          configuredUrls,
+        ).values()) {
+          candidateUrls.add(url);
+        }
+      } else {
+        for (const url of configuredUrls.values()) {
+          candidateUrls.add(withoutRemoteUrlCredentials(url));
+        }
+      }
+
+      if (candidateUrls.size === 0) {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "This git repository has no remotes configured.",
+        });
+      }
+
+      const expectedClean = withoutRemoteUrlCredentials(expectedRemoteRaw);
+      const expectedResolved = yield* resolveSshAliasRemoteUrl(expectedClean);
+      const expectedKeys = new Set([
+        sourceControlDefinitions.repositoryKeyFromRemote(expectedClean),
+        normalizeGitRemoteUrl(expectedClean),
+        sourceControlDefinitions.repositoryKeyFromRemote(expectedResolved),
+        normalizeGitRemoteUrl(expectedResolved),
+      ]);
+
+      let matched = false;
+      for (const candidateUrl of candidateUrls) {
+        const resolvedUrl = yield* resolveSshAliasRemoteUrl(candidateUrl);
+        if (
+          expectedKeys.has(sourceControlDefinitions.repositoryKeyFromRemote(candidateUrl)) ||
+          expectedKeys.has(normalizeGitRemoteUrl(candidateUrl)) ||
+          expectedKeys.has(sourceControlDefinitions.repositoryKeyFromRemote(resolvedUrl)) ||
+          expectedKeys.has(normalizeGitRemoteUrl(resolvedUrl))
+        ) {
+          matched = true;
+          break;
+        }
+      }
+
+      if (!matched) {
+        return yield* new SourceControlRepositoryError({
+          operation: "attachExistingClone",
+          provider: unknownProvider,
+          detail: "No git remote in this folder matches the project's remote repository.",
+        });
+      }
+
+      return {
+        destinationPath: normalizedDestination,
+        repoRoot,
+      } satisfies SourceControlValidatedExistingClone;
+    },
+  );
 
   // Git and git-lfs print nothing while one object downloads, so a healthy transfer reads as a
   // stall. Its partial files growing are the only sign of life a plain clone gives.
@@ -691,6 +903,11 @@ export const make = Effect.gen(function* () {
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),
         ),
+      );
+    }),
+    validateExistingClone: Effect.fnUntraced(function* (input) {
+      return yield* validateExistingClone(input).pipe(
+        mapRepositoryError("attachExistingClone", SourceControlProviderKind.make("unknown")),
       );
     }),
     cloneRepository: Effect.fnUntraced(function* (input, options) {

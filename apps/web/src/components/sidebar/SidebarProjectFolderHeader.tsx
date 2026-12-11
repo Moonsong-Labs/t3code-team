@@ -1,9 +1,22 @@
-import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
-import { useTeamEnvironmentState } from "~/state/team";
+import {
+  canCurrentMemberExecuteOnTeamHost,
+  isTeamHubOnlyServerConfig,
+  isTeamThreadUnreadIndicatorEligible,
+  resolveCorrelatedLocalSyncedTeamThread,
+  resolveOwningTeamEnvironment,
+  type TeamEnvironmentState,
+} from "@t3tools/client-runtime/team";
+import { useTeamStatesByEnvironment } from "~/state/team";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useEnvironmentScope } from "~/state/session";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type ContextMenuSource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
@@ -36,6 +49,46 @@ export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
 }
 
+export function canCreateOrSetupThreadForProjectGroup(input: {
+  readonly group: SidebarProjectSnapshot;
+  readonly teamStatesByEnvironment: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+  readonly hubOnlyEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly canSetupLocalCloneOnPrimary: boolean;
+}): boolean {
+  const {
+    group,
+    teamStatesByEnvironment,
+    hubOnlyEnvironmentIds,
+    primaryEnvironmentId,
+    canSetupLocalCloneOnPrimary,
+  } = input;
+  if (
+    !hubOnlyEnvironmentIds.has(group.environmentId) &&
+    canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(group.environmentId))
+  ) {
+    return true;
+  }
+  if (
+    group.memberProjects.some(
+      (member) =>
+        member.environmentId !== group.environmentId &&
+        !hubOnlyEnvironmentIds.has(member.environmentId) &&
+        canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(member.environmentId)),
+    )
+  ) {
+    return true;
+  }
+  return (
+    canSetupLocalCloneOnPrimary &&
+    primaryEnvironmentId !== null &&
+    primaryEnvironmentId !== group.environmentId &&
+    Boolean(
+      group.repositoryIdentity?.origin?.remoteUrl ?? group.repositoryIdentity?.locator.remoteUrl,
+    )
+  );
+}
+
 /**
  * A project folder in the boring sidebar. It reads like a shelf header: a trailing
  * count and chevron, with the count only while closed and a status dot whenever hidden
@@ -56,22 +109,66 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
-  const teamState = useTeamEnvironmentState(group.environmentId);
-  const canCreateThread = canCurrentMemberExecuteOnTeamHost(teamState);
+  const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { presentationById } = useEnvironments();
+  const canWriteLocalSourceControl = useEnvironmentScope(
+    primaryEnvironmentId,
+    AuthSourceControlWriteScope,
+  );
+  const primaryEnv =
+    primaryEnvironmentId !== null ? (presentationById.get(primaryEnvironmentId) ?? null) : null;
+  const hubOnlyEnvironmentIds = new Set(
+    Array.from(presentationById.entries())
+      .filter(([, env]) => isTeamHubOnlyServerConfig(env.serverConfig))
+      .map(([environmentId]) => environmentId),
+  );
+  const canSetupLocalCloneOnPrimary =
+    primaryEnv !== null &&
+    primaryEnv.connection.phase === "connected" &&
+    primaryEnv.serverConfig !== null &&
+    !isTeamHubOnlyServerConfig(primaryEnv.serverConfig) &&
+    canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(primaryEnvironmentId!)) &&
+    canWriteLocalSourceControl;
+  const canCreateThread = canCreateOrSetupThreadForProjectGroup({
+    group,
+    teamStatesByEnvironment,
+    hubOnlyEnvironmentIds,
+    primaryEnvironmentId,
+    canSetupLocalCloneOnPrimary,
+  });
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
   const dot = hasHiddenThreads
     ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
+        hiddenThreads.map((thread) => {
+          const owningState =
+            resolveOwningTeamEnvironment({
+              environmentId: thread.environmentId,
+              teamStates: teamStatesByEnvironment,
+            })?.teamState ??
+            resolveCorrelatedLocalSyncedTeamThread({
+              environmentId: thread.environmentId,
+              teamStates: teamStatesByEnvironment,
+              threadId: thread.id,
+            })?.teamState;
+          const allowUnread = isTeamThreadUnreadIndicatorEligible({
+            teamState: owningState,
+            threadId: thread.id,
+            latestRunId: thread.latestRun?.runId ?? null,
+          });
+          return {
+            ...thread,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+            suppressUnread: !allowUnread,
+          };
+        }),
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;

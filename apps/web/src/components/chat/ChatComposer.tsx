@@ -29,8 +29,9 @@ import {
   trackOpenQuestionAttachmentDraft,
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
-import type {
-  KeybindingCommand,
+import {
+  makeTeamMemberCodexInstanceId,
+  type KeybindingCommand,
   AssistantCitation,
   ComposerContextId,
   ResponseContextRecord,
@@ -1107,6 +1108,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
     teamAssignment: activeProjectTeamAssignment,
+    isLocalExecution:
+      activeProjectTeamAssignment !== null &&
+      primaryEnvironmentId !== null &&
+      environmentId === primaryEnvironmentId &&
+      environmentId !== activeProjectTeamAssignment.teamEnvironmentId,
     candidateInstanceIds: [
       activeThread?.runtime?.providerInstanceId,
       activeThreadModelSelection?.instanceId,
@@ -1122,6 +1128,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
+      (memberCodexConnectAvailable && activeProjectTeamAssignment !== null
+        ? makeTeamMemberCodexInstanceId(activeProjectTeamAssignment.team.id)
+        : undefined) ??
       (lockedProvider === null
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))

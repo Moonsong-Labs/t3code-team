@@ -23,6 +23,7 @@ import {
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   parseTeamProviderInstanceId,
+  repositoryCanonicalKeysOf,
   resolveTeamThreadEnvironmentAccess,
   resolveTeamThreadPostBlockReason,
   shouldNotifyTeamMemberForThread,
@@ -215,32 +216,82 @@ export function shouldNotifyForTeamThread(input: {
   return resolveTeamThreadNotificationDecision(input) === "allow";
 }
 
-/**
- * Returns true when a thread belongs to the current user (created by them, unattributed
- * legacy, or local-only in a team-assigned project) or is followed by them.
- */
-export function isTeamUserOrFollowedThread(input: {
-  readonly environmentId: EnvironmentId;
+function isTeamThreadLastTurnAuthor(input: {
+  readonly teamState: TeamEnvironmentState;
   readonly threadId: ThreadId;
-  readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+  readonly latestRunId?: string | null | undefined;
 }): boolean {
-  const teamState =
-    resolveOwningTeamEnvironment(input)?.teamState ??
-    resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
+  const { teamState, threadId, latestRunId } = input;
+  if (teamState.currentMember === null) {
+    return false;
+  }
+  const latestTurn = teamState.latestTurnByThreadId.get(threadId);
+  const matchedTurn =
+    latestRunId !== undefined && latestRunId !== null
+      ? (teamState.turnAuthorByTurnId.get(latestRunId) ??
+        (latestTurn !== undefined &&
+        latestTurn.threadId === threadId &&
+        latestTurn.turnId === latestRunId
+          ? latestTurn
+          : undefined))
+      : latestTurn;
+  return (
+    matchedTurn !== undefined &&
+    matchedTurn.threadId === threadId &&
+    matchedTurn.authorMemberId !== null &&
+    matchedTurn.authorMemberId === teamState.currentMember.id
+  );
+}
+
+/**
+ * Returns true when the current user is eligible to see unread/Done indicators and bold
+ * title emphasis for a thread: non-team threads, unattributed legacy threads, the thread
+ * author, the author of the last turn, or explicit followers.
+ */
+export function isTeamThreadUnreadIndicatorEligible(input: {
+  readonly teamState: TeamEnvironmentState | null | undefined;
+  readonly threadId: ThreadId;
+  readonly latestRunId?: string | null | undefined;
+}): boolean {
+  const { teamState, threadId, latestRunId } = input;
   if (!teamState || teamState.team === null) {
     return true;
   }
   if (teamState.currentMember === null) {
     return false;
   }
-  const attribution = teamState.attributionByThreadId.get(input.threadId);
+  const attribution = teamState.attributionByThreadId.get(threadId);
   if (!attribution) {
-    return true;
+    return teamState.team.teamType === "personal"
+      ? canCurrentMemberExecuteOnTeamHost(teamState)
+      : true;
   }
   return (
-    attribution.creatorMemberId === teamState.currentMember.id ||
-    teamState.followedThreadIds.has(input.threadId)
+    (attribution.creatorMemberId !== null &&
+      attribution.creatorMemberId === teamState.currentMember.id) ||
+    teamState.followedThreadIds.has(threadId) ||
+    isTeamThreadLastTurnAuthor({ teamState, threadId, latestRunId })
   );
+}
+
+/**
+ * Returns true when a thread belongs to the current user (created by them, authored its
+ * latest turn, unattributed legacy, or local-only in a team-assigned project) or is followed by them.
+ */
+export function isTeamUserOrFollowedThread(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+  readonly latestRunId?: string | null | undefined;
+}): boolean {
+  const teamState =
+    resolveOwningTeamEnvironment(input)?.teamState ??
+    resolveCorrelatedLocalSyncedTeamThread(input)?.teamState;
+  return isTeamThreadUnreadIndicatorEligible({
+    teamState,
+    threadId: input.threadId,
+    latestRunId: input.latestRunId,
+  });
 }
 
 /**
@@ -255,6 +306,7 @@ export function shouldShowThreadInTeamFilter(input: {
   readonly showColleaguesThreads: boolean;
   readonly unreadOnly?: boolean;
   readonly hasUnreadLatestEvent?: boolean;
+  readonly latestRunId?: string | null | undefined;
 }): boolean {
   if (input.unreadOnly) {
     return input.hasUnreadLatestEvent === true && isTeamUserOrFollowedThread(input);
@@ -275,7 +327,12 @@ export function shouldShowThreadInTeamFilter(input: {
   return (
     attribution.creatorMemberId === teamState.currentMember.id ||
     teamState.followedThreadIds.has(input.threadId) ||
-    teamState.pinnedByThreadId.has(input.threadId)
+    teamState.pinnedByThreadId.has(input.threadId) ||
+    isTeamThreadLastTurnAuthor({
+      teamState,
+      threadId: input.threadId,
+      latestRunId: input.latestRunId,
+    })
   );
 }
 
@@ -846,6 +903,12 @@ export function extractProjectRepoIdentityKey(
   return repositoryIdentity.origin?.canonicalKey ?? repositoryIdentity.canonicalKey;
 }
 
+export function extractProjectRepoIdentityKeys(
+  repositoryIdentity: RepositoryIdentity | null | undefined,
+): ReadonlyArray<string> {
+  return repositoryCanonicalKeysOf(repositoryIdentity);
+}
+
 export function isCreatorPersonalProject(
   teamState: TeamEnvironmentState | null | undefined,
   projectId: ProjectId,
@@ -905,18 +968,20 @@ export function resolveProjectTeamAssignment(input: {
       teamState: owning.teamState,
     };
   }
-  const repoKey = extractProjectRepoIdentityKey(project.repositoryIdentity);
-  if (repoKey !== null) {
+  const repoKeys = extractProjectRepoIdentityKeys(project.repositoryIdentity);
+  if (repoKeys.length > 0) {
     for (const [envId, state] of teamStates) {
       if (state.team === null) continue;
-      const correlated = state.projectAssignmentByRepoKey.get(repoKey);
-      if (correlated) {
-        return {
-          teamEnvironmentId: envId,
-          team: state.team,
-          assignment: correlated,
-          teamState: state,
-        };
+      for (const repoKey of repoKeys) {
+        const correlated = state.projectAssignmentByRepoKey.get(repoKey);
+        if (correlated) {
+          return {
+            teamEnvironmentId: envId,
+            team: state.team,
+            assignment: correlated,
+            teamState: state,
+          };
+        }
       }
     }
   }
@@ -1034,10 +1099,11 @@ export function resolveTeamForkModelSelection(input: {
     const parsed = parseTeamProviderInstanceId(entry.instanceId);
     if (parsed?.teamId !== teamId) return false;
     if (isTeamMemberCodexInstanceId(entry.instanceId, teamId)) {
+      if (isLocalTarget) {
+        return teamState.team!.allowMemberCodexLogin === true;
+      }
       return (
-        !isLocalTarget &&
-        teamState.team!.allowMemberCodexLogin === true &&
-        teamState.myCodexAuth?.connected === true
+        teamState.team!.allowMemberCodexLogin === true && teamState.myCodexAuth?.connected === true
       );
     }
     const meta = providerMetaBySourceId.get(parsed.sourceInstanceId);
@@ -1218,18 +1284,25 @@ export function filterProviderEntriesForTeamProject<
   readonly entries: ReadonlyArray<T>;
   readonly teamAssignment: ResolvedProjectTeamAssignment | null | undefined;
   readonly includeDisconnectedMemberCodex?: boolean;
+  readonly isLocalExecution?: boolean;
 }): ReadonlyArray<T> {
   if (input.teamAssignment != null && input.teamAssignment.team.teamType === "professional") {
     const teamId = input.teamAssignment.team.id;
     const memberCodexConnected = input.teamAssignment.teamState.myCodexAuth?.connected === true;
     return input.entries.filter((entry) => {
       if (!isTeamProviderInstanceIdForTeam(entry.instanceId, teamId)) return false;
-      if (
-        !input.includeDisconnectedMemberCodex &&
-        !memberCodexConnected &&
-        isTeamMemberCodexInstanceId(entry.instanceId, teamId)
-      ) {
-        return false;
+      if (isTeamMemberCodexInstanceId(entry.instanceId, teamId)) {
+        if (input.teamAssignment?.team.allowMemberCodexLogin !== true) {
+          return false;
+        }
+        // On a local machine, the local server only exposes team:<teamId>:member-codex when
+        // this device has an authenticated isolated organization ChatGPT account for the team.
+        if (input.isLocalExecution === true) {
+          return true;
+        }
+        if (!input.includeDisconnectedMemberCodex && !memberCodexConnected) {
+          return false;
+        }
       }
       return true;
     });
@@ -1239,8 +1312,18 @@ export function filterProviderEntriesForTeamProject<
 
 export function isMemberCodexConnectAvailable(
   teamAssignment: ResolvedProjectTeamAssignment | null | undefined,
+  options?: {
+    readonly isLocalExecution?: boolean;
+    readonly localMemberCodexConnected?: boolean;
+  },
 ): boolean {
   if (teamAssignment == null || teamAssignment.team.teamType !== "professional") return false;
+  if (options?.isLocalExecution === true) {
+    return (
+      teamAssignment.team.allowMemberCodexLogin === true &&
+      options.localMemberCodexConnected !== true
+    );
+  }
   return (
     teamAssignment.team.allowMemberCodexLogin === true &&
     teamAssignment.teamState.singleAccountMode === true &&

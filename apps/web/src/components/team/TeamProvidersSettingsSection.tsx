@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   type EnvironmentId,
   type TeamAutomationCodexAuthStatus,
+  type TeamId,
   type TeamMember,
   type TeamMemberCodexAuthStatus,
   type TeamMemberCodexLoginStatusResult,
@@ -46,7 +47,7 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
-import { TeamMemberCodexCard } from "./TeamMemberCodexCard";
+import { TeamMemberCodexCard, useCanShowLocalDeviceCodexPanel } from "./TeamMemberCodexCard";
 import {
   formatTeamDeliveryStrategyLabel,
   formatTeamDriverLabel,
@@ -94,6 +95,7 @@ function strategyBadgeVariant(
 
 export function TeamProvidersSettingsSection({
   environmentId,
+  teamId,
   currentMember,
   memberById,
   providers,
@@ -103,6 +105,7 @@ export function TeamProvidersSettingsSection({
   automationCodexAuth = null,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly teamId?: TeamId | undefined;
   readonly currentMember: TeamMember | null;
   readonly memberById: ReadonlyMap<TeamMemberId, TeamMember>;
   readonly providers: ReadonlyArray<TeamProvider>;
@@ -178,6 +181,10 @@ export function TeamProvidersSettingsSection({
     useState<TeamMemberCodexLoginStatusResult | null>(null);
   const [startingAutomationCodexLogin, setStartingAutomationCodexLogin] = useState(false);
   const [disconnectingAutomationCodex, setDisconnectingAutomationCodex] = useState(false);
+  const { showLocalDevicePanel: canShowLocalDeviceCodexPanel } = useCanShowLocalDeviceCodexPanel(
+    environmentId,
+    teamId ?? currentMember?.teamId,
+  );
   const automationCodexPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stopAutomationCodexLoginPolling = () => {
@@ -815,10 +822,11 @@ export function TeamProvidersSettingsSection({
         </SettingsRow>
       ) : null}
 
-      {singleAccountMode && (canManage || allowMemberCodexLogin) ? (
+      {canManage ||
+      (allowMemberCodexLogin && (singleAccountMode || canShowLocalDeviceCodexPanel)) ? (
         <SettingsRow
           title={gt`Per-member Codex (ChatGPT Enterprise)`}
-          description={gt`Optional per-member isolated ChatGPT Enterprise login for Codex. Teammates use their own isolated account for interactive chats, and admins can optionally configure a dedicated team ChatGPT Enterprise account for team scheduled threads.`}
+          description={gt`Optional per-member isolated ChatGPT Enterprise login for Codex. Teammates use their own isolated account for interactive chats and local threads, and admins can optionally configure a dedicated team ChatGPT Enterprise account for team scheduled threads.`}
         >
           <div className="mt-2 space-y-3 pb-3" data-testid="team-member-codex-section">
             {canManage ? (
@@ -841,11 +849,14 @@ export function TeamProvidersSettingsSection({
               <TeamMemberCodexCard
                 key={environmentId}
                 environmentId={environmentId}
+                teamId={teamId ?? currentMember.teamId}
+                singleAccountMode={singleAccountMode}
                 myCodexAuth={myCodexAuth ?? null}
               />
             ) : null}
 
-            {allowMemberCodexLogin &&
+            {singleAccountMode &&
+            allowMemberCodexLogin &&
             currentMember !== null &&
             currentMember.status === "active" ? (
               <div

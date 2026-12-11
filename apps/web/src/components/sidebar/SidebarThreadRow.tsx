@@ -163,7 +163,10 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { IssueGlyph, issueStatePresentation } from "../issue/issuePresentation";
-import { formatTeamThreadTitle } from "@t3tools/client-runtime/team";
+import {
+  formatTeamThreadTitle,
+  isTeamThreadUnreadIndicatorEligible,
+} from "@t3tools/client-runtime/team";
 import { useTeamThreadCreatorPseudo } from "../../state/team";
 import { TeamPseudoPrefix } from "../team/TeamPseudoPrefix";
 import { TeamThreadFollowedBadge } from "../team/TeamThreadFollowedBadge";
@@ -912,7 +915,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const teamThreadLocation = useTeamThreadLocation(thread.environmentId, thread.id);
+  const allowUnreadIndicators = isTeamThreadUnreadIndicatorEligible({
+    teamState: teamThreadLocation?.teamState,
+    threadId: thread.id,
+    latestRunId: thread.latestRun?.runId ?? null,
+  });
+  const isUnread = allowUnreadIndicators && hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
@@ -1155,7 +1164,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (snoozeGateOpened && snoozeGateOpensAt !== null) {
     setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
   }
-  const teamSnoozeLocation = useTeamThreadLocation(thread.environmentId, thread.id);
+  const teamSnoozeLocation = teamThreadLocation;
   const teamPinPermitted = useAtomValue(
     teamEnvironment.pinThread.permissionAtom(teamSnoozeLocation?.teamEnvironmentId ?? null),
   );
@@ -1277,7 +1286,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        shouldRecede || !allowUnreadIndicators ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
           : variant !== "slim"
@@ -2248,6 +2257,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const creatorPseudo = useTeamThreadCreatorPseudo(thread.environmentId, thread.id);
+  const teamLocation = useTeamThreadLocation(thread.environmentId, thread.id);
+  const allowUnreadIndicators = isTeamThreadUnreadIndicatorEligible({
+    teamState: teamLocation?.teamState,
+    threadId: thread.id,
+    latestRunId: thread.latestRun?.runId ?? null,
+  });
   const displayTitle = formatTeamThreadTitle(thread.title, creatorPseudo);
   const accessibility = resolveSidebarRowAccessibility({
     title: displayTitle,
@@ -2404,7 +2419,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
                 "min-w-0 flex-1 truncate",
-                props.isSettled ? "font-normal" : "font-medium",
+                props.isSettled || !allowUnreadIndicators ? "font-normal" : "font-medium",
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive

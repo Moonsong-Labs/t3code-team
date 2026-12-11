@@ -1,5 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  extractProjectRepoIdentityKeys,
   resolveProjectTeamAssignment,
   resolveTeamNotificationSoundPreset,
 } from "@t3tools/client-runtime/team";
@@ -919,11 +920,10 @@ export function TeamLocalThreadSyncCoordinator() {
         const matchedLocal =
           localProjects.find((p) => p.id === assignment.projectId) ??
           (assignment.repoIdentityKey !== null
-            ? localProjects.find(
-                (p) =>
-                  (p.repositoryIdentity?.origin?.canonicalKey ??
-                    p.repositoryIdentity?.canonicalKey ??
-                    null) === assignment.repoIdentityKey,
+            ? localProjects.find((p) =>
+                extractProjectRepoIdentityKeys(p.repositoryIdentity).includes(
+                  assignment.repoIdentityKey!,
+                ),
               )
             : undefined);
         return {
@@ -937,6 +937,7 @@ export function TeamLocalThreadSyncCoordinator() {
         teamId,
         teamName,
         teamServerUrl,
+        allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
         providers: state.providers,
         projects: projectsPayload,
       });
@@ -974,6 +975,7 @@ export function TeamLocalThreadSyncCoordinator() {
               providers: [...state.providers],
               projects: projectsPayload,
               assetsRevision: NonNegativeInt.make(Math.max(0, state.assetsRevision)),
+              allowMemberCodexLogin: state.team!.allowMemberCodexLogin === true,
             },
           });
           if (synced._tag === "Success") {

@@ -178,13 +178,22 @@ vi.mock("@t3tools/client-runtime/environment", () => ({
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
 vi.mock("../state/team", () => ({ readTeamEnvironmentStateFromRegistry: () => null }));
+vi.mock("../state/session", () => ({ readEnvironmentScope: () => true }));
+vi.mock("../state/primaryEnvironment", () => ({
+  primaryEnvironmentIdAtom: "primary-environment-id",
+}));
+vi.mock("../components/addProjectToMachineStore", () => ({
+  openAddProjectToMachine: vi.fn(),
+}));
 vi.mock("@t3tools/client-runtime/team", () => ({
   canCurrentMemberExecuteOnTeamHost: () => true,
+  extractProjectRepoIdentityKeys: () => [],
   isTeamHubOnlyServerConfig: (config?: {
     environment?: { capabilities?: { teamHubOnly?: boolean } };
   }) => config?.environment?.capabilities?.teamHubOnly === true,
 }));
 vi.mock("@t3tools/contracts", () => ({
+  AuthSourceControlWriteScope: "source-control:write",
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));

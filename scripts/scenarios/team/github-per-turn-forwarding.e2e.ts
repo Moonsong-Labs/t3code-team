@@ -532,11 +532,13 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await selectTeamWorkspace(alice.page);
   const aliceColleaguesToggle = alice.page.getByTestId("team-colleagues-toggle");
   await aliceColleaguesToggle.waitFor({ state: "visible", timeout: 15_000 });
-  if ((await aliceColleaguesToggle.getAttribute("aria-pressed")) !== "true") {
+  if ((await aliceColleaguesToggle.getAttribute("aria-selected")) !== "true") {
     await aliceColleaguesToggle.click();
   }
   await expect
-    .poll(async () => await aliceColleaguesToggle.getAttribute("aria-pressed"), { timeout: 10_000 })
+    .poll(async () => await aliceColleaguesToggle.getAttribute("aria-selected"), {
+      timeout: 10_000,
+    })
     .toBe("true");
   await alice.page.getByRole("button", { name: "New thread" }).first().click();
   const aliceComposer = alice.page.locator('[contenteditable="true"]').first();

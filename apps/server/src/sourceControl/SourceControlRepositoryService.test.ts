@@ -752,3 +752,141 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
     ),
   );
 });
+
+it.effect("validateExistingClone matches local SSH remote against project HTTPS remote", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-existing-clone-" });
+    const repoDir = path.join(tempDir, "repo");
+    yield* fs.makeDirectory(repoDir, { recursive: true });
+
+    const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+    const validated = yield* service.validateExistingClone({
+      destinationPath: repoDir,
+      remoteUrl: "https://github.com/octocat/t3code.git",
+    });
+
+    assert.strictEqual(validated.destinationPath, repoDir);
+    assert.strictEqual(validated.repoRoot, repoDir);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        layer({
+          git: {
+            execute: (input) => {
+              if (input.args[0] === "rev-parse") {
+                return Effect.succeed({
+                  ...processOutput(),
+                  stdout: `${input.cwd}\n`,
+                });
+              }
+              if (input.args[0] === "remote" && input.args[1] === "-v") {
+                return Effect.succeed({
+                  ...processOutput(),
+                  stdout: [
+                    "upstream\thttps://github.com/someone/other.git (fetch)",
+                    "origin\tgit@github.com:octocat/t3code.git (fetch)",
+                    "origin\tgit@github.com:octocat/t3code.git (push)",
+                  ].join("\n"),
+                });
+              }
+              return Effect.succeed(processOutput());
+            },
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "validateExistingClone rejects non-existent path, non-git folder, and mismatched remote",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-existing-clone-err-" });
+      const missingDir = path.join(tempDir, "does-not-exist");
+      const nonGitDir = path.join(tempDir, "not-a-repo");
+      const wrongRemoteDir = path.join(tempDir, "wrong-remote");
+      yield* fs.makeDirectory(nonGitDir, { recursive: true });
+      yield* fs.makeDirectory(wrongRemoteDir, { recursive: true });
+
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+
+      const missingResult = yield* Effect.result(
+        service.validateExistingClone({
+          destinationPath: missingDir,
+          remoteUrl: "https://github.com/octocat/t3code.git",
+        }),
+      );
+      assert.strictEqual(missingResult._tag, "Failure");
+
+      const nonGitResult = yield* Effect.result(
+        service.validateExistingClone({
+          destinationPath: nonGitDir,
+          remoteUrl: "https://github.com/octocat/t3code.git",
+        }),
+      );
+      assert.strictEqual(nonGitResult._tag, "Failure");
+
+      const wrongRemoteResult = yield* Effect.result(
+        service.validateExistingClone({
+          destinationPath: wrongRemoteDir,
+          remoteUrl: "https://github.com/octocat/t3code.git",
+        }),
+      );
+      assert.strictEqual(wrongRemoteResult._tag, "Failure");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          layer({
+            git: {
+              execute: (input) => {
+                if (input.args[0] === "rev-parse") {
+                  if (input.cwd.endsWith("not-a-repo")) {
+                    return Effect.fail(
+                      new GitCommandError({
+                        operation: input.operation,
+                        command: "git rev-parse --show-toplevel",
+                        cwd: input.cwd,
+                        detail: "fatal: not a git repository",
+                      }),
+                    );
+                  }
+                  return Effect.succeed({
+                    ...processOutput(),
+                    stdout: `${input.cwd}\n`,
+                  });
+                }
+                if (input.args[0] === "remote" && input.args[1] === "-v") {
+                  return Effect.succeed({
+                    ...processOutput(),
+                    stdout: [
+                      "origin\tgit@github.com:someone/different-repo.git (fetch)",
+                      "origin\tgit@github.com:octocat/t3code.git (push)",
+                    ].join("\n"),
+                  });
+                }
+                if (input.args[0] === "config" && input.args[1] === "--get-regexp") {
+                  return Effect.succeed({
+                    ...processOutput(),
+                    stdout: [
+                      "remote.origin.url git@github.com:someone/different-repo.git",
+                      "remote.origin.url git@github.com:octocat/t3code.git",
+                    ].join("\n"),
+                  });
+                }
+                return Effect.succeed(processOutput());
+              },
+            },
+          }),
+        ),
+      ),
+    ),
+);

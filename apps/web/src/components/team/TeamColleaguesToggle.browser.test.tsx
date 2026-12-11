@@ -95,7 +95,7 @@ vi.mock(import("../../state/team"), async (original) => {
 });
 
 describe("TeamColleaguesToggle", () => {
-  it("hides the badge when unreadCount is 0 and renders mutually exclusive 3-state labels", async () => {
+  it("renders Bell, Me, and Team as direct tabs and hides badge when unreadCount is 0", async () => {
     setTeamSidebarFilterMode("mine");
     using _reset = {
       [Symbol.dispose]() {
@@ -110,36 +110,48 @@ describe("TeamColleaguesToggle", () => {
       </RegistryContext.Provider>,
     );
 
-    const unreadToggle = screen.getByTestId("team-followed-filter-toggle");
-    const colleaguesToggle = screen.getByTestId("team-colleagues-toggle");
+    const tablist = screen.getByTestId("team-sidebar-filter-tabs");
+    const unreadTab = screen.getByTestId("team-followed-filter-toggle");
+    const meTab = screen.getByTestId("team-me-filter-tab");
+    const teamTab = screen.getByTestId("team-colleagues-toggle");
 
-    // Default: "mine", badge hidden when count is 0
+    await expect.element(tablist).toHaveAttribute("role", "tablist");
     await expect.element(screen.getByTestId("team-followed-count-badge")).not.toBeInTheDocument();
-    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
-    await expect.element(unreadToggle).toHaveAttribute("aria-label", "Show unread threads only");
-    await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
-    await expect.element(colleaguesToggle).toHaveAttribute("aria-label", "Show all team threads");
 
-    // Toggle unread -> "unread"
-    await unreadToggle.click();
-    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(unreadToggle)
-      .toHaveAttribute("aria-label", "Show my threads only (currently: Unread)");
-    await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
+    // Default: "mine" selected
+    await expect.element(unreadTab).toHaveAttribute("role", "tab");
+    await expect.element(unreadTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(unreadTab).toHaveAttribute("aria-label", "Unread threads");
+    await expect.element(meTab).toHaveAttribute("role", "tab");
+    await expect.element(meTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(meTab).toHaveAttribute("aria-label", "My threads & followed");
+    await expect.element(teamTab).toHaveAttribute("role", "tab");
+    await expect.element(teamTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(teamTab).toHaveAttribute("aria-label", "All team threads");
 
-    // Toggle colleagues -> "all" (turns off unread)
-    await colleaguesToggle.click();
-    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
-    await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "true");
-    await expect
-      .element(colleaguesToggle)
-      .toHaveAttribute("aria-label", "Show my threads only (currently: All team)");
+    // Clicking Bell selects "unread"; clicking Bell again keeps it selected (tab, not toggle)
+    await unreadTab.click();
+    await expect.element(unreadTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(meTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(teamTab).toHaveAttribute("aria-selected", "false");
 
-    // Toggle colleagues again -> back to "mine"
-    await colleaguesToggle.click();
-    await expect.element(colleaguesToggle).toHaveAttribute("aria-pressed", "false");
-    await expect.element(unreadToggle).toHaveAttribute("aria-pressed", "false");
+    await unreadTab.click();
+    await expect.element(unreadTab).toHaveAttribute("aria-selected", "true");
+
+    // Clicking Team selects "all"; clicking Team again keeps it selected (tab, not toggle)
+    await teamTab.click();
+    await expect.element(unreadTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(meTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(teamTab).toHaveAttribute("aria-selected", "true");
+
+    await teamTab.click();
+    await expect.element(teamTab).toHaveAttribute("aria-selected", "true");
+
+    // Clicking Me selects "mine"
+    await meTab.click();
+    await expect.element(unreadTab).toHaveAttribute("aria-selected", "false");
+    await expect.element(meTab).toHaveAttribute("aria-selected", "true");
+    await expect.element(teamTab).toHaveAttribute("aria-selected", "false");
   });
 
   it("shows the unread count badge when unreadCount > 0 and caps at 9+", async () => {
@@ -152,12 +164,10 @@ describe("TeamColleaguesToggle", () => {
       </RegistryContext.Provider>,
     );
 
-    const unreadToggle = screen.getByTestId("team-followed-filter-toggle");
+    const unreadTab = screen.getByTestId("team-followed-filter-toggle");
     const badge = screen.getByTestId("team-followed-count-badge");
     await expect.element(badge).toHaveTextContent("3");
-    await expect
-      .element(unreadToggle)
-      .toHaveAttribute("aria-label", "Show unread threads only (3)");
+    await expect.element(unreadTab).toHaveAttribute("aria-label", "Unread threads (3)");
 
     await screen.rerender(
       <RegistryContext.Provider value={appAtomRegistry}>

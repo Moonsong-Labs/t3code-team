@@ -13,6 +13,7 @@ import {
   T3_PROJECT_FILE_NAME,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
+  repositoryCanonicalKeysOf,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -459,15 +460,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const teamProviderManagerOpt = yield* Effect.serviceOption(
           TeamProviderManager.TeamProviderManager,
         );
-        const repoIdentityKey =
-          project !== undefined
-            ? (project.repositoryIdentity?.origin?.canonicalKey ??
-              project.repositoryIdentity?.canonicalKey ??
-              null)
-            : null;
+        const repoIdentityKeys =
+          project !== undefined ? repositoryCanonicalKeysOf(project.repositoryIdentity) : [];
+        const repoIdentityKey = repoIdentityKeys[0] ?? null;
         const professionalTeamIdOpt = Option.isSome(teamProviderManagerOpt)
           ? yield* teamProviderManagerOpt.value
-              .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
+              .resolveProfessionalTeamIdForProject({
+                projectId,
+                repoIdentityKey,
+                repoIdentityKeys,
+              })
               .pipe(
                 Effect.mapError(
                   (error) =>
@@ -524,6 +526,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             .assertProviderAllowedForProject({
               projectId,
               repoIdentityKey,
+              repoIdentityKeys,
               instanceId: modelSelection.instanceId,
               ...(Option.isSome(principalOpt)
                 ? {
@@ -829,10 +832,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const teamProviderManagerOpt = yield* Effect.serviceOption(
           TeamProviderManager.TeamProviderManager,
         );
-        const repoIdentityKey =
-          project.repositoryIdentity?.origin?.canonicalKey ??
-          project.repositoryIdentity?.canonicalKey ??
-          null;
+        const repoIdentityKeys = repositoryCanonicalKeysOf(project.repositoryIdentity);
+        const repoIdentityKey = repoIdentityKeys[0] ?? null;
         const authorizeImport = Effect.fnUntraced(function* () {
           if (input.continuationPrompt !== undefined) {
             yield* assertLocalAgentMcpExecutionAllowed;
@@ -843,6 +844,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               .assertProviderAllowedForProject({
                 projectId: input.projectId,
                 repoIdentityKey,
+                repoIdentityKeys,
                 instanceId: input.modelSelection.instanceId,
                 ...(Option.isSome(principalOpt)
                   ? {

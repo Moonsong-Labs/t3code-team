@@ -623,9 +623,9 @@ export function useComposerSend(input: ComposerSendInput) {
         ...loadBalancingSendWarning({
           pending: loadBalancing.pending,
           threadContexts: draft ? referencedThreadContexts(draft) : [],
-          candidateEnvironmentIds: logicalProjectEnvironments.map(
-            (candidate) => candidate.environmentId,
-          ),
+          candidateEnvironmentIds: logicalProjectEnvironments
+            .filter((candidate) => candidate.projectId !== null)
+            .map((candidate) => candidate.environmentId),
         }),
       });
       return;

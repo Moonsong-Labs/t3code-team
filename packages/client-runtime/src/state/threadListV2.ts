@@ -371,7 +371,7 @@ export interface ThreadListV2ProjectFolder {
 }
 
 export function resolveProjectFolderDot(
-  threads: ReadonlyArray<ThreadListRowStatusInput>,
+  threads: ReadonlyArray<ThreadListRowStatusInput & { readonly suppressUnread?: boolean }>,
 ): ProjectFolderDot | null {
   let hasFailed = false;
   let hasUnread = false;
@@ -381,7 +381,8 @@ export function resolveProjectFolderDot(
     if (status === "input" || status === "approval" || status === "request" || status === "limited")
       return "attention";
     if (status === "failed") hasFailed = true;
-    else if (status === "ready" && hasUnseenCompletion(thread)) hasUnread = true;
+    else if (status === "ready" && !thread.suppressUnread && hasUnseenCompletion(thread))
+      hasUnread = true;
     else if (status === "working" || status === "preparing") hasWorking = true;
   }
   return hasFailed ? "failed" : hasUnread ? "unread" : hasWorking ? "working" : null;

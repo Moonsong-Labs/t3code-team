@@ -90,11 +90,13 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import {
+  canCurrentMemberExecuteOnTeamHost,
   extractProjectRepoIdentityKey,
   canCurrentMemberManageTeamProjects,
   isTeamHubOnlyServerConfig,
   resolveOwningTeamEnvironment,
 } from "@t3tools/client-runtime/team";
+import { canCreateOrSetupThreadForProjectGroup } from "./sidebar/SidebarProjectFolderHeader";
 import { useTeamCommandPaletteActions } from "./team/useTeamCommandPaletteActions";
 import { waitForCloneAndAssignProject } from "./team/waitForCloneAndAssignProject";
 import { teamEnvironment, useTeamStatesByEnvironment } from "../state/team";
@@ -778,16 +780,44 @@ function OpenCommandPaletteDialog(props: {
       .filter((environment) => isTeamHubOnlyServerConfig(environment.serverConfig))
       .map((environment) => environment.environmentId),
   );
+  const primaryEnvironment =
+    primaryEnvironmentId !== null
+      ? (environments.find((environment) => environment.environmentId === primaryEnvironmentId) ??
+        null)
+      : null;
+  const canCloneToPrimary = useEnvironmentScope(primaryEnvironmentId, AuthSourceControlWriteScope);
+  const canSetupLocalCloneOnPrimary =
+    primaryEnvironmentId !== null &&
+    primaryEnvironment !== null &&
+    primaryEnvironment.connection.phase === "connected" &&
+    primaryEnvironment.serverConfig !== null &&
+    !isTeamHubOnlyServerConfig(primaryEnvironment.serverConfig) &&
+    canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(primaryEnvironmentId)) &&
+    canCloneToPrimary;
   const executionProjectEntries =
     hubOnlyEnvironmentIds.size === 0
       ? projectPickerEntries
       : buildSidebarProjectPickerEntries({
-          groups: pickerGroups.map((group) => ({
-            ...group,
-            memberProjects: group.memberProjects.filter(
+          groups: pickerGroups.map((group) => {
+            const nonHubMembers = group.memberProjects.filter(
               (member) => !hubOnlyEnvironmentIds.has(member.environmentId),
-            ),
-          })),
+            );
+            if (nonHubMembers.length > 0) {
+              return { ...group, memberProjects: nonHubMembers };
+            }
+            if (
+              canCreateOrSetupThreadForProjectGroup({
+                group,
+                teamStatesByEnvironment,
+                hubOnlyEnvironmentIds,
+                primaryEnvironmentId,
+                canSetupLocalCloneOnPrimary,
+              })
+            ) {
+              return group;
+            }
+            return { ...group, memberProjects: [] };
+          }),
           preferredProjectRef: contextualProjectRef,
         });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({

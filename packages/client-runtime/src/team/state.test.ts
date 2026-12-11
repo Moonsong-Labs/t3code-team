@@ -19,6 +19,7 @@ import {
   TeamThreadNoteId,
   TeamViewId,
   ThreadId,
+  makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   type TeamMember,
   type TeamStateStreamEvent,
@@ -56,6 +57,7 @@ import {
   isTeamHubOnlyServerConfig,
   isTeamOwnedThread,
   isTeamThreadLocked,
+  isTeamThreadUnreadIndicatorEligible,
   isTeamUserOrFollowedThread,
   listAccessibleTeamEnvironments,
   listAccessibleTeamViews,
@@ -1418,6 +1420,9 @@ describe("team client-runtime state and presentation", () => {
     const teamProxyEntry = {
       instanceId: makeTeamProviderInstanceId(teamId, ProviderInstanceId.make("team-proxy")),
     };
+    const memberCodexEntry = {
+      instanceId: makeTeamMemberCodexInstanceId(teamId),
+    };
     const otherTeamEntry = {
       instanceId: makeTeamProviderInstanceId(
         TeamId.make("team-other"),
@@ -1428,8 +1433,33 @@ describe("team client-runtime state and presentation", () => {
     // Strict isolation on team project: ONLY team:<T>:* is returned (never personal or another team).
     expect(
       filterProviderEntriesForTeamProject({
-        entries: [personalEntry, teamProxyEntry, otherTeamEntry],
+        entries: [personalEntry, teamProxyEntry, memberCodexEntry, otherTeamEntry],
         teamAssignment,
+      }),
+    ).toEqual([teamProxyEntry]);
+
+    // On local execution when allowMemberCodexLogin is enabled, locally connected team:<T>:member-codex
+    // is exposed alongside team proxy providers even if remote myCodexAuth is not connected.
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries: [personalEntry, teamProxyEntry, memberCodexEntry, otherTeamEntry],
+        teamAssignment: {
+          ...teamAssignment,
+          team: { ...teamAssignment.team, allowMemberCodexLogin: true },
+        },
+        isLocalExecution: true,
+      }),
+    ).toEqual([teamProxyEntry, memberCodexEntry]);
+
+    // When allowMemberCodexLogin is disabled, local member-codex is never exposed.
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries: [personalEntry, teamProxyEntry, memberCodexEntry, otherTeamEntry],
+        teamAssignment: {
+          ...teamAssignment,
+          team: { ...teamAssignment.team, allowMemberCodexLogin: false },
+        },
+        isLocalExecution: true,
       }),
     ).toEqual([teamProxyEntry]);
 
@@ -1443,6 +1473,38 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toEqual([personalEntry]);
 
+    // Multi-remote fork checkout (origin=alice/app, remoteCanonicalKeys includes team repo) still resolves to team assignment!
+    const stateWithRepoAssignment: TeamEnvironmentState = {
+      ...state,
+      projectAssignmentByRepoKey: new Map([
+        [
+          "github.com/acme/shared",
+          { ...teamAssignment.assignment, repoIdentityKey: "github.com/acme/shared" },
+        ],
+      ]),
+    };
+    const forkAssignment = resolveProjectTeamAssignment({
+      project: {
+        id: ProjectId.make("proj-local-fork"),
+        environmentId: EnvironmentId.make("env-local"),
+        repositoryIdentity: {
+          canonicalKey: "github.com/alice/app",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:alice/app.git",
+          },
+          origin: {
+            canonicalKey: "github.com/alice/app",
+            remoteUrl: "git@github.com:alice/app.git",
+          },
+          remoteCanonicalKeys: ["github.com/alice/app", "github.com/acme/shared"],
+        },
+      },
+      teamStates: new Map([[envId, stateWithRepoAssignment]]),
+    });
+    expect(forkAssignment?.team.id).toBe(teamId);
+
     // Personal project (teamAssignment = null): hides team:<T>:* instances and keeps personal ones!
     expect(
       filterProviderEntriesForTeamProject({
@@ -1450,6 +1512,152 @@ describe("team client-runtime state and presentation", () => {
         teamAssignment: null,
       }),
     ).toEqual([personalEntry]);
+  });
+
+  it("restricts unread/Done indicators and bold titles to thread author, latest turn author, and followers", () => {
+    const teamId = TeamId.make("team-unread-eligibility");
+    const viewId = TeamViewId.make("v-default");
+    const aliceId = TeamMemberId.make("m-alice");
+    const bobId = TeamMemberId.make("m-bob");
+    const now = IsoDateTime.make("2026-12-11T10:00:00.000Z");
+    const aliceThread = ThreadId.make("t-alice");
+    const bobUnfollowedThread = ThreadId.make("t-bob-unfollowed");
+    const bobFollowedThread = ThreadId.make("t-bob-followed");
+    const bobWithAliceLastTurn = ThreadId.make("t-bob-alice-turn");
+
+    const state = applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
+      version: 1,
+      type: "snapshot",
+      payload: {
+        team: {
+          creatorMemberId: aliceId,
+          teamType: "professional",
+          id: teamId,
+          name: "Acme",
+          defaultViewId: viewId,
+          createdAt: now,
+          updatedAt: now,
+        },
+        currentMember: {
+          id: aliceId,
+          teamId,
+          pseudo: TeamPseudo.make("alice"),
+          role: "regular",
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        },
+        members: [],
+        invites: [],
+        views: [],
+        environments: [],
+        teamProjects: [],
+        threadAttributions: [
+          {
+            threadId: aliceThread,
+            teamId,
+            creatorMemberId: aliceId,
+            creatorPseudo: TeamPseudo.make("alice"),
+            ownerKind: "member",
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: now,
+          },
+          {
+            threadId: bobUnfollowedThread,
+            teamId,
+            creatorMemberId: bobId,
+            creatorPseudo: TeamPseudo.make("bob"),
+            ownerKind: "member",
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: now,
+          },
+          {
+            threadId: bobFollowedThread,
+            teamId,
+            creatorMemberId: bobId,
+            creatorPseudo: TeamPseudo.make("bob"),
+            ownerKind: "member",
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: now,
+          },
+          {
+            threadId: bobWithAliceLastTurn,
+            teamId,
+            creatorMemberId: bobId,
+            creatorPseudo: TeamPseudo.make("bob"),
+            ownerKind: "member",
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: now,
+          },
+        ],
+        latestTurnAttributions: [
+          {
+            turnId: "run-bob-1",
+            threadId: bobUnfollowedThread,
+            authorKind: "member",
+            authorMemberId: bobId,
+            authorPseudo: TeamPseudo.make("bob"),
+            createdAt: now,
+          },
+          {
+            turnId: "run-alice-last",
+            threadId: bobWithAliceLastTurn,
+            authorKind: "member",
+            authorMemberId: aliceId,
+            authorPseudo: TeamPseudo.make("alice"),
+            createdAt: now,
+          },
+        ],
+        followedThreadIds: [bobFollowedThread],
+        threadNotes: [],
+        providers: [],
+        skills: [],
+        preprompts: [],
+        assetsRevision: NonNegativeInt.make(0),
+        myGitHubIdentity: null,
+        automationGitHubIdentity: null,
+        githubAppConfig: null,
+        scheduledTaskMetas: [],
+        pinnedThreads: [],
+      },
+    });
+
+    expect(
+      isTeamThreadUnreadIndicatorEligible({
+        teamState: state,
+        threadId: aliceThread,
+        latestRunId: null,
+      }),
+    ).toBe(true);
+    expect(
+      isTeamThreadUnreadIndicatorEligible({
+        teamState: state,
+        threadId: bobUnfollowedThread,
+        latestRunId: "run-bob-1",
+      }),
+    ).toBe(false);
+    expect(
+      isTeamThreadUnreadIndicatorEligible({
+        teamState: state,
+        threadId: bobFollowedThread,
+        latestRunId: null,
+      }),
+    ).toBe(true);
+    expect(
+      isTeamThreadUnreadIndicatorEligible({
+        teamState: state,
+        threadId: bobWithAliceLastTurn,
+        latestRunId: "run-alice-last",
+      }),
+    ).toBe(true);
   });
 
   it("applies member-scoped myGitHubIdentityUpdated and automationGitHubIdentityUpdated stream events", () => {

@@ -1,13 +1,17 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
-  extractProjectRepoIdentityKey,
+  extractProjectRepoIdentityKeys,
   isTeamHubOnlyServerConfig,
   listAccessibleTeamEnvironments,
   resolveProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
 import {
+  AuthSourceControlWriteScope,
   canMemberAccessTeamEnvironment,
   type EnvironmentId,
   type ProjectId,
@@ -21,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useTeamStatesByEnvironment } from "../state/team";
 import { useClientSettings } from "./useSettings";
 
@@ -31,6 +36,7 @@ export function useLogicalProjectEnvironments(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canCloneToPrimary = useEnvironmentScope(primaryEnvironmentId, AuthSourceControlWriteScope);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const teamStates = useTeamStatesByEnvironment();
 
@@ -96,25 +102,33 @@ export function useLogicalProjectEnvironments(
       pushEnvironment(p.environmentId, p.id);
     }
     if (teamAssignment) {
-      const repoKey =
-        extractProjectRepoIdentityKey(activeProject.repositoryIdentity) ??
-        teamAssignment.assignment.repoIdentityKey;
+      const sourceRepoKeys = new Set<string>(
+        extractProjectRepoIdentityKeys(activeProject.repositoryIdentity),
+      );
+      if (teamAssignment.assignment.repoIdentityKey) {
+        sourceRepoKeys.add(teamAssignment.assignment.repoIdentityKey);
+      }
+      const matchesTeamRepo = (candidate: EnvironmentProject): boolean =>
+        sourceRepoKeys.size > 0 &&
+        extractProjectRepoIdentityKeys(candidate.repositoryIdentity).some((key) =>
+          sourceRepoKeys.has(key),
+        );
       for (const teamEnv of listAccessibleTeamEnvironments(teamAssignment.teamState)) {
         if (seenEnvIds.has(teamEnv.environmentId)) continue;
         const matchedProject =
           teamEnv.environmentId === teamAssignment.teamEnvironmentId
             ? allProjects.find(
                 (p) =>
+                  p.archivedAt == null &&
                   p.environmentId === teamEnv.environmentId &&
                   p.id === teamAssignment.assignment.projectId,
               )
-            : repoKey !== null
-              ? allProjects.find(
-                  (p) =>
-                    p.environmentId === teamEnv.environmentId &&
-                    extractProjectRepoIdentityKey(p.repositoryIdentity) === repoKey,
-                )
-              : undefined;
+            : allProjects.find(
+                (p) =>
+                  p.archivedAt == null &&
+                  p.environmentId === teamEnv.environmentId &&
+                  matchesTeamRepo(p),
+              );
         pushEnvironment(
           teamEnv.environmentId,
           matchedProject?.id ??
@@ -123,6 +137,41 @@ export function useLogicalProjectEnvironments(
               : null),
           teamEnv.name,
         );
+      }
+      // Recognize an attached local fork on the primary environment even when its origin differs
+      // from the team remote (e.g. origin=fork, upstream=company).
+      if (
+        primaryEnvironmentId !== null &&
+        primaryEnvironmentId !== teamAssignment.teamEnvironmentId &&
+        !seenEnvIds.has(primaryEnvironmentId)
+      ) {
+        const matchedLocalFork = allProjects.find(
+          (p) =>
+            p.archivedAt == null && p.environmentId === primaryEnvironmentId && matchesTeamRepo(p),
+        );
+        if (matchedLocalFork) {
+          pushEnvironment(primaryEnvironmentId, matchedLocalFork.id);
+        }
+      }
+      // Always expose the local machine for team projects with a git remote so teammates
+      // (including in teams-only mode) can start their first local thread and trigger setup.
+      const primaryEnvironment =
+        primaryEnvironmentId !== null ? (environmentById.get(primaryEnvironmentId) ?? null) : null;
+      const hasRemoteUrl = Boolean(
+        activeProject.repositoryIdentity?.origin?.remoteUrl ??
+        activeProject.repositoryIdentity?.locator.remoteUrl,
+      );
+      if (
+        primaryEnvironmentId !== null &&
+        primaryEnvironmentId !== teamAssignment.teamEnvironmentId &&
+        !seenEnvIds.has(primaryEnvironmentId) &&
+        primaryEnvironment !== null &&
+        primaryEnvironment.serverConfig !== null &&
+        canCreateProjectInEnvironment(primaryEnvironment.connection.phase) &&
+        canCloneToPrimary &&
+        hasRemoteUrl
+      ) {
+        pushEnvironment(primaryEnvironmentId, null);
       }
     }
   }

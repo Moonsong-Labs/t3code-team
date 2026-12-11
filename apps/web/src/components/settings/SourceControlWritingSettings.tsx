@@ -33,7 +33,7 @@ import {
   selectsPlanAgent,
 } from "../../modelSelection";
 import { useProjects } from "../../state/entities";
-import { useEnvironmentProviders } from "../../state/environments";
+import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useTeamStatesByEnvironment } from "../../state/team";
 import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
@@ -123,6 +123,7 @@ export function SourceControlWritingSettingsSection() {
 
   const allProjects = useProjects();
   const teamStates = useTeamStatesByEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const targetProject =
     target?.projectId != null
       ? allProjects.find(
@@ -136,6 +137,11 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = filterProviderEntriesForTeamProject({
     entries: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
     teamAssignment: targetTeamAssignment,
+    isLocalExecution:
+      targetTeamAssignment !== null &&
+      primaryEnvironmentId !== null &&
+      environmentId === primaryEnvironmentId &&
+      environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const instanceEntries = providerInstanceEntriesFor(
     textGenerationProviders,

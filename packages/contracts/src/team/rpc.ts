@@ -62,6 +62,7 @@ import {
   TeamListThreadAttributionsResult,
   TeamListThreadNotesInput,
   TeamListThreadNotesResult,
+  TeamLocalCodexTeamInput,
   TeamMember,
   TeamMemberCodexLoginStatusResult,
   TeamNotifyLocalAssetsUpdatedInput,
@@ -93,6 +94,7 @@ import {
   TeamStartGitHubDeviceFlowResult,
   TeamStartGitHubOAuthInput,
   TeamStartGitHubOAuthResult,
+  TeamStartLocalCodexLoginInput,
   TeamStartMyCodexLoginInput,
   TeamStateSnapshot,
   TeamStateStreamEvent,
@@ -189,6 +191,10 @@ export const TEAM_WS_METHODS = {
   teamSyncLocalBinding: "team.syncLocalBinding",
   teamRemoveLocalBinding: "team.removeLocalBinding",
   teamNotifyLocalAssetsUpdated: "team.notifyLocalAssetsUpdated",
+  teamGetLocalCodexStatus: "team.getLocalCodexStatus",
+  teamStartLocalCodexLogin: "team.startLocalCodexLogin",
+  teamCancelLocalCodexLogin: "team.cancelLocalCodexLogin",
+  teamDisconnectLocalCodex: "team.disconnectLocalCodex",
   teamUpdateMyMobileVisibility: "team.updateMyMobileVisibility",
   teamCreateMobilePairingLink: "team.createMobilePairingLink",
   teamListMyMobilePairingLinks: "team.listMyMobilePairingLinks",
@@ -268,6 +274,9 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamSyncLocalBinding]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamRemoveLocalBinding]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamNotifyLocalAssetsUpdated]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamStartLocalCodexLogin]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamCancelLocalCodexLogin]: AuthProvidersManageScope,
+  [TEAM_WS_METHODS.teamDisconnectLocalCodex]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamReadLocalGitHubShare]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamSaveLocalGitHubShare]: AuthProvidersManageScope,
   [TEAM_WS_METHODS.teamClearLocalGitHubShare]: AuthProvidersManageScope,
@@ -296,6 +305,7 @@ export const TEAM_RPC_REQUIRED_SCOPES = {
   [TEAM_WS_METHODS.teamListProviderUsage]: AuthAccessWriteScope,
   [TEAM_WS_METHODS.teamGetMyCodexLoginStatus]: AuthOrchestrationReadScope,
   [TEAM_WS_METHODS.teamGetAutomationCodexLoginStatus]: AuthAccessWriteScope,
+  [TEAM_WS_METHODS.teamGetLocalCodexStatus]: AuthOrchestrationReadScope,
 } as const;
 
 const TeamRpcError = Schema.Union([TeamOperationError, EnvironmentAuthorizationError]);
@@ -832,6 +842,26 @@ export const TeamWsRpcGroup = RpcGroup.make(
   }),
   Rpc.make(TEAM_WS_METHODS.teamDisconnectAutomationCodex, {
     payload: Schema.Struct({}),
+    success: TeamDisconnectMyCodexResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamGetLocalCodexStatus, {
+    payload: TeamLocalCodexTeamInput,
+    success: TeamMemberCodexLoginStatusResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamStartLocalCodexLogin, {
+    payload: TeamStartLocalCodexLoginInput,
+    success: TeamMemberCodexLoginStatusResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamCancelLocalCodexLogin, {
+    payload: TeamLocalCodexTeamInput,
+    success: TeamCancelMyCodexLoginResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamDisconnectLocalCodex, {
+    payload: TeamLocalCodexTeamInput,
     success: TeamDisconnectMyCodexResult,
     error: TeamRpcError,
   }),

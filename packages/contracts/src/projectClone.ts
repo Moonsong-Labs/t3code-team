@@ -76,6 +76,22 @@ export const ProjectCloneActionResult = Schema.Struct({
 });
 export type ProjectCloneActionResult = typeof ProjectCloneActionResult.Type;
 
+export const ProjectCloneAttachExistingInput = Schema.Struct({
+  projectId: ProjectId,
+  title: TrimmedNonEmptyString,
+  createdAt: IsoDateTime,
+  remoteUrl: TrimmedNonEmptyString,
+  destinationPath: TrimmedNonEmptyString,
+});
+export type ProjectCloneAttachExistingInput = typeof ProjectCloneAttachExistingInput.Type;
+
+export const ProjectCloneAttachExistingResult = Schema.Struct({
+  projectId: ProjectId,
+  cwd: TrimmedNonEmptyString,
+  repoRoot: TrimmedNonEmptyString,
+});
+export type ProjectCloneAttachExistingResult = typeof ProjectCloneAttachExistingResult.Type;
+
 export function projectCloneDisplayName(
   snapshot: Pick<ProjectCloneSnapshot, "repository" | "destinationPath">,
 ): string {

@@ -13358,14 +13358,7 @@ const make = Effect.gen(function* () {
       if (team.teamType === "personal") {
         return yield* new TeamOperationError({
           code: "forbidden",
-          message: "Per-member server Codex login is available only on Professional Team servers.",
-        });
-      }
-      if (!singleAccountMode) {
-        return yield* new TeamOperationError({
-          code: "forbidden",
-          message:
-            "Per-member Codex login is only supported on Single-Account Professional Team servers (not --team-hub-only hubs).",
+          message: "Per-member Codex login is available only on Professional Team servers.",
         });
       }
       const actor = yield* requireActiveMember(input.sessionId);

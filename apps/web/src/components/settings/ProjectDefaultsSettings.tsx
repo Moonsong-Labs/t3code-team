@@ -20,7 +20,11 @@ import {
 } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useProjects } from "../../state/entities";
-import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { firstManagedDenial } from "../../state/managedPolicy";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { useTeamStatesByEnvironment } from "../../state/team";
@@ -68,6 +72,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const teamStates = useTeamStatesByEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const providersByEnvironment = useEnvironmentProviders();
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
@@ -89,6 +94,11 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const providers = filterProviderEntriesForTeamProject({
     entries: rawProviders,
     teamAssignment: targetTeamAssignment,
+    isLocalExecution:
+      targetTeamAssignment !== null &&
+      primaryEnvironmentId !== null &&
+      representative?.environmentId === primaryEnvironmentId &&
+      representative.environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
   const presentation = resolveDefaultModelSettingsPresentation(

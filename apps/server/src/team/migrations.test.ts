@@ -161,6 +161,7 @@ describe("team sidecar migrations", () => {
         "team_github_member_credentials",
         "team_invites",
         "team_local_bindings",
+        "team_local_codex_auth",
         "team_local_sync_tokens",
         "team_local_sync_watermarks",
         "team_member_codex_auth",

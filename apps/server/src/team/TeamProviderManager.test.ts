@@ -980,4 +980,174 @@ describe("TeamProviderManager compliance", () => {
         expect(aliceAfterDisconnect._tag).toBe("Failure");
       }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it.effect(
+    "exposes team:<teamId>:member-codex on local bindings when organization ChatGPT auth is configured locally and purges on disable/remove",
+    () =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const memberCodex = yield* TeamMemberCodexService.TeamMemberCodexService;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const teamId = TeamId.make("team-local-codex");
+        const localProjectId = ProjectId.make("proj-local-codex");
+        const teamProjectId = ProjectId.make("proj-team-codex");
+        const claudeProvider = makeTeamProvider("company-claude", "claudeAgent", "proxy");
+        const memberCodexId = makeTeamMemberCodexInstanceId(teamId);
+        const now = IsoDateTime.make("2026-12-11T10:00:00.000Z");
+
+        const makeFakeJwt = (payload: Record<string, unknown>) =>
+          `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.sig`;
+
+        // Sync local binding with allowMemberCodexLogin: true (no local ChatGPT auth yet).
+        const syncedInitial = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId,
+          teamName: "Acme Local",
+          teamServerUrl: "https://team.acme.example",
+          memberToken: "t3tls_local_token",
+          providers: [claudeProvider],
+          projects: [
+            {
+              localProjectId,
+              teamProjectId,
+              repoIdentityKey: "github.com/acme/app",
+            },
+          ],
+          assetsRevision: NonNegativeInt.make(0),
+          allowMemberCodexLogin: true,
+        });
+        expect(syncedInitial.synced).toBe(true);
+        expect(syncedInitial.virtualInstanceIds).not.toContain(memberCodexId);
+
+        // Before connecting local ChatGPT account, member-codex is not exposed and fails closed.
+        const configsBefore = yield* manager.getVirtualProviderConfigs;
+        expect(configsBefore[memberCodexId]).toBeUndefined();
+        const blockedBefore = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+          }),
+        );
+        expect(blockedBefore._tag).toBe("Failure");
+
+        // Consumer Plus plan in isolated local CODEX_HOME is rejected.
+        const localCodexHome = memberCodex.resolveLocalBindingCodexHome(teamId);
+        yield* fs.makeDirectory(localCodexHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(localCodexHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: {
+              access_token: "personal-plus-token",
+              id_token: makeFakeJwt({
+                email: "alice@personal.example",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "plus" },
+              }),
+            },
+          }),
+        );
+        expect((yield* manager.getVirtualProviderConfigs)[memberCodexId]).toBeUndefined();
+
+        // Organization Business/Enterprise plan exposes team:<teamId>:member-codex locally!
+        yield* fs.writeFileString(
+          path.join(localCodexHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: {
+              access_token: "acme-enterprise-local-token",
+              id_token: makeFakeJwt({
+                email: "alice@acme.com",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "business" },
+              }),
+            },
+          }),
+        );
+
+        const configsAfter = yield* manager.getVirtualProviderConfigs;
+        expect(configsAfter[memberCodexId]).toBeDefined();
+        expect(configsAfter[memberCodexId]?.driver).toBe("codex");
+        expect(configsAfter[memberCodexId]?.config).toMatchObject({ homePath: localCodexHome });
+
+        yield* manager.assertProviderAllowedForProject({
+          projectId: localProjectId,
+          instanceId: memberCodexId,
+        });
+        const localEnv = yield* manager.resolveMemberCodexSessionEnvironment({
+          virtualInstanceId: memberCodexId,
+          actingMemberId: null,
+        });
+        expect(localEnv?.CODEX_HOME).toBe(localCodexHome);
+        expect(localEnv?.OPENAI_API_KEY).toBe("");
+
+        // COMPLIANCE: team automation and remote runner actingMemberId principals MUST fail closed on local device Codex!
+        const localAutomationBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            isTeamAutomation: true,
+          }),
+        );
+        expect(localAutomationBlocked._tag).toBe("Failure");
+        const localRunnerMemberBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            actingMemberId: TeamMemberId.make("m-colleague"),
+          }),
+        );
+        expect(localRunnerMemberBlocked._tag).toBe("Failure");
+        const localRunnerEnvBlocked = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: TeamMemberId.make("m-colleague"),
+          }),
+        );
+        expect(localRunnerEnvBlocked._tag).toBe("Failure");
+        const localRunnerTurnBlocked = yield* Effect.result(
+          manager.prepareForTurn({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            driver: ProviderDriverKind.make("codex"),
+            nativeThreadHasTurns: false,
+            verifiedRunnerTeam: teamId,
+          }),
+        );
+        expect(localRunnerTurnBlocked._tag).toBe("Failure");
+
+        // Multi-remote checkout (origin=alice/app, upstream/msl=acme/app) still enforces Professional Team isolation via repoIdentityKeys!
+        const forkPersonalBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: ProjectId.make("proj-unmapped-fork"),
+            repoIdentityKey: "github.com/alice/app",
+            repoIdentityKeys: ["github.com/alice/app", "github.com/acme/app"],
+            instanceId: ProviderInstanceId.make("codex"),
+          }),
+        );
+        expect(forkPersonalBlocked._tag).toBe("Failure");
+
+        // Disabling allowMemberCodexLogin in synced binding immediately purges local credentials & hides provider.
+        const syncedDisabled = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId,
+          teamName: "Acme Local",
+          teamServerUrl: "https://team.acme.example",
+          providers: [claudeProvider],
+          projects: [
+            {
+              localProjectId,
+              teamProjectId,
+              repoIdentityKey: "github.com/acme/app",
+            },
+          ],
+          assetsRevision: NonNegativeInt.make(0),
+          allowMemberCodexLogin: false,
+        });
+        expect(syncedDisabled.virtualInstanceIds).not.toContain(memberCodexId);
+        expect(yield* fs.exists(path.join(localCodexHome, "auth.json"))).toBe(false);
+        expect((yield* manager.getVirtualProviderConfigs)[memberCodexId]).toBeUndefined();
+        expect(now).toBeDefined();
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
 });

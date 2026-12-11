@@ -6,6 +6,7 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  repositoryCanonicalKeysOf,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -337,16 +338,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               }),
             ),
           );
-          const repoIdentityKey = Option.isSome(projectOpt)
-            ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-              projectOpt.value.repositoryIdentity?.canonicalKey ??
-              null)
-            : null;
+          const repoIdentityKeys = Option.isSome(projectOpt)
+            ? repositoryCanonicalKeysOf(projectOpt.value.repositoryIdentity)
+            : [];
+          const repoIdentityKey = repoIdentityKeys[0] ?? null;
           const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
           yield* teamProviderManagerOpt.value
             .assertProviderAllowedForProject({
               projectId: thread.projectId,
               repoIdentityKey,
+              repoIdentityKeys,
               instanceId: modelSelection.instanceId,
               ...(Option.isSome(principalOpt)
                 ? {

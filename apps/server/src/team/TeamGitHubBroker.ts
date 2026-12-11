@@ -13,6 +13,7 @@ import {
   canMemberPostInTeamThread,
   EnvironmentId,
   IsoDateTime,
+  repositoryCanonicalKeysOf,
   RunId,
   TeamGitHubRemoteLeaseIssueResponse as TeamGitHubRemoteLeaseIssueResponseSchema,
   TeamId,
@@ -2883,10 +2884,12 @@ const make = Effect.gen(function* () {
               .pipe(Effect.orElseSucceed(() => Option.none())),
           )
         : null;
+      const repoIdentityKeys = repositoryCanonicalKeysOf(project?.repositoryIdentity);
       const assigned = yield* assetsRepoOption.value
         .findLocalTeamIdForProject({
           projectId: shell.value.projectId,
-          repoIdentityKey: project?.repositoryIdentity?.canonicalKey ?? null,
+          repoIdentityKey: repoIdentityKeys[0] ?? null,
+          repoIdentityKeys,
         })
         .pipe(
           Effect.map(Option.isSome),

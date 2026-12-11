@@ -1121,6 +1121,22 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:list-github-repositories",
       tag: TEAM_WS_METHODS.teamListGitHubRepositories,
     }),
+    getLocalCodexStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-local-codex-status",
+      tag: TEAM_WS_METHODS.teamGetLocalCodexStatus,
+    }),
+    startLocalCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-local-codex-login",
+      tag: TEAM_WS_METHODS.teamStartLocalCodexLogin,
+    }),
+    cancelLocalCodexLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-local-codex-login",
+      tag: TEAM_WS_METHODS.teamCancelLocalCodexLogin,
+    }),
+    disconnectLocalCodex: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-local-codex",
+      tag: TEAM_WS_METHODS.teamDisconnectLocalCodex,
+    }),
   };
 }
 

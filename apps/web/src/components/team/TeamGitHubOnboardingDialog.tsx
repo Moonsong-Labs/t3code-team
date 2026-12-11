@@ -94,6 +94,8 @@ export function TeamGitHubOnboardingDialog() {
                 <TeamMemberCodexCard
                   key={environmentId}
                   environmentId={environmentId}
+                  {...(state.team ? { teamId: state.team.id } : {})}
+                  singleAccountMode={state.singleAccountMode ?? false}
                   myCodexAuth={state.myCodexAuth ?? null}
                 />
               </div>

@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import {
   IsoDateTime,
   ProviderDriverKind,
+  TeamMemberId,
   makeTeamMemberCodexInstanceId,
   type TeamAutomationCodexAuthStatus,
   type TeamId,
@@ -12,7 +13,8 @@ import {
   type TeamMemberCodexLoginFlowState,
   type TeamMemberCodexLoginMode,
   type TeamMemberCodexLoginStatusResult,
-  type TeamMemberId,
+  type TeamPreprompt,
+  type TeamSkill,
 } from "@t3tools/contracts";
 import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -47,6 +49,7 @@ import { runTeamMigrations } from "./migrations.ts";
 const TEAM_MEMBER_PROFILES_DIRNAME = "team-member-profiles";
 const TEAM_AUTOMATION_PROFILES_DIRNAME = "team-automation-profiles";
 const CODEX_DIRNAME = "codex";
+const LOCAL_BINDING_MEMBER_ID = TeamMemberId.make("local");
 const SAFE_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]{1,128}$/;
 const SIGN_IN_URL_PATTERN = /^https?:\/\//i;
 const DEVICE_CODE_DISABLED =
@@ -102,6 +105,14 @@ interface AutomationCodexAuthRow {
   readonly account_label: string | null;
   readonly plan_type: string | null;
   readonly updated_by_member_id: string | null;
+  readonly connected_at: string;
+  readonly updated_at: string;
+}
+
+interface LocalCodexAuthRow {
+  readonly team_id: string;
+  readonly account_label: string | null;
+  readonly plan_type: string | null;
   readonly connected_at: string;
   readonly updated_at: string;
 }
@@ -266,6 +277,7 @@ export class TeamMemberCodexService extends Context.Service<
   {
     readonly resolveMemberCodexHome: (teamId: TeamId, memberId: TeamMemberId) => string;
     readonly resolveAutomationCodexHome: (teamId: TeamId) => string;
+    readonly resolveLocalBindingCodexHome: (teamId: TeamId) => string;
     readonly getMemberCodexStatus: (
       teamId: TeamId,
       memberId: TeamMemberId,
@@ -273,11 +285,15 @@ export class TeamMemberCodexService extends Context.Service<
     readonly getAutomationCodexStatus: (
       teamId: TeamId,
     ) => Effect.Effect<TeamAutomationCodexAuthStatus | null>;
+    readonly getLocalBindingCodexStatus: (
+      teamId: TeamId,
+    ) => Effect.Effect<TeamMemberCodexAuthStatus | null>;
     readonly isMemberCodexConnected: (
       teamId: TeamId,
       memberId: TeamMemberId,
     ) => Effect.Effect<boolean>;
     readonly isAutomationCodexConnected: (teamId: TeamId) => Effect.Effect<boolean>;
+    readonly isLocalBindingCodexConnected: (teamId: TeamId) => Effect.Effect<boolean>;
     readonly startMemberLogin: (input: {
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
@@ -294,6 +310,12 @@ export class TeamMemberCodexService extends Context.Service<
         status: TeamAutomationCodexAuthStatus | null,
       ) => Effect.Effect<void>;
     }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamMemberCodexError>;
+    readonly startLocalBindingLogin: (input: {
+      readonly teamId: TeamId;
+      readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
+      readonly onStatusChanged?: (status: TeamMemberCodexAuthStatus | null) => Effect.Effect<void>;
+    }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamMemberCodexError>;
     readonly getMemberLoginStatus: (input: {
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
@@ -301,16 +323,23 @@ export class TeamMemberCodexService extends Context.Service<
     readonly getAutomationLoginStatus: (input: {
       readonly teamId: TeamId;
     }) => Effect.Effect<TeamMemberCodexLoginStatusResult>;
+    readonly getLocalBindingLoginStatus: (input: {
+      readonly teamId: TeamId;
+    }) => Effect.Effect<TeamMemberCodexLoginStatusResult>;
     readonly cancelMemberLogin: (input: {
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
     }) => Effect.Effect<boolean>;
     readonly cancelAutomationLogin: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
+    readonly cancelLocalBindingLogin: (input: {
+      readonly teamId: TeamId;
+    }) => Effect.Effect<boolean>;
     readonly disconnectMember: (input: {
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
     }) => Effect.Effect<boolean>;
     readonly disconnectAutomation: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
+    readonly disconnectLocalBinding: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
     readonly purgeTeamMembers: (teamId: TeamId) => Effect.Effect<void>;
     readonly prepareMemberCodexHomeForTurn: (input: {
       readonly teamId: TeamId;
@@ -319,13 +348,18 @@ export class TeamMemberCodexService extends Context.Service<
     readonly prepareAutomationCodexHomeForTurn: (input: {
       readonly teamId: TeamId;
     }) => Effect.Effect<{ readonly codexHome: string }, TeamMemberCodexError>;
+    readonly prepareLocalBindingCodexHomeForTurn: (input: {
+      readonly teamId: TeamId;
+    }) => Effect.Effect<{ readonly codexHome: string }, TeamMemberCodexError>;
     readonly getAuthGeneration: (input: {
       readonly teamId: TeamId;
       readonly memberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isLocalBinding?: boolean;
     }) => Effect.Effect<number>;
     readonly subscribeAuthInvalidations: () => Stream.Stream<TeamMemberCodexInvalidationEvent>;
     readonly rematerializeConnectedMembersForTeam: (teamId: TeamId) => Effect.Effect<void>;
+    readonly rematerializeLocalBindingForTeam: (teamId: TeamId) => Effect.Effect<void>;
   }
 >()("t3/team/TeamMemberCodexService") {}
 
@@ -361,6 +395,7 @@ const make = Effect.gen(function* () {
 
   const memberFlowKey = (teamId: TeamId, memberId: TeamMemberId) => `${teamId}:member:${memberId}`;
   const automationFlowKey = (teamId: TeamId) => `${teamId}:automation`;
+  const localBindingFlowKey = (teamId: TeamId) => `${teamId}:local`;
 
   const bumpFlowEpoch = (key: string) =>
     Ref.modify(flowEpochRef, (current) => {
@@ -414,6 +449,7 @@ const make = Effect.gen(function* () {
       readonly teamId: TeamId;
       readonly memberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isLocalBinding?: boolean;
     }) {
       const [keyMap, teamMap] = yield* Effect.all([
         Ref.get(authGenerationRef),
@@ -421,11 +457,13 @@ const make = Effect.gen(function* () {
       ]);
       const teamGen = teamMap.get(input.teamId) ?? 0;
       const key =
-        input.isTeamAutomation === true
-          ? automationFlowKey(input.teamId)
-          : input.memberId != null
-            ? memberFlowKey(input.teamId, input.memberId)
-            : null;
+        input.isLocalBinding === true
+          ? localBindingFlowKey(input.teamId)
+          : input.isTeamAutomation === true
+            ? automationFlowKey(input.teamId)
+            : input.memberId != null
+              ? memberFlowKey(input.teamId, input.memberId)
+              : null;
       const keyGen = key === null ? 0 : (keyMap.get(key) ?? 0);
       return teamGen * 1_000_000 + keyGen;
     },
@@ -438,6 +476,13 @@ const make = Effect.gen(function* () {
 
   const resolveAutomationCodexHome = (teamId: TeamId) =>
     resolveTeamAutomationCodexHomePath({ stateDir: config.stateDir, teamId });
+
+  const resolveLocalBindingCodexHome = (teamId: TeamId) =>
+    resolveTeamMemberCodexHomePath({
+      stateDir: config.stateDir,
+      teamId,
+      memberId: LOCAL_BINDING_MEMBER_ID,
+    });
 
   const resolveMemberCodexHomeEffect = (
     operation: string,
@@ -486,12 +531,33 @@ const make = Effect.gen(function* () {
 
   const materializeAssetsIntoCodexHome = Effect.fn(
     "TeamMemberCodexService.materializeAssetsIntoCodexHome",
-  )(function* (teamId: TeamId, codexHome: string) {
-    const [skills, preprompts, revision] = yield* Effect.all([
-      assetsRepo.listSkills(teamId).pipe(Effect.orElseSucceed(() => [])),
-      assetsRepo.listPreprompts(teamId).pipe(Effect.orElseSucceed(() => [])),
-      assetsRepo.getAssetsRevision(teamId).pipe(Effect.orElseSucceed(() => 0)),
-    ]);
+  )(function* (
+    teamId: TeamId,
+    codexHome: string,
+    source: "workspace" | "local-binding" = "workspace",
+  ) {
+    let skills: ReadonlyArray<TeamSkill> = [];
+    let preprompts: ReadonlyArray<TeamPreprompt> = [];
+    let revision = 0;
+    if (source === "local-binding") {
+      const bindingOpt = yield* assetsRepo
+        .getLocalBinding(teamId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(bindingOpt) && bindingOpt.value.teamType !== "personal") {
+        skills = bindingOpt.value.skills;
+        preprompts = bindingOpt.value.preprompts;
+        revision = bindingOpt.value.assetsRevision;
+      }
+    } else {
+      const [wsSkills, wsPreprompts, wsRevision] = yield* Effect.all([
+        assetsRepo.listSkills(teamId).pipe(Effect.orElseSucceed(() => [])),
+        assetsRepo.listPreprompts(teamId).pipe(Effect.orElseSucceed(() => [])),
+        assetsRepo.getAssetsRevision(teamId).pipe(Effect.orElseSucceed(() => 0)),
+      ]);
+      skills = wsSkills;
+      preprompts = wsPreprompts;
+      revision = wsRevision;
+    }
     yield* materializeTeamProfileAssetsAtDir({
       profileDir: codexHome,
       teamId,
@@ -590,6 +656,46 @@ const make = Effect.gen(function* () {
   const deleteAutomationAuthRow = (teamId: TeamId) =>
     sql`
       DELETE FROM team_automation_codex_auth
+      WHERE team_id = ${teamId}
+    `.pipe(Effect.asVoid, Effect.ignore);
+
+  const readLocalAuthRow = (teamId: TeamId) =>
+    sql<LocalCodexAuthRow>`
+      SELECT team_id, account_label, plan_type, connected_at, updated_at
+      FROM team_local_codex_auth
+      WHERE team_id = ${teamId}
+      LIMIT 1
+    `.pipe(
+      Effect.map((rows) => Option.fromNullishOr(rows[0])),
+      Effect.orElseSucceed(() => Option.none<LocalCodexAuthRow>()),
+    );
+
+  const upsertLocalAuthRow = (input: {
+    readonly teamId: TeamId;
+    readonly accountLabel: string | null;
+    readonly planType: string | null;
+    readonly nowIso: string;
+  }) =>
+    sql`
+      INSERT INTO team_local_codex_auth (
+        team_id, account_label, plan_type, connected_at, updated_at
+      )
+      VALUES (
+        ${input.teamId},
+        ${input.accountLabel},
+        ${input.planType},
+        ${input.nowIso},
+        ${input.nowIso}
+      )
+      ON CONFLICT(team_id) DO UPDATE SET
+        account_label = excluded.account_label,
+        plan_type = excluded.plan_type,
+        updated_at = excluded.updated_at
+    `.pipe(Effect.asVoid, Effect.ignore);
+
+  const deleteLocalAuthRow = (teamId: TeamId) =>
+    sql`
+      DELETE FROM team_local_codex_auth
       WHERE team_id = ${teamId}
     `.pipe(Effect.asVoid, Effect.ignore);
 
@@ -712,6 +818,62 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const getLocalBindingCodexStatus = Effect.fn("TeamMemberCodexService.getLocalBindingCodexStatus")(
+    function* (teamId: TeamId): Effect.fn.Return<TeamMemberCodexAuthStatus | null> {
+      const codexHomeOption = yield* Effect.option(
+        resolveMemberCodexHomeEffect("getLocalBindingCodexStatus", teamId, LOCAL_BINDING_MEMBER_ID),
+      );
+      if (Option.isNone(codexHomeOption)) {
+        return null;
+      }
+      const codexHome = codexHomeOption.value;
+      const inspected = yield* Effect.tryPromise({
+        try: () => inspectMemberCodexAuthFile(codexHome),
+        catch: () => ({ connected: false, accountLabel: null, planType: null }),
+      }).pipe(
+        Effect.orElseSucceed((): InspectedCodexAuthFile => ({
+          connected: false,
+          accountLabel: null,
+          planType: null,
+        })),
+      );
+      const rowOpt = yield* readLocalAuthRow(teamId);
+      if (!inspected.connected) {
+        if (Option.isSome(rowOpt)) {
+          yield* deleteLocalAuthRow(teamId);
+        }
+        return null;
+      }
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const row = Option.getOrNull(rowOpt);
+      const accountLabel = inspected.accountLabel ?? row?.account_label ?? null;
+      const planType = inspected.planType ?? row?.plan_type ?? null;
+      const connectedAt = row?.connected_at ?? nowIso;
+      const updatedAt = row?.updated_at ?? nowIso;
+      if (Option.isNone(rowOpt)) {
+        yield* upsertLocalAuthRow({
+          teamId,
+          accountLabel,
+          planType,
+          nowIso,
+        });
+      }
+      return {
+        connected: true,
+        accountLabel,
+        ...(planType === null ? {} : { planType }),
+        connectedAt: IsoDateTime.make(connectedAt),
+        updatedAt: IsoDateTime.make(updatedAt),
+      };
+    },
+  );
+
+  const isLocalBindingCodexConnected = Effect.fn(
+    "TeamMemberCodexService.isLocalBindingCodexConnected",
+  )(function* (teamId: TeamId) {
+    return (yield* getLocalBindingCodexStatus(teamId)) !== null;
+  });
+
   const cancelFlowByKey = Effect.fn("TeamMemberCodexService.cancelFlowByKey")(function* (
     key: string,
   ) {
@@ -740,6 +902,12 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const cancelLocalBindingLogin = Effect.fn("TeamMemberCodexService.cancelLocalBindingLogin")(
+    function* (input: { readonly teamId: TeamId }) {
+      return yield* cancelFlowByKey(localBindingFlowKey(input.teamId));
+    },
+  );
+
   const startIsolatedLoginFlow = Effect.fn("TeamMemberCodexService.startIsolatedLoginFlow")(
     function* (input: {
       readonly operation: string;
@@ -748,6 +916,8 @@ const make = Effect.gen(function* () {
       readonly flowKey: string;
       readonly codexHome: string;
       readonly mode: TeamMemberCodexLoginMode;
+      readonly assetSource?: "workspace" | "local-binding";
+      readonly invalidationMemberId?: TeamMemberId | null | "*";
       readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
       readonly readCurrentStatus: () => Effect.Effect<TeamMemberCodexAuthStatus | null>;
       readonly onRejectedClear?: () => Effect.Effect<void>;
@@ -849,9 +1019,14 @@ const make = Effect.gen(function* () {
             const cause = clientHandleResult.failure;
             return yield* new TeamMemberCodexError({
               operation: input.operation,
-              detail: isCodexSpawnError(cause)
-                ? "Codex CLI is not installed on the Team Server."
-                : "Could not start Codex sign-in on the Team Server.",
+              detail:
+                input.assetSource === "local-binding"
+                  ? isCodexSpawnError(cause)
+                    ? "Codex CLI is not installed on this device."
+                    : "Could not start Codex sign-in on this device."
+                  : isCodexSpawnError(cause)
+                    ? "Codex CLI is not installed on the Team Server."
+                    : "Could not start Codex sign-in on the Team Server.",
               cause,
             });
           }
@@ -1022,7 +1197,10 @@ const make = Effect.gen(function* () {
                     }
                     yield* bumpAuthGeneration({
                       teamId: input.teamId,
-                      memberId: input.memberId,
+                      memberId:
+                        input.invalidationMemberId !== undefined
+                          ? input.invalidationMemberId
+                          : input.memberId,
                     });
                     yield* updateFlow({
                       status: "failed",
@@ -1091,11 +1269,18 @@ const make = Effect.gen(function* () {
                   }
 
                   const nowIso = DateTime.formatIso(yield* DateTime.now);
-                  yield* materializeAssetsIntoCodexHome(input.teamId, input.codexHome);
+                  yield* materializeAssetsIntoCodexHome(
+                    input.teamId,
+                    input.codexHome,
+                    input.assetSource ?? "workspace",
+                  );
                   yield* input.onAuthenticated({ accountLabel, planType, nowIso });
                   yield* bumpAuthGeneration({
                     teamId: input.teamId,
-                    memberId: input.memberId,
+                    memberId:
+                      input.invalidationMemberId !== undefined
+                        ? input.invalidationMemberId
+                        : input.memberId,
                   });
                   yield* updateFlow({
                     status: "completed",
@@ -1255,6 +1440,53 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const startLocalBindingLogin = Effect.fn("TeamMemberCodexService.startLocalBindingLogin")(
+    function* (input: {
+      readonly teamId: TeamId;
+      readonly mode: TeamMemberCodexLoginMode;
+      readonly validateStillAuthorized?: () => Effect.Effect<boolean>;
+      readonly onStatusChanged?: (status: TeamMemberCodexAuthStatus | null) => Effect.Effect<void>;
+    }): Effect.fn.Return<TeamMemberCodexLoginStatusResult, TeamMemberCodexError> {
+      const codexHome = yield* resolveMemberCodexHomeEffect(
+        "startLocalBindingLogin",
+        input.teamId,
+        LOCAL_BINDING_MEMBER_ID,
+      );
+      return yield* startIsolatedLoginFlow({
+        operation: "startLocalBindingLogin",
+        teamId: input.teamId,
+        memberId: LOCAL_BINDING_MEMBER_ID,
+        flowKey: localBindingFlowKey(input.teamId),
+        codexHome,
+        mode: input.mode,
+        assetSource: "local-binding",
+        invalidationMemberId: "*",
+        ...(input.validateStillAuthorized === undefined
+          ? {}
+          : { validateStillAuthorized: input.validateStillAuthorized }),
+        readCurrentStatus: () => getLocalBindingCodexStatus(input.teamId),
+        onRejectedClear: () =>
+          deleteLocalAuthRow(input.teamId).pipe(
+            Effect.andThen(
+              input.onStatusChanged ? input.onStatusChanged(null).pipe(Effect.ignore) : Effect.void,
+            ),
+          ),
+        onAuthenticated: Effect.fnUntraced(function* ({ accountLabel, planType, nowIso }) {
+          yield* upsertLocalAuthRow({
+            teamId: input.teamId,
+            accountLabel,
+            planType,
+            nowIso,
+          });
+          const freshStatus = yield* getLocalBindingCodexStatus(input.teamId);
+          if (input.onStatusChanged) {
+            yield* input.onStatusChanged(freshStatus).pipe(Effect.ignore);
+          }
+        }),
+      });
+    },
+  );
+
   const getMemberLoginStatus = Effect.fn("TeamMemberCodexService.getMemberLoginStatus")(
     function* (input: { readonly teamId: TeamId; readonly memberId: TeamMemberId }) {
       const key = memberFlowKey(input.teamId, input.memberId);
@@ -1288,6 +1520,34 @@ const make = Effect.gen(function* () {
       const key = automationFlowKey(input.teamId);
       const flow = (yield* Ref.get(activeFlowsRef)).get(key) ?? null;
       const codexAuth = yield* getAutomationCodexStatus(input.teamId);
+      if (flow === null) {
+        return {
+          flowId: null,
+          status: "idle" as const,
+          mode: null,
+          verificationUrl: null,
+          userCode: null,
+          error: null,
+          codexAuth,
+        };
+      }
+      return {
+        flowId: flow.flowId,
+        status: flow.status,
+        mode: flow.mode,
+        verificationUrl: flow.verificationUrl,
+        userCode: flow.userCode,
+        error: flow.error,
+        codexAuth,
+      };
+    },
+  );
+
+  const getLocalBindingLoginStatus = Effect.fn("TeamMemberCodexService.getLocalBindingLoginStatus")(
+    function* (input: { readonly teamId: TeamId }) {
+      const key = localBindingFlowKey(input.teamId);
+      const flow = (yield* Ref.get(activeFlowsRef)).get(key) ?? null;
+      const codexAuth = yield* getLocalBindingCodexStatus(input.teamId);
       if (flow === null) {
         return {
           flowId: null,
@@ -1409,6 +1669,58 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const disconnectLocalBinding = Effect.fn("TeamMemberCodexService.disconnectLocalBinding")(
+    function* (input: { readonly teamId: TeamId }) {
+      const key = localBindingFlowKey(input.teamId);
+      yield* bumpFlowEpoch(key);
+      return yield* getFlowLock(key).withPermits(1)(
+        Effect.gen(function* () {
+          yield* cancelLocalBindingLogin(input);
+          const hadRow = Option.isSome(yield* readLocalAuthRow(input.teamId));
+          yield* deleteLocalAuthRow(input.teamId);
+          const localDirOption = yield* Effect.option(
+            Effect.try({
+              try: () => {
+                const profilesRoot = NodePath.resolve(
+                  config.stateDir,
+                  TEAM_MEMBER_PROFILES_DIRNAME,
+                );
+                const safeTeam = assertSafePathSegment("teamId", input.teamId);
+                const safeMember = assertSafePathSegment("memberId", LOCAL_BINDING_MEMBER_ID);
+                return assertContainedPath(
+                  profilesRoot,
+                  NodePath.join(profilesRoot, safeTeam, safeMember),
+                );
+              },
+              catch: (cause) =>
+                new TeamMemberCodexError({
+                  operation: "disconnectLocalBinding",
+                  detail: "Invalid team identifier for isolated local Codex profile.",
+                  cause,
+                }),
+            }),
+          );
+          const hadFiles = Option.isSome(localDirOption)
+            ? yield* Effect.tryPromise({
+                try: async () => {
+                  const exists = await NodeFSP.lstat(localDirOption.value)
+                    .then(() => true)
+                    .catch(() => false);
+                  if (exists) {
+                    await NodeFSP.rm(localDirOption.value, { recursive: true, force: true });
+                  }
+                  return exists;
+                },
+                catch: () => false,
+              }).pipe(Effect.orElseSucceed(() => false))
+            : false;
+          yield* bumpAuthGeneration({ teamId: input.teamId, memberId: "*" });
+          return hadRow || hadFiles;
+        }),
+      );
+    },
+  );
+
   const purgeTeamMembers = Effect.fn("TeamMemberCodexService.purgeTeamMembers")(function* (
     teamId: TeamId,
   ) {
@@ -1432,6 +1744,10 @@ const make = Effect.gen(function* () {
       Effect.ignore,
     );
     yield* sql`DELETE FROM team_automation_codex_auth WHERE team_id = ${teamId}`.pipe(
+      Effect.asVoid,
+      Effect.ignore,
+    );
+    yield* sql`DELETE FROM team_local_codex_auth WHERE team_id = ${teamId}`.pipe(
       Effect.asVoid,
       Effect.ignore,
     );
@@ -1505,6 +1821,28 @@ const make = Effect.gen(function* () {
     return { codexHome };
   });
 
+  const prepareLocalBindingCodexHomeForTurn = Effect.fn(
+    "TeamMemberCodexService.prepareLocalBindingCodexHomeForTurn",
+  )(function* (input: {
+    readonly teamId: TeamId;
+  }): Effect.fn.Return<{ readonly codexHome: string }, TeamMemberCodexError> {
+    const codexHome = yield* resolveMemberCodexHomeEffect(
+      "prepareLocalBindingTurn",
+      input.teamId,
+      LOCAL_BINDING_MEMBER_ID,
+    );
+    const status = yield* getLocalBindingCodexStatus(input.teamId);
+    if (status === null || !status.connected) {
+      return yield* new TeamMemberCodexError({
+        operation: "prepareLocalBindingTurn",
+        detail:
+          "Connect your own organization ChatGPT account for this device in Team Settings → Providers before using Codex locally.",
+      });
+    }
+    yield* materializeAssetsIntoCodexHome(input.teamId, codexHome, "local-binding");
+    return { codexHome };
+  });
+
   const rematerializeConnectedMembersForTeam = Effect.fn(
     "TeamMemberCodexService.rematerializeConnectedMembersForTeam",
   )(function* (teamId: TeamId) {
@@ -1554,27 +1892,62 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const rematerializeLocalBindingForTeam = Effect.fn(
+    "TeamMemberCodexService.rematerializeLocalBindingForTeam",
+  )(function* (teamId: TeamId) {
+    const codexHomeOption = yield* Effect.option(
+      resolveMemberCodexHomeEffect(
+        "rematerializeLocalBindingForTeam",
+        teamId,
+        LOCAL_BINDING_MEMBER_ID,
+      ),
+    );
+    if (Option.isNone(codexHomeOption)) return;
+    const inspected = yield* Effect.tryPromise({
+      try: () => inspectMemberCodexAuthFile(codexHomeOption.value),
+      catch: () => ({ connected: false, accountLabel: null, planType: null }),
+    }).pipe(
+      Effect.orElseSucceed((): InspectedCodexAuthFile => ({
+        connected: false,
+        accountLabel: null,
+        planType: null,
+      })),
+    );
+    if (inspected.connected) {
+      yield* materializeAssetsIntoCodexHome(teamId, codexHomeOption.value, "local-binding");
+    }
+  });
+
   return TeamMemberCodexService.of({
     resolveMemberCodexHome,
     resolveAutomationCodexHome,
+    resolveLocalBindingCodexHome,
     getMemberCodexStatus,
     getAutomationCodexStatus,
+    getLocalBindingCodexStatus,
     isMemberCodexConnected,
     isAutomationCodexConnected,
+    isLocalBindingCodexConnected,
     startMemberLogin,
     startAutomationLogin,
+    startLocalBindingLogin,
     getMemberLoginStatus,
     getAutomationLoginStatus,
+    getLocalBindingLoginStatus,
     cancelMemberLogin,
     cancelAutomationLogin,
+    cancelLocalBindingLogin,
     disconnectMember,
     disconnectAutomation,
+    disconnectLocalBinding,
     purgeTeamMembers,
     prepareMemberCodexHomeForTurn,
     prepareAutomationCodexHomeForTurn,
+    prepareLocalBindingCodexHomeForTurn,
     getAuthGeneration,
     subscribeAuthInvalidations,
     rematerializeConnectedMembersForTeam,
+    rematerializeLocalBindingForTeam,
   });
 });
 

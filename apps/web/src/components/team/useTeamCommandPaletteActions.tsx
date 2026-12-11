@@ -32,6 +32,7 @@ import {
   OctagonXIcon,
   StickyNoteIcon,
   UnlockIcon,
+  UserIcon,
   UsersIcon,
 } from "lucide-react";
 
@@ -41,10 +42,9 @@ import { useProjects, useQuietThreadShell } from "~/state/entities";
 import {
   cycleTeamSidebarFilterMode,
   openTeamForkDialog,
+  setTeamSidebarFilterMode,
   setTeamThreadNoteMode,
   teamEnvironment,
-  toggleShowColleaguesThreads,
-  toggleShowUnreadThreadsOnly,
   useTeamSidebarFilterMode,
   useTeamThreadLocation,
   useTeamStatesByEnvironment,
@@ -64,8 +64,6 @@ export function useTeamCommandPaletteActions(
   const navigate = useNavigate();
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const sidebarFilterMode = useTeamSidebarFilterMode();
-  const showColleaguesThreads = sidebarFilterMode === "all";
-  const showUnreadThreadsOnly = sidebarFilterMode === "unread";
   const { setFollowing: setTeamThreadFollowing } = useTeamThreadFollowToggle();
   const { setThreadView, setThreadLocked } = useTeamThreadAccessActions();
   const activeLocation = useTeamThreadLocation(
@@ -306,17 +304,6 @@ export function useTeamCommandPaletteActions(
     });
     items.push({
       kind: "action",
-      value: "action:team-toggle-colleagues",
-      searchTerms: ["team", "colleagues", "members", "filter", "sidebar", "threads", "pseudo"],
-      title: showColleaguesThreads ? gt`Filter sidebar to my threads` : gt`Show all team threads`,
-      shortcutCommand: "team.toggleColleagues",
-      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        toggleShowColleaguesThreads();
-      },
-    });
-    items.push({
-      kind: "action",
       value: "action:team-toggle-followed-filter",
       searchTerms: [
         "team",
@@ -327,12 +314,31 @@ export function useTeamCommandPaletteActions(
         "sidebar",
         "notifications",
       ],
-      title: showUnreadThreadsOnly
-        ? gt`Filter sidebar to my threads`
-        : gt`Filter sidebar to unread threads`,
+      title: gt`Show unread threads`,
       icon: <BellIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        toggleShowUnreadThreadsOnly();
+        setTeamSidebarFilterMode("unread");
+      },
+    });
+    items.push({
+      kind: "action",
+      value: "action:team-filter-mine",
+      searchTerms: ["team", "me", "mine", "my threads", "followed", "filter", "sidebar"],
+      title: gt`Show my threads & followed`,
+      icon: <UserIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setTeamSidebarFilterMode("mine");
+      },
+    });
+    items.push({
+      kind: "action",
+      value: "action:team-toggle-colleagues",
+      searchTerms: ["team", "colleagues", "members", "filter", "sidebar", "threads", "pseudo"],
+      title: gt`Show all team threads`,
+      shortcutCommand: "team.toggleColleagues",
+      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        setTeamSidebarFilterMode("all");
       },
     });
     items.push({

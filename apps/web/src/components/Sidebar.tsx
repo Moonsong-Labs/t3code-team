@@ -81,6 +81,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   type ContextMenuSource,
   type ScopedThreadRef,
   type ThreadId,
@@ -158,6 +159,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+import { useAddProjectToMachineRequest } from "./addProjectToMachineStore";
 import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -292,6 +294,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import {
   isDuplicateMirroredLocalTeamThread,
+  isTeamHubOnlyServerConfig,
   isTeamUserOrFollowedThread,
   shouldShowThreadInTeamFilter,
 } from "@t3tools/client-runtime/team";
@@ -330,6 +333,7 @@ import {
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
 import {
+  canCreateOrSetupThreadForProjectGroup,
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
@@ -793,6 +797,7 @@ function resolveTeamSidebarThreads(input: {
         environmentId: thread.environmentId,
         threadId: thread.id,
         teamStates: input.teamStates,
+        latestRunId: thread.latestRun?.runId ?? null,
       }) && isThreadUnread(thread),
   );
   const teamFilteredThreads = input.showUnreadThreadsOnly
@@ -804,6 +809,7 @@ function resolveTeamSidebarThreads(input: {
           teamStates: input.teamStates,
           showColleaguesThreads: input.showColleaguesThreads,
           unreadOnly: false,
+          latestRunId: thread.latestRun?.runId ?? null,
         }),
       );
   return {
@@ -1211,6 +1217,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canWriteLocalSourceControl = useEnvironmentScope(
+    primaryEnvironmentId,
+    AuthSourceControlWriteScope,
+  );
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -3575,7 +3585,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         defaultProjectRef: newThreadContext.defaultProjectRef,
         handleNewThread,
       }).then((started) => {
-        if (!started) openCommandPalette({ open: "new-thread-in" });
+        if (!started && useAddProjectToMachineRequest.getState().request === null) {
+          openCommandPalette({ open: "new-thread-in" });
+        }
       });
       return;
     }
@@ -3848,7 +3860,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               newThreadDisabled={
                 projects.length === 0 ||
                 !scopeGroups.some((group) =>
-                  canCurrentMemberExecuteOnTeamHost(executionTeamStates.get(group.environmentId)),
+                  canCreateOrSetupThreadForProjectGroup({
+                    group,
+                    teamStatesByEnvironment: executionTeamStates,
+                    hubOnlyEnvironmentIds: new Set(
+                      Array.from(serverConfigs.entries())
+                        .filter(([, config]) => isTeamHubOnlyServerConfig(config))
+                        .map(([environmentId]) => environmentId),
+                    ),
+                    primaryEnvironmentId,
+                    canSetupLocalCloneOnPrimary:
+                      primaryEnvironmentId !== null &&
+                      connectedEnvironmentIds.includes(primaryEnvironmentId) &&
+                      serverConfigs.get(primaryEnvironmentId) !== undefined &&
+                      !isTeamHubOnlyServerConfig(serverConfigs.get(primaryEnvironmentId) ?? null) &&
+                      canCurrentMemberExecuteOnTeamHost(
+                        executionTeamStates.get(primaryEnvironmentId),
+                      ) &&
+                      canWriteLocalSourceControl,
+                  }),
                 )
               }
               newThreadShortcutLabel={newThreadShortcutLabel}

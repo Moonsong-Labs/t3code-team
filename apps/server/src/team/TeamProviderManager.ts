@@ -10,6 +10,7 @@ import {
   TEAM_SERVER_SESSION_TOKEN_PENDING,
   TeamAssetsDeltaResponse,
   TeamId,
+  TeamOperationError,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceIdForTeam,
   makeTeamMemberCodexInstanceId,
@@ -19,6 +20,8 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   ProviderSessionId,
+  type TeamMemberCodexLoginMode,
+  type TeamMemberCodexLoginStatusResult,
   type TeamMemberId,
   type TeamPreprompt,
   type TeamProvider,
@@ -191,6 +194,19 @@ export class TeamProviderManager extends Context.Service<
     ) => Effect.Effect<TeamSyncLocalBindingResult>;
     /** Removes a Team Server binding from a member's local t3server and purges isolated profiles & tokens. */
     readonly removeLocalTeamBinding: (teamId: TeamId) => Effect.Effect<boolean>;
+    readonly getLocalCodexStatus: (
+      teamId: TeamId,
+    ) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly startLocalCodexLogin: (input: {
+      readonly teamId: TeamId;
+      readonly mode?: TeamMemberCodexLoginMode;
+    }) => Effect.Effect<TeamMemberCodexLoginStatusResult, TeamOperationError>;
+    readonly cancelLocalCodexLogin: (
+      teamId: TeamId,
+    ) => Effect.Effect<{ readonly cancelled: boolean }, TeamOperationError>;
+    readonly disconnectLocalCodex: (
+      teamId: TeamId,
+    ) => Effect.Effect<{ readonly disconnected: boolean }, TeamOperationError>;
     /** Purges materialized workspace profiles for a deleted server-hosted team. */
     readonly purgeTeamWorkspaceProfiles: (input: {
       readonly teamId: TeamId;
@@ -208,10 +224,12 @@ export class TeamProviderManager extends Context.Service<
     readonly resolveTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
     readonly resolveProfessionalTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
     readonly resolveProfessionalTeamIdForHost: () => Effect.Effect<
       Option.Option<TeamId>,
@@ -221,9 +239,11 @@ export class TeamProviderManager extends Context.Service<
     readonly assertProviderAllowedForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
       readonly instanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isRunnerTurn?: boolean;
     }) => Effect.Effect<
       void,
       TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
@@ -243,6 +263,7 @@ export class TeamProviderManager extends Context.Service<
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
       readonly instanceId: ProviderInstanceId;
       readonly driver: ProviderDriverKind;
       readonly nativeThreadHasTurns: boolean;
@@ -416,6 +437,9 @@ const make = Effect.gen(function* () {
         virtualInstanceId: makeTeamProviderInstanceId(teamId, provider.providerInstanceId),
         driver: provider.driver,
       }).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
+    }
+    if (Option.isSome(memberCodexServiceOption)) {
+      yield* memberCodexServiceOption.value.disconnectLocalBinding({ teamId }).pipe(Effect.ignore);
     }
   });
 
@@ -646,6 +670,43 @@ const make = Effect.gen(function* () {
             result[built.virtualInstanceId] = built.config;
           }
         }
+        if (binding.allowMemberCodexLogin === true && Option.isSome(memberCodexServiceOption)) {
+          const connected = yield* memberCodexServiceOption.value
+            .isLocalBindingCodexConnected(binding.teamId)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (connected) {
+            yield* memberCodexServiceOption.value
+              .rematerializeLocalBindingForTeam(binding.teamId)
+              .pipe(Effect.ignore);
+            const memberCodexId = makeTeamMemberCodexInstanceId(binding.teamId);
+            const codexDriver = ProviderDriverKind.make("codex");
+            const localCodexHome = memberCodexServiceOption.value.resolveLocalBindingCodexHome(
+              binding.teamId,
+            );
+            const dedupedEnv = new Map<
+              string,
+              { readonly name: string; readonly value: string; readonly sensitive: boolean }
+            >();
+            for (const entry of buildStrippedAmbientEnv(codexDriver)) {
+              dedupedEnv.set(entry.name, entry);
+            }
+            dedupedEnv.set("CODEX_HOME", {
+              name: "CODEX_HOME",
+              value: localCodexHome,
+              sensitive: false,
+            });
+            result[memberCodexId] = {
+              driver: codexDriver,
+              displayName: `${binding.teamName} · Codex (ChatGPT Enterprise)`,
+              enabled: true,
+              environment: [...dedupedEnv.values()],
+              config: {
+                enabled: true,
+                homePath: localCodexHome,
+              },
+            };
+          }
+        }
       }
 
       for (const bundle of yield* configuredRunnerProviders()) {
@@ -792,6 +853,18 @@ const make = Effect.gen(function* () {
       refreshedIds.push(virtualId);
     }
 
+    if (binding.allowMemberCodexLogin === true && Option.isSome(memberCodexServiceOption)) {
+      const localConnected = yield* memberCodexServiceOption.value
+        .isLocalBindingCodexConnected(teamId)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (localConnected) {
+        yield* memberCodexServiceOption.value
+          .rematerializeLocalBindingForTeam(teamId)
+          .pipe(Effect.ignore);
+        refreshedIds.push(makeTeamMemberCodexInstanceId(teamId));
+      }
+    }
+
     if (refreshedIds.length > 0) {
       yield* PubSub.publish(skillRefreshPubSub, refreshedIds);
     }
@@ -802,17 +875,24 @@ const make = Effect.gen(function* () {
     function* (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }): Effect.fn.Return<Option.Option<TeamId>, TeamProviderLookupError> {
+      const candidateKeys = new Set<string>();
+      if (input.repoIdentityKey) candidateKeys.add(input.repoIdentityKey);
+      for (const key of input.repoIdentityKeys ?? []) {
+        if (key.length > 0) candidateKeys.add(key);
+      }
       const workspaceOpt = yield* teamRepo.getWorkspace();
       if (Option.isSome(workspaceOpt)) {
         const direct = yield* teamRepo.getProjectAssignment(input.projectId);
         if (Option.isSome(direct)) {
           return Option.some(direct.value.teamId);
         }
-        if (input.repoIdentityKey) {
+        if (candidateKeys.size > 0) {
           const allAssignments = yield* teamRepo.listProjectAssignments(workspaceOpt.value.id);
           const byRepo = allAssignments.find(
-            (assignment) => assignment.repoIdentityKey === input.repoIdentityKey,
+            (assignment) =>
+              assignment.repoIdentityKey !== null && candidateKeys.has(assignment.repoIdentityKey),
           );
           if (byRepo !== undefined) {
             return Option.some(byRepo.teamId);
@@ -824,6 +904,9 @@ const make = Effect.gen(function* () {
       return yield* assetsRepo.findLocalTeamIdForProject({
         projectId: input.projectId,
         ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+        ...(input.repoIdentityKeys !== undefined
+          ? { repoIdentityKeys: input.repoIdentityKeys }
+          : {}),
       });
     },
   );
@@ -839,7 +922,11 @@ const make = Effect.gen(function* () {
 
   const resolveProfessionalTeamIdForProject = Effect.fn(
     "TeamProviderManager.resolveProfessionalTeamIdForProject",
-  )(function* (input: { readonly projectId: ProjectId; readonly repoIdentityKey?: string | null }) {
+  )(function* (input: {
+    readonly projectId: ProjectId;
+    readonly repoIdentityKey?: string | null;
+    readonly repoIdentityKeys?: ReadonlyArray<string>;
+  }) {
     const teamId = yield* resolveTeamIdForProject(input);
     if (Option.isNone(teamId)) return teamId;
     const workspace = yield* teamRepo.getWorkspace();
@@ -858,10 +945,56 @@ const make = Effect.gen(function* () {
       readonly instanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isRunnerTurn?: boolean;
     }): Effect.fn.Return<void, TeamProviderLookupError | TeamProviderIsolationError> {
       const workspaceOpt = yield* teamRepo.getWorkspace();
+      if (Option.isNone(workspaceOpt)) {
+        if (
+          input.isTeamAutomation === true ||
+          input.actingMemberId != null ||
+          input.isRunnerTurn === true
+        ) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Local device Codex ChatGPT accounts can only be used by the device owner's interactive local threads (never by team automation or remote runner turns).",
+          });
+        }
+        const bindingOpt = yield* assetsRepo.getLocalBinding(input.teamId);
+        if (
+          Option.isNone(bindingOpt) ||
+          bindingOpt.value.teamType !== "professional" ||
+          bindingOpt.value.allowMemberCodexLogin !== true
+        ) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Per-member Codex ChatGPT Enterprise accounts are not enabled for this Professional Team.",
+          });
+        }
+        if (Option.isNone(memberCodexServiceOption)) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail: "Per-member Codex service is unavailable on this device.",
+          });
+        }
+        const localConnected = yield* memberCodexServiceOption.value.isLocalBindingCodexConnected(
+          input.teamId,
+        );
+        if (!localConnected) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Connect your own organization ChatGPT account for this device in Team Settings → Providers before using Codex locally, or choose another Team Provider.",
+          });
+        }
+        return;
+      }
       if (
-        Option.isNone(workspaceOpt) ||
         workspaceOpt.value.id !== input.teamId ||
         workspaceOpt.value.teamType !== "professional" ||
         workspaceOpt.value.allowMemberCodexLogin !== true ||
@@ -968,6 +1101,38 @@ const make = Effect.gen(function* () {
         detail: "Per-member Codex service is unavailable on this server.",
       });
     }
+    const workspaceOpt = yield* teamRepo
+      .getWorkspace()
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(workspaceOpt)) {
+      if (input.isTeamAutomation === true || input.actingMemberId != null) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed.teamId,
+          instanceId: input.virtualInstanceId,
+          detail:
+            "Local device Codex ChatGPT accounts can only be used by the device owner's interactive local threads (never by team automation or remote runner turns).",
+        });
+      }
+      const prepared = yield* memberCodexServiceOption.value
+        .prepareLocalBindingCodexHomeForTurn({
+          teamId: parsed.teamId,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamProviderIsolationError({
+                teamId: parsed.teamId,
+                instanceId: input.virtualInstanceId,
+                detail: error.message,
+              }),
+          ),
+        );
+      return {
+        CODEX_HOME: prepared.codexHome,
+        OPENAI_API_KEY: "",
+        OPENAI_BASE_URL: "",
+      };
+    }
     if (input.isTeamAutomation === true) {
       const prepared = yield* memberCodexServiceOption.value
         .prepareAutomationCodexHomeForTurn({
@@ -1029,6 +1194,15 @@ const make = Effect.gen(function* () {
     if (Option.isNone(memberCodexServiceOption)) return null;
     const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
     if (parsed === null) return null;
+    const workspaceOpt = yield* teamRepo
+      .getWorkspace()
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(workspaceOpt)) {
+      return yield* memberCodexServiceOption.value.getAuthGeneration({
+        teamId: parsed.teamId,
+        isLocalBinding: true,
+      });
+    }
     return yield* memberCodexServiceOption.value.getAuthGeneration({
       teamId: parsed.teamId,
       ...(input.actingMemberId === undefined ? {} : { memberId: input.actingMemberId }),
@@ -1041,9 +1215,11 @@ const make = Effect.gen(function* () {
   )(function* (input: {
     readonly projectId: ProjectId;
     readonly repoIdentityKey?: string | null;
+    readonly repoIdentityKeys?: ReadonlyArray<string>;
     readonly instanceId: ProviderInstanceId;
     readonly actingMemberId?: TeamMemberId | null;
     readonly isTeamAutomation?: boolean;
+    readonly isRunnerTurn?: boolean;
   }): Effect.fn.Return<
     void,
     TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
@@ -1051,6 +1227,7 @@ const make = Effect.gen(function* () {
     const teamIdOpt = yield* resolveTeamIdForProject({
       projectId: input.projectId,
       ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+      ...(input.repoIdentityKeys !== undefined ? { repoIdentityKeys: input.repoIdentityKeys } : {}),
     });
     if (Option.isNone(teamIdOpt)) {
       const parsedVirtual = parseTeamProviderInstanceId(input.instanceId);
@@ -1115,12 +1292,16 @@ const make = Effect.gen(function* () {
       return;
     }
     if (isTeamMemberCodexInstanceId(input.instanceId, teamId)) {
-      return yield* new TeamProviderRemoteOnlyError({
+      yield* assertMemberCodexAllowed({
         teamId,
         instanceId: input.instanceId,
-        detail:
-          "Per-member Codex ChatGPT accounts run strictly on the Professional Team Server and are never shared or proxied to other hosts.",
+        ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+        ...(input.isTeamAutomation === undefined
+          ? {}
+          : { isTeamAutomation: input.isTeamAutomation }),
+        ...(input.isRunnerTurn === true ? { isRunnerTurn: true } : {}),
       });
+      return;
     }
     // Local environment: check local binding where this provider may be remote-only or disabled.
     const bindingOpt = yield* assetsRepo.getLocalBinding(teamId);
@@ -1277,6 +1458,8 @@ const make = Effect.gen(function* () {
       }
 
       const providers = input.teamType === "personal" ? [] : input.providers;
+      const allowMemberCodexLogin =
+        input.teamType === "personal" ? false : input.allowMemberCodexLogin === true;
       const existingOpt = yield* assetsRepo
         .getLocalBinding(input.teamId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -1297,6 +1480,7 @@ const make = Effect.gen(function* () {
           teamType: input.teamType,
           teamServerUrl: input.teamServerUrl,
           tokenSecretKey: effectiveSecretKey,
+          allowMemberCodexLogin,
           providers: providers,
           ...(input.teamType === "personal"
             ? { skills: [], preprompts: [], assetsRevision: 0 }
@@ -1305,6 +1489,12 @@ const make = Effect.gen(function* () {
           updatedAt: nowIso,
         })
         .pipe(Effect.orDie);
+
+      if (!allowMemberCodexLogin && Option.isSome(memberCodexServiceOption)) {
+        yield* memberCodexServiceOption.value
+          .disconnectLocalBinding({ teamId: input.teamId })
+          .pipe(Effect.ignore);
+      }
 
       // Purge any isolated profiles belonging to providers that were removed or disabled.
       if (Option.isSome(existingOpt)) {
@@ -1360,9 +1550,22 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const virtualInstanceIds = providers
+      const virtualInstanceIds: Array<ProviderInstanceId> = providers
         .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
         .map((p) => makeTeamProviderInstanceId(input.teamId, p.providerInstanceId));
+
+      let localCodexAuth: TeamSyncLocalBindingResult["localCodexAuth"] = null;
+      if (allowMemberCodexLogin && Option.isSome(memberCodexServiceOption)) {
+        localCodexAuth = yield* memberCodexServiceOption.value
+          .getLocalBindingCodexStatus(input.teamId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (localCodexAuth?.connected === true) {
+          yield* memberCodexServiceOption.value
+            .rematerializeLocalBindingForTeam(input.teamId)
+            .pipe(Effect.ignore);
+          virtualInstanceIds.push(makeTeamMemberCodexInstanceId(input.teamId));
+        }
+      }
 
       yield* PubSub.publish(virtualChangesPubSub, undefined);
       if (virtualInstanceIds.length > 0) {
@@ -1373,6 +1576,7 @@ const make = Effect.gen(function* () {
         synced: true,
         virtualInstanceIds,
         assetsRevision: NonNegativeInt.make(syncedRevision),
+        localCodexAuth,
       } satisfies TeamSyncLocalBindingResult;
     }),
 
@@ -1398,10 +1602,117 @@ const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           );
         }
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value
+            .disconnectLocalBinding({ teamId })
+            .pipe(Effect.ignore);
+        }
         yield* PubSub.publish(virtualChangesPubSub, undefined);
         return true;
       },
     ),
+
+    getLocalCodexStatus: Effect.fn("TeamProviderManager.getLocalCodexStatus")(function* (teamId) {
+      const bindingOpt = yield* assetsRepo
+        .getLocalBinding(teamId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (
+        Option.isNone(bindingOpt) ||
+        bindingOpt.value.teamType !== "professional" ||
+        bindingOpt.value.allowMemberCodexLogin !== true ||
+        Option.isNone(memberCodexServiceOption)
+      ) {
+        return {
+          flowId: null,
+          status: "idle" as const,
+          mode: null,
+          verificationUrl: null,
+          userCode: null,
+          error: null,
+          codexAuth: null,
+        };
+      }
+      return yield* memberCodexServiceOption.value.getLocalBindingLoginStatus({ teamId });
+    }),
+
+    startLocalCodexLogin: Effect.fn("TeamProviderManager.startLocalCodexLogin")(function* (input) {
+      const bindingOpt = yield* assetsRepo
+        .getLocalBinding(input.teamId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (
+        Option.isNone(bindingOpt) ||
+        bindingOpt.value.teamType !== "professional" ||
+        bindingOpt.value.allowMemberCodexLogin !== true
+      ) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message:
+            "Per-member Codex ChatGPT Enterprise login is not enabled for this team on this device.",
+        });
+      }
+      if (Option.isNone(memberCodexServiceOption)) {
+        return yield* new TeamOperationError({
+          code: "internal",
+          message: "Per-member Codex service is unavailable on this device.",
+        });
+      }
+      const memberCodexId = makeTeamMemberCodexInstanceId(input.teamId);
+      return yield* memberCodexServiceOption.value
+        .startLocalBindingLogin({
+          teamId: input.teamId,
+          mode: input.mode ?? "browser",
+          validateStillAuthorized: () =>
+            assetsRepo.getLocalBinding(input.teamId).pipe(
+              Effect.map(
+                (opt) =>
+                  Option.isSome(opt) &&
+                  opt.value.teamType === "professional" &&
+                  opt.value.allowMemberCodexLogin === true,
+              ),
+              Effect.orElseSucceed(() => false),
+            ),
+          onStatusChanged: Effect.fn("TeamProviderManager.onLocalCodexStatusChanged")(
+            function* (status) {
+              yield* PubSub.publish(virtualChangesPubSub, undefined);
+              if (status?.connected === true) {
+                yield* PubSub.publish(skillRefreshPubSub, [memberCodexId]);
+              }
+            },
+          ),
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamOperationError({
+                code: "invalid_input",
+                message: error.message,
+              }),
+          ),
+        );
+    }),
+
+    cancelLocalCodexLogin: Effect.fn("TeamProviderManager.cancelLocalCodexLogin")(
+      function* (teamId) {
+        if (Option.isNone(memberCodexServiceOption)) {
+          return { cancelled: false };
+        }
+        const cancelled = yield* memberCodexServiceOption.value.cancelLocalBindingLogin({
+          teamId,
+        });
+        return { cancelled };
+      },
+    ),
+
+    disconnectLocalCodex: Effect.fn("TeamProviderManager.disconnectLocalCodex")(function* (teamId) {
+      if (Option.isNone(memberCodexServiceOption)) {
+        return { disconnected: false };
+      }
+      const disconnected = yield* memberCodexServiceOption.value.disconnectLocalBinding({
+        teamId,
+      });
+      yield* PubSub.publish(virtualChangesPubSub, undefined);
+      return { disconnected };
+    }),
 
     purgeTeamWorkspaceProfiles: Effect.fn("TeamProviderManager.purgeTeamWorkspaceProfiles")(
       function* (input) {
@@ -1431,6 +1742,13 @@ const make = Effect.gen(function* () {
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
       const parsed = parseTeamProviderInstanceId(input.instanceId);
+      if (input.verifiedRunnerTeam !== undefined && isTeamMemberCodexInstanceId(input.instanceId)) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed?.teamId ?? input.verifiedRunnerTeam,
+          instanceId: input.instanceId,
+          detail: "Per-member Codex ChatGPT accounts cannot be used on attached runner turns.",
+        });
+      }
       const runnerProvider =
         input.verifiedRunnerTeam !== undefined && parsed?.teamId === input.verifiedRunnerTeam
           ? (yield* configuredRunnerProviders()).find(
@@ -1446,15 +1764,22 @@ const make = Effect.gen(function* () {
           ...(input.repoIdentityKey !== undefined
             ? { repoIdentityKey: input.repoIdentityKey }
             : {}),
+          ...(input.repoIdentityKeys !== undefined
+            ? { repoIdentityKeys: input.repoIdentityKeys }
+            : {}),
           instanceId: input.instanceId,
           ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
           ...(input.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
+          ...(input.verifiedRunnerTeam !== undefined ? { isRunnerTurn: true } : {}),
         });
       }
 
       const teamIdOpt = yield* resolveTeamIdForProject({
         projectId: input.projectId,
         ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+        ...(input.repoIdentityKeys !== undefined
+          ? { repoIdentityKeys: input.repoIdentityKeys }
+          : {}),
       });
       const effectiveTeamId = runnerProvider?.provider.teamId ?? Option.getOrNull(teamIdOpt);
 

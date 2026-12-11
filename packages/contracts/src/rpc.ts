@@ -491,6 +491,8 @@ import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeed
 import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
+  ProjectCloneAttachExistingInput,
+  ProjectCloneAttachExistingResult,
   ProjectCloneListEvent,
   ProjectCloneStartInput,
   ProjectCloneStartResult,
@@ -770,6 +772,7 @@ export const WS_METHODS = {
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
   projectCloneStart: "projectClone.start",
+  projectCloneAttachExisting: "projectClone.attachExisting",
   projectCloneCancel: "projectClone.cancel",
   projectCloneRetry: "projectClone.retry",
   subscribeProjectClones: "subscribeProjectClones",
@@ -1724,6 +1727,16 @@ const WsSourceControlStarRpc = Rpc.make(WS_METHODS.sourceControlStar, {
 const WsProjectCloneStartRpc = Rpc.make(WS_METHODS.projectCloneStart, {
   payload: ProjectCloneStartInput,
   success: ProjectCloneStartResult,
+  error: Schema.Union([
+    SourceControlRepositoryError,
+    OrchestrationDispatchCommandError,
+    EnvironmentAuthorizationError,
+  ]),
+});
+
+const WsProjectCloneAttachExistingRpc = Rpc.make(WS_METHODS.projectCloneAttachExisting, {
+  payload: ProjectCloneAttachExistingInput,
+  success: ProjectCloneAttachExistingResult,
   error: Schema.Union([
     SourceControlRepositoryError,
     OrchestrationDispatchCommandError,
@@ -2845,6 +2858,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlStarredRpc,
   WsSourceControlStarRpc,
   WsProjectCloneStartRpc,
+  WsProjectCloneAttachExistingRpc,
   WsProjectCloneCancelRpc,
   WsProjectCloneRetryRpc,
   WsSubscribeProjectClonesRpc,
