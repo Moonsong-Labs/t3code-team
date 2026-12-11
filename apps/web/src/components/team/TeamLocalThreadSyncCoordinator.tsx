@@ -949,6 +949,14 @@ export function TeamLocalThreadSyncCoordinator() {
       }
     };
 
+    const invalidateEnvSyncToken = (envId: EnvironmentId) => {
+      localSyncTokenByTeamEnvRef.current.delete(envId);
+      sessionRotationGenByEnvIdRef.current.set(
+        envId,
+        (sessionRotationGenByEnvIdRef.current.get(envId) ?? 0) + 1,
+      );
+    };
+
     const scheduleBindingRetry = (teamId: TeamId, failedFingerprint: string) => {
       if (unmountedRef.current) return;
       const attempt = bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0;
@@ -960,7 +968,7 @@ export function TeamLocalThreadSyncCoordinator() {
         bindingRetryTimerByTeamIdRef.current.delete(teamId);
         if (unmountedRef.current) return;
         if (bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint === failedFingerprint) {
-          void flushTeamBinding(teamId);
+          flushTeamBinding(teamId);
         }
       }, delayMs);
       bindingRetryTimerByTeamIdRef.current.set(teamId, timer);
@@ -972,6 +980,8 @@ export function TeamLocalThreadSyncCoordinator() {
         if (pendingRemovePrimaryEnvId !== undefined) {
           bindingPendingRemoveByTeamIdRef.current.delete(teamId);
           bindingDesiredByTeamIdRef.current.delete(teamId);
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+          syncedAssetsRevisionByTeamIdRef.current.delete(teamId);
           clearBindingRetryTimer(teamId);
           bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
           await removeLocalBinding({
@@ -1009,7 +1019,12 @@ export function TeamLocalThreadSyncCoordinator() {
               !bindingPendingRemoveByTeamIdRef.current.has(teamId) &&
               bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint === desired.fingerprint;
             if (stillCurrent) {
-              scheduleBindingRetry(teamId, desired.fingerprint);
+              if (isPermanentSyncError(squashAtomCommandFailure(issued))) {
+                clearBindingRetryTimer(teamId);
+                bindingRetryAttemptsByTeamIdRef.current.set(teamId, MAX_SYNC_RETRIES);
+              } else {
+                scheduleBindingRetry(teamId, desired.fingerprint);
+              }
               break;
             }
             continue;
@@ -1049,16 +1064,36 @@ export function TeamLocalThreadSyncCoordinator() {
         if (synced._tag === "Success" && synced.value?.synced === true) {
           bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
           clearBindingRetryTimer(teamId);
+          // Record what the server actually persisted so an A -> B -> A revert re-writes A.
+          syncedBindingFingerprintByTeamIdRef.current.set(teamId, desired.fingerprint);
+          syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
           if (stillCurrent) {
-            syncedBindingFingerprintByTeamIdRef.current.set(teamId, desired.fingerprint);
-            syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
+            const latestDesired = bindingDesiredByTeamIdRef.current.get(teamId);
+            if (
+              latestDesired !== undefined &&
+              latestDesired.assetsRevision > synced.value.assetsRevision
+            ) {
+              syncedAssetsRevisionByTeamIdRef.current.set(teamId, latestDesired.assetsRevision);
+              void notifyLocalAssetsUpdated({
+                environmentId: latestDesired.primaryEnvironmentId,
+                input: {
+                  teamId,
+                  revision: NonNegativeInt.make(Math.max(0, latestDesired.assetsRevision)),
+                },
+              });
+            }
             break;
           }
           continue;
         }
 
         if (stillCurrent) {
-          scheduleBindingRetry(teamId, desired.fingerprint);
+          if (synced._tag !== "Success" && isPermanentSyncError(squashAtomCommandFailure(synced))) {
+            clearBindingRetryTimer(teamId);
+            bindingRetryAttemptsByTeamIdRef.current.set(teamId, MAX_SYNC_RETRIES);
+          } else {
+            scheduleBindingRetry(teamId, desired.fingerprint);
+          }
           break;
         }
       }
@@ -1091,7 +1126,7 @@ export function TeamLocalThreadSyncCoordinator() {
       if (connectedActiveEnvIds.has(trackedEnvId)) continue;
       connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);
       connectedSessionIdByEnvIdRef.current.delete(trackedEnvId);
-      localSyncTokenByTeamEnvRef.current.delete(trackedEnvId);
+      invalidateEnvSyncToken(trackedEnvId);
       for (const [boundTeamId, boundEnvId] of envIdByBoundTeamIdRef.current) {
         if (boundEnvId === trackedEnvId) {
           syncedBindingFingerprintByTeamIdRef.current.delete(boundTeamId);
@@ -1118,7 +1153,7 @@ export function TeamLocalThreadSyncCoordinator() {
       if (previousConnectedMember !== state.currentMember.id) {
         connectedActiveMemberByEnvIdRef.current.set(teamEnvId, state.currentMember.id);
         connectedSessionIdByEnvIdRef.current.delete(teamEnvId);
-        localSyncTokenByTeamEnvRef.current.delete(teamEnvId);
+        invalidateEnvSyncToken(teamEnvId);
         syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
       }
 
@@ -1131,12 +1166,8 @@ export function TeamLocalThreadSyncCoordinator() {
           connectedSessionIdByEnvIdRef.current.set(teamEnvId, currentSessionId);
         } else if (previousSessionId !== currentSessionId) {
           connectedSessionIdByEnvIdRef.current.set(teamEnvId, currentSessionId);
-          localSyncTokenByTeamEnvRef.current.delete(teamEnvId);
+          invalidateEnvSyncToken(teamEnvId);
           syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
-          sessionRotationGenByEnvIdRef.current.set(
-            teamEnvId,
-            (sessionRotationGenByEnvIdRef.current.get(teamEnvId) ?? 0) + 1,
-          );
         }
       }
       const sessionRotationGen = sessionRotationGenByEnvIdRef.current.get(teamEnvId) ?? 0;
@@ -1150,7 +1181,12 @@ export function TeamLocalThreadSyncCoordinator() {
         displayUrl: env?.displayUrl,
         relayManaged: env?.relayManaged === true,
       });
-      if (!teamServerUrl) continue;
+      if (!teamServerUrl) {
+        bindingDesiredByTeamIdRef.current.delete(teamId);
+        clearBindingRetryTimer(teamId);
+        bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+        continue;
+      }
 
       const localProjects = projects.filter(
         (project) => project.environmentId === primaryEnvironmentId,
@@ -1186,28 +1222,34 @@ export function TeamLocalThreadSyncCoordinator() {
       const previousDesiredFingerprint = bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint;
       const previousRevision = syncedAssetsRevisionByTeamIdRef.current.get(teamId) ?? -1;
 
+      boundTeamIdsRef.current.add(teamId);
+      bindingDesiredByTeamIdRef.current.set(teamId, {
+        teamEnvId,
+        primaryEnvironmentId,
+        memberId: state.currentMember.id,
+        sessionRotationGen,
+        teamId,
+        teamName,
+        teamType: state.team.teamType,
+        teamServerUrl,
+        providers: [...state.providers],
+        projects: projectsPayload,
+        assetsRevision: state.assetsRevision,
+        allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
+        fingerprint: bindingFingerprint,
+      });
+
       if (previousBindingFingerprint !== bindingFingerprint) {
-        boundTeamIdsRef.current.add(teamId);
-        bindingDesiredByTeamIdRef.current.set(teamId, {
-          teamEnvId,
-          primaryEnvironmentId,
-          memberId: state.currentMember.id,
-          sessionRotationGen,
-          teamId,
-          teamName,
-          teamType: state.team.teamType,
-          teamServerUrl,
-          providers: [...state.providers],
-          projects: projectsPayload,
-          assetsRevision: state.assetsRevision,
-          allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
-          fingerprint: bindingFingerprint,
-        });
         if (previousDesiredFingerprint !== bindingFingerprint) {
           clearBindingRetryTimer(teamId);
           bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+          flushTeamBinding(teamId);
+        } else if (
+          !bindingRetryTimerByTeamIdRef.current.has(teamId) &&
+          (bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0) < MAX_SYNC_RETRIES
+        ) {
+          flushTeamBinding(teamId);
         }
-        void flushTeamBinding(teamId);
       } else if (
         !bindingInFlightTeamIdsRef.current.has(teamId) &&
         state.assetsRevision > previousRevision
@@ -1247,10 +1289,10 @@ export function TeamLocalThreadSyncCoordinator() {
         bindingRetryAttemptsByTeamIdRef.current.delete(previousTeamId);
         if (boundEnvId !== undefined) {
           connectedSessionIdByEnvIdRef.current.delete(boundEnvId);
-          localSyncTokenByTeamEnvRef.current.delete(boundEnvId);
+          invalidateEnvSyncToken(boundEnvId);
         }
         bindingPendingRemoveByTeamIdRef.current.set(previousTeamId, primaryEnvironmentId);
-        void flushTeamBinding(previousTeamId);
+        flushTeamBinding(previousTeamId);
       }
     }
   }, [
