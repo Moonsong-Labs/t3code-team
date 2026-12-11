@@ -28,6 +28,7 @@ export {
   canCurrentMemberToggleThreadLock,
   countFollowedTeamThreads,
   extractProjectRepoIdentityKey,
+  extractProjectRepoIdentityKeys,
   filterProviderEntriesForTeamProject,
   formatTeamThreadTitle,
   hasActiveTeamEnvironment,

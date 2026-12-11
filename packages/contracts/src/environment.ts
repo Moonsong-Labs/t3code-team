@@ -298,8 +298,28 @@ export const RepositoryIdentity = Schema.Struct({
   owner: Schema.optionalKey(TrimmedNonEmptyString),
   name: Schema.optionalKey(TrimmedNonEmptyString),
   origin: Schema.optionalKey(RepositoryOrigin),
+  /** Canonical keys of all configured git remotes (used for multi-remote repo correlation). */
+  remoteCanonicalKeys: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
+
+export function repositoryCanonicalKeysOf(
+  identity: RepositoryIdentity | null | undefined,
+): ReadonlyArray<string> {
+  if (!identity) return [];
+  const seen = new Set<string>();
+  const add = (key: string | undefined) => {
+    if (key && key.length > 0) seen.add(key);
+  };
+  add(identity.origin?.canonicalKey);
+  add(identity.canonicalKey);
+  if (identity.remoteCanonicalKeys) {
+    for (const key of identity.remoteCanonicalKeys) {
+      add(key);
+    }
+  }
+  return [...seen];
+}
 
 export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
   return identity.origin?.canonicalKey ?? identity.canonicalKey;

@@ -47,6 +47,7 @@ import { environmentThreadStateAtom, threadEnvironment } from "~/state/threads";
 import {
   clearLocalThreadAccess,
   closeTeamForkDialog,
+  openTeamForkDialog,
   prepareTeamThreadAccess,
   setTeamDraftViewId,
   useTeamEnvironmentState,
@@ -196,10 +197,14 @@ export function TeamForkThreadDialogHost() {
 
   const openLocalCloneSetup = () => {
     if (!primaryEnvironmentId) return;
+    const savedRequest = request;
     closeTeamForkDialog();
     openAddProjectToMachine({
       projectRef: scopeProjectRef(request.teamEnvironmentId, request.projectId),
       targetEnvironmentId: primaryEnvironmentId,
+      onReady: () => {
+        openTeamForkDialog(savedRequest);
+      },
     });
   };
 

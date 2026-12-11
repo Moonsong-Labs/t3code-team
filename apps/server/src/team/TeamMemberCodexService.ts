@@ -1019,9 +1019,14 @@ const make = Effect.gen(function* () {
             const cause = clientHandleResult.failure;
             return yield* new TeamMemberCodexError({
               operation: input.operation,
-              detail: isCodexSpawnError(cause)
-                ? "Codex CLI is not installed on the Team Server."
-                : "Could not start Codex sign-in on the Team Server.",
+              detail:
+                input.assetSource === "local-binding"
+                  ? isCodexSpawnError(cause)
+                    ? "Codex CLI is not installed on this device."
+                    : "Could not start Codex sign-in on this device."
+                  : isCodexSpawnError(cause)
+                    ? "Codex CLI is not installed on the Team Server."
+                    : "Could not start Codex sign-in on the Team Server.",
               cause,
             });
           }

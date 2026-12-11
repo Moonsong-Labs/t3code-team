@@ -224,10 +224,12 @@ export class TeamProviderManager extends Context.Service<
     readonly resolveTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
     readonly resolveProfessionalTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }) => Effect.Effect<Option.Option<TeamId>, TeamProviderLookupError>;
     readonly resolveProfessionalTeamIdForHost: () => Effect.Effect<
       Option.Option<TeamId>,
@@ -237,6 +239,7 @@ export class TeamProviderManager extends Context.Service<
     readonly assertProviderAllowedForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
       readonly instanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
@@ -259,6 +262,7 @@ export class TeamProviderManager extends Context.Service<
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
       readonly instanceId: ProviderInstanceId;
       readonly driver: ProviderDriverKind;
       readonly nativeThreadHasTurns: boolean;
@@ -692,7 +696,7 @@ const make = Effect.gen(function* () {
             });
             result[memberCodexId] = {
               driver: codexDriver,
-              displayName: `${binding.teamName} · Codex (Personal ChatGPT)`,
+              displayName: `${binding.teamName} · Codex (ChatGPT Enterprise)`,
               enabled: true,
               environment: [...dedupedEnv.values()],
               config: {
@@ -870,17 +874,24 @@ const make = Effect.gen(function* () {
     function* (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }): Effect.fn.Return<Option.Option<TeamId>, TeamProviderLookupError> {
+      const candidateKeys = new Set<string>();
+      if (input.repoIdentityKey) candidateKeys.add(input.repoIdentityKey);
+      for (const key of input.repoIdentityKeys ?? []) {
+        if (key.length > 0) candidateKeys.add(key);
+      }
       const workspaceOpt = yield* teamRepo.getWorkspace();
       if (Option.isSome(workspaceOpt)) {
         const direct = yield* teamRepo.getProjectAssignment(input.projectId);
         if (Option.isSome(direct)) {
           return Option.some(direct.value.teamId);
         }
-        if (input.repoIdentityKey) {
+        if (candidateKeys.size > 0) {
           const allAssignments = yield* teamRepo.listProjectAssignments(workspaceOpt.value.id);
           const byRepo = allAssignments.find(
-            (assignment) => assignment.repoIdentityKey === input.repoIdentityKey,
+            (assignment) =>
+              assignment.repoIdentityKey !== null && candidateKeys.has(assignment.repoIdentityKey),
           );
           if (byRepo !== undefined) {
             return Option.some(byRepo.teamId);
@@ -892,6 +903,9 @@ const make = Effect.gen(function* () {
       return yield* assetsRepo.findLocalTeamIdForProject({
         projectId: input.projectId,
         ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+        ...(input.repoIdentityKeys !== undefined
+          ? { repoIdentityKeys: input.repoIdentityKeys }
+          : {}),
       });
     },
   );
@@ -907,7 +921,11 @@ const make = Effect.gen(function* () {
 
   const resolveProfessionalTeamIdForProject = Effect.fn(
     "TeamProviderManager.resolveProfessionalTeamIdForProject",
-  )(function* (input: { readonly projectId: ProjectId; readonly repoIdentityKey?: string | null }) {
+  )(function* (input: {
+    readonly projectId: ProjectId;
+    readonly repoIdentityKey?: string | null;
+    readonly repoIdentityKeys?: ReadonlyArray<string>;
+  }) {
     const teamId = yield* resolveTeamIdForProject(input);
     if (Option.isNone(teamId)) return teamId;
     const workspace = yield* teamRepo.getWorkspace();
@@ -929,6 +947,14 @@ const make = Effect.gen(function* () {
     }): Effect.fn.Return<void, TeamProviderLookupError | TeamProviderIsolationError> {
       const workspaceOpt = yield* teamRepo.getWorkspace();
       if (Option.isNone(workspaceOpt)) {
+        if (input.isTeamAutomation === true || input.actingMemberId != null) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Local device Codex ChatGPT accounts can only be used by the device owner's interactive local threads (never by team automation or remote runner turns).",
+          });
+        }
         const bindingOpt = yield* assetsRepo.getLocalBinding(input.teamId);
         if (
           Option.isNone(bindingOpt) ||
@@ -1073,6 +1099,14 @@ const make = Effect.gen(function* () {
       .getWorkspace()
       .pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(workspaceOpt)) {
+      if (input.isTeamAutomation === true || input.actingMemberId != null) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed.teamId,
+          instanceId: input.virtualInstanceId,
+          detail:
+            "Local device Codex ChatGPT accounts can only be used by the device owner's interactive local threads (never by team automation or remote runner turns).",
+        });
+      }
       const prepared = yield* memberCodexServiceOption.value
         .prepareLocalBindingCodexHomeForTurn({
           teamId: parsed.teamId,
@@ -1175,6 +1209,7 @@ const make = Effect.gen(function* () {
   )(function* (input: {
     readonly projectId: ProjectId;
     readonly repoIdentityKey?: string | null;
+    readonly repoIdentityKeys?: ReadonlyArray<string>;
     readonly instanceId: ProviderInstanceId;
     readonly actingMemberId?: TeamMemberId | null;
     readonly isTeamAutomation?: boolean;
@@ -1185,6 +1220,7 @@ const make = Effect.gen(function* () {
     const teamIdOpt = yield* resolveTeamIdForProject({
       projectId: input.projectId,
       ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+      ...(input.repoIdentityKeys !== undefined ? { repoIdentityKeys: input.repoIdentityKeys } : {}),
     });
     if (Option.isNone(teamIdOpt)) {
       const parsedVirtual = parseTeamProviderInstanceId(input.instanceId);
@@ -1252,6 +1288,10 @@ const make = Effect.gen(function* () {
       yield* assertMemberCodexAllowed({
         teamId,
         instanceId: input.instanceId,
+        ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+        ...(input.isTeamAutomation === undefined
+          ? {}
+          : { isTeamAutomation: input.isTeamAutomation }),
       });
       return;
     }
@@ -1709,6 +1749,9 @@ const make = Effect.gen(function* () {
           ...(input.repoIdentityKey !== undefined
             ? { repoIdentityKey: input.repoIdentityKey }
             : {}),
+          ...(input.repoIdentityKeys !== undefined
+            ? { repoIdentityKeys: input.repoIdentityKeys }
+            : {}),
           instanceId: input.instanceId,
           ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
           ...(input.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
@@ -1718,6 +1761,9 @@ const make = Effect.gen(function* () {
       const teamIdOpt = yield* resolveTeamIdForProject({
         projectId: input.projectId,
         ...(input.repoIdentityKey !== undefined ? { repoIdentityKey: input.repoIdentityKey } : {}),
+        ...(input.repoIdentityKeys !== undefined
+          ? { repoIdentityKeys: input.repoIdentityKeys }
+          : {}),
       });
       const effectiveTeamId = runnerProvider?.provider.teamId ?? Option.getOrNull(teamIdOpt);
 

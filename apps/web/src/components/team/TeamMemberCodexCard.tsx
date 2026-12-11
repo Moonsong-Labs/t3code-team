@@ -23,6 +23,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
+import { ensureLocalApi } from "~/localApi";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { teamEnvironment } from "~/state/team";
@@ -503,7 +504,12 @@ function TeamLocalDeviceCodexPanel({
       setLocalAuth(result.value.codexAuth);
       setLoginFlow(result.value);
       if (mode === "browser" && result.value.verificationUrl) {
-        window.open(result.value.verificationUrl, "_blank", "noopener,noreferrer");
+        const url = result.value.verificationUrl;
+        void ensureLocalApi()
+          .shell.openExternal(url)
+          .catch(() => {
+            window.open(url, "_blank", "noopener,noreferrer");
+          });
       }
       if (result.value.status === "pending") {
         void pollLoop(localEnvironmentId, teamId, generation);

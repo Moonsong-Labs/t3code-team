@@ -19,6 +19,7 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
+import { useAddProjectToMachineRequest } from "../components/addProjectToMachineStore";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -117,7 +118,9 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     claim(event);
     // With no current or open project, such as when every project is archived, pick one.
     void startNewThreadFromContext(readThreadContext()).then((started) => {
-      if (!started) openCommandPalette({ open: "new-thread-in" });
+      if (!started && useAddProjectToMachineRequest.getState().request === null) {
+        openCommandPalette({ open: "new-thread-in" });
+      }
     });
   };
 

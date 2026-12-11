@@ -6,6 +6,7 @@ import {
   IssueTrackerKind,
   IssueUnavailableError,
   OrchestrationDispatchCommandError,
+  repositoryCanonicalKeysOf,
   type ServerConfig as ServerConfigPayload,
 } from "@t3tools/contracts";
 import { assertPersonalTeamRemoteAccessAllowed } from "./team/hubOnly.ts";
@@ -2433,11 +2434,10 @@ export const layerWsRpc = (
         const projectOpt = yield* projectService
           .getById(projectId)
           .pipe(Effect.orElseSucceed(() => Option.none()));
-        const repoIdentityKey = Option.isSome(projectOpt)
-          ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-            projectOpt.value.repositoryIdentity?.canonicalKey ??
-            null)
-          : null;
+        const repoIdentityKeys = Option.isSome(projectOpt)
+          ? repositoryCanonicalKeysOf(projectOpt.value.repositoryIdentity)
+          : [];
+        const repoIdentityKey = repoIdentityKeys[0] ?? null;
         const actingMemberOpt = yield* teamService
           .resolveMemberIdForSession(currentSession.sessionId)
           .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -2445,6 +2445,7 @@ export const layerWsRpc = (
           .assertProviderAllowedForProject({
             projectId,
             repoIdentityKey,
+            repoIdentityKeys,
             instanceId,
             actingMemberId: Option.isSome(actingMemberOpt) ? actingMemberOpt.value : null,
             ...(options?.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
@@ -5300,7 +5301,7 @@ export const layerWsRpc = (
                     projectService
                       .update({
                         commandId: CommandId.make(
-                          `project-attach-unarchive:${conflict.conflictingProjectId}`,
+                          `project-attach-unarchive:${conflict.conflictingProjectId}:${input.projectId}`,
                         ),
                         projectId: conflict.conflictingProjectId,
                         archived: false,
@@ -5323,7 +5324,9 @@ export const layerWsRpc = (
               .pipe(
                 Effect.andThen(
                   projectService.update({
-                    commandId: CommandId.make(`project-attach-done:${projectId}`),
+                    commandId: CommandId.make(
+                      `project-attach-done:${projectId}:${input.projectId}`,
+                    ),
                     projectId,
                   }),
                 ),

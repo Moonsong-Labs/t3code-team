@@ -23,6 +23,7 @@ import {
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   parseTeamProviderInstanceId,
+  repositoryCanonicalKeysOf,
   resolveTeamThreadEnvironmentAccess,
   resolveTeamThreadPostBlockReason,
   shouldNotifyTeamMemberForThread,
@@ -230,7 +231,7 @@ function isTeamThreadLastTurnAuthor(input: {
       ? (teamState.turnAuthorByTurnId.get(latestRunId) ??
         (latestTurn !== undefined &&
         latestTurn.threadId === threadId &&
-        (latestTurn.turnId === latestRunId || latestTurn.turnId.startsWith("msg:"))
+        latestTurn.turnId === latestRunId
           ? latestTurn
           : undefined))
       : latestTurn;
@@ -305,6 +306,7 @@ export function shouldShowThreadInTeamFilter(input: {
   readonly showColleaguesThreads: boolean;
   readonly unreadOnly?: boolean;
   readonly hasUnreadLatestEvent?: boolean;
+  readonly latestRunId?: string | null | undefined;
 }): boolean {
   if (input.unreadOnly) {
     return input.hasUnreadLatestEvent === true && isTeamUserOrFollowedThread(input);
@@ -325,7 +327,12 @@ export function shouldShowThreadInTeamFilter(input: {
   return (
     attribution.creatorMemberId === teamState.currentMember.id ||
     teamState.followedThreadIds.has(input.threadId) ||
-    teamState.pinnedByThreadId.has(input.threadId)
+    teamState.pinnedByThreadId.has(input.threadId) ||
+    isTeamThreadLastTurnAuthor({
+      teamState,
+      threadId: input.threadId,
+      latestRunId: input.latestRunId,
+    })
   );
 }
 
@@ -896,6 +903,12 @@ export function extractProjectRepoIdentityKey(
   return repositoryIdentity.origin?.canonicalKey ?? repositoryIdentity.canonicalKey;
 }
 
+export function extractProjectRepoIdentityKeys(
+  repositoryIdentity: RepositoryIdentity | null | undefined,
+): ReadonlyArray<string> {
+  return repositoryCanonicalKeysOf(repositoryIdentity);
+}
+
 export function isCreatorPersonalProject(
   teamState: TeamEnvironmentState | null | undefined,
   projectId: ProjectId,
@@ -955,18 +968,20 @@ export function resolveProjectTeamAssignment(input: {
       teamState: owning.teamState,
     };
   }
-  const repoKey = extractProjectRepoIdentityKey(project.repositoryIdentity);
-  if (repoKey !== null) {
+  const repoKeys = extractProjectRepoIdentityKeys(project.repositoryIdentity);
+  if (repoKeys.length > 0) {
     for (const [envId, state] of teamStates) {
       if (state.team === null) continue;
-      const correlated = state.projectAssignmentByRepoKey.get(repoKey);
-      if (correlated) {
-        return {
-          teamEnvironmentId: envId,
-          team: state.team,
-          assignment: correlated,
-          teamState: state,
-        };
+      for (const repoKey of repoKeys) {
+        const correlated = state.projectAssignmentByRepoKey.get(repoKey);
+        if (correlated) {
+          return {
+            teamEnvironmentId: envId,
+            team: state.team,
+            assignment: correlated,
+            teamState: state,
+          };
+        }
       }
     }
   }

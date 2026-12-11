@@ -2257,6 +2257,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
   const creatorPseudo = useTeamThreadCreatorPseudo(thread.environmentId, thread.id);
+  const teamLocation = useTeamThreadLocation(thread.environmentId, thread.id);
+  const allowUnreadIndicators = isTeamThreadUnreadIndicatorEligible({
+    teamState: teamLocation?.teamState,
+    threadId: thread.id,
+    latestRunId: thread.latestRun?.runId ?? null,
+  });
   const displayTitle = formatTeamThreadTitle(thread.title, creatorPseudo);
   const accessibility = resolveSidebarRowAccessibility({
     title: displayTitle,
@@ -2413,7 +2419,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
                 "min-w-0 flex-1 truncate",
-                props.isSettled ? "font-normal" : "font-medium",
+                props.isSettled || !allowUnreadIndicators ? "font-normal" : "font-medium",
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
                   : props.isSettled && !props.isHighlighted && !props.isRouteActive

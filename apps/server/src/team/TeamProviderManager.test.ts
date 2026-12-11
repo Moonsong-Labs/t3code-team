@@ -1081,6 +1081,42 @@ describe("TeamProviderManager compliance", () => {
         expect(localEnv?.CODEX_HOME).toBe(localCodexHome);
         expect(localEnv?.OPENAI_API_KEY).toBe("");
 
+        // COMPLIANCE: team automation and remote runner actingMemberId principals MUST fail closed on local device Codex!
+        const localAutomationBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            isTeamAutomation: true,
+          }),
+        );
+        expect(localAutomationBlocked._tag).toBe("Failure");
+        const localRunnerMemberBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            actingMemberId: TeamMemberId.make("m-colleague"),
+          }),
+        );
+        expect(localRunnerMemberBlocked._tag).toBe("Failure");
+        const localRunnerEnvBlocked = yield* Effect.result(
+          manager.resolveMemberCodexSessionEnvironment({
+            virtualInstanceId: memberCodexId,
+            actingMemberId: TeamMemberId.make("m-colleague"),
+          }),
+        );
+        expect(localRunnerEnvBlocked._tag).toBe("Failure");
+
+        // Multi-remote checkout (origin=alice/app, upstream/msl=acme/app) still enforces Professional Team isolation via repoIdentityKeys!
+        const forkPersonalBlocked = yield* Effect.result(
+          manager.assertProviderAllowedForProject({
+            projectId: ProjectId.make("proj-unmapped-fork"),
+            repoIdentityKey: "github.com/alice/app",
+            repoIdentityKeys: ["github.com/alice/app", "github.com/acme/app"],
+            instanceId: ProviderInstanceId.make("codex"),
+          }),
+        );
+        expect(forkPersonalBlocked._tag).toBe("Failure");
+
         // Disabling allowMemberCodexLogin in synced binding immediately purges local credentials & hides provider.
         const syncedDisabled = yield* manager.syncLocalTeamBinding({
           teamType: "professional",

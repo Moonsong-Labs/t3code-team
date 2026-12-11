@@ -470,6 +470,7 @@ export class TeamAssetsRepository extends Context.Service<
     readonly findLocalTeamIdForProject: (input: {
       readonly projectId: ProjectId;
       readonly repoIdentityKey?: string | null;
+      readonly repoIdentityKeys?: ReadonlyArray<string>;
     }) => Effect.Effect<Option.Option<TeamId>, TeamAssetsRepositoryError>;
   }
 >()("t3/team/TeamAssetsRepository") {}
@@ -1191,6 +1192,11 @@ const make = Effect.gen(function* () {
             SELECT team_id, projects_json FROM team_local_bindings
           `,
         );
+        const candidateKeys = new Set<string>();
+        if (input.repoIdentityKey) candidateKeys.add(input.repoIdentityKey);
+        for (const key of input.repoIdentityKeys ?? []) {
+          if (key.length > 0) candidateKeys.add(key);
+        }
         for (const row of rows) {
           const projects = parseJsonArray<TeamLocalProjectMapping>(row.projects_json);
           for (const mapping of projects) {
@@ -1200,11 +1206,7 @@ const make = Effect.gen(function* () {
             ) {
               return Option.some(TeamId.make(row.team_id));
             }
-            if (
-              input.repoIdentityKey &&
-              mapping.repoIdentityKey &&
-              mapping.repoIdentityKey === input.repoIdentityKey
-            ) {
+            if (mapping.repoIdentityKey && candidateKeys.has(mapping.repoIdentityKey)) {
               return Option.some(TeamId.make(row.team_id));
             }
           }

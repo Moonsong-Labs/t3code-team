@@ -1109,6 +1109,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     teamAssignment: activeProjectTeamAssignment,
     isLocalExecution:
       activeProjectTeamAssignment !== null &&
+      primaryEnvironmentId !== null &&
+      environmentId === primaryEnvironmentId &&
       environmentId !== activeProjectTeamAssignment.teamEnvironmentId,
     candidateInstanceIds: [
       activeThread?.runtime?.providerInstanceId,

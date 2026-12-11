@@ -1654,7 +1654,8 @@ export default function ChatView(props: ChatViewProps) {
     : null;
   const isLocalTeamExecution =
     activeProjectTeamAssignment !== null &&
-    providerEnvironmentId !== undefined &&
+    primaryEnvironment !== null &&
+    providerEnvironmentId === primaryEnvironment.environmentId &&
     providerEnvironmentId !== activeProjectTeamAssignment.teamEnvironmentId;
   const providerInstanceEntries = filterProviderEntriesForTeamProject({
     entries: providerInstanceEntriesFor(providerStatuses, settings, activeProject?.id ?? null),

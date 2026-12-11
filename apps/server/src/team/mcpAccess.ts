@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as TeamService from "./TeamService.ts";
+import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import { TeamRepository } from "./TeamRepository.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -362,10 +363,46 @@ export const resolveTeamMcpPrincipal = Effect.fn("TeamMcpAccess.resolveTeamMcpPr
 
 const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCallerUseMemberCodex")(
   function* (teamId: import("@t3tools/contracts").TeamId) {
-    const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(callerOpt)) return false;
     const codexOpt = yield* Effect.serviceOption(TeamMemberCodexService.TeamMemberCodexService);
     if (Option.isNone(codexOpt)) return false;
+    const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
+    const isTeamServerConfigured = Option.isSome(teamServiceOpt)
+      ? yield* teamServiceOpt.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => false))
+      : false;
+    if (!isTeamServerConfigured) {
+      // Local device host: allow only interactive local threads (never attached runner or automation turns).
+      const context = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+      );
+      const isRunnerTurn = yield* runnerMcpScope().pipe(
+        Effect.map((scope) => scope !== null),
+        Effect.orElseSucceed(() => true),
+      );
+      if (
+        context?.thread?.actingMemberId != null ||
+        context?.thread?.teamAutomation != null ||
+        isRunnerTurn
+      ) {
+        return false;
+      }
+      const assetsRepoOpt = yield* Effect.serviceOption(TeamAssetsRepository.TeamAssetsRepository);
+      if (Option.isNone(assetsRepoOpt)) return false;
+      const bindingOpt = yield* assetsRepoOpt.value
+        .getLocalBinding(teamId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (
+        Option.isNone(bindingOpt) ||
+        bindingOpt.value.teamType !== "professional" ||
+        bindingOpt.value.allowMemberCodexLogin !== true
+      ) {
+        return false;
+      }
+      return yield* codexOpt.value
+        .isLocalBindingCodexConnected(teamId)
+        .pipe(Effect.orElseSucceed(() => false));
+    }
+    const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(callerOpt)) return false;
     if (callerOpt.value.teamAutomation !== null) {
       return yield* codexOpt.value
         .isAutomationCodexConnected(teamId)

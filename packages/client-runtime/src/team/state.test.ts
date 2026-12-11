@@ -1473,6 +1473,38 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toEqual([personalEntry]);
 
+    // Multi-remote fork checkout (origin=alice/app, remoteCanonicalKeys includes team repo) still resolves to team assignment!
+    const stateWithRepoAssignment: TeamEnvironmentState = {
+      ...state,
+      projectAssignmentByRepoKey: new Map([
+        [
+          "github.com/acme/shared",
+          { ...teamAssignment.assignment, repoIdentityKey: "github.com/acme/shared" },
+        ],
+      ]),
+    };
+    const forkAssignment = resolveProjectTeamAssignment({
+      project: {
+        id: ProjectId.make("proj-local-fork"),
+        environmentId: EnvironmentId.make("env-local"),
+        repositoryIdentity: {
+          canonicalKey: "github.com/alice/app",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:alice/app.git",
+          },
+          origin: {
+            canonicalKey: "github.com/alice/app",
+            remoteUrl: "git@github.com:alice/app.git",
+          },
+          remoteCanonicalKeys: ["github.com/alice/app", "github.com/acme/shared"],
+        },
+      },
+      teamStates: new Map([[envId, stateWithRepoAssignment]]),
+    });
+    expect(forkAssignment?.team.id).toBe(teamId);
+
     // Personal project (teamAssignment = null): hides team:<T>:* instances and keeps personal ones!
     expect(
       filterProviderEntriesForTeamProject({

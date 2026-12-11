@@ -1,15 +1,22 @@
 import {
   canCurrentMemberExecuteOnTeamHost,
+  isTeamHubOnlyServerConfig,
   isTeamThreadUnreadIndicatorEligible,
   resolveCorrelatedLocalSyncedTeamThread,
   resolveOwningTeamEnvironment,
+  type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
 import { useTeamEnvironmentState, useTeamStatesByEnvironment } from "~/state/team";
-import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useEnvironmentScope } from "~/state/session";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import type { ContextMenuSource } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type ContextMenuSource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo } from "react";
@@ -42,6 +49,36 @@ export function sidebarFolderRowId(projectKey: string) {
   return `folder:${projectKey}`;
 }
 
+export function canCreateOrSetupThreadForProjectGroup(input: {
+  readonly group: SidebarProjectSnapshot;
+  readonly teamStatesByEnvironment: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly canSetupLocalCloneOnPrimary: boolean;
+}): boolean {
+  const { group, teamStatesByEnvironment, primaryEnvironmentId, canSetupLocalCloneOnPrimary } =
+    input;
+  if (canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(group.environmentId))) {
+    return true;
+  }
+  if (
+    group.memberProjects.some(
+      (member) =>
+        member.environmentId !== group.environmentId &&
+        canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(member.environmentId)),
+    )
+  ) {
+    return true;
+  }
+  return (
+    canSetupLocalCloneOnPrimary &&
+    primaryEnvironmentId !== null &&
+    primaryEnvironmentId !== group.environmentId &&
+    Boolean(
+      group.repositoryIdentity?.origin?.remoteUrl ?? group.repositoryIdentity?.locator.remoteUrl,
+    )
+  );
+}
+
 /**
  * A project folder in the boring sidebar. It reads like a shelf header: a trailing
  * count and chevron, with the count only while closed and a status dot whenever hidden
@@ -65,18 +102,28 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const teamState = useTeamEnvironmentState(group.environmentId);
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { presentationById } = useEnvironments();
+  const canWriteLocalSourceControl = useEnvironmentScope(
+    primaryEnvironmentId,
+    AuthSourceControlWriteScope,
+  );
+  const primaryEnv =
+    primaryEnvironmentId !== null ? (presentationById.get(primaryEnvironmentId) ?? null) : null;
+  const canSetupLocalCloneOnPrimary =
+    primaryEnv !== null &&
+    primaryEnv.connection.phase === "connected" &&
+    primaryEnv.serverConfig !== null &&
+    !isTeamHubOnlyServerConfig(primaryEnv.serverConfig) &&
+    canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(primaryEnvironmentId!)) &&
+    canWriteLocalSourceControl;
   const canCreateThread =
     canCurrentMemberExecuteOnTeamHost(teamState) ||
-    group.memberProjects.some(
-      (member) =>
-        member.environmentId !== group.environmentId &&
-        canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(member.environmentId)),
-    ) ||
-    (primaryEnvironmentId !== null &&
-      primaryEnvironmentId !== group.environmentId &&
-      Boolean(
-        group.repositoryIdentity?.origin?.remoteUrl ?? group.repositoryIdentity?.locator.remoteUrl,
-      ));
+    canCreateOrSetupThreadForProjectGroup({
+      group,
+      teamStatesByEnvironment,
+      primaryEnvironmentId,
+      canSetupLocalCloneOnPrimary,
+    });
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
@@ -100,14 +147,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           });
           return {
             ...thread,
-            lastVisitedAt: allowUnread
-              ? resolveThreadLastVisitedAt(
-                  thread.lastVisitedAt,
-                  localLastVisitedAtById[
-                    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-                  ],
-                )
-              : undefined,
+            lastVisitedAt: resolveThreadLastVisitedAt(
+              thread.lastVisitedAt,
+              localLastVisitedAtById[
+                scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+              ],
+            ),
+            suppressUnread: !allowUnread,
           };
         }),
       )

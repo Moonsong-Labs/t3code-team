@@ -1,4 +1,8 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  repositoryCanonicalKeysOf,
+} from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -1635,11 +1639,10 @@ export const layer: Layer.Layer<
               .getById(projection.thread.projectId, { includeDeleted: true })
               .pipe(Effect.orElseSucceed(() => Option.none()))
           : Option.none();
-      const repoIdentityKeyForTeam = Option.isSome(projectOptForTeam)
-        ? (projectOptForTeam.value.repositoryIdentity?.origin?.canonicalKey ??
-          projectOptForTeam.value.repositoryIdentity?.canonicalKey ??
-          null)
-        : null;
+      const repoIdentityKeysForTeam = Option.isSome(projectOptForTeam)
+        ? repositoryCanonicalKeysOf(projectOptForTeam.value.repositoryIdentity)
+        : [];
+      const repoIdentityKeyForTeam = repoIdentityKeysForTeam[0] ?? null;
       let teamPrep: TeamProviderManager.TeamTurnPreparationResult = {
         teamId: null,
         recycleWarmSession: false,
@@ -1667,6 +1670,7 @@ export const layer: Layer.Layer<
           teamProviderManagerOption.value.prepareForTurn({
             projectId: projection.thread.projectId,
             repoIdentityKey: repoIdentityKeyForTeam,
+            repoIdentityKeys: repoIdentityKeysForTeam,
             instanceId: run.providerInstanceId,
             driver: providerThread.driver,
             nativeThreadHasTurns: hasPriorTurnsOnProviderThread,
@@ -1734,9 +1738,11 @@ export const layer: Layer.Layer<
         const matchedBinding = bindings.find(
           (candidate) =>
             (teamPrep.teamId !== null && candidate.teamId === teamPrep.teamId) ||
-            (repoIdentityKeyForTeam !== null &&
+            (repoIdentityKeysForTeam.length > 0 &&
               candidate.projects.some(
-                (project) => project.repoIdentityKey === repoIdentityKeyForTeam,
+                (project) =>
+                  project.repoIdentityKey !== null &&
+                  repoIdentityKeysForTeam.includes(project.repoIdentityKey),
               )),
         );
         if (matchedBinding !== undefined) {

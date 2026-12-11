@@ -1936,6 +1936,7 @@ export function ThreadsSettingsPanel() {
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const allProjects = useProjects();
   const teamStates = useTeamStatesByEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const providersByEnvironment = useEnvironmentProviders();
   const serverProviders =
     (environment?.serverConfig
@@ -1956,7 +1957,8 @@ export function ThreadsSettingsPanel() {
     teamAssignment: targetTeamAssignment,
     isLocalExecution:
       targetTeamAssignment !== null &&
-      environment?.environmentId !== undefined &&
+      primaryEnvironmentId !== null &&
+      environment?.environmentId === primaryEnvironmentId &&
       environment.environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const supportsAutoSettlementScope = connectedEnvironments.every(
