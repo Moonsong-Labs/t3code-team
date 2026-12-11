@@ -258,7 +258,6 @@ export class TeamProviderManager extends Context.Service<
       readonly virtualInstanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
-      readonly isRunnerTurn?: boolean;
     }) => Effect.Effect<number | null>;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {

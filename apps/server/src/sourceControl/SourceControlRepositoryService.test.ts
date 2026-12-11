@@ -873,6 +873,15 @@ it.effect(
                     ].join("\n"),
                   });
                 }
+                if (input.args[0] === "config" && input.args[1] === "--get-regexp") {
+                  return Effect.succeed({
+                    ...processOutput(),
+                    stdout: [
+                      "remote.origin.url git@github.com:someone/different-repo.git",
+                      "remote.origin.url git@github.com:octocat/t3code.git",
+                    ].join("\n"),
+                  });
+                }
                 return Effect.succeed(processOutput());
               },
             },

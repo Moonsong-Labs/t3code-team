@@ -65,7 +65,7 @@ const isRecognizedRemote = (url: string) =>
 
 // `git remote -v` applies url.*.insteadOf, which can point a GitHub remote at a proxy or mirror.
 // A recognized configured URL wins unless it is a shorthand like `github:` rewritten to a forge.
-function parseConfiguredRemoteUrls(config: string): Map<string, string> {
+export function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   const urls = new Map<string, string>();
   for (const line of config.split("\n")) {
     const match = /^remote\.([^ ]+)\.url (.+)$/u.exec(line);
@@ -75,7 +75,7 @@ function parseConfiguredRemoteUrls(config: string): Map<string, string> {
   return urls;
 }
 
-function parseRemoteFetchUrls(
+export function parseRemoteFetchUrls(
   stdout: string,
   configuredUrls: ReadonlyMap<string, string>,
 ): Map<string, string> {

@@ -119,11 +119,15 @@ export function useLogicalProjectEnvironments(
           teamEnv.environmentId === teamAssignment.teamEnvironmentId
             ? allProjects.find(
                 (p) =>
+                  p.archivedAt == null &&
                   p.environmentId === teamEnv.environmentId &&
                   p.id === teamAssignment.assignment.projectId,
               )
             : allProjects.find(
-                (p) => p.environmentId === teamEnv.environmentId && matchesTeamRepo(p),
+                (p) =>
+                  p.archivedAt == null &&
+                  p.environmentId === teamEnv.environmentId &&
+                  matchesTeamRepo(p),
               );
         pushEnvironment(
           teamEnv.environmentId,
@@ -142,7 +146,8 @@ export function useLogicalProjectEnvironments(
         !seenEnvIds.has(primaryEnvironmentId)
       ) {
         const matchedLocalFork = allProjects.find(
-          (p) => p.environmentId === primaryEnvironmentId && matchesTeamRepo(p),
+          (p) =>
+            p.archivedAt == null && p.environmentId === primaryEnvironmentId && matchesTeamRepo(p),
         );
         if (matchedLocalFork) {
           pushEnvironment(primaryEnvironmentId, matchedLocalFork.id);

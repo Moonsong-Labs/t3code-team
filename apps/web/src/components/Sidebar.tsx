@@ -3863,6 +3863,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   canCreateOrSetupThreadForProjectGroup({
                     group,
                     teamStatesByEnvironment: executionTeamStates,
+                    hubOnlyEnvironmentIds: new Set(
+                      Array.from(serverConfigs.entries())
+                        .filter(([, config]) => isTeamHubOnlyServerConfig(config))
+                        .map(([environmentId]) => environmentId),
+                    ),
                     primaryEnvironmentId,
                     canSetupLocalCloneOnPrimary:
                       primaryEnvironmentId !== null &&

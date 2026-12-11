@@ -809,6 +809,7 @@ function OpenCommandPaletteDialog(props: {
               canCreateOrSetupThreadForProjectGroup({
                 group,
                 teamStatesByEnvironment,
+                hubOnlyEnvironmentIds,
                 primaryEnvironmentId,
                 canSetupLocalCloneOnPrimary,
               })

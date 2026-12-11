@@ -33,6 +33,10 @@ import {
   parseGitCloneProgressLine,
   type GitCloneProgressLine,
 } from "../project/gitCloneProgress.ts";
+import {
+  parseConfiguredRemoteUrls,
+  parseRemoteFetchUrls,
+} from "../project/RepositoryIdentityResolver.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
@@ -533,19 +537,20 @@ export const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       );
 
+      const configuredUrls = Option.isSome(remoteConfig)
+        ? parseConfiguredRemoteUrls(remoteConfig.value.stdout)
+        : new Map<string, string>();
       const candidateUrls = new Set<string>();
       if (Option.isSome(remoteVerbose)) {
-        for (const line of remoteVerbose.value.stdout.split(/\r?\n/)) {
-          const match = /^([^\t]+)\t(.+) \(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line);
-          const url = match?.[2]?.trim();
-          if (url) candidateUrls.add(withoutRemoteUrlCredentials(url));
+        for (const url of parseRemoteFetchUrls(
+          remoteVerbose.value.stdout,
+          configuredUrls,
+        ).values()) {
+          candidateUrls.add(url);
         }
-      }
-      if (Option.isSome(remoteConfig)) {
-        for (const line of remoteConfig.value.stdout.split(/\r?\n/)) {
-          const match = /^remote\.[^ ]+\.url (.+)$/u.exec(line.trim());
-          const url = match?.[1]?.trim();
-          if (url) candidateUrls.add(withoutRemoteUrlCredentials(url));
+      } else {
+        for (const url of configuredUrls.values()) {
+          candidateUrls.add(withoutRemoteUrlCredentials(url));
         }
       }
 

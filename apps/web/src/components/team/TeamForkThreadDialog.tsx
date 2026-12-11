@@ -127,6 +127,7 @@ export function TeamForkThreadDialogHost() {
     if (sourceRepoKeys.size > 0) {
       const matched = projects.find(
         (p) =>
+          p.archivedAt == null &&
           p.environmentId === envId &&
           extractProjectRepoIdentityKeys(p.repositoryIdentity).some((key) =>
             sourceRepoKeys.has(key),
@@ -135,7 +136,7 @@ export function TeamForkThreadDialogHost() {
       if (matched) return matched.id;
     }
     const exactIdMatch = projects.find(
-      (p) => p.environmentId === envId && p.id === request.projectId,
+      (p) => p.archivedAt == null && p.environmentId === envId && p.id === request.projectId,
     );
     return exactIdMatch?.id ?? null;
   };

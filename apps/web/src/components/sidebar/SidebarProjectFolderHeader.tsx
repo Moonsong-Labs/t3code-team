@@ -6,7 +6,7 @@ import {
   resolveOwningTeamEnvironment,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import { useTeamEnvironmentState, useTeamStatesByEnvironment } from "~/state/team";
+import { useTeamStatesByEnvironment } from "~/state/team";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -52,18 +52,28 @@ export function sidebarFolderRowId(projectKey: string) {
 export function canCreateOrSetupThreadForProjectGroup(input: {
   readonly group: SidebarProjectSnapshot;
   readonly teamStatesByEnvironment: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
+  readonly hubOnlyEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly canSetupLocalCloneOnPrimary: boolean;
 }): boolean {
-  const { group, teamStatesByEnvironment, primaryEnvironmentId, canSetupLocalCloneOnPrimary } =
-    input;
-  if (canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(group.environmentId))) {
+  const {
+    group,
+    teamStatesByEnvironment,
+    hubOnlyEnvironmentIds,
+    primaryEnvironmentId,
+    canSetupLocalCloneOnPrimary,
+  } = input;
+  if (
+    !hubOnlyEnvironmentIds.has(group.environmentId) &&
+    canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(group.environmentId))
+  ) {
     return true;
   }
   if (
     group.memberProjects.some(
       (member) =>
         member.environmentId !== group.environmentId &&
+        !hubOnlyEnvironmentIds.has(member.environmentId) &&
         canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(member.environmentId)),
     )
   ) {
@@ -99,7 +109,6 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
-  const teamState = useTeamEnvironmentState(group.environmentId);
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { presentationById } = useEnvironments();
@@ -109,6 +118,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   );
   const primaryEnv =
     primaryEnvironmentId !== null ? (presentationById.get(primaryEnvironmentId) ?? null) : null;
+  const hubOnlyEnvironmentIds = new Set(
+    Array.from(presentationById.entries())
+      .filter(([, env]) => isTeamHubOnlyServerConfig(env.serverConfig))
+      .map(([environmentId]) => environmentId),
+  );
   const canSetupLocalCloneOnPrimary =
     primaryEnv !== null &&
     primaryEnv.connection.phase === "connected" &&
@@ -116,14 +130,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     !isTeamHubOnlyServerConfig(primaryEnv.serverConfig) &&
     canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(primaryEnvironmentId!)) &&
     canWriteLocalSourceControl;
-  const canCreateThread =
-    canCurrentMemberExecuteOnTeamHost(teamState) ||
-    canCreateOrSetupThreadForProjectGroup({
-      group,
-      teamStatesByEnvironment,
-      primaryEnvironmentId,
-      canSetupLocalCloneOnPrimary,
-    });
+  const canCreateThread = canCreateOrSetupThreadForProjectGroup({
+    group,
+    teamStatesByEnvironment,
+    hubOnlyEnvironmentIds,
+    primaryEnvironmentId,
+    canSetupLocalCloneOnPrimary,
+  });
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;

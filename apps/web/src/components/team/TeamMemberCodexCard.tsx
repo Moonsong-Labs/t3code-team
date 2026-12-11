@@ -34,6 +34,29 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 
+export function useCanShowLocalDeviceCodexPanel(
+  environmentId: EnvironmentId,
+  teamId: TeamId | undefined,
+): { readonly primaryEnvironmentId: EnvironmentId | null; readonly showLocalDevicePanel: boolean } {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryTeamState = useTeamEnvironmentState(primaryEnvironmentId);
+  const { environments, presentationById } = useEnvironments();
+  const primaryEnvironment =
+    primaryEnvironmentId !== null
+      ? (presentationById?.get(primaryEnvironmentId) ??
+        environments?.find((env) => env.environmentId === primaryEnvironmentId) ??
+        null)
+      : null;
+  const showLocalDevicePanel =
+    teamId !== undefined &&
+    primaryEnvironmentId !== null &&
+    primaryEnvironmentId !== environmentId &&
+    primaryTeamState.team === null &&
+    primaryEnvironment?.connection.phase === "connected" &&
+    !isTeamHubOnlyServerConfig(primaryEnvironment.serverConfig);
+  return { primaryEnvironmentId, showLocalDevicePanel };
+}
+
 export function TeamMemberCodexCard({
   environmentId,
   teamId,
@@ -45,18 +68,10 @@ export function TeamMemberCodexCard({
   readonly singleAccountMode?: boolean;
   readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
 }) {
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const primaryTeamState = useTeamEnvironmentState(primaryEnvironmentId);
-  const { presentationById } = useEnvironments();
-  const primaryEnvironment =
-    primaryEnvironmentId !== null ? (presentationById.get(primaryEnvironmentId) ?? null) : null;
-  const showLocalDevicePanel =
-    teamId !== undefined &&
-    primaryEnvironmentId !== null &&
-    primaryEnvironmentId !== environmentId &&
-    primaryTeamState.team === null &&
-    primaryEnvironment?.connection.phase === "connected" &&
-    !isTeamHubOnlyServerConfig(primaryEnvironment.serverConfig);
+  const { primaryEnvironmentId, showLocalDevicePanel } = useCanShowLocalDeviceCodexPanel(
+    environmentId,
+    teamId,
+  );
 
   if (!singleAccountMode && !showLocalDevicePanel) {
     return null;
@@ -71,7 +86,7 @@ export function TeamMemberCodexCard({
           showScopeSuffix={showLocalDevicePanel}
         />
       ) : null}
-      {showLocalDevicePanel ? (
+      {showLocalDevicePanel && primaryEnvironmentId !== null && teamId !== undefined ? (
         <TeamLocalDeviceCodexPanel localEnvironmentId={primaryEnvironmentId} teamId={teamId} />
       ) : null}
     </div>
