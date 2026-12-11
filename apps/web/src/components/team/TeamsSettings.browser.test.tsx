@@ -1118,6 +1118,20 @@ describe("Team provider runtime installation", () => {
     mockState.installStateAtoms.set(installKey, installAtom);
 
     // 1. ProviderStatusBanner renders direct inline Install button (not dead-end Open provider setup).
+    mockState.startProviderInstallHandler.mockReturnValue(
+      AsyncResult.success({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "downloading",
+        operationId: "op-agy-1",
+        version: "1.4.0",
+        installedVersion: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        message: "Running the Antigravity installer.",
+        source: "local",
+        canRemove: false,
+      }),
+    );
     const onOpenSetup = vi.fn();
     await using bannerScreen = await render(
       <AppAtomRegistryProvider>
@@ -1140,7 +1154,25 @@ describe("Team provider runtime installation", () => {
       input: { instanceId: virtualAntigravityId },
     });
 
-    // Live download progress and Cancel action appear while installing.
+    // Vendor-script phase (0 bytes / null total) shows "Installing…" rather than "Downloading 0.0 MB.".
+    appAtomRegistry.set(
+      installAtom,
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "downloading",
+        operationId: "op-agy-1",
+        version: null,
+        installedVersion: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        message: "Running the Antigravity installer.",
+        source: "local",
+        canRemove: false,
+      }),
+    );
+    await expect.element(bannerScreen.getByText("Installing…")).toBeVisible();
+
+    // Managed download progress and Cancel action appear while downloading bytes.
     appAtomRegistry.set(
       installAtom,
       AsyncResult.success<ProviderInstallState | null>({
@@ -1157,13 +1189,58 @@ describe("Team provider runtime installation", () => {
       }),
     );
     await expect.element(bannerScreen.getByText(/Downloading 12\.0 MB of 40\.0 MB/)).toBeVisible();
-    await bannerScreen.getByTestId(`team-provider-install-cancel-${virtualAntigravityId}`).click();
+    await bannerScreen
+      .getByTestId(`team-provider-install-cancel-${envLocal}-${virtualAntigravityId}`)
+      .click();
     expect(mockState.cancelProviderInstallHandler).toHaveBeenCalledWith({
       environmentId: envLocal,
       input: { instanceId: virtualAntigravityId, operationId: "op-agy-1" },
     });
 
-    // 2. TeamProvidersSettingsSection surfaces "Not installed on this device" + "Install on this device".
+    // Post-install succeeded state for the started operation keeps "Checking Antigravity." spinner
+    // instead of re-enabling Install while provider models refresh.
+    appAtomRegistry.set(
+      installAtom,
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "succeeded",
+        operationId: "op-agy-1",
+        version: "1.4.0",
+        installedVersion: "1.4.0",
+        downloadedBytes: 40_000_000,
+        totalBytes: 40_000_000,
+        message: null,
+        source: "managed",
+        canRemove: true,
+      }),
+    );
+    await expect.element(bannerScreen.getByText("Checking Antigravity.")).toBeVisible();
+    expect(
+      bannerScreen.getByTestId(`team-provider-install-${envLocal}-${virtualAntigravityId}`).query(),
+    ).toBeNull();
+
+    // Failed install surfaces the failure alert alongside the retry button.
+    appAtomRegistry.set(
+      installAtom,
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "failed",
+        operationId: "op-agy-1",
+        version: "1.4.0",
+        installedVersion: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        message: "Download failed.",
+        source: "managed",
+        canRemove: false,
+      }),
+    );
+    await expect.element(bannerScreen.getByText("Download failed.")).toBeVisible();
+
+    // 2. TeamProvidersSettingsSection surfaces "Not installed on this device" + "Install on this device",
+    // and gates "Install on Team Server" on singleAccountMode (hidden on hub-only servers).
+    const remoteProvidersAtom = Atom.make<ReadonlyArray<ServerProvider>>([missingLocalAntigravity]);
+    mockState.providersByEnvAtoms.set(envA, remoteProvidersAtom);
     appAtomRegistry.set(
       installAtom,
       AsyncResult.success<ProviderInstallState | null>({
@@ -1188,10 +1265,12 @@ describe("Team provider runtime installation", () => {
           currentMember={teamStateA.currentMember}
           memberById={teamStateA.memberById}
           providers={[teamAntigravity]}
+          singleAccountMode={false}
         />
       </AppAtomRegistryProvider>,
     );
     await expect.element(settingsScreen.getByText("Not installed on this device")).toBeVisible();
+    expect(settingsScreen.getByText("Not installed on Team Server").query()).toBeNull();
     const localInstallBtn = settingsScreen.getByTestId(
       `team-provider-install-${envLocal}-${virtualAntigravityId}`,
     );
@@ -1201,5 +1280,22 @@ describe("Team provider runtime installation", () => {
       environmentId: envLocal,
       input: { instanceId: virtualAntigravityId },
     });
+
+    await settingsScreen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamProvidersSettingsSection
+          environmentId={envA}
+          teamId={teamId}
+          currentMember={teamStateA.currentMember}
+          memberById={teamStateA.memberById}
+          providers={[teamAntigravity]}
+          singleAccountMode={true}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(settingsScreen.getByText("Not installed on Team Server")).toBeVisible();
+    await expect
+      .element(settingsScreen.getByTestId(`team-provider-install-${envA}-${virtualAntigravityId}`))
+      .toHaveTextContent("Install on Team Server");
   });
 });

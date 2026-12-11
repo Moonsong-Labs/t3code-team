@@ -538,7 +538,7 @@ export function TeamProvidersSettingsSection({
                   ? localProvidersById.get(virtualInstanceId)
                   : undefined;
               const remoteProviderSnapshot =
-                virtualInstanceId !== null && provider.enabled
+                virtualInstanceId !== null && provider.enabled && singleAccountMode
                   ? remoteProvidersById.get(virtualInstanceId)
                   : undefined;
               const needsLocalRuntimeInstall =
@@ -617,6 +617,7 @@ export function TeamProvidersSettingsSection({
                     <div className="flex flex-wrap items-center gap-1.5">
                       {needsLocalRuntimeInstall ? (
                         <TeamProviderRuntimeInstallControl
+                          key={`${primaryEnvironmentId}:${virtualInstanceId}`}
                           environmentId={primaryEnvironmentId}
                           instanceId={virtualInstanceId}
                           providerName={providerDisplayLabel}
@@ -625,6 +626,7 @@ export function TeamProvidersSettingsSection({
                       ) : null}
                       {needsRemoteRuntimeInstall ? (
                         <TeamProviderRuntimeInstallControl
+                          key={`${environmentId}:${virtualInstanceId}`}
                           environmentId={environmentId}
                           instanceId={virtualInstanceId}
                           providerName={providerDisplayLabel}

@@ -44,32 +44,43 @@ export function TeamProviderRuntimeInstallControl({
   const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, commandOptions);
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, commandOptions);
   const [pending, setPending] = useState(false);
+  const [startedOperationId, setStartedOperationId] = useState<string | null>(null);
   const pendingRef = useRef(false);
 
   const installActive =
     installation?.phase === "downloading" ||
     installation?.phase === "extracting" ||
     installation?.phase === "verifying";
+  const refreshingAfterInstall =
+    installation?.phase === "succeeded" &&
+    installation.operationId !== null &&
+    installation.operationId === startedOperationId;
 
-  const progressText =
-    installation?.phase === "downloading"
+  const progressText = refreshingAfterInstall
+    ? gt`Checking ${{ name: providerName }}.`
+    : installation?.phase === "downloading"
       ? installation.totalBytes !== null && installation.totalBytes > 0
         ? gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB of ${{ total: (installation.totalBytes / 1_000_000).toFixed(1) }} MB.`
-        : gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB.`
+        : installation.downloadedBytes > 0
+          ? gt`Downloading ${{ downloaded: (installation.downloadedBytes / 1_000_000).toFixed(1) }} MB.`
+          : gt`Installing…`
       : installation?.phase === "extracting"
         ? gt`Extracting ${{ name: providerName }}.`
         : installation?.phase === "verifying"
           ? gt`Checking ${{ name: providerName }}.`
           : null;
 
-  const failedMessage = installation?.phase === "failed" ? (installation.message ?? null) : null;
+  const failedMessage =
+    (installation?.phase === "failed" ? (installation.message ?? null) : null) ??
+    installQuery.error;
 
   const reportFailure = (title: string, failure: unknown) => {
+    const description =
+      failure instanceof Error ? (thrownErrorMessage(failure, m) ?? failure.message) : undefined;
     toastManager.add({
       type: "error",
       title,
-      description:
-        failure instanceof Error ? (thrownErrorMessage(failure, m) ?? failure.message) : title,
+      ...(description && description !== title ? { description } : {}),
     });
   };
 
@@ -84,7 +95,11 @@ export function TeamProviderRuntimeInstallControl({
       reportFailure(gt`Provider setup failed. Try again.`, undefined);
       return;
     }
-    if (settled.value._tag === "Failure" && !isAtomCommandInterrupted(settled.value)) {
+    if (settled.value._tag === "Success") {
+      setStartedOperationId(settled.value.value.operationId ?? null);
+      return;
+    }
+    if (!isAtomCommandInterrupted(settled.value)) {
       reportFailure(gt`Provider setup failed.`, squashAtomCommandFailure(settled.value));
     }
   };
@@ -110,7 +125,7 @@ export function TeamProviderRuntimeInstallControl({
 
   const resolvedInstallLabel = installLabel ?? gt`Install ${{ name: providerName }}`;
 
-  if (installActive) {
+  if (installActive || refreshingAfterInstall) {
     return (
       <div className="inline-flex flex-wrap items-center gap-2">
         <span
@@ -120,14 +135,14 @@ export function TeamProviderRuntimeInstallControl({
           <Spinner className="size-3" />
           {progressText}
         </span>
-        {installation?.operationId ? (
+        {installActive && installation?.operationId ? (
           <Button
             type="button"
             size="xs"
             variant="ghost"
             disabled={pending}
             onClick={() => void handleCancel()}
-            data-testid={`team-provider-install-cancel-${instanceId}`}
+            data-testid={`team-provider-install-cancel-${environmentId}-${instanceId}`}
           >
             <T>Cancel</T>
           </Button>

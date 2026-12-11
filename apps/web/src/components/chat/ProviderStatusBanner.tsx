@@ -312,6 +312,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             <div className="flex flex-wrap items-center justify-end gap-3">
               {canInstallTeamProviderRuntime ? (
                 <TeamProviderRuntimeInstallControl
+                  key={`${environmentId}:${status.instanceId}`}
                   environmentId={environmentId}
                   instanceId={status.instanceId}
                   providerName={providerName}
