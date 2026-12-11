@@ -1059,6 +1059,32 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
         BEGIN DELETE FROM team_member_thread_visits WHERE thread_id = OLD.thread_id; END`;
     }),
   },
+  {
+    id: 26,
+    name: "TeamLocalBindingMemberCodex",
+    up: Effect.fn("TeamMigrations.TeamLocalBindingMemberCodex")(function* (
+      sql: SqlClient.SqlClient,
+    ) {
+      const localBindingColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_local_bindings)
+      `;
+      if (!localBindingColumns.some((column) => column.name === "allow_member_codex_login")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN allow_member_codex_login INTEGER NOT NULL DEFAULT 0 CHECK (allow_member_codex_login IN (0, 1))
+        `;
+      }
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_local_codex_auth (
+          team_id TEXT PRIMARY KEY,
+          account_label TEXT,
+          plan_type TEXT,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

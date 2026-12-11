@@ -1107,6 +1107,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
     teamAssignment: activeProjectTeamAssignment,
+    isLocalExecution:
+      activeProjectTeamAssignment !== null &&
+      environmentId !== activeProjectTeamAssignment.teamEnvironmentId,
     candidateInstanceIds: [
       activeThread?.runtime?.providerInstanceId,
       activeThreadModelSelection?.instanceId,

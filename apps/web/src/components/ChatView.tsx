@@ -1526,7 +1526,9 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch && draftId !== null,
   );
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
-  const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
+  const canAutoBalanceEnvironments =
+    logicalProjectEnvironments.filter((environment) => environment.projectId !== null).length > 1 &&
+    !activeProjectIsScratch;
   const activeEnvironmentOption =
     logicalProjectEnvironments.find(
       (environment) => environment.environmentId === activeThread?.environmentId,
@@ -1650,9 +1652,14 @@ export default function ChatView(props: ChatViewProps) {
         teamStates: teamStatesByEnvironment,
       })
     : null;
+  const isLocalTeamExecution =
+    activeProjectTeamAssignment !== null &&
+    providerEnvironmentId !== undefined &&
+    providerEnvironmentId !== activeProjectTeamAssignment.teamEnvironmentId;
   const providerInstanceEntries = filterProviderEntriesForTeamProject({
     entries: providerInstanceEntriesFor(providerStatuses, settings, activeProject?.id ?? null),
     teamAssignment: activeProjectTeamAssignment,
+    isLocalExecution: isLocalTeamExecution,
   });
   const activeThreadModelInstanceId = activeThread?.modelSelection.instanceId;
   const { selectedProviderEntry, requestedDriverKind } = resolveComposerProviderSelection({

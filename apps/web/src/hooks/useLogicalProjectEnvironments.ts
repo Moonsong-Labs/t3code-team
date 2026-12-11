@@ -1,4 +1,7 @@
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -8,6 +11,7 @@ import {
   resolveProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
 import {
+  AuthSourceControlWriteScope,
   canMemberAccessTeamEnvironment,
   type EnvironmentId,
   type ProjectId,
@@ -21,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { useEnvironmentScope } from "../state/session";
 import { useTeamStatesByEnvironment } from "../state/team";
 import { useClientSettings } from "./useSettings";
 
@@ -31,6 +36,7 @@ export function useLogicalProjectEnvironments(
   const { environments } = useEnvironments();
   const allProjects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canCloneToPrimary = useEnvironmentScope(primaryEnvironmentId, AuthSourceControlWriteScope);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const teamStates = useTeamStatesByEnvironment();
 
@@ -123,6 +129,26 @@ export function useLogicalProjectEnvironments(
               : null),
           teamEnv.name,
         );
+      }
+      // Always expose the local machine for team projects with a git remote so teammates
+      // (including in teams-only mode) can start their first local thread and trigger setup.
+      const primaryEnvironment =
+        primaryEnvironmentId !== null ? (environmentById.get(primaryEnvironmentId) ?? null) : null;
+      const hasRemoteUrl = Boolean(
+        activeProject.repositoryIdentity?.origin?.remoteUrl ??
+        activeProject.repositoryIdentity?.locator.remoteUrl,
+      );
+      if (
+        primaryEnvironmentId !== null &&
+        primaryEnvironmentId !== teamAssignment.teamEnvironmentId &&
+        !seenEnvIds.has(primaryEnvironmentId) &&
+        primaryEnvironment !== null &&
+        primaryEnvironment.serverConfig !== null &&
+        canCreateProjectInEnvironment(primaryEnvironment.connection.phase) &&
+        canCloneToPrimary &&
+        hasRemoteUrl
+      ) {
+        pushEnvironment(primaryEnvironmentId, null);
       }
     }
   }

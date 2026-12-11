@@ -937,6 +937,7 @@ export function TeamLocalThreadSyncCoordinator() {
         teamId,
         teamName,
         teamServerUrl,
+        allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
         providers: state.providers,
         projects: projectsPayload,
       });
@@ -974,6 +975,7 @@ export function TeamLocalThreadSyncCoordinator() {
               providers: [...state.providers],
               projects: projectsPayload,
               assetsRevision: NonNegativeInt.make(Math.max(0, state.assetsRevision)),
+              allowMemberCodexLogin: state.team!.allowMemberCodexLogin === true,
             },
           });
           if (synced._tag === "Success") {

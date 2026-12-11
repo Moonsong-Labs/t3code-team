@@ -44,6 +44,7 @@ import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { vcsEnvironment } from "../../state/vcs";
 import { resolveDefaultWorktreeBaseBranch } from "../BranchToolbar.logic";
+import { openAddProjectToMachine } from "../addProjectToMachineStore";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
 
@@ -134,6 +135,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const loadBalancingCandidates = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
+          if (!activeProjectIsScratch && candidate.projectId === null) return false;
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
@@ -539,6 +541,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const followsTriage = isTriagePrompt(getComposerDraft(draftId)?.prompt ?? "");
     if (target.projectId !== null && !knownProject) {
       finish();
+      return;
+    }
+    if (!activeProjectIsScratch && target.projectId === null) {
+      finish();
+      openAddProjectToMachine({
+        projectRef: scopeProjectRef(originalDraft.environmentId, originalDraft.projectId),
+        targetEnvironmentId: target.environmentId,
+      });
       return;
     }
     const prepareTriagePrompt = async () => {

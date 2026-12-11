@@ -1,5 +1,11 @@
-import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
-import { useTeamEnvironmentState } from "~/state/team";
+import {
+  canCurrentMemberExecuteOnTeamHost,
+  isTeamThreadUnreadIndicatorEligible,
+  resolveCorrelatedLocalSyncedTeamThread,
+  resolveOwningTeamEnvironment,
+} from "@t3tools/client-runtime/team";
+import { useTeamEnvironmentState, useTeamStatesByEnvironment } from "~/state/team";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
@@ -57,21 +63,53 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const teamState = useTeamEnvironmentState(group.environmentId);
-  const canCreateThread = canCurrentMemberExecuteOnTeamHost(teamState);
+  const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canCreateThread =
+    canCurrentMemberExecuteOnTeamHost(teamState) ||
+    group.memberProjects.some(
+      (member) =>
+        member.environmentId !== group.environmentId &&
+        canCurrentMemberExecuteOnTeamHost(teamStatesByEnvironment.get(member.environmentId)),
+    ) ||
+    (primaryEnvironmentId !== null &&
+      primaryEnvironmentId !== group.environmentId &&
+      Boolean(
+        group.repositoryIdentity?.origin?.remoteUrl ?? group.repositoryIdentity?.locator.remoteUrl,
+      ));
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const hasHiddenThreads = hiddenThreads.length > 0;
   const dot = hasHiddenThreads
     ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
+        hiddenThreads.map((thread) => {
+          const owningState =
+            resolveOwningTeamEnvironment({
+              environmentId: thread.environmentId,
+              teamStates: teamStatesByEnvironment,
+            })?.teamState ??
+            resolveCorrelatedLocalSyncedTeamThread({
+              environmentId: thread.environmentId,
+              teamStates: teamStatesByEnvironment,
+              threadId: thread.id,
+            })?.teamState;
+          const allowUnread = isTeamThreadUnreadIndicatorEligible({
+            teamState: owningState,
+            threadId: thread.id,
+            latestRunId: thread.latestRun?.runId ?? null,
+          });
+          return {
+            ...thread,
+            lastVisitedAt: allowUnread
+              ? resolveThreadLastVisitedAt(
+                  thread.lastVisitedAt,
+                  localLastVisitedAtById[
+                    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+                  ],
+                )
+              : undefined,
+          };
+        }),
       )
     : null;
   const hasCount = collapsed && hiddenThreads.length > 0;

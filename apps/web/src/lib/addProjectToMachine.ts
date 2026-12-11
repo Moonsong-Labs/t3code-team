@@ -57,6 +57,7 @@ export interface AddProjectToMachineInput {
   readonly remoteUrl: string;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
+  readonly useExistingClone?: boolean;
 }
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
@@ -153,6 +154,84 @@ export async function addProjectToMachine(
   const requestedRef = { environmentId: input.target.environmentId, projectId: input.projectId };
   const requestedKey = scopedProjectKey(requestedRef);
   if (reads.length > 0) setFileCopy(requestedKey, { phase: "copying" });
+
+  const copySelectedFiles = async (copyKey: string, cwd: string, subdirectory: string) => {
+    const failed: Array<string> = [];
+    for (const read of reads) {
+      if (!("contents" in read)) {
+        failed.push(`${read.relativePath}: ${read.error}`);
+        continue;
+      }
+      const written = await runAtomCommand(
+        appAtomRegistry,
+        projectEnvironment.writeFile,
+        {
+          environmentId: input.target.environmentId,
+          input: {
+            cwd,
+            relativePath: subdirectory ? `${subdirectory}/${read.relativePath}` : read.relativePath,
+            contents: read.contents,
+          },
+        },
+        { label: "Copy file to machine", reportFailure: false },
+      );
+      if (written._tag === "Failure")
+        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
+    }
+    setFileCopy(
+      copyKey,
+      failed.length === 0
+        ? null
+        : {
+            phase: "failed",
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
+            failures: failed,
+          },
+    );
+    if (options && failed.length > 0) throw new Error(failed.join("\n"));
+  };
+
+  if (input.useExistingClone === true) {
+    const attached = await runAtomCommand(
+      appAtomRegistry,
+      sourceControlEnvironment.attachExistingProjectClone,
+      {
+        environmentId: input.target.environmentId,
+        input: {
+          projectId: input.projectId,
+          title: input.title,
+          createdAt: new Date().toISOString(),
+          remoteUrl: input.remoteUrl,
+          destinationPath: input.destinationPath,
+        },
+      },
+      { label: "Attach existing local clone", reportFailure: false },
+    );
+    if (attached._tag === "Failure") {
+      setFileCopy(requestedKey, null);
+      throw new Error(failureMessage(attached));
+    }
+    const { projectId, cwd, repoRoot } = attached.value;
+    const targetRef = { environmentId: input.target.environmentId, projectId };
+    const copyKey = scopedProjectKey(targetRef);
+    if (projectId !== input.projectId && reads.length > 0) {
+      setFileCopy(copyKey, { phase: "copying" });
+      setFileCopy(requestedKey, null);
+    }
+    if (reads.length > 0) {
+      const subdirectory = input.subdirectory && cwd === repoRoot ? input.subdirectory : "";
+      if (options) await copySelectedFiles(copyKey, cwd, subdirectory);
+      else void copySelectedFiles(copyKey, cwd, subdirectory);
+    }
+    return projectId;
+  }
+
   const started = await runAtomCommand(
     appAtomRegistry,
     sourceControlEnvironment.startProjectClone,
@@ -192,47 +271,7 @@ export async function addProjectToMachine(
       if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
       return;
     }
-    const failed: Array<string> = [];
-    for (const read of reads) {
-      if (!("contents" in read)) {
-        failed.push(`${read.relativePath}: ${read.error}`);
-        continue;
-      }
-      const written = await runAtomCommand(
-        appAtomRegistry,
-        projectEnvironment.writeFile,
-        {
-          environmentId: input.target.environmentId,
-          input: {
-            cwd: started.value.cwd,
-            relativePath: input.subdirectory
-              ? `${input.subdirectory}/${read.relativePath}`
-              : read.relativePath,
-            contents: read.contents,
-          },
-        },
-        { label: "Copy file to machine", reportFailure: false },
-      );
-      if (written._tag === "Failure")
-        failed.push(`${read.relativePath}: ${failureMessage(written)}`);
-    }
-    setFileCopy(
-      copyKey,
-      failed.length === 0
-        ? null
-        : {
-            phase: "failed",
-            title: msg`Could not copy ${plural(
-              { count: failed.length },
-              {
-                one: part`${{ count: failed.length }} file`,
-                other: part`${{ count: failed.length }} files`,
-              },
-            )} to ${{ target: input.target.label }}`,
-            failures: failed,
-          },
-    );
-    if (options && failed.length > 0) throw new Error(failed.join("\n"));
+    await copySelectedFiles(copyKey, started.value.cwd, input.subdirectory);
   };
   if (options) await finish();
   else void finish();

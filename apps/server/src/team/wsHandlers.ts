@@ -362,6 +362,71 @@ export function makeTeamWsRpcHandlers(
             : Effect.succeed({ syncedRevision: NonNegativeInt.make(0) }),
         ),
       ),
+    [TEAM_WS_METHODS.teamGetLocalCodexStatus]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["getLocalCodexStatus"]
+      >[0];
+    }) =>
+      teamService.assertLocalBindingHostAllowed().pipe(
+        Effect.andThen(
+          deps?.teamProviderManager !== undefined
+            ? deps.teamProviderManager.getLocalCodexStatus(payload.teamId)
+            : Effect.succeed({
+                flowId: null,
+                status: "idle" as const,
+                mode: null,
+                verificationUrl: null,
+                userCode: null,
+                error: null,
+                codexAuth: null,
+              }),
+        ),
+      ),
+    [TEAM_WS_METHODS.teamStartLocalCodexLogin]: (
+      payload: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["startLocalCodexLogin"]
+      >[0],
+    ) =>
+      teamService.assertLocalBindingHostAllowed().pipe(
+        Effect.andThen(
+          deps?.teamProviderManager !== undefined
+            ? deps.teamProviderManager.startLocalCodexLogin(payload)
+            : Effect.fail(
+                new TeamOperationError({
+                  code: "internal",
+                  message: "Local team provider manager is unavailable on this device.",
+                }),
+              ),
+        ),
+      ),
+    [TEAM_WS_METHODS.teamCancelLocalCodexLogin]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["cancelLocalCodexLogin"]
+      >[0];
+    }) =>
+      teamService
+        .assertLocalBindingHostAllowed()
+        .pipe(
+          Effect.andThen(
+            deps?.teamProviderManager !== undefined
+              ? deps.teamProviderManager.cancelLocalCodexLogin(payload.teamId)
+              : Effect.succeed({ cancelled: false }),
+          ),
+        ),
+    [TEAM_WS_METHODS.teamDisconnectLocalCodex]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["disconnectLocalCodex"]
+      >[0];
+    }) =>
+      teamService
+        .assertLocalBindingHostAllowed()
+        .pipe(
+          Effect.andThen(
+            deps?.teamProviderManager !== undefined
+              ? deps.teamProviderManager.disconnectLocalCodex(payload.teamId)
+              : Effect.succeed({ disconnected: false }),
+          ),
+        ),
     [TEAM_WS_METHODS.teamUpdateMyMobileVisibility]: (
       payload: Parameters<typeof teamService.updateMyMobileVisibility>[0]["payload"],
     ) => teamService.updateMyMobileVisibility({ sessionId, payload }),

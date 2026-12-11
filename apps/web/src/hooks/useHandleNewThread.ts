@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import {
+  AuthSourceControlWriteScope,
   DEFAULT_SERVER_SETTINGS,
   type ScopedProjectRef,
   type T3ProjectFile,
@@ -51,7 +52,10 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { openAddProjectToMachine } from "../components/addProjectToMachineStore";
 import { environmentSummaries } from "../state/presentation";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { readEnvironmentScope } from "../state/session";
 import { environmentServerConfigsAtom } from "../state/server";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
@@ -144,7 +148,24 @@ export function createNewThreadHandler(router: AnyRouter) {
           !executionBlocked(project.environmentId) &&
           deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings) === key,
       );
-      if (!target) return Promise.resolve(null);
+      if (!target) {
+        const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+        const hasRemoteUrl = Boolean(
+          source.repositoryIdentity?.origin?.remoteUrl ??
+          source.repositoryIdentity?.locator.remoteUrl,
+        );
+        if (
+          primaryEnvironmentId !== null &&
+          primaryEnvironmentId !== projectRef.environmentId &&
+          connected.includes(primaryEnvironmentId) &&
+          !executionBlocked(primaryEnvironmentId) &&
+          readEnvironmentScope(primaryEnvironmentId, AuthSourceControlWriteScope) &&
+          hasRemoteUrl
+        ) {
+          openAddProjectToMachine({ projectRef, targetEnvironmentId: primaryEnvironmentId });
+        }
+        return Promise.resolve(null);
+      }
       projectRef = scopeProjectRef(target.environmentId, target.id);
       options = {
         ...(options?.prompt === undefined ? {} : { prompt: options.prompt }),

@@ -53,6 +53,15 @@ export function createSourceControlEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    attachExistingProjectClone: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:project-clone-attach-existing",
+      tag: WS_METHODS.projectCloneAttachExisting,
+      scheduler: commandScheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     // Cancel and retry share the start queue so a double click cannot race
     // two actions against the same clone.
     cancelProjectClone: createEnvironmentRpcCommand(runtime, {

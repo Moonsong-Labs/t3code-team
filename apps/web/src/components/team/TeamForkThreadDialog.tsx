@@ -19,7 +19,12 @@ import {
   listAccessibleTeamEnvironments,
   resolveTeamForkModelSelection,
 } from "@t3tools/client-runtime/team";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -50,6 +55,8 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
+import { useEnvironmentScope } from "~/state/session";
+import { openAddProjectToMachine } from "../addProjectToMachineStore";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -97,6 +104,7 @@ export function TeamForkThreadDialogHost() {
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canCloneToPrimary = useEnvironmentScope(primaryEnvironmentId, AuthSourceControlWriteScope);
   const projects = useProjects();
   const teamState = useTeamEnvironmentState(request?.teamEnvironmentId ?? null);
   const startThreadTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
@@ -169,6 +177,31 @@ export function TeamForkThreadDialogHost() {
       isDefaultTeam: teamEnv.isDefault,
     });
   }
+
+  const primaryEnv =
+    primaryEnvironmentId !== null ? (envById.get(primaryEnvironmentId) ?? null) : null;
+  const canSetupLocalClone =
+    primaryEnvironmentId !== null &&
+    primaryEnvironmentId !== request.teamEnvironmentId &&
+    !seenEnvIds.has(primaryEnvironmentId) &&
+    primaryEnv !== null &&
+    primaryEnv.connection.phase === "connected" &&
+    primaryEnv.serverConfig !== null &&
+    !isTeamHubOnlyServerConfig(primaryEnv.serverConfig) &&
+    canCloneToPrimary &&
+    Boolean(
+      request.repositoryIdentity?.origin?.remoteUrl ??
+      request.repositoryIdentity?.locator.remoteUrl,
+    );
+
+  const openLocalCloneSetup = () => {
+    if (!primaryEnvironmentId) return;
+    closeTeamForkDialog();
+    openAddProjectToMachine({
+      projectRef: scopeProjectRef(request.teamEnvironmentId, request.projectId),
+      targetEnvironmentId: primaryEnvironmentId,
+    });
+  };
 
   const runForkTarget = async (option: ForkTargetOption) => {
     const sourceThreadResult = appAtomRegistry.get(
@@ -353,8 +386,20 @@ export function TeamForkThreadDialogHost() {
                   </T>
                 )}
               </p>
-              {!personal && (
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {canSetupLocalClone ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    data-testid="team-fork-setup-local-clone"
+                    onClick={openLocalCloneSetup}
+                  >
+                    <LaptopIcon className="size-3.5" aria-hidden />
+                    <T>Set up local clone…</T>
+                  </Button>
+                ) : null}
+                {!personal ? (
                   <Button
                     type="button"
                     size="xs"
@@ -366,8 +411,8 @@ export function TeamForkThreadDialogHost() {
                   >
                     <T>View team environments</T>
                   </Button>
-                </div>
-              )}
+                ) : null}
+              </div>
             </div>
           ) : (
             <div className="space-y-2" data-testid="team-fork-env-options">
@@ -400,6 +445,25 @@ export function TeamForkThreadDialogHost() {
                   {forkingEnvId === option.environmentId ? <Spinner size="xs" /> : null}
                 </button>
               ))}
+              {canSetupLocalClone ? (
+                <button
+                  type="button"
+                  disabled={forkingEnvId !== null}
+                  data-testid="team-fork-setup-local-clone"
+                  onClick={openLocalCloneSetup}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-dashed border-border/70 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent/50 disabled:opacity-60"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <LaptopIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="truncate font-medium text-foreground">
+                      {primaryEnv?.label ?? gt`This device`}
+                    </span>
+                    <Badge variant="outline" size="sm">
+                      <T>Set up local clone…</T>
+                    </Badge>
+                  </div>
+                </button>
+              ) : null}
             </div>
           )}
         </DialogPanel>

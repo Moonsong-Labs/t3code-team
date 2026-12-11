@@ -5278,6 +5278,67 @@ export const layerWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.projectCloneAttachExisting]: Effect.fn("WsRpc.projectCloneAttachExisting")(
+          function* (input) {
+            yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+            const validated = yield* sourceControlRepositories.validateExistingClone({
+              destinationPath: input.destinationPath,
+              remoteUrl: input.remoteUrl,
+            });
+            const projectId = yield* projectService
+              .create({
+                commandId: CommandId.make(`project-attach-create:${input.projectId}`),
+                projectId: input.projectId,
+                title: input.title,
+                workspaceRoot: validated.destinationPath,
+                createWorkspaceRootIfMissing: false,
+              })
+              .pipe(
+                Effect.as(input.projectId),
+                Effect.catchTags({
+                  ProjectConflictError: (conflict) =>
+                    projectService
+                      .update({
+                        commandId: CommandId.make(
+                          `project-attach-unarchive:${conflict.conflictingProjectId}`,
+                        ),
+                        projectId: conflict.conflictingProjectId,
+                        archived: false,
+                      })
+                      .pipe(
+                        Effect.as(conflict.conflictingProjectId),
+                        Effect.orElseSucceed(() => conflict.conflictingProjectId),
+                      ),
+                }),
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationDispatchCommandError({
+                      message: "Failed to attach existing project.",
+                      cause,
+                    }),
+                ),
+              );
+            yield* repositoryIdentityResolver
+              .resolve(validated.destinationPath, { refresh: true })
+              .pipe(
+                Effect.andThen(
+                  projectService.update({
+                    commandId: CommandId.make(`project-attach-done:${projectId}`),
+                    projectId,
+                  }),
+                ),
+                Effect.andThen(refreshGitStatus(validated.destinationPath)),
+                Effect.andThen(projectEnrichment.invalidate([validated.destinationPath])),
+                Effect.andThen(projectEnrichment.request(validated.destinationPath)),
+                Effect.ignoreCause({ log: true }),
+              );
+            return {
+              projectId,
+              cwd: validated.destinationPath,
+              repoRoot: validated.repoRoot,
+            };
+          },
+        ),
         [WS_METHODS.projectsEnsureScratch]: () =>
           teamService
             .assertCanAccessLocalEnvironment(currentSessionId)

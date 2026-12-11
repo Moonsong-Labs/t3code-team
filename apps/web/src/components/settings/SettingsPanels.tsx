@@ -1954,6 +1954,10 @@ export function ThreadsSettingsPanel() {
   const scopedTextGenerationProviders = filterProviderEntriesForTeamProject({
     entries: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
     teamAssignment: targetTeamAssignment,
+    isLocalExecution:
+      targetTeamAssignment !== null &&
+      environment?.environmentId !== undefined &&
+      environment.environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,

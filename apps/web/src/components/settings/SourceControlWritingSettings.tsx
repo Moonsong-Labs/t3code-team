@@ -136,6 +136,10 @@ export function SourceControlWritingSettingsSection() {
   const textGenerationProviders = filterProviderEntriesForTeamProject({
     entries: serverProviders.filter((provider) => provider.supportsTextGeneration !== false),
     teamAssignment: targetTeamAssignment,
+    isLocalExecution:
+      targetTeamAssignment !== null &&
+      environmentId !== undefined &&
+      environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const instanceEntries = providerInstanceEntriesFor(
     textGenerationProviders,

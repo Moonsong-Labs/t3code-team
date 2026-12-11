@@ -11,6 +11,7 @@ import {
 } from "../../composerDraftStore";
 import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import {
+  isTeamMemberCodexInstanceId,
   type ModelSelection,
   type ProjectId,
   ProviderDriverKind,
@@ -44,6 +45,7 @@ export function useComposerProviderModel(
     readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
     readonly threadStarted: boolean;
     readonly teamAssignment?: ResolvedProjectTeamAssignment | null;
+    readonly isLocalExecution?: boolean;
   },
 ) {
   const {
@@ -59,6 +61,7 @@ export function useComposerProviderModel(
     lockedInstanceId,
     threadStarted,
     teamAssignment,
+    isLocalExecution = false,
   } = input;
   const draftModelState = useComposerDraftModelState(threadRef);
   const rawProviderInstanceEntries: ReadonlyArray<ProviderInstanceEntry> =
@@ -67,9 +70,19 @@ export function useComposerProviderModel(
     filterProviderEntriesForTeamProject({
       entries: rawProviderInstanceEntries,
       teamAssignment,
+      isLocalExecution,
     });
   const remoteOnlyTeamProviders = listRemoteOnlyTeamProviders(teamAssignment);
-  const memberCodexConnectAvailable = isMemberCodexConnectAvailable(teamAssignment);
+  const localMemberCodexConnected =
+    isLocalExecution &&
+    teamAssignment != null &&
+    providerInstanceEntries.some((entry) =>
+      isTeamMemberCodexInstanceId(entry.instanceId, teamAssignment.team.id),
+    );
+  const memberCodexConnectAvailable = isMemberCodexConnectAvailable(teamAssignment, {
+    isLocalExecution,
+    localMemberCodexConnected,
+  });
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [

@@ -74,6 +74,7 @@ export interface StoredLocalTeamBinding {
   readonly teamName: string;
   readonly teamServerUrl: string;
   readonly tokenSecretKey: string | null;
+  readonly allowMemberCodexLogin: boolean;
   readonly providers: ReadonlyArray<TeamProvider>;
   readonly projects: ReadonlyArray<TeamLocalProjectMapping>;
   readonly skills: ReadonlyArray<TeamSkill>;
@@ -159,6 +160,7 @@ interface LocalBindingRow {
   readonly team_name: string;
   readonly team_server_url: string;
   readonly token_secret_key: string | null;
+  readonly allow_member_codex_login: number;
   readonly providers_json: string;
   readonly projects_json: string;
   readonly skills_json: string;
@@ -255,6 +257,7 @@ const mapLocalBindingRow = (row: LocalBindingRow): StoredLocalTeamBinding => ({
   teamType: row.team_type,
   teamServerUrl: row.team_server_url,
   tokenSecretKey: row.token_secret_key,
+  allowMemberCodexLogin: row.allow_member_codex_login === 1,
   providers: parseJsonArray<TeamProvider>(row.providers_json),
   projects: parseJsonArray<TeamLocalProjectMapping>(row.projects_json),
   skills: parseJsonArray<TeamSkill>(row.skills_json),
@@ -446,6 +449,7 @@ export class TeamAssetsRepository extends Context.Service<
       readonly teamName: string;
       readonly teamServerUrl: string;
       readonly tokenSecretKey: string | null;
+      readonly allowMemberCodexLogin?: boolean;
       readonly providers: ReadonlyArray<TeamProvider>;
       readonly projects: ReadonlyArray<TeamLocalProjectMapping>;
       readonly skills?: ReadonlyArray<TeamSkill>;
@@ -1033,8 +1037,8 @@ const make = Effect.gen(function* () {
         "listLocalBindings",
         sql<LocalBindingRow>`
           SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                 providers_json, projects_json, skills_json, preprompts_json,
-                 assets_revision, updated_at
+                 allow_member_codex_login, providers_json, projects_json, skills_json,
+                 preprompts_json, assets_revision, updated_at
           FROM team_local_bindings
           ORDER BY team_id ASC
         `,
@@ -1047,8 +1051,8 @@ const make = Effect.gen(function* () {
         "getLocalBinding",
         sql<LocalBindingRow>`
           SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                 providers_json, projects_json, skills_json, preprompts_json,
-                 assets_revision, updated_at
+                 allow_member_codex_login, providers_json, projects_json, skills_json,
+                 preprompts_json, assets_revision, updated_at
           FROM team_local_bindings
           WHERE team_id = ${teamId}
           LIMIT 1
@@ -1066,8 +1070,8 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const existing = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     providers_json, projects_json, skills_json, preprompts_json,
-                     assets_revision, updated_at
+                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${input.teamId}
               LIMIT 1
@@ -1083,11 +1087,19 @@ const make = Effect.gen(function* () {
                 : (prev?.preprompts_json ?? "[]");
             const assetsRevision = input.assetsRevision ?? prev?.assets_revision ?? 0;
             const tokenSecretKey = input.tokenSecretKey ?? prev?.token_secret_key ?? null;
+            const allowMemberCodexLogin =
+              input.teamType === "personal"
+                ? 0
+                : input.allowMemberCodexLogin !== undefined
+                  ? input.allowMemberCodexLogin
+                    ? 1
+                    : 0
+                  : (prev?.allow_member_codex_login ?? 0);
             yield* sql`
               INSERT INTO team_local_bindings (
                 team_id, team_name, team_type, team_server_url, token_secret_key,
-                providers_json, projects_json, skills_json, preprompts_json,
-                assets_revision, updated_at
+                allow_member_codex_login, providers_json, projects_json, skills_json,
+                preprompts_json, assets_revision, updated_at
               )
               VALUES (
                 ${input.teamId},
@@ -1095,6 +1107,7 @@ const make = Effect.gen(function* () {
                 ${input.teamType},
                 ${input.teamServerUrl},
                 ${tokenSecretKey},
+                ${allowMemberCodexLogin},
                 ${providersJson},
                 ${projectsJson},
                 ${skillsJson},
@@ -1107,6 +1120,7 @@ const make = Effect.gen(function* () {
                 team_type = excluded.team_type,
                 team_server_url = excluded.team_server_url,
                 token_secret_key = excluded.token_secret_key,
+                allow_member_codex_login = excluded.allow_member_codex_login,
                 providers_json = excluded.providers_json,
                 projects_json = excluded.projects_json,
                 skills_json = excluded.skills_json,
@@ -1116,8 +1130,8 @@ const make = Effect.gen(function* () {
             `;
             const rows = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     providers_json, projects_json, skills_json, preprompts_json,
-                     assets_revision, updated_at
+                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${input.teamId}
               LIMIT 1
@@ -1153,8 +1167,8 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const rows = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     providers_json, projects_json, skills_json, preprompts_json,
-                     assets_revision, updated_at
+                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${teamId}
               LIMIT 1

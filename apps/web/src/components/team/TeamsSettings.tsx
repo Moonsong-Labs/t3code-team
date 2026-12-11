@@ -1682,6 +1682,7 @@ export function TeamsSettings({
                 <TeamProvidersSettingsSection
                   key={`providers:${selectedEnvironmentId}`}
                   environmentId={selectedEnvironmentId}
+                  teamId={teamState.team.id}
                   currentMember={currentMember}
                   memberById={teamState.memberById}
                   providers={teamState.providers}

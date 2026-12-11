@@ -2342,6 +2342,7 @@ export const TeamSyncLocalBindingInput = Schema.Struct({
   providers: Schema.Array(TeamProvider),
   projects: Schema.Array(TeamLocalProjectMapping),
   assetsRevision: NonNegativeInt,
+  allowMemberCodexLogin: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamSyncLocalBindingInput = typeof TeamSyncLocalBindingInput.Type;
 
@@ -2349,8 +2350,20 @@ export const TeamSyncLocalBindingResult = Schema.Struct({
   synced: Schema.Boolean,
   virtualInstanceIds: Schema.Array(ProviderInstanceId),
   assetsRevision: NonNegativeInt,
+  localCodexAuth: Schema.optionalKey(Schema.NullOr(TeamMemberCodexAuthStatus)),
 });
 export type TeamSyncLocalBindingResult = typeof TeamSyncLocalBindingResult.Type;
+
+export const TeamLocalCodexTeamInput = Schema.Struct({
+  teamId: TeamId,
+});
+export type TeamLocalCodexTeamInput = typeof TeamLocalCodexTeamInput.Type;
+
+export const TeamStartLocalCodexLoginInput = Schema.Struct({
+  teamId: TeamId,
+  mode: Schema.optionalKey(TeamMemberCodexLoginMode),
+});
+export type TeamStartLocalCodexLoginInput = typeof TeamStartLocalCodexLoginInput.Type;
 
 export const TeamRemoveLocalBindingInput = Schema.Struct({
   teamId: TeamId,

@@ -133,4 +133,42 @@ describe("AddProjectToMachineDialog", () => {
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });
+
+  it("supports linking an existing local git clone without cloning", async () => {
+    project.setup({
+      ...PROJECT,
+      repositoryIdentity: {
+        provider: "github",
+        canonicalKey: "github.com/octocat/t3code",
+        remoteUrl: "https://github.com/octocat/t3code.git",
+        origin: {
+          canonicalKey: "github.com/octocat/t3code",
+          remoteUrl: "https://github.com/octocat/t3code.git",
+        },
+      },
+    });
+    clone.mockClear();
+    const projectId = ProjectId.make("existing-local-project");
+    clone.mockResolvedValueOnce(projectId);
+    const onReady = vi.fn();
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId, onReady }));
+    await screen.getByText("I already have a local git clone for this project").click();
+
+    await expect.element(screen.getByRole("button", { name: "Use existing folder" })).toBeVisible();
+    await screen.getByRole("textbox", { name: /^Existing folder/ }).fill("/existing/t3code");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
+
+    expect(clone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destinationPath: "/existing/t3code",
+        useExistingClone: true,
+      }),
+      { waitUntilReady: true },
+    );
+    expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
+  });
 });

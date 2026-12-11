@@ -38,6 +38,7 @@ export {
   isTeamHubOnlyServerConfig,
   isTeamOwnedThread,
   isTeamThreadLocked,
+  isTeamThreadUnreadIndicatorEligible,
   isTeamUserOrFollowedThread,
   listAccessibleTeamEnvironments,
   listAccessibleTeamViews,

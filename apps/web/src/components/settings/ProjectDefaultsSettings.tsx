@@ -89,6 +89,10 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const providers = filterProviderEntriesForTeamProject({
     entries: rawProviders,
     teamAssignment: targetTeamAssignment,
+    isLocalExecution:
+      targetTeamAssignment !== null &&
+      representative?.environmentId !== undefined &&
+      representative.environmentId !== targetTeamAssignment.teamEnvironmentId,
   });
   const entries = providerInstanceEntriesFor(providers, settings, target?.projectId ?? null);
   const presentation = resolveDefaultModelSettingsPresentation(

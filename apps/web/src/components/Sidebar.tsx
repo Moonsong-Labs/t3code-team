@@ -793,6 +793,7 @@ function resolveTeamSidebarThreads(input: {
         environmentId: thread.environmentId,
         threadId: thread.id,
         teamStates: input.teamStates,
+        latestRunId: thread.latestRun?.runId ?? null,
       }) && isThreadUnread(thread),
   );
   const teamFilteredThreads = input.showUnreadThreadsOnly
