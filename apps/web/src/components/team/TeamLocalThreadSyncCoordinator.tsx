@@ -994,6 +994,17 @@ export function TeamLocalThreadSyncCoordinator() {
         const desired = bindingDesiredByTeamIdRef.current.get(teamId);
         if (!desired) break;
         if (syncedBindingFingerprintByTeamIdRef.current.get(teamId) === desired.fingerprint) {
+          const syncedRevision = syncedAssetsRevisionByTeamIdRef.current.get(teamId) ?? -1;
+          if (desired.assetsRevision > syncedRevision) {
+            syncedAssetsRevisionByTeamIdRef.current.set(teamId, desired.assetsRevision);
+            void notifyLocalAssetsUpdated({
+              environmentId: desired.primaryEnvironmentId,
+              input: {
+                teamId,
+                revision: NonNegativeInt.make(Math.max(0, desired.assetsRevision)),
+              },
+            });
+          }
           break;
         }
 
@@ -1096,6 +1107,11 @@ export function TeamLocalThreadSyncCoordinator() {
           }
           break;
         }
+        if (synced._tag !== "Success") {
+          // Transport failure has an unknown server outcome; clear the cached fingerprint so
+          // an A -> B (lost reply) -> A revert still reconciles A onto the local server.
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+        }
       }
     };
 
@@ -1119,17 +1135,32 @@ export function TeamLocalThreadSyncCoordinator() {
       connectedActiveEnvIds.add(teamEnvId);
     }
 
-    // Evict cached sync tokens for any environment that disconnected, lost active membership,
-    // or was removed (disconnected environments are omitted from `teamStates`), so reconnecting
-    // with a fresh AuthSession always mints and pushes a new local-sync token.
+    // Preserve cached sync tokens and binding fingerprints across transient disconnects when
+    // the bound sessionId is known, so reconnecting on the same session and URL does not mint
+    // a new token and cause ProviderInstanceRegistry to interrupt active local turns.
     for (const trackedEnvId of connectedActiveMemberByEnvIdRef.current.keys()) {
       if (connectedActiveEnvIds.has(trackedEnvId)) continue;
-      connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);
-      connectedSessionIdByEnvIdRef.current.delete(trackedEnvId);
-      invalidateEnvSyncToken(trackedEnvId);
+      const envStillRegistered = envById.has(trackedEnvId);
+      const envTeamState = teamStates.get(trackedEnvId);
+      const explicitlyRevoked =
+        envTeamState?.team !== null &&
+        envTeamState?.currentMember !== null &&
+        envTeamState?.currentMember !== undefined &&
+        envTeamState.currentMember.status !== "active";
+      const keepSessionAcrossTransientDisconnect =
+        envStillRegistered &&
+        !explicitlyRevoked &&
+        connectedSessionIdByEnvIdRef.current.has(trackedEnvId);
+      if (!keepSessionAcrossTransientDisconnect) {
+        connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);
+        connectedSessionIdByEnvIdRef.current.delete(trackedEnvId);
+        invalidateEnvSyncToken(trackedEnvId);
+      }
       for (const [boundTeamId, boundEnvId] of envIdByBoundTeamIdRef.current) {
         if (boundEnvId === trackedEnvId) {
-          syncedBindingFingerprintByTeamIdRef.current.delete(boundTeamId);
+          if (!keepSessionAcrossTransientDisconnect) {
+            syncedBindingFingerprintByTeamIdRef.current.delete(boundTeamId);
+          }
           bindingDesiredByTeamIdRef.current.delete(boundTeamId);
           clearBindingRetryTimer(boundTeamId);
           bindingRetryAttemptsByTeamIdRef.current.delete(boundTeamId);
@@ -1239,14 +1270,15 @@ export function TeamLocalThreadSyncCoordinator() {
         fingerprint: bindingFingerprint,
       });
 
+      if (previousDesiredFingerprint !== bindingFingerprint) {
+        clearBindingRetryTimer(teamId);
+        bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+      }
       if (previousBindingFingerprint !== bindingFingerprint) {
-        if (previousDesiredFingerprint !== bindingFingerprint) {
-          clearBindingRetryTimer(teamId);
-          bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
-          flushTeamBinding(teamId);
-        } else if (
-          !bindingRetryTimerByTeamIdRef.current.has(teamId) &&
-          (bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0) < MAX_SYNC_RETRIES
+        if (
+          previousDesiredFingerprint !== bindingFingerprint ||
+          (!bindingRetryTimerByTeamIdRef.current.has(teamId) &&
+            (bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0) < MAX_SYNC_RETRIES)
         ) {
           flushTeamBinding(teamId);
         }
@@ -1288,6 +1320,7 @@ export function TeamLocalThreadSyncCoordinator() {
         clearBindingRetryTimer(previousTeamId);
         bindingRetryAttemptsByTeamIdRef.current.delete(previousTeamId);
         if (boundEnvId !== undefined) {
+          connectedActiveMemberByEnvIdRef.current.delete(boundEnvId);
           connectedSessionIdByEnvIdRef.current.delete(boundEnvId);
           invalidateEnvSyncToken(boundEnvId);
         }

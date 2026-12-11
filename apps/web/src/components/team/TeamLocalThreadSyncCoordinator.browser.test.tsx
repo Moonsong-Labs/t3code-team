@@ -784,6 +784,28 @@ describe("TeamLocalThreadSyncCoordinator local provider binding URL resolution",
         input: { teamId, revision: NonNegativeInt.make(2) },
       },
     ]);
+
+    // 4. Transient SSH WebSocket disconnect & reconnect reusing the same sessionId and tunnel
+    // port must NOT re-mint a local-sync token or re-sync (which would restart active turns).
+    const tokenCountBeforeBlip = mockState.issueLocalSyncTokenCount;
+    const syncCountBeforeBlip = mockState.syncLocalBindingCalls.length;
+    const savedTeamStates = mockState.teamStates;
+    mockState.teamStates = new Map();
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    mockState.teamStates = savedTeamStates;
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockState.issueLocalSyncTokenCount).toBe(tokenCountBeforeBlip);
+    expect(mockState.syncLocalBindingCalls).toHaveLength(syncCountBeforeBlip);
   });
 
   it("waits for preparedConnection on relay-managed Team Servers and re-mints local-sync tokens on DPoP session rotation", async () => {
@@ -901,8 +923,8 @@ describe("TeamLocalThreadSyncCoordinator local provider binding URL resolution",
     );
     expect(mockState.syncLocalBindingCalls[1]?.input.memberToken).toBe("t3local_test_token_2");
 
-    // Disconnect and reconnect as the same member while attempt #2 is still in flight:
-    // disconnect advances sessionRotationGen so attempt #2 cannot suppress minting token #3.
+    // Disconnect and reconnect as the same member on a fresh sessionId while attempt #2 is in flight:
+    // the new sessionId advances sessionRotationGen so attempt #2 cannot suppress minting token #3.
     const savedTeamStates = mockState.teamStates;
     mockState.teamStates = new Map();
     await screen.rerender(
