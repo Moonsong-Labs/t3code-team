@@ -1,6 +1,7 @@
 import {
   ALL_TEAM_ROLES,
   EnvironmentId,
+  makeTeamProviderInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
   TeamId,
@@ -8,20 +9,29 @@ import {
   TeamMemberId,
   TeamProviderId,
   TeamViewId,
+  type ProviderInstallState,
+  type ServerProvider,
   type TeamInviteCreatedResult,
   type TeamProvider,
   type TeamPseudo,
   type TeamView,
 } from "@t3tools/contracts";
-import type { TeamEnvironmentState } from "@t3tools/client-runtime/team";
+import {
+  EMPTY_TEAM_ENVIRONMENT_STATE,
+  type TeamEnvironmentState,
+} from "@t3tools/client-runtime/team";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { render } from "../../../test/render";
+import { ProviderStatusBanner } from "../chat/ProviderStatusBanner";
+import { TeamProvidersSettingsSection } from "./TeamProvidersSettingsSection";
 import { TeamViewsSettingsSection } from "./TeamViewsSettingsSection";
 import { TeamsSettings } from "./TeamsSettings";
 
+const envLocal = EnvironmentId.make("env-local-device");
 const envA = EnvironmentId.make("env-team-a");
 const envB = EnvironmentId.make("env-team-b");
 const envC = EnvironmentId.make("env-team-c");
@@ -132,6 +142,15 @@ const mockState = vi.hoisted(() => ({
   removeLocalBindingHandler: vi.fn(),
   removeEnvironmentHandler: vi.fn(),
   confirmDialogHandler: vi.fn<(message: string, options?: unknown) => Promise<boolean>>(),
+  primaryEnvironmentId: null as EnvironmentId | null,
+  providersByEnvAtoms: new Map<EnvironmentId, Atom.Writable<ReadonlyArray<ServerProvider>>>(),
+  installStateAtoms: new Map<
+    string,
+    Atom.Writable<AsyncResult.AsyncResult<ProviderInstallState | null>>
+  >(),
+  startProviderInstallHandler: vi.fn(),
+  cancelProviderInstallHandler: vi.fn(),
+  hasProvidersManageScope: false,
 }));
 
 const alwaysAllowedAtom = Atom.make(true);
@@ -159,6 +178,12 @@ vi.mock(import("../../state/environments"), async (original) => ({
   useEnvironments: (() => ({
     environments: [
       {
+        environmentId: envLocal,
+        label: "Local Mac",
+        displayUrl: "http://127.0.0.1:3773",
+        connection: { phase: "connected" },
+      },
+      {
         environmentId: envA,
         label: "Server A",
         displayUrl: urlA,
@@ -178,7 +203,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
       },
     ],
   })) as never,
-  usePrimaryEnvironmentId: (() => envA) as never,
+  usePrimaryEnvironmentId: (() => mockState.primaryEnvironmentId ?? envA) as never,
   useEnvironmentHttpBaseUrl: ((environmentId: EnvironmentId | null) =>
     environmentId === envA
       ? urlA
@@ -199,7 +224,13 @@ vi.mock(import("../../state/team"), async (original) => ({
       [envC, teamStateC],
     ]),
   useTeamEnvironmentState: (environmentId: EnvironmentId | null) =>
-    environmentId === envC ? teamStateC : environmentId === envB ? teamStateB : teamStateA,
+    environmentId === envLocal
+      ? EMPTY_TEAM_ENVIRONMENT_STATE
+      : environmentId === envC
+        ? teamStateC
+        : environmentId === envB
+          ? teamStateB
+          : teamStateA,
   teamEnvironment: {
     updateIcon: { tag: "updateIcon", permissionAtom: () => alwaysAllowedAtom },
     initialize: { tag: "initialize", permissionAtom: () => alwaysAllowedAtom },
@@ -277,6 +308,54 @@ vi.mock(import("../../state/team"), async (original) => ({
   } as never,
 }));
 
+vi.mock(import("../../state/session"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironmentScope: ((envId: EnvironmentId | null, scope: unknown) =>
+      mockState.hasProvidersManageScope && envId !== null
+        ? true
+        : actual.useEnvironmentScope(envId, scope as never)) as never,
+  };
+});
+
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providersValueAtom: ((environmentId: EnvironmentId) => {
+        let atom = mockState.providersByEnvAtoms.get(environmentId);
+        if (!atom) {
+          atom = Atom.make<ReadonlyArray<ServerProvider>>([]);
+          mockState.providersByEnvAtoms.set(environmentId, atom);
+        }
+        return atom;
+      }) as never,
+      providerInstallState: (({
+        environmentId,
+        input,
+      }: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly instanceId: ProviderInstanceId };
+      }) => {
+        const key = `${environmentId}\0${input.instanceId}`;
+        let atom = mockState.installStateAtoms.get(key);
+        if (!atom) {
+          atom = Atom.make<AsyncResult.AsyncResult<ProviderInstallState | null>>(
+            AsyncResult.success<ProviderInstallState | null>(null),
+          );
+          mockState.installStateAtoms.set(key, atom);
+        }
+        return atom;
+      }) as never,
+      startProviderInstall: { tag: "startProviderInstall" },
+      cancelProviderInstall: { tag: "cancelProviderInstall" },
+    } as never,
+  };
+});
+
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: unknown) => {
@@ -344,6 +423,12 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       }
       if (tag === "environmentCatalog.remove") {
         return mockState.removeEnvironmentHandler(args);
+      }
+      if (tag === "startProviderInstall") {
+        return mockState.startProviderInstallHandler(args) ?? AsyncResult.success(undefined);
+      }
+      if (tag === "cancelProviderInstall") {
+        return mockState.cancelProviderInstallHandler(args) ?? AsyncResult.success(undefined);
       }
       return AsyncResult.success(undefined);
     });
@@ -955,5 +1040,166 @@ describe("Personal Team Views", () => {
     await expect.element(screen.getByTestId("team-view-save")).toBeEnabled();
     await screen.getByTestId("team-view-save").click();
     await expect.poll(() => screen.getByTestId("team-view-save").query()).toBeNull();
+  });
+});
+
+describe("Team provider runtime installation", () => {
+  it("offers inline install with live progress in ProviderStatusBanner and Install on this device in TeamProvidersSettingsSection", async () => {
+    const teamId = teamStateA.team!.id;
+    const virtualAntigravityId = makeTeamProviderInstanceId(
+      teamId,
+      ProviderInstanceId.make("antigravity"),
+    );
+    const missingLocalAntigravity: ServerProvider = {
+      instanceId: virtualAntigravityId,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      enabled: true,
+      installed: false,
+      version: null,
+      status: "error",
+      auth: { status: "unknown" },
+      message: "Antigravity ACP runtime is not installed.",
+      checkedAt: "2026-12-11T17:00:00.000Z",
+      models: [],
+      skills: [],
+      slashCommands: [],
+      setup: { canAuthenticate: true, canInstall: true },
+    };
+    const teamAntigravity: TeamProvider = {
+      id: TeamProviderId.make("tp-agy-install"),
+      teamId,
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      deliveryStrategy: "proxy",
+      upstreamBaseUrl: "https://generativelanguage.googleapis.com",
+      apiKeyHeader: "x-goog-api-key",
+      apiKeyPrefix: "",
+      config: {},
+      enabled: true,
+      hasSecret: true,
+      updatedByMemberId: teamStateA.currentMember!.id,
+      createdAt: "2026-12-11T17:00:00.000Z",
+      updatedAt: "2026-12-11T17:00:00.000Z",
+    };
+
+    const localProvidersAtom = Atom.make<ReadonlyArray<ServerProvider>>([missingLocalAntigravity]);
+    const installKey = `${envLocal}\0${virtualAntigravityId}`;
+    const installAtom = Atom.make<AsyncResult.AsyncResult<ProviderInstallState | null>>(
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "idle",
+        operationId: null,
+        version: null,
+        installedVersion: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        message: null,
+        source: "managed",
+        canRemove: false,
+      }),
+    );
+
+    using _cleanup = {
+      [Symbol.dispose]() {
+        mockState.primaryEnvironmentId = null;
+        mockState.hasProvidersManageScope = false;
+        mockState.providersByEnvAtoms.clear();
+        mockState.installStateAtoms.clear();
+        mockState.startProviderInstallHandler.mockReset();
+        mockState.cancelProviderInstallHandler.mockReset();
+      },
+    };
+
+    mockState.primaryEnvironmentId = envLocal;
+    mockState.hasProvidersManageScope = true;
+    mockState.providersByEnvAtoms.set(envLocal, localProvidersAtom);
+    mockState.installStateAtoms.set(installKey, installAtom);
+
+    // 1. ProviderStatusBanner renders direct inline Install button (not dead-end Open provider setup).
+    const onOpenSetup = vi.fn();
+    await using bannerScreen = await render(
+      <AppAtomRegistryProvider>
+        <ProviderStatusBanner
+          environmentId={envLocal}
+          status={missingLocalAntigravity}
+          onDismiss={vi.fn()}
+          onOpenProviderSetup={onOpenSetup}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    const bannerInstallBtn = bannerScreen.getByTestId(
+      `team-provider-install-${envLocal}-${virtualAntigravityId}`,
+    );
+    await expect.element(bannerInstallBtn).toHaveTextContent("Install Antigravity");
+    expect(bannerScreen.getByRole("button", { name: "Open provider setup" }).query()).toBeNull();
+    await bannerInstallBtn.click();
+    expect(mockState.startProviderInstallHandler).toHaveBeenCalledWith({
+      environmentId: envLocal,
+      input: { instanceId: virtualAntigravityId },
+    });
+
+    // Live download progress and Cancel action appear while installing.
+    appAtomRegistry.set(
+      installAtom,
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "downloading",
+        operationId: "op-agy-1",
+        version: "1.4.0",
+        installedVersion: null,
+        downloadedBytes: 12_000_000,
+        totalBytes: 40_000_000,
+        message: null,
+        source: "managed",
+        canRemove: false,
+      }),
+    );
+    await expect.element(bannerScreen.getByText(/Downloading 12\.0 MB of 40\.0 MB/)).toBeVisible();
+    await bannerScreen.getByTestId(`team-provider-install-cancel-${virtualAntigravityId}`).click();
+    expect(mockState.cancelProviderInstallHandler).toHaveBeenCalledWith({
+      environmentId: envLocal,
+      input: { instanceId: virtualAntigravityId, operationId: "op-agy-1" },
+    });
+
+    // 2. TeamProvidersSettingsSection surfaces "Not installed on this device" + "Install on this device".
+    appAtomRegistry.set(
+      installAtom,
+      AsyncResult.success<ProviderInstallState | null>({
+        driver: ProviderDriverKind.make("antigravity"),
+        phase: "idle",
+        operationId: null,
+        version: null,
+        installedVersion: null,
+        downloadedBytes: 0,
+        totalBytes: null,
+        message: null,
+        source: "managed",
+        canRemove: false,
+      }),
+    );
+    mockState.startProviderInstallHandler.mockClear();
+    await using settingsScreen = await render(
+      <AppAtomRegistryProvider>
+        <TeamProvidersSettingsSection
+          environmentId={envA}
+          teamId={teamId}
+          currentMember={teamStateA.currentMember}
+          memberById={teamStateA.memberById}
+          providers={[teamAntigravity]}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await expect.element(settingsScreen.getByText("Not installed on this device")).toBeVisible();
+    const localInstallBtn = settingsScreen.getByTestId(
+      `team-provider-install-${envLocal}-${virtualAntigravityId}`,
+    );
+    await expect.element(localInstallBtn).toHaveTextContent("Install on this device");
+    await localInstallBtn.click();
+    expect(mockState.startProviderInstallHandler).toHaveBeenCalledWith({
+      environmentId: envLocal,
+      input: { instanceId: virtualAntigravityId },
+    });
   });
 });

@@ -1,16 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthProvidersManageScope,
   canManageTeamProviders,
   defaultTeamProviderDeliveryStrategy,
   isTeamProxyProviderDriver,
+  makeTeamProviderInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
   type EnvironmentId,
+  type ServerProvider,
   type TeamAutomationCodexAuthStatus,
   type TeamId,
   type TeamMember,
@@ -36,6 +40,8 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { m } from "~/i18n/messages";
+import { serverEnvironment } from "~/state/server";
+import { useEnvironmentScope } from "~/state/session";
 import { teamEnvironment } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
@@ -48,6 +54,7 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 import { TeamMemberCodexCard, useCanShowLocalDeviceCodexPanel } from "./TeamMemberCodexCard";
+import { TeamProviderRuntimeInstallControl } from "./TeamProviderRuntimeInstallControl";
 import {
   formatTeamDeliveryStrategyLabel,
   formatTeamDriverLabel,
@@ -55,6 +62,7 @@ import {
 } from "./teamProviderDrivers";
 
 const DELIVERY_STRATEGY_OPTIONS: ReadonlyArray<TeamProviderDeliveryStrategy> = ["proxy"];
+const EMPTY_PROVIDERS_ATOM = Atom.make<ReadonlyArray<ServerProvider>>([]);
 
 interface DriverProxyDefaults {
   readonly upstreamBaseUrl: string;
@@ -181,9 +189,27 @@ export function TeamProvidersSettingsSection({
     useState<TeamMemberCodexLoginStatusResult | null>(null);
   const [startingAutomationCodexLogin, setStartingAutomationCodexLogin] = useState(false);
   const [disconnectingAutomationCodex, setDisconnectingAutomationCodex] = useState(false);
-  const { showLocalDevicePanel: canShowLocalDeviceCodexPanel } = useCanShowLocalDeviceCodexPanel(
-    environmentId,
-    teamId ?? currentMember?.teamId,
+  const effectiveTeamId = teamId ?? currentMember?.teamId;
+  const { primaryEnvironmentId, showLocalDevicePanel: canShowLocalDeviceCodexPanel } =
+    useCanShowLocalDeviceCodexPanel(environmentId, effectiveTeamId);
+  const localEnvironmentProviders = useAtomValue(
+    canShowLocalDeviceCodexPanel && primaryEnvironmentId !== null
+      ? serverEnvironment.providersValueAtom(primaryEnvironmentId)
+      : EMPTY_PROVIDERS_ATOM,
+  );
+  const remoteEnvironmentProviders = useAtomValue(
+    serverEnvironment.providersValueAtom(environmentId),
+  );
+  const canManageLocalProviders = useEnvironmentScope(
+    canShowLocalDeviceCodexPanel ? primaryEnvironmentId : null,
+    AuthProvidersManageScope,
+  );
+  const canManageRemoteProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const localProvidersById = new Map(
+    (localEnvironmentProviders ?? []).map((entry) => [entry.instanceId, entry] as const),
+  );
+  const remoteProvidersById = new Map(
+    (remoteEnvironmentProviders ?? []).map((entry) => [entry.instanceId, entry] as const),
   );
   const automationCodexPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -500,6 +526,36 @@ export function TeamProvidersSettingsSection({
           ) : (
             providers.map((provider) => {
               const updater = memberById.get(provider.updatedByMemberId)?.pseudo ?? "admin";
+              const virtualInstanceId =
+                effectiveTeamId !== undefined
+                  ? makeTeamProviderInstanceId(effectiveTeamId, provider.providerInstanceId)
+                  : null;
+              const localProviderSnapshot =
+                virtualInstanceId !== null &&
+                provider.enabled &&
+                provider.deliveryStrategy !== "remote-only" &&
+                canShowLocalDeviceCodexPanel
+                  ? localProvidersById.get(virtualInstanceId)
+                  : undefined;
+              const remoteProviderSnapshot =
+                virtualInstanceId !== null && provider.enabled
+                  ? remoteProvidersById.get(virtualInstanceId)
+                  : undefined;
+              const needsLocalRuntimeInstall =
+                primaryEnvironmentId !== null &&
+                virtualInstanceId !== null &&
+                localProviderSnapshot !== undefined &&
+                !localProviderSnapshot.installed &&
+                localProviderSnapshot.setup?.canInstall === true &&
+                canManageLocalProviders;
+              const needsRemoteRuntimeInstall =
+                virtualInstanceId !== null &&
+                remoteProviderSnapshot !== undefined &&
+                !remoteProviderSnapshot.installed &&
+                remoteProviderSnapshot.setup?.canInstall === true &&
+                canManageRemoteProviders;
+              const providerDisplayLabel =
+                provider.displayName ?? formatTeamDriverLabel(provider.driver, gt);
               return (
                 <div
                   key={provider.id}
@@ -528,6 +584,16 @@ export function TeamProvidersSettingsSection({
                           <T>Credentials stored</T>
                         </Badge>
                       ) : null}
+                      {needsLocalRuntimeInstall ? (
+                        <Badge variant="warning" size="sm">
+                          <T>Not installed on this device</T>
+                        </Badge>
+                      ) : null}
+                      {needsRemoteRuntimeInstall ? (
+                        <Badge variant="warning" size="sm">
+                          <T>Not installed on Team Server</T>
+                        </Badge>
+                      ) : null}
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {provider.deliveryStrategy === "remote-only" ? (
@@ -547,28 +613,48 @@ export function TeamProvidersSettingsSection({
                       )}
                     </p>
                   </div>
-                  {canManage ? (
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-testid={`team-provider-edit-${provider.providerInstanceId}`}
-                        onClick={() => handleEditProvider(provider)}
-                      >
-                        <T>Edit</T>
-                      </Button>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        disabled={deletingId === provider.providerInstanceId}
-                        onClick={() => void handleDeleteProvider(provider)}
-                        data-testid={`team-provider-delete-${provider.providerInstanceId}`}
-                      >
-                        <Trash2Icon />
-                        <T>Remove</T>
-                      </Button>
+                  {needsLocalRuntimeInstall || needsRemoteRuntimeInstall || canManage ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {needsLocalRuntimeInstall ? (
+                        <TeamProviderRuntimeInstallControl
+                          environmentId={primaryEnvironmentId}
+                          instanceId={virtualInstanceId}
+                          providerName={providerDisplayLabel}
+                          installLabel={gt`Install on this device`}
+                        />
+                      ) : null}
+                      {needsRemoteRuntimeInstall ? (
+                        <TeamProviderRuntimeInstallControl
+                          environmentId={environmentId}
+                          instanceId={virtualInstanceId}
+                          providerName={providerDisplayLabel}
+                          installLabel={gt`Install on Team Server`}
+                        />
+                      ) : null}
+                      {canManage ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            data-testid={`team-provider-edit-${provider.providerInstanceId}`}
+                            onClick={() => handleEditProvider(provider)}
+                          >
+                            <T>Edit</T>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            disabled={deletingId === provider.providerInstanceId}
+                            onClick={() => void handleDeleteProvider(provider)}
+                            data-testid={`team-provider-delete-${provider.providerInstanceId}`}
+                          >
+                            <Trash2Icon />
+                            <T>Remove</T>
+                          </Button>
+                        </>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
