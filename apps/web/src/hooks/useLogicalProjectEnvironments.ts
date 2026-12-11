@@ -5,7 +5,7 @@ import {
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
-  extractProjectRepoIdentityKey,
+  extractProjectRepoIdentityKeys,
   isTeamHubOnlyServerConfig,
   listAccessibleTeamEnvironments,
   resolveProjectTeamAssignment,
@@ -102,9 +102,17 @@ export function useLogicalProjectEnvironments(
       pushEnvironment(p.environmentId, p.id);
     }
     if (teamAssignment) {
-      const repoKey =
-        extractProjectRepoIdentityKey(activeProject.repositoryIdentity) ??
-        teamAssignment.assignment.repoIdentityKey;
+      const sourceRepoKeys = new Set<string>(
+        extractProjectRepoIdentityKeys(activeProject.repositoryIdentity),
+      );
+      if (teamAssignment.assignment.repoIdentityKey) {
+        sourceRepoKeys.add(teamAssignment.assignment.repoIdentityKey);
+      }
+      const matchesTeamRepo = (candidate: EnvironmentProject): boolean =>
+        sourceRepoKeys.size > 0 &&
+        extractProjectRepoIdentityKeys(candidate.repositoryIdentity).some((key) =>
+          sourceRepoKeys.has(key),
+        );
       for (const teamEnv of listAccessibleTeamEnvironments(teamAssignment.teamState)) {
         if (seenEnvIds.has(teamEnv.environmentId)) continue;
         const matchedProject =
@@ -114,13 +122,9 @@ export function useLogicalProjectEnvironments(
                   p.environmentId === teamEnv.environmentId &&
                   p.id === teamAssignment.assignment.projectId,
               )
-            : repoKey !== null
-              ? allProjects.find(
-                  (p) =>
-                    p.environmentId === teamEnv.environmentId &&
-                    extractProjectRepoIdentityKey(p.repositoryIdentity) === repoKey,
-                )
-              : undefined;
+            : allProjects.find(
+                (p) => p.environmentId === teamEnv.environmentId && matchesTeamRepo(p),
+              );
         pushEnvironment(
           teamEnv.environmentId,
           matchedProject?.id ??
@@ -129,6 +133,20 @@ export function useLogicalProjectEnvironments(
               : null),
           teamEnv.name,
         );
+      }
+      // Recognize an attached local fork on the primary environment even when its origin differs
+      // from the team remote (e.g. origin=fork, upstream=company).
+      if (
+        primaryEnvironmentId !== null &&
+        primaryEnvironmentId !== teamAssignment.teamEnvironmentId &&
+        !seenEnvIds.has(primaryEnvironmentId)
+      ) {
+        const matchedLocalFork = allProjects.find(
+          (p) => p.environmentId === primaryEnvironmentId && matchesTeamRepo(p),
+        );
+        if (matchedLocalFork) {
+          pushEnvironment(primaryEnvironmentId, matchedLocalFork.id);
+        }
       }
       // Always expose the local machine for team projects with a git remote so teammates
       // (including in teams-only mode) can start their first local thread and trigger setup.

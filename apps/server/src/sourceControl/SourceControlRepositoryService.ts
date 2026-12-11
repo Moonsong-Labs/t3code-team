@@ -536,7 +536,7 @@ export const make = Effect.gen(function* () {
       const candidateUrls = new Set<string>();
       if (Option.isSome(remoteVerbose)) {
         for (const line of remoteVerbose.value.stdout.split(/\r?\n/)) {
-          const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
+          const match = /^([^\t]+)\t(.+) \(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line);
           const url = match?.[2]?.trim();
           if (url) candidateUrls.add(withoutRemoteUrlCredentials(url));
         }

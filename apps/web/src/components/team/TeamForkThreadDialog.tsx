@@ -13,7 +13,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  extractProjectRepoIdentityKey,
+  extractProjectRepoIdentityKeys,
   canCurrentMemberExecuteOnTeamHost,
   isTeamHubOnlyServerConfig,
   listAccessibleTeamEnvironments,
@@ -116,7 +116,7 @@ export function TeamForkThreadDialogHost() {
 
   const personal = teamState.team?.teamType === "personal";
   const personalForkHint = gt`Add or clone this repository in your own local environment, then choose a local provider to fork this thread.`;
-  const repoKey = extractProjectRepoIdentityKey(request.repositoryIdentity);
+  const sourceRepoKeys = new Set(extractProjectRepoIdentityKeys(request.repositoryIdentity));
   const accessibleTeamEnvs = listAccessibleTeamEnvironments(teamState);
   const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
   const sourceAttribution = teamState.attributionByThreadId.get(request.sourceThreadId) ?? null;
@@ -124,13 +124,15 @@ export function TeamForkThreadDialogHost() {
 
   const findProjectForEnv = (envId: EnvironmentId): ProjectId | null => {
     if (envId === request.teamEnvironmentId) return request.projectId;
-    if (repoKey !== null) {
+    if (sourceRepoKeys.size > 0) {
       const matched = projects.find(
         (p) =>
           p.environmentId === envId &&
-          extractProjectRepoIdentityKey(p.repositoryIdentity) === repoKey,
+          extractProjectRepoIdentityKeys(p.repositoryIdentity).some((key) =>
+            sourceRepoKeys.has(key),
+          ),
       );
-      return matched?.id ?? null;
+      if (matched) return matched.id;
     }
     const exactIdMatch = projects.find(
       (p) => p.environmentId === envId && p.id === request.projectId,

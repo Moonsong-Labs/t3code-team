@@ -187,6 +187,7 @@ vi.mock("../components/addProjectToMachineStore", () => ({
 }));
 vi.mock("@t3tools/client-runtime/team", () => ({
   canCurrentMemberExecuteOnTeamHost: () => true,
+  extractProjectRepoIdentityKeys: () => [],
   isTeamHubOnlyServerConfig: (config?: {
     environment?: { capabilities?: { teamHubOnly?: boolean } };
   }) => config?.environment?.capabilities?.teamHubOnly === true,

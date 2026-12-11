@@ -1005,8 +1005,9 @@ export function resolveWorkingStartedAt(
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  suppressUnread?: boolean;
 }): ThreadStatusPill | null {
-  const { thread } = input;
+  const { thread, suppressUnread = false } = input;
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
@@ -1110,7 +1111,7 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (hasUnseenCompletion(thread)) {
+  if (!suppressUnread && hasUnseenCompletion(thread)) {
     return {
       label: msg("Completed"),
       colorClass: "text-emerald-600 dark:text-emerald-300/90",

@@ -26,7 +26,7 @@ import { m } from "~/i18n/messages";
 import { ensureLocalApi } from "~/localApi";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
-import { teamEnvironment } from "~/state/team";
+import { teamEnvironment, useTeamEnvironmentState } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -46,6 +46,7 @@ export function TeamMemberCodexCard({
   readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
 }) {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryTeamState = useTeamEnvironmentState(primaryEnvironmentId);
   const { presentationById } = useEnvironments();
   const primaryEnvironment =
     primaryEnvironmentId !== null ? (presentationById.get(primaryEnvironmentId) ?? null) : null;
@@ -53,6 +54,7 @@ export function TeamMemberCodexCard({
     teamId !== undefined &&
     primaryEnvironmentId !== null &&
     primaryEnvironmentId !== environmentId &&
+    primaryTeamState.team === null &&
     primaryEnvironment?.connection.phase === "connected" &&
     !isTeamHubOnlyServerConfig(primaryEnvironment.serverConfig);
 

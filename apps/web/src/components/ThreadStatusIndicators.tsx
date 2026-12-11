@@ -8,6 +8,11 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
+import {
+  isTeamThreadUnreadIndicatorEligible,
+  resolveCorrelatedLocalSyncedTeamThread,
+  resolveOwningTeamEnvironment,
+} from "@t3tools/client-runtime/team";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   resolveEnvironmentMachineKind,
@@ -25,6 +30,7 @@ import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
+import { useTeamStatesByEnvironment } from "../state/team";
 import {
   isThreadPullRequestDismissed,
   pullRequestListLines,
@@ -1158,11 +1164,28 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
+  const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const owningTeamState =
+    resolveOwningTeamEnvironment({
+      environmentId: thread.environmentId,
+      teamStates: teamStatesByEnvironment,
+    })?.teamState ??
+    resolveCorrelatedLocalSyncedTeamThread({
+      environmentId: thread.environmentId,
+      teamStates: teamStatesByEnvironment,
+      threadId: thread.id,
+    })?.teamState;
+  const allowUnread = isTeamThreadUnreadIndicatorEligible({
+    teamState: owningTeamState,
+    threadId: thread.id,
+    latestRunId: thread.latestRun?.runId ?? null,
+  });
   const threadStatus = resolveThreadStatusPill({
     thread: {
       ...thread,
       lastVisitedAt,
     },
+    suppressUnread: !allowUnread,
   });
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);

@@ -31,6 +31,7 @@ import {
 import { readTeamEnvironmentStateFromRegistry } from "../state/team";
 import {
   canCurrentMemberExecuteOnTeamHost,
+  extractProjectRepoIdentityKeys,
   isTeamHubOnlyServerConfig,
 } from "@t3tools/client-runtime/team";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -140,13 +141,18 @@ export function createNewThreadHandler(router: AnyRouter) {
       );
       if (!source) return Promise.resolve(null);
       const key = deriveLogicalProjectKeyFromSettings(source, projectGroupingSettings);
+      const sourceRepoKeys = new Set(extractProjectRepoIdentityKeys(source.repositoryIdentity));
       const connected = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
       const target = projects.find(
         (project) =>
           project.archivedAt == null &&
           connected.includes(project.environmentId) &&
           !executionBlocked(project.environmentId) &&
-          deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings) === key,
+          (deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings) === key ||
+            (sourceRepoKeys.size > 0 &&
+              extractProjectRepoIdentityKeys(project.repositoryIdentity).some((repoKey) =>
+                sourceRepoKeys.has(repoKey),
+              ))),
       );
       if (!target) {
         const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);

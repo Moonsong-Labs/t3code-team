@@ -57,6 +57,7 @@ import {
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   ProviderRequestKind,
+  repositoryCanonicalKeysOf,
   type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -1524,13 +1525,12 @@ const make = Effect.gen(function* () {
       const projectOpt = yield* projects
         .getById(projectId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
-      const repoIdentityKey = Option.isSome(projectOpt)
-        ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-          projectOpt.value.repositoryIdentity?.canonicalKey ??
-          null)
-        : null;
+      const repoIdentityKeys = Option.isSome(projectOpt)
+        ? repositoryCanonicalKeysOf(projectOpt.value.repositoryIdentity)
+        : [];
+      const repoIdentityKey = repoIdentityKeys[0] ?? null;
       return yield* teamProviderManagerOption.value
-        .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey })
+        .resolveProfessionalTeamIdForProject({ projectId, repoIdentityKey, repoIdentityKeys })
         .pipe(Effect.mapError((error) => failure("capability_denied", error.message)));
     },
   );
@@ -1542,16 +1542,16 @@ const make = Effect.gen(function* () {
     const projectOpt = yield* projects
       .getById(projectId)
       .pipe(Effect.orElseSucceed(() => Option.none()));
-    const repoIdentityKey = Option.isSome(projectOpt)
-      ? (projectOpt.value.repositoryIdentity?.origin?.canonicalKey ??
-        projectOpt.value.repositoryIdentity?.canonicalKey ??
-        null)
-      : null;
+    const repoIdentityKeys = Option.isSome(projectOpt)
+      ? repositoryCanonicalKeysOf(projectOpt.value.repositoryIdentity)
+      : [];
+    const repoIdentityKey = repoIdentityKeys[0] ?? null;
     const principalOpt = yield* TeamMcpAccess.resolveTeamMcpPrincipal();
     yield* teamProviderManagerOption.value
       .assertProviderAllowedForProject({
         projectId,
         repoIdentityKey,
+        repoIdentityKeys,
         instanceId,
         ...(Option.isSome(principalOpt)
           ? {

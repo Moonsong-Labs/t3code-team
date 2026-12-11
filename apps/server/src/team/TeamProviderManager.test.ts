@@ -1105,6 +1105,16 @@ describe("TeamProviderManager compliance", () => {
           }),
         );
         expect(localRunnerEnvBlocked._tag).toBe("Failure");
+        const localRunnerTurnBlocked = yield* Effect.result(
+          manager.prepareForTurn({
+            projectId: localProjectId,
+            instanceId: memberCodexId,
+            driver: ProviderDriverKind.make("codex"),
+            nativeThreadHasTurns: false,
+            verifiedRunnerTeam: teamId,
+          }),
+        );
+        expect(localRunnerTurnBlocked._tag).toBe("Failure");
 
         // Multi-remote checkout (origin=alice/app, upstream/msl=acme/app) still enforces Professional Team isolation via repoIdentityKeys!
         const forkPersonalBlocked = yield* Effect.result(

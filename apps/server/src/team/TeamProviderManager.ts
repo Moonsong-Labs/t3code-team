@@ -243,6 +243,7 @@ export class TeamProviderManager extends Context.Service<
       readonly instanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isRunnerTurn?: boolean;
     }) => Effect.Effect<
       void,
       TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
@@ -257,6 +258,7 @@ export class TeamProviderManager extends Context.Service<
       readonly virtualInstanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isRunnerTurn?: boolean;
     }) => Effect.Effect<number | null>;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {
@@ -944,10 +946,15 @@ const make = Effect.gen(function* () {
       readonly instanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
+      readonly isRunnerTurn?: boolean;
     }): Effect.fn.Return<void, TeamProviderLookupError | TeamProviderIsolationError> {
       const workspaceOpt = yield* teamRepo.getWorkspace();
       if (Option.isNone(workspaceOpt)) {
-        if (input.isTeamAutomation === true || input.actingMemberId != null) {
+        if (
+          input.isTeamAutomation === true ||
+          input.actingMemberId != null ||
+          input.isRunnerTurn === true
+        ) {
           return yield* new TeamProviderIsolationError({
             teamId: input.teamId,
             instanceId: input.instanceId,
@@ -1213,6 +1220,7 @@ const make = Effect.gen(function* () {
     readonly instanceId: ProviderInstanceId;
     readonly actingMemberId?: TeamMemberId | null;
     readonly isTeamAutomation?: boolean;
+    readonly isRunnerTurn?: boolean;
   }): Effect.fn.Return<
     void,
     TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
@@ -1292,6 +1300,7 @@ const make = Effect.gen(function* () {
         ...(input.isTeamAutomation === undefined
           ? {}
           : { isTeamAutomation: input.isTeamAutomation }),
+        ...(input.isRunnerTurn === true ? { isRunnerTurn: true } : {}),
       });
       return;
     }
@@ -1734,6 +1743,13 @@ const make = Effect.gen(function* () {
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
       const parsed = parseTeamProviderInstanceId(input.instanceId);
+      if (input.verifiedRunnerTeam !== undefined && isTeamMemberCodexInstanceId(input.instanceId)) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed?.teamId ?? input.verifiedRunnerTeam,
+          instanceId: input.instanceId,
+          detail: "Per-member Codex ChatGPT accounts cannot be used on attached runner turns.",
+        });
+      }
       const runnerProvider =
         input.verifiedRunnerTeam !== undefined && parsed?.teamId === input.verifiedRunnerTeam
           ? (yield* configuredRunnerProviders()).find(
@@ -1755,6 +1771,7 @@ const make = Effect.gen(function* () {
           instanceId: input.instanceId,
           ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
           ...(input.isTeamAutomation === true ? { isTeamAutomation: true } : {}),
+          ...(input.verifiedRunnerTeam !== undefined ? { isRunnerTurn: true } : {}),
         });
       }
 

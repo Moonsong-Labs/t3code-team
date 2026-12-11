@@ -867,7 +867,10 @@ it.effect(
                 if (input.args[0] === "remote" && input.args[1] === "-v") {
                   return Effect.succeed({
                     ...processOutput(),
-                    stdout: "origin\tgit@github.com:someone/different-repo.git (fetch)\n",
+                    stdout: [
+                      "origin\tgit@github.com:someone/different-repo.git (fetch)",
+                      "origin\tgit@github.com:octocat/t3code.git (push)",
+                    ].join("\n"),
                   });
                 }
                 return Effect.succeed(processOutput());
