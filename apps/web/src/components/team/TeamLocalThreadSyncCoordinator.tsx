@@ -1098,6 +1098,12 @@ export function TeamLocalThreadSyncCoordinator() {
           continue;
         }
 
+        if (synced._tag !== "Success") {
+          // Transport failure has an unknown server outcome; clear the cached fingerprint so
+          // an A -> B (lost reply) -> A revert reconciles A even during retry backoff.
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+        }
+
         if (stillCurrent) {
           if (synced._tag !== "Success" && isPermanentSyncError(squashAtomCommandFailure(synced))) {
             clearBindingRetryTimer(teamId);
@@ -1106,11 +1112,6 @@ export function TeamLocalThreadSyncCoordinator() {
             scheduleBindingRetry(teamId, desired.fingerprint);
           }
           break;
-        }
-        if (synced._tag !== "Success") {
-          // Transport failure has an unknown server outcome; clear the cached fingerprint so
-          // an A -> B (lost reply) -> A revert still reconciles A onto the local server.
-          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
         }
       }
     };
@@ -1142,14 +1143,11 @@ export function TeamLocalThreadSyncCoordinator() {
       if (connectedActiveEnvIds.has(trackedEnvId)) continue;
       const envStillRegistered = envById.has(trackedEnvId);
       const envTeamState = teamStates.get(trackedEnvId);
-      const explicitlyRevoked =
-        envTeamState?.team !== null &&
-        envTeamState?.currentMember !== null &&
-        envTeamState?.currentMember !== undefined &&
-        envTeamState.currentMember.status !== "active";
+      // Disconnected/reconnecting environments are absent from `teamStates`; an explicit
+      // connected snapshot with `team: null` or non-active `currentMember` must evict.
       const keepSessionAcrossTransientDisconnect =
         envStillRegistered &&
-        !explicitlyRevoked &&
+        envTeamState === undefined &&
         connectedSessionIdByEnvIdRef.current.has(trackedEnvId);
       if (!keepSessionAcrossTransientDisconnect) {
         connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);

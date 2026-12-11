@@ -806,6 +806,25 @@ describe("TeamLocalThreadSyncCoordinator local provider binding URL resolution",
     await vi.advanceTimersByTimeAsync(0);
     expect(mockState.issueLocalSyncTokenCount).toBe(tokenCountBeforeBlip);
     expect(mockState.syncLocalBindingCalls).toHaveLength(syncCountBeforeBlip);
+
+    // 5. Connected Team Server emitting `team: null` (e.g. teamDeleted) must evict the cached
+    // token and fingerprint, so a subsequent active team snapshot mints a fresh token.
+    mockState.teamStates = new Map([[teamEnvId, EMPTY_TEAM_ENVIRONMENT_STATE]]);
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    mockState.teamStates = savedTeamStates;
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockState.issueLocalSyncTokenCount).toBe(tokenCountBeforeBlip + 1);
+    expect(mockState.syncLocalBindingCalls).toHaveLength(syncCountBeforeBlip + 1);
   });
 
   it("waits for preparedConnection on relay-managed Team Servers and re-mints local-sync tokens on DPoP session rotation", async () => {
