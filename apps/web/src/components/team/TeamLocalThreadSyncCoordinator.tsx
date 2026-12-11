@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   extractProjectRepoIdentityKeys,
@@ -24,7 +25,9 @@ import { getClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects, useThreadShells } from "~/state/entities";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { preparedConnectionsAtom } from "~/state/session";
 import { readLocalThreadAccess, teamEnvironment, useTeamStatesByEnvironment } from "~/state/team";
 import { environmentThreadStateAtom } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -286,6 +289,31 @@ function isPermanentSyncError(failure: unknown): boolean {
   return typeof code === "string" && PERMANENT_SYNC_ERROR_CODES.has(code);
 }
 
+function isValidHttpUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// SSH connections format `displayUrl` as `user@host` and relay connections omit it; prefer the
+// active prepared connection's loopback/direct HTTP base URL so local binding sync succeeds.
+function resolveTeamServerBindingUrl(input: {
+  readonly preparedHttpBaseUrl: string | null | undefined;
+  readonly displayUrl: string | null | undefined;
+}): string | null {
+  if (isValidHttpUrl(input.preparedHttpBaseUrl)) {
+    return input.preparedHttpBaseUrl.trim();
+  }
+  if (isValidHttpUrl(input.displayUrl)) {
+    return input.displayUrl.trim();
+  }
+  return null;
+}
+
 /**
  * Coordinates two Milestone 5 background flows at app root:
  * 1. Mirrors local-environment team-project threads (metadata, runs, transcript) to their correlated Team Server.
@@ -294,6 +322,9 @@ function isPermanentSyncError(failure: unknown): boolean {
 export function TeamLocalThreadSyncCoordinator() {
   const router = useRouter();
   const { environments } = useEnvironments();
+  const preparedConnections = useAtomValue(
+    preparedConnectionsAtom(environmentIdsKey(environments.map((env) => env.environmentId))),
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
   const threadShells = useThreadShells();
@@ -862,6 +893,13 @@ export function TeamLocalThreadSyncCoordinator() {
     const activeTeamIds = new Set<TeamId>();
     const connectedActiveEnvIds = new Set<EnvironmentId>();
     const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
+    const preparedHttpBaseUrlByEnvId = new Map<EnvironmentId, string>();
+    environments.forEach((env, index) => {
+      const prepared = Option.getOrNull(preparedConnections[index] ?? Option.none());
+      if (prepared?.httpBaseUrl) {
+        preparedHttpBaseUrlByEnvId.set(env.environmentId, prepared.httpBaseUrl);
+      }
+    });
 
     for (const [teamEnvId, state] of teamStates) {
       if (teamEnvId === primaryEnvironmentId) continue;
@@ -899,9 +937,6 @@ export function TeamLocalThreadSyncCoordinator() {
         continue;
       }
       const env = envById.get(teamEnvId);
-      const teamServerUrl = env?.displayUrl ?? null;
-      if (!teamServerUrl) continue;
-
       const teamId = state.team.id;
       const teamName = state.team.name;
       const previousConnectedMember = connectedActiveMemberByEnvIdRef.current.get(teamEnvId);
@@ -912,6 +947,12 @@ export function TeamLocalThreadSyncCoordinator() {
       }
       activeTeamIds.add(teamId);
       envIdByBoundTeamIdRef.current.set(teamId, teamEnvId);
+
+      const teamServerUrl = resolveTeamServerBindingUrl({
+        preparedHttpBaseUrl: preparedHttpBaseUrlByEnvId.get(teamEnvId),
+        displayUrl: env?.displayUrl,
+      });
+      if (!teamServerUrl) continue;
 
       const localProjects = projects.filter(
         (project) => project.environmentId === primaryEnvironmentId,
@@ -960,7 +1001,9 @@ export function TeamLocalThreadSyncCoordinator() {
               localSyncTokenByTeamEnvRef.current.set(teamEnvId, memberToken);
             } else {
               // Retry issuing token on next state update instead of binding permanently without credentials.
-              syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+              if (syncedBindingFingerprintByTeamIdRef.current.get(teamId) === bindingFingerprint) {
+                syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+              }
               return;
             }
           }
@@ -978,10 +1021,12 @@ export function TeamLocalThreadSyncCoordinator() {
               allowMemberCodexLogin: state.team!.allowMemberCodexLogin === true,
             },
           });
-          if (synced._tag === "Success") {
+          if (synced._tag === "Success" && synced.value?.synced === true) {
             syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
-          } else {
-            // Allow retry on next state update if local binding failed transiently.
+          } else if (
+            syncedBindingFingerprintByTeamIdRef.current.get(teamId) === bindingFingerprint
+          ) {
+            // Allow retry on next state update if local binding failed or was rejected.
             syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
           }
         })();
@@ -1029,6 +1074,7 @@ export function TeamLocalThreadSyncCoordinator() {
     environments,
     issueLocalSyncToken,
     notifyLocalAssetsUpdated,
+    preparedConnections,
     primaryEnvironmentId,
     projects,
     removeLocalBinding,

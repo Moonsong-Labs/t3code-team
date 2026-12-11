@@ -7,16 +7,20 @@ import {
   EnvironmentId,
   NonNegativeInt,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   TeamId,
   TeamMemberId,
+  TeamProviderId,
   TeamThreadNoteId,
   TeamViewId,
   ThreadId,
   type TeamMember,
   type TeamNotificationSoundPreset,
   type TeamPseudo,
+  type TeamSyncLocalBindingInput,
+  type TeamSyncLocalBindingResult,
   type TeamSyncLocalThreadInput,
   type TeamThreadNote,
 } from "@t3tools/contracts";
@@ -25,7 +29,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { render, stubGlobal } from "../../../test/render";
 import {
   __resetClientSettingsPersistenceForTests,
@@ -38,11 +42,17 @@ const mockState = vi.hoisted(() => ({
   projects: [] as Array<unknown>,
   threadShells: [] as Array<unknown>,
   environments: [] as Array<unknown>,
+  preparedConnectionsByKey: new Map<string, ReturnType<typeof Atom.make<unknown>>>(),
   primaryEnvironmentId: null as EnvironmentId | null,
   syncLocalThreadCalls: [] as Array<{
     readonly environmentId: EnvironmentId;
     readonly input: TeamSyncLocalThreadInput;
   }>,
+  syncLocalBindingCalls: [] as Array<{
+    readonly environmentId: EnvironmentId;
+    readonly input: TeamSyncLocalBindingInput;
+  }>,
+  syncLocalBindingResult: null as TeamSyncLocalBindingResult | null,
   syncLocalThreadGate: null as (() => Promise<void>) | null,
   detailAtoms: new Map<string, ReturnType<typeof Atom.make<unknown>>>(),
   playSound: vi.fn(),
@@ -66,6 +76,19 @@ vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments: mockState.environments })) as never,
   usePrimaryEnvironmentId: () => mockState.primaryEnvironmentId,
+}));
+
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  preparedConnectionsAtom: ((idsKey: string) => {
+    let atom = mockState.preparedConnectionsByKey.get(idsKey);
+    if (!atom) {
+      const ids = idsKey === "" ? [] : idsKey.split("\n");
+      atom = Atom.make<unknown>(ids.map(() => Option.none()));
+      mockState.preparedConnectionsByKey.set(idsKey, atom);
+    }
+    return atom;
+  }) as never,
 }));
 
 vi.mock(import("~/state/team"), async (original) => ({
@@ -103,6 +126,25 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
           if (gate !== null) {
             await gate();
           }
+        }
+        if (command === teamEnvironment.issueLocalSyncToken) {
+          return { _tag: "Success", value: { token: "t3local_test_token" } };
+        }
+        if (command === teamEnvironment.syncLocalBinding) {
+          mockState.syncLocalBindingCalls.push(
+            arg as {
+              readonly environmentId: EnvironmentId;
+              readonly input: TeamSyncLocalBindingInput;
+            },
+          );
+          return {
+            _tag: "Success",
+            value: mockState.syncLocalBindingResult ?? {
+              synced: true,
+              virtualInstanceIds: [],
+              assetsRevision: NonNegativeInt.make(0),
+            },
+          };
         }
         return { _tag: "Success", value: undefined };
       })) as never,
@@ -510,5 +552,139 @@ describe("TeamLocalThreadSyncCoordinator local-sync completion", () => {
     );
     await Promise.resolve();
     expect(mockState.syncLocalThreadCalls).toHaveLength(3);
+  });
+});
+
+describe("TeamLocalThreadSyncCoordinator local provider binding URL resolution", () => {
+  it("uses preparedConnection.httpBaseUrl for SSH-tunneled Team Servers, re-syncs when tunnel port changes, and retries after synced=false", async () => {
+    vi.clearAllMocks();
+    const localEnvId = EnvironmentId.make("local-env");
+    const teamEnvId = EnvironmentId.make("team-ssh-env");
+    const teamId = TeamId.make("team-ssh");
+    const viewId = TeamViewId.make("view-ssh");
+    const aliceId = TeamMemberId.make("member-alice");
+    const alice: TeamMember = {
+      id: aliceId,
+      teamId,
+      pseudo: "alice" as TeamPseudo,
+      role: "regular",
+      status: "active",
+      createdAt: "2026-09-13T07:00:00.000Z",
+      updatedAt: "2026-09-13T07:00:00.000Z",
+    };
+    const antigravityProvider = {
+      id: TeamProviderId.make("tp-agy"),
+      teamId,
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Team Gemini",
+      deliveryStrategy: "proxy" as const,
+      upstreamBaseUrl: "https://generativelanguage.googleapis.com",
+      apiKeyHeader: "x-goog-api-key",
+      apiKeyPrefix: "",
+      config: {},
+      enabled: true,
+      hasSecret: true,
+      updatedByMemberId: aliceId,
+      createdAt: "2026-09-13T07:00:00.000Z",
+      updatedAt: "2026-09-13T07:00:00.000Z",
+    };
+
+    const idsKey = `${localEnvId}\n${teamEnvId}`;
+    const preparedAtom = Atom.make<unknown>([Option.none(), Option.none()]);
+    using _cleanup = {
+      [Symbol.dispose]() {
+        mockState.teamStates = new Map();
+        mockState.projects = [];
+        mockState.threadShells = [];
+        mockState.environments = [];
+        mockState.preparedConnectionsByKey = new Map();
+        mockState.primaryEnvironmentId = null;
+        mockState.syncLocalBindingCalls = [];
+        mockState.syncLocalBindingResult = {
+          synced: true,
+          virtualInstanceIds: [],
+          assetsRevision: NonNegativeInt.make(0),
+        };
+      },
+    };
+
+    mockState.primaryEnvironmentId = localEnvId;
+    mockState.environments = [
+      { environmentId: localEnvId, label: "Local", displayUrl: "http://127.0.0.1:3773" },
+      // SSH connections format displayUrl as user@host, which is not a valid HTTP URL.
+      { environmentId: teamEnvId, label: "Team SSH", displayUrl: "user@45.143.198.196" },
+    ];
+    mockState.preparedConnectionsByKey = new Map([[idsKey, preparedAtom]]);
+    mockState.teamStates = new Map([
+      [
+        teamEnvId,
+        {
+          ...EMPTY_TEAM_ENVIRONMENT_STATE,
+          team: {
+            creatorMemberId: null,
+            teamType: "professional" as const,
+            id: teamId,
+            name: "SSH Team",
+            defaultViewId: viewId,
+            allowMemberCodexLogin: true,
+            createdAt: "2026-09-13T07:00:00.000Z",
+            updatedAt: "2026-09-13T07:00:00.000Z",
+          },
+          currentMember: alice,
+          members: [alice],
+          memberById: new Map([[aliceId, alice]]),
+          providers: [antigravityProvider],
+        },
+      ],
+    ]);
+
+    // 1. Before SSH tunnel is prepared, do NOT send `user@host` to syncLocalBinding.
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockState.syncLocalBindingCalls).toHaveLength(0);
+
+    // 2. First sync attempt rejected (`synced: false`): clears cached fingerprint so a retry can succeed.
+    mockState.syncLocalBindingResult = {
+      synced: false,
+      virtualInstanceIds: [],
+      assetsRevision: NonNegativeInt.make(0),
+    };
+    appAtomRegistry.set(preparedAtom, [
+      Option.some({ httpBaseUrl: "http://127.0.0.1:3773" }),
+      Option.some({ httpBaseUrl: "http://127.0.0.1:49152" }),
+    ]);
+    await vi.waitFor(() => expect(mockState.syncLocalBindingCalls).toHaveLength(1));
+    expect(mockState.syncLocalBindingCalls[0]?.environmentId).toBe(localEnvId);
+    expect(mockState.syncLocalBindingCalls[0]?.input.teamServerUrl).toBe("http://127.0.0.1:49152");
+    expect(mockState.syncLocalBindingCalls[0]?.input.providers).toEqual([antigravityProvider]);
+
+    // Next render with same URL retries because prior call returned synced=false.
+    mockState.syncLocalBindingResult = {
+      synced: true,
+      virtualInstanceIds: [ProviderInstanceId.make(`team:${teamId}:antigravity`)],
+      assetsRevision: NonNegativeInt.make(1),
+    };
+    mockState.environments = [...mockState.environments];
+    await screen.rerender(
+      <AppAtomRegistryProvider>
+        <TeamLocalThreadSyncCoordinator />
+      </AppAtomRegistryProvider>,
+    );
+    await vi.waitFor(() => expect(mockState.syncLocalBindingCalls).toHaveLength(2));
+    expect(mockState.syncLocalBindingCalls[1]?.input.teamServerUrl).toBe("http://127.0.0.1:49152");
+
+    // 3. SSH tunnel reconnects on a new loopback port: coordinator re-syncs with the new URL.
+    appAtomRegistry.set(preparedAtom, [
+      Option.some({ httpBaseUrl: "http://127.0.0.1:3773" }),
+      Option.some({ httpBaseUrl: "http://127.0.0.1:49153" }),
+    ]);
+    await vi.waitFor(() => expect(mockState.syncLocalBindingCalls).toHaveLength(3));
+    expect(mockState.syncLocalBindingCalls[2]?.input.teamServerUrl).toBe("http://127.0.0.1:49153");
   });
 });
