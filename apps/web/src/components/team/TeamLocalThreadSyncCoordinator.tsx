@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   extractProjectRepoIdentityKeys,
@@ -8,6 +9,7 @@ import {
   NonNegativeInt,
   type EnvironmentId,
   type TeamId,
+  type TeamSyncLocalBindingInput,
   type TeamSyncLocalThreadInput,
   type TeamThreadNoteId,
   type ThreadId,
@@ -24,7 +26,9 @@ import { getClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects, useThreadShells } from "~/state/entities";
+import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { environmentSessionStatesAtom, preparedConnectionsAtom } from "~/state/session";
 import { readLocalThreadAccess, teamEnvironment, useTeamStatesByEnvironment } from "~/state/team";
 import { environmentThreadStateAtom } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -286,6 +290,48 @@ function isPermanentSyncError(failure: unknown): boolean {
   return typeof code === "string" && PERMANENT_SYNC_ERROR_CODES.has(code);
 }
 
+function isValidHttpUrl(raw: string | null | undefined): raw is string {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+// SSH connections format `displayUrl` as `user@host` and relay connections omit it (or carry a
+// non-active LAN URL alongside a relay route); prefer the active prepared connection's HTTP base URL.
+function resolveTeamServerBindingUrl(input: {
+  readonly preparedHttpBaseUrl: string | null | undefined;
+  readonly displayUrl: string | null | undefined;
+  readonly relayManaged?: boolean;
+}): string | null {
+  if (isValidHttpUrl(input.preparedHttpBaseUrl)) {
+    return input.preparedHttpBaseUrl.trim();
+  }
+  if (!input.relayManaged && isValidHttpUrl(input.displayUrl)) {
+    return input.displayUrl.trim();
+  }
+  return null;
+}
+
+interface DesiredLocalBinding {
+  readonly teamEnvId: EnvironmentId;
+  readonly primaryEnvironmentId: EnvironmentId;
+  readonly memberId: string;
+  readonly sessionRotationGen: number;
+  readonly teamId: TeamId;
+  readonly teamName: string;
+  readonly teamType: TeamSyncLocalBindingInput["teamType"];
+  readonly teamServerUrl: string;
+  readonly providers: TeamSyncLocalBindingInput["providers"];
+  readonly projects: TeamSyncLocalBindingInput["projects"];
+  readonly assetsRevision: number;
+  readonly allowMemberCodexLogin: boolean;
+  readonly fingerprint: string;
+}
+
 /**
  * Coordinates two Milestone 5 background flows at app root:
  * 1. Mirrors local-environment team-project threads (metadata, runs, transcript) to their correlated Team Server.
@@ -294,6 +340,9 @@ function isPermanentSyncError(failure: unknown): boolean {
 export function TeamLocalThreadSyncCoordinator() {
   const router = useRouter();
   const { environments } = useEnvironments();
+  const environmentIds = environmentIdsKey(environments.map((env) => env.environmentId));
+  const preparedConnections = useAtomValue(preparedConnectionsAtom(environmentIds));
+  const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
   const threadShells = useThreadShells();
@@ -318,6 +367,14 @@ export function TeamLocalThreadSyncCoordinator() {
   const boundTeamIdsRef = useRef(new Set<TeamId>());
   const envIdByBoundTeamIdRef = useRef(new Map<TeamId, EnvironmentId>());
   const connectedActiveMemberByEnvIdRef = useRef(new Map<EnvironmentId, string>());
+  const connectedSessionIdByEnvIdRef = useRef(new Map<EnvironmentId, string>());
+  const sessionRotationGenByEnvIdRef = useRef(new Map<EnvironmentId, number>());
+  const bindingDesiredByTeamIdRef = useRef(new Map<TeamId, DesiredLocalBinding>());
+  const bindingInFlightTeamIdsRef = useRef(new Set<TeamId>());
+  const bindingPendingRemoveByTeamIdRef = useRef(new Map<TeamId, EnvironmentId>());
+  const bindingRetryAttemptsByTeamIdRef = useRef(new Map<TeamId, number>());
+  const bindingRetryTimerByTeamIdRef = useRef(new Map<TeamId, ReturnType<typeof setTimeout>>());
+  const unmountedRef = useRef(false);
 
   const syncedPayloadFingerprintByKeyRef = useRef(new Map<string, string>());
   const syncedShellFingerprintByKeyRef = useRef(new Map<string, string>());
@@ -342,8 +399,10 @@ export function TeamLocalThreadSyncCoordinator() {
   // streaming snapshots first so final state is never lost), and flush on visibility-hide / pagehide.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes persistent background sync subscriptions and timers on unmount
   useEffect(() => {
+    unmountedRef.current = false;
     const subscriptions = subscriptionsByKeyRef.current;
     const retryTimers = retryTimerByKeyRef.current;
+    const bindingRetryTimers = bindingRetryTimerByTeamIdRef.current;
     const throttle = createStreamingSyncThrottleController({
       throttleMs: STREAMING_SYNC_THROTTLE_MS,
       onFlush: (syncKey) => {
@@ -376,8 +435,11 @@ export function TeamLocalThreadSyncCoordinator() {
       streamingThrottleRef.current = null;
       for (const unsubscribe of subscriptions.values()) unsubscribe();
       subscriptions.clear();
+      unmountedRef.current = true;
       for (const timer of retryTimers.values()) clearTimeout(timer);
       retryTimers.clear();
+      for (const timer of bindingRetryTimers.values()) clearTimeout(timer);
+      bindingRetryTimers.clear();
     };
   }, []);
 
@@ -862,6 +924,205 @@ export function TeamLocalThreadSyncCoordinator() {
     const activeTeamIds = new Set<TeamId>();
     const connectedActiveEnvIds = new Set<EnvironmentId>();
     const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
+    const preparedHttpBaseUrlByEnvId = new Map<EnvironmentId, string>();
+    const sessionIdByEnvId = new Map<EnvironmentId, string>();
+    environments.forEach((env, index) => {
+      const prepared = Option.getOrNull(preparedConnections[index] ?? Option.none());
+      if (prepared?.httpBaseUrl) {
+        preparedHttpBaseUrlByEnvId.set(env.environmentId, prepared.httpBaseUrl);
+      }
+      const sessionResult = sessionStates[index];
+      const sessionId =
+        sessionResult !== undefined
+          ? (AsyncResult.getOrElse(sessionResult, () => null)?.sessionId ?? null)
+          : null;
+      if (sessionId !== null) {
+        sessionIdByEnvId.set(env.environmentId, sessionId);
+      }
+    });
+
+    const clearBindingRetryTimer = (teamId: TeamId) => {
+      const timer = bindingRetryTimerByTeamIdRef.current.get(teamId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        bindingRetryTimerByTeamIdRef.current.delete(teamId);
+      }
+    };
+
+    const invalidateEnvSyncToken = (envId: EnvironmentId) => {
+      localSyncTokenByTeamEnvRef.current.delete(envId);
+      sessionRotationGenByEnvIdRef.current.set(
+        envId,
+        (sessionRotationGenByEnvIdRef.current.get(envId) ?? 0) + 1,
+      );
+    };
+
+    const scheduleBindingRetry = (teamId: TeamId, failedFingerprint: string) => {
+      if (unmountedRef.current) return;
+      const attempt = bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0;
+      if (attempt >= MAX_SYNC_RETRIES) return;
+      bindingRetryAttemptsByTeamIdRef.current.set(teamId, attempt + 1);
+      clearBindingRetryTimer(teamId);
+      const delayMs = Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_MAX_MS);
+      const timer = setTimeout(() => {
+        bindingRetryTimerByTeamIdRef.current.delete(teamId);
+        if (unmountedRef.current) return;
+        if (bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint === failedFingerprint) {
+          flushTeamBinding(teamId);
+        }
+      }, delayMs);
+      bindingRetryTimerByTeamIdRef.current.set(teamId, timer);
+    };
+
+    const runBindingQueue = async (teamId: TeamId) => {
+      while (!unmountedRef.current) {
+        const pendingRemovePrimaryEnvId = bindingPendingRemoveByTeamIdRef.current.get(teamId);
+        if (pendingRemovePrimaryEnvId !== undefined) {
+          bindingPendingRemoveByTeamIdRef.current.delete(teamId);
+          bindingDesiredByTeamIdRef.current.delete(teamId);
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+          syncedAssetsRevisionByTeamIdRef.current.delete(teamId);
+          clearBindingRetryTimer(teamId);
+          bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+          await removeLocalBinding({
+            environmentId: pendingRemovePrimaryEnvId,
+            input: { teamId },
+          });
+          continue;
+        }
+
+        const desired = bindingDesiredByTeamIdRef.current.get(teamId);
+        if (!desired) break;
+        if (syncedBindingFingerprintByTeamIdRef.current.get(teamId) === desired.fingerprint) {
+          const syncedRevision = syncedAssetsRevisionByTeamIdRef.current.get(teamId) ?? -1;
+          if (desired.assetsRevision > syncedRevision) {
+            syncedAssetsRevisionByTeamIdRef.current.set(teamId, desired.assetsRevision);
+            void notifyLocalAssetsUpdated({
+              environmentId: desired.primaryEnvironmentId,
+              input: {
+                teamId,
+                revision: NonNegativeInt.make(Math.max(0, desired.assetsRevision)),
+              },
+            });
+          }
+          break;
+        }
+
+        let memberToken = localSyncTokenByTeamEnvRef.current.get(desired.teamEnvId);
+        if (!memberToken) {
+          const issued = await issueLocalSyncToken({
+            environmentId: desired.teamEnvId,
+            input: {},
+          });
+          if (unmountedRef.current) break;
+          if (issued._tag === "Success") {
+            const tokenStillValid =
+              connectedActiveMemberByEnvIdRef.current.get(desired.teamEnvId) === desired.memberId &&
+              (sessionRotationGenByEnvIdRef.current.get(desired.teamEnvId) ?? 0) ===
+                desired.sessionRotationGen;
+            if (!tokenStillValid) {
+              continue;
+            }
+            memberToken = issued.value.token;
+            localSyncTokenByTeamEnvRef.current.set(desired.teamEnvId, memberToken);
+          } else {
+            const stillCurrent =
+              !bindingPendingRemoveByTeamIdRef.current.has(teamId) &&
+              bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint === desired.fingerprint;
+            if (stillCurrent) {
+              if (isPermanentSyncError(squashAtomCommandFailure(issued))) {
+                clearBindingRetryTimer(teamId);
+                bindingRetryAttemptsByTeamIdRef.current.set(teamId, MAX_SYNC_RETRIES);
+              } else {
+                scheduleBindingRetry(teamId, desired.fingerprint);
+              }
+              break;
+            }
+            continue;
+          }
+        }
+
+        // Discard superseded writes before calling syncLocalBinding so stale URLs/tokens are
+        // never persisted and removed bindings are never resurrected.
+        if (
+          unmountedRef.current ||
+          bindingPendingRemoveByTeamIdRef.current.has(teamId) ||
+          bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint !== desired.fingerprint
+        ) {
+          continue;
+        }
+
+        const synced = await syncLocalBinding({
+          environmentId: desired.primaryEnvironmentId,
+          input: {
+            teamId: desired.teamId,
+            teamName: desired.teamName,
+            teamType: desired.teamType,
+            teamServerUrl: desired.teamServerUrl,
+            memberToken,
+            providers: [...desired.providers],
+            projects: desired.projects,
+            assetsRevision: NonNegativeInt.make(Math.max(0, desired.assetsRevision)),
+            allowMemberCodexLogin: desired.allowMemberCodexLogin,
+          },
+        });
+        if (unmountedRef.current) break;
+
+        const stillCurrent =
+          !bindingPendingRemoveByTeamIdRef.current.has(teamId) &&
+          bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint === desired.fingerprint;
+
+        if (synced._tag === "Success" && synced.value?.synced === true) {
+          bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+          clearBindingRetryTimer(teamId);
+          // Record what the server actually persisted so an A -> B -> A revert re-writes A.
+          syncedBindingFingerprintByTeamIdRef.current.set(teamId, desired.fingerprint);
+          syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
+          if (stillCurrent) {
+            const latestDesired = bindingDesiredByTeamIdRef.current.get(teamId);
+            if (
+              latestDesired !== undefined &&
+              latestDesired.assetsRevision > synced.value.assetsRevision
+            ) {
+              syncedAssetsRevisionByTeamIdRef.current.set(teamId, latestDesired.assetsRevision);
+              void notifyLocalAssetsUpdated({
+                environmentId: latestDesired.primaryEnvironmentId,
+                input: {
+                  teamId,
+                  revision: NonNegativeInt.make(Math.max(0, latestDesired.assetsRevision)),
+                },
+              });
+            }
+            break;
+          }
+          continue;
+        }
+
+        if (synced._tag !== "Success") {
+          // Transport failure has an unknown server outcome; clear the cached fingerprint so
+          // an A -> B (lost reply) -> A revert reconciles A even during retry backoff.
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+        }
+
+        if (stillCurrent) {
+          if (synced._tag !== "Success" && isPermanentSyncError(squashAtomCommandFailure(synced))) {
+            clearBindingRetryTimer(teamId);
+            bindingRetryAttemptsByTeamIdRef.current.set(teamId, MAX_SYNC_RETRIES);
+          } else {
+            scheduleBindingRetry(teamId, desired.fingerprint);
+          }
+          break;
+        }
+      }
+    };
+
+    const flushTeamBinding = (teamId: TeamId) => {
+      if (bindingInFlightTeamIdsRef.current.has(teamId)) return;
+      bindingInFlightTeamIdsRef.current.add(teamId);
+      void runBindingQueue(teamId).finally(() => {
+        bindingInFlightTeamIdsRef.current.delete(teamId);
+      });
+    };
 
     for (const [teamEnvId, state] of teamStates) {
       if (teamEnvId === primaryEnvironmentId) continue;
@@ -875,16 +1136,32 @@ export function TeamLocalThreadSyncCoordinator() {
       connectedActiveEnvIds.add(teamEnvId);
     }
 
-    // Evict cached sync tokens for any environment that disconnected, lost active membership,
-    // or was removed (disconnected environments are omitted from `teamStates`), so reconnecting
-    // with a fresh AuthSession always mints and pushes a new local-sync token.
+    // Preserve cached sync tokens and binding fingerprints across transient disconnects when
+    // the bound sessionId is known, so reconnecting on the same session and URL does not mint
+    // a new token and cause ProviderInstanceRegistry to interrupt active local turns.
     for (const trackedEnvId of connectedActiveMemberByEnvIdRef.current.keys()) {
       if (connectedActiveEnvIds.has(trackedEnvId)) continue;
-      connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);
-      localSyncTokenByTeamEnvRef.current.delete(trackedEnvId);
+      const envStillRegistered = envById.has(trackedEnvId);
+      const envTeamState = teamStates.get(trackedEnvId);
+      // Disconnected/reconnecting environments are absent from `teamStates`; an explicit
+      // connected snapshot with `team: null` or non-active `currentMember` must evict.
+      const keepSessionAcrossTransientDisconnect =
+        envStillRegistered &&
+        envTeamState === undefined &&
+        connectedSessionIdByEnvIdRef.current.has(trackedEnvId);
+      if (!keepSessionAcrossTransientDisconnect) {
+        connectedActiveMemberByEnvIdRef.current.delete(trackedEnvId);
+        connectedSessionIdByEnvIdRef.current.delete(trackedEnvId);
+        invalidateEnvSyncToken(trackedEnvId);
+      }
       for (const [boundTeamId, boundEnvId] of envIdByBoundTeamIdRef.current) {
         if (boundEnvId === trackedEnvId) {
-          syncedBindingFingerprintByTeamIdRef.current.delete(boundTeamId);
+          if (!keepSessionAcrossTransientDisconnect) {
+            syncedBindingFingerprintByTeamIdRef.current.delete(boundTeamId);
+          }
+          bindingDesiredByTeamIdRef.current.delete(boundTeamId);
+          clearBindingRetryTimer(boundTeamId);
+          bindingRetryAttemptsByTeamIdRef.current.delete(boundTeamId);
         }
       }
     }
@@ -899,19 +1176,46 @@ export function TeamLocalThreadSyncCoordinator() {
         continue;
       }
       const env = envById.get(teamEnvId);
-      const teamServerUrl = env?.displayUrl ?? null;
-      if (!teamServerUrl) continue;
-
       const teamId = state.team.id;
       const teamName = state.team.name;
       const previousConnectedMember = connectedActiveMemberByEnvIdRef.current.get(teamEnvId);
       if (previousConnectedMember !== state.currentMember.id) {
         connectedActiveMemberByEnvIdRef.current.set(teamEnvId, state.currentMember.id);
-        localSyncTokenByTeamEnvRef.current.delete(teamEnvId);
+        connectedSessionIdByEnvIdRef.current.delete(teamEnvId);
+        invalidateEnvSyncToken(teamEnvId);
         syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
       }
+
+      // Relay (T3 Connect) DPoP sessions expire after 1 hour and rotate seamlessly in place;
+      // invalidate the old session-bound local-sync token so the local server never hits 403.
+      const currentSessionId = sessionIdByEnvId.get(teamEnvId);
+      if (currentSessionId !== undefined) {
+        const previousSessionId = connectedSessionIdByEnvIdRef.current.get(teamEnvId);
+        if (previousSessionId === undefined) {
+          connectedSessionIdByEnvIdRef.current.set(teamEnvId, currentSessionId);
+        } else if (previousSessionId !== currentSessionId) {
+          connectedSessionIdByEnvIdRef.current.set(teamEnvId, currentSessionId);
+          invalidateEnvSyncToken(teamEnvId);
+          syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
+        }
+      }
+      const sessionRotationGen = sessionRotationGenByEnvIdRef.current.get(teamEnvId) ?? 0;
+
       activeTeamIds.add(teamId);
       envIdByBoundTeamIdRef.current.set(teamId, teamEnvId);
+      bindingPendingRemoveByTeamIdRef.current.delete(teamId);
+
+      const teamServerUrl = resolveTeamServerBindingUrl({
+        preparedHttpBaseUrl: preparedHttpBaseUrlByEnvId.get(teamEnvId),
+        displayUrl: env?.displayUrl,
+        relayManaged: env?.relayManaged === true,
+      });
+      if (!teamServerUrl) {
+        bindingDesiredByTeamIdRef.current.delete(teamId);
+        clearBindingRetryTimer(teamId);
+        bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+        continue;
+      }
 
       const localProjects = projects.filter(
         (project) => project.environmentId === primaryEnvironmentId,
@@ -937,55 +1241,49 @@ export function TeamLocalThreadSyncCoordinator() {
         teamId,
         teamName,
         teamServerUrl,
+        sessionRotationGen,
         allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
         providers: state.providers,
         projects: projectsPayload,
       });
 
       const previousBindingFingerprint = syncedBindingFingerprintByTeamIdRef.current.get(teamId);
+      const previousDesiredFingerprint = bindingDesiredByTeamIdRef.current.get(teamId)?.fingerprint;
       const previousRevision = syncedAssetsRevisionByTeamIdRef.current.get(teamId) ?? -1;
 
+      boundTeamIdsRef.current.add(teamId);
+      bindingDesiredByTeamIdRef.current.set(teamId, {
+        teamEnvId,
+        primaryEnvironmentId,
+        memberId: state.currentMember.id,
+        sessionRotationGen,
+        teamId,
+        teamName,
+        teamType: state.team.teamType,
+        teamServerUrl,
+        providers: [...state.providers],
+        projects: projectsPayload,
+        assetsRevision: state.assetsRevision,
+        allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
+        fingerprint: bindingFingerprint,
+      });
+
+      if (previousDesiredFingerprint !== bindingFingerprint) {
+        clearBindingRetryTimer(teamId);
+        bindingRetryAttemptsByTeamIdRef.current.delete(teamId);
+      }
       if (previousBindingFingerprint !== bindingFingerprint) {
-        syncedBindingFingerprintByTeamIdRef.current.set(teamId, bindingFingerprint);
-        boundTeamIdsRef.current.add(teamId);
-        void (async () => {
-          let memberToken = localSyncTokenByTeamEnvRef.current.get(teamEnvId);
-          if (!memberToken) {
-            const issued = await issueLocalSyncToken({
-              environmentId: teamEnvId,
-              input: {},
-            });
-            if (issued._tag === "Success") {
-              memberToken = issued.value.token;
-              localSyncTokenByTeamEnvRef.current.set(teamEnvId, memberToken);
-            } else {
-              // Retry issuing token on next state update instead of binding permanently without credentials.
-              syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
-              return;
-            }
-          }
-          const synced = await syncLocalBinding({
-            environmentId: primaryEnvironmentId,
-            input: {
-              teamId,
-              teamName,
-              teamType: state.team!.teamType,
-              teamServerUrl,
-              memberToken,
-              providers: [...state.providers],
-              projects: projectsPayload,
-              assetsRevision: NonNegativeInt.make(Math.max(0, state.assetsRevision)),
-              allowMemberCodexLogin: state.team!.allowMemberCodexLogin === true,
-            },
-          });
-          if (synced._tag === "Success") {
-            syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
-          } else {
-            // Allow retry on next state update if local binding failed transiently.
-            syncedBindingFingerprintByTeamIdRef.current.delete(teamId);
-          }
-        })();
-      } else if (state.assetsRevision > previousRevision) {
+        if (
+          previousDesiredFingerprint !== bindingFingerprint ||
+          (!bindingRetryTimerByTeamIdRef.current.has(teamId) &&
+            (bindingRetryAttemptsByTeamIdRef.current.get(teamId) ?? 0) < MAX_SYNC_RETRIES)
+        ) {
+          flushTeamBinding(teamId);
+        }
+      } else if (
+        !bindingInFlightTeamIdsRef.current.has(teamId) &&
+        state.assetsRevision > previousRevision
+      ) {
         syncedAssetsRevisionByTeamIdRef.current.set(teamId, state.assetsRevision);
         void notifyLocalAssetsUpdated({
           environmentId: primaryEnvironmentId,
@@ -1016,22 +1314,27 @@ export function TeamLocalThreadSyncCoordinator() {
         envIdByBoundTeamIdRef.current.delete(previousTeamId);
         syncedBindingFingerprintByTeamIdRef.current.delete(previousTeamId);
         syncedAssetsRevisionByTeamIdRef.current.delete(previousTeamId);
+        bindingDesiredByTeamIdRef.current.delete(previousTeamId);
+        clearBindingRetryTimer(previousTeamId);
+        bindingRetryAttemptsByTeamIdRef.current.delete(previousTeamId);
         if (boundEnvId !== undefined) {
-          localSyncTokenByTeamEnvRef.current.delete(boundEnvId);
+          connectedActiveMemberByEnvIdRef.current.delete(boundEnvId);
+          connectedSessionIdByEnvIdRef.current.delete(boundEnvId);
+          invalidateEnvSyncToken(boundEnvId);
         }
-        void removeLocalBinding({
-          environmentId: primaryEnvironmentId,
-          input: { teamId: previousTeamId },
-        });
+        bindingPendingRemoveByTeamIdRef.current.set(previousTeamId, primaryEnvironmentId);
+        flushTeamBinding(previousTeamId);
       }
     }
   }, [
     environments,
     issueLocalSyncToken,
     notifyLocalAssetsUpdated,
+    preparedConnections,
     primaryEnvironmentId,
     projects,
     removeLocalBinding,
+    sessionStates,
     syncLocalBinding,
     teamStates,
   ]);

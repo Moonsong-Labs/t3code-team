@@ -23,6 +23,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useTeamStatesByEnvironment } from "../../state/team";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveProviderSetupNavigationTarget } from "../team/providerSetupTarget";
+import { TeamProviderRuntimeInstallControl } from "../team/TeamProviderRuntimeInstallControl";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -204,6 +205,11 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       instanceId: status.instanceId,
       teamStates,
     }).to === "/settings/teams";
+  const canInstallTeamProviderRuntime =
+    isTeamProviderInstanceId(status.instanceId) &&
+    !status.installed &&
+    status.setup?.canInstall === true &&
+    canManageProviders;
   const setup = canManageProviders && !isTeamManagedSetup ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
@@ -304,7 +310,14 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
               {message}
             </SharedTooltipTrigger>
             <div className="flex flex-wrap items-center justify-end gap-3">
-              {onOpenProviderSetup && hasProviderSetup(status) ? (
+              {canInstallTeamProviderRuntime ? (
+                <TeamProviderRuntimeInstallControl
+                  key={`${environmentId}:${status.instanceId}`}
+                  environmentId={environmentId}
+                  instanceId={status.instanceId}
+                  providerName={providerName}
+                />
+              ) : onOpenProviderSetup && hasProviderSetup(status) ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
                   <T>Open provider setup</T>
                 </InlineButton>
