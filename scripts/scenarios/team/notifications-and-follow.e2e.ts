@@ -144,7 +144,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 15_000 });
   await bob.page.getByTestId("team-colleagues-toggle").click();
-  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
+  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "true",
   );
   await bob.clearNotifications();
@@ -234,9 +234,9 @@ test("following and snoozing Charlie’s thread changes notifications only for t
   expect(await bob.page.getByTestId("team-followed-count-badge").count()).toBe(0);
   await bob.page.getByTestId("team-followed-filter-toggle").click();
   expect(
-    await bob.page.getByTestId("team-followed-filter-toggle").getAttribute("aria-pressed"),
+    await bob.page.getByTestId("team-followed-filter-toggle").getAttribute("aria-selected"),
   ).toBe("true");
-  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
+  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "false",
   );
   await expect
@@ -246,7 +246,7 @@ test("following and snoozing Charlie’s thread changes notifications only for t
       { timeout: 15_000 },
     )
     .not.toContain("charlie: Release checklist");
-  await bob.page.getByTestId("team-followed-filter-toggle").click();
+  await bob.page.getByTestId("team-me-filter-tab").click();
 
   await alice.open("/settings/general");
   await alice.page.getByRole("switch", { name: "In-app notifications" }).click();

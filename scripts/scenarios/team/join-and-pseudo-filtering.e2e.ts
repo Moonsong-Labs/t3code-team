@@ -124,8 +124,11 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   await bob.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
-  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
+  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "false",
+  );
+  expect(await bob.page.getByTestId("team-me-filter-tab").getAttribute("aria-selected")).toBe(
+    "true",
   );
 
   // 4. Alice starts a thread on the Team Server through her browser UI.
@@ -188,9 +191,9 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   expect(bobSidebarWhileFiltered).not.toContain("Fix login bug");
   expect(await bob.notifications()).toEqual([]);
 
-  // 7. Bob toggles colleagues' threads on -> Alice's prefixed thread appears live alongside Bob's.
+  // 7. Bob switches to the Team tab -> Alice's prefixed thread appears live alongside Bob's.
   await bob.page.getByTestId("team-colleagues-toggle").click();
-  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
+  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "true",
   );
   await expect
@@ -201,9 +204,12 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     )
     .toContain("alice: Fix login bug");
 
-  // 8. Bob toggles colleagues' threads off -> Alice's thread hides again while Bob's remains visible.
-  await bob.page.getByTestId("team-colleagues-toggle").click();
-  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-pressed")).toBe(
+  // 8. Bob switches back to the Me tab -> Alice's thread hides again while Bob's remains visible.
+  await bob.page.getByTestId("team-me-filter-tab").click();
+  expect(await bob.page.getByTestId("team-me-filter-tab").getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "false",
   );
   await expect
