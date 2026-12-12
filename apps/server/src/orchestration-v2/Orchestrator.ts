@@ -8434,7 +8434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // auto/steer dispatch checked before a run transition can never steer into another member's turn.
     // Internal server-generated messages (e.g. async runtime-request answers) are already authorized.
     if (
-      command.creationSource !== "server" &&
+      (command.creationSource !== "server" || command.context?.teamAuthor !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
       Option.isSome(teamServiceOption) &&
       typeof teamServiceOption.value.canSteerTargetTurn === "function"

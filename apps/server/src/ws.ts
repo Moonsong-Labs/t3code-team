@@ -3262,9 +3262,10 @@ export const layerWsRpc = (
                           ThreadManagementService.withCreationProvenance(effectiveCommand, {
                             createdBy: "user",
                             creationSource:
-                              ("creationSource" in effectiveCommand
-                                ? effectiveCommand.creationSource
-                                : undefined) ?? "web",
+                              "creationSource" in effectiveCommand &&
+                              effectiveCommand.creationSource === "mobile"
+                                ? "mobile"
+                                : "web",
                           }),
                           {
                             managesProviders:

@@ -598,7 +598,7 @@ export const recordTeamDispatchEvents = (
     Effect.andThen(() => {
       if (
         typeof teamService.clearQueuedRunEditLock === "function" &&
-        (command?.type === "queued-run.edit" || command?.type === "queued-run.cancel")
+        command?.type === "queued-run.cancel"
       ) {
         return teamService.clearQueuedRunEditLock({
           threadId: command.threadId,

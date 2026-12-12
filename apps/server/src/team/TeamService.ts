@@ -6249,21 +6249,28 @@ const make = Effect.gen(function* () {
   const resolveActiveTargetRunForSteer = Effect.fn("TeamService.resolveActiveTargetRunForSteer")(
     function* (threadId: ThreadId, targetRunId?: string | null) {
       if (targetRunId == null) return "ok" as const;
-      const [activeRun, targetRun] = yield* Effect.all([
-        repository
-          .getActiveRunInProjection(threadId)
-          .pipe(Effect.orElseSucceed(() => Option.none())),
-        repository
-          .getRunInProjection(threadId, targetRunId)
-          .pipe(Effect.orElseSucceed(() => Option.none())),
-      ]);
-      if (Option.isSome(activeRun) && activeRun.value.runId !== targetRunId) {
-        return "deny" as const;
-      }
-      if (Option.isSome(targetRun) && !ACTIVE_RUN_STATUSES.has(targetRun.value.status)) {
-        return "deny" as const;
-      }
-      return "ok" as const;
+      return yield* Effect.gen(function* () {
+        const [activeRun, targetRun] = yield* Effect.all([
+          repository.getActiveRunInProjection(threadId),
+          repository.getRunInProjection(threadId, targetRunId),
+        ]);
+        if (Option.isSome(activeRun) && activeRun.value.runId !== targetRunId) {
+          return "deny" as const;
+        }
+        if (Option.isSome(targetRun) && !ACTIVE_RUN_STATUSES.has(targetRun.value.status)) {
+          return "deny" as const;
+        }
+        return "ok" as const;
+      }).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("TeamService.resolveActiveTargetRunForSteer failed; denying", {
+            threadId,
+            targetRunId,
+            cause,
+          }),
+        ),
+        Effect.orElseSucceed(() => "deny" as const),
+      );
     },
   );
 
@@ -6276,37 +6283,45 @@ const make = Effect.gen(function* () {
     readonly senderTeamAuthorMemberId?: string | null;
   }) {
     return yield* Effect.gen(function* () {
-      const workspace = yield* repository
-        .getWorkspace()
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const workspace = yield* repository.getWorkspace();
       // Non-team servers and Personal Teams (strictly owner-executed) have no cross-member credential risk.
       if (Option.isNone(workspace) || workspace.value.teamType === "personal") {
         return true;
       }
-      const targetAuthorKind = yield* resolveActiveTurnAuthorKind(
-        input.threadId,
-        input.targetRunId,
-      );
-      if (targetAuthorKind === "team_automation") {
+      const byRun = yield* repository.getTurnAttribution(input.targetRunId);
+      const targetRunAttribution =
+        Option.isSome(byRun) && byRun.value.threadId === input.threadId ? byRun.value : null;
+      let targetMsgAttribution: TeamTurnAttribution | null = null;
+      if (targetRunAttribution === null && input.targetUserMessageId != null) {
+        const byMsg = yield* repository.getTurnAttribution(`msg:${input.targetUserMessageId}`);
+        if (Option.isSome(byMsg) && byMsg.value.threadId === input.threadId) {
+          targetMsgAttribution = byMsg.value;
+        }
+      }
+      const targetAttribution = targetRunAttribution ?? targetMsgAttribution;
+      if (
+        targetAttribution !== null &&
+        (targetAttribution.authorKind === "team_automation" ||
+          targetAttribution.authorMemberId === null)
+      ) {
         return false;
       }
-      const targetAuthorOption = yield* resolveTurnAuthorMemberId({
-        threadId: input.threadId,
-        runId: input.targetRunId,
-        userMessageId: input.targetUserMessageId ?? null,
-      });
       const targetMemberId =
-        Option.getOrNull(targetAuthorOption) ?? input.targetMessageTeamAuthorMemberId ?? null;
+        targetAttribution?.authorMemberId ?? input.targetMessageTeamAuthorMemberId ?? null;
       if (targetMemberId === null) {
         return true;
       }
       let senderMemberId = input.senderTeamAuthorMemberId ?? null;
       if (senderMemberId === null && input.senderMessageId != null) {
-        const senderAuthorOption = yield* resolveTurnAuthorMemberId({
-          threadId: input.threadId,
-          userMessageId: input.senderMessageId,
-        });
-        senderMemberId = Option.getOrNull(senderAuthorOption);
+        const bySenderMsg = yield* repository.getTurnAttribution(`msg:${input.senderMessageId}`);
+        if (
+          Option.isSome(bySenderMsg) &&
+          bySenderMsg.value.threadId === input.threadId &&
+          bySenderMsg.value.authorKind !== "team_automation" &&
+          bySenderMsg.value.authorMemberId !== null
+        ) {
+          senderMemberId = bySenderMsg.value.authorMemberId;
+        }
       }
       return senderMemberId !== null && senderMemberId === targetMemberId;
     }).pipe(
