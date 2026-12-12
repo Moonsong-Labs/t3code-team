@@ -33,7 +33,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   queuedRunEditDraftId,
@@ -60,9 +60,16 @@ import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
-import { canCurrentMemberPromoteQueuedRun } from "@t3tools/client-runtime/team";
+import {
+  canCurrentMemberPromoteQueuedRun,
+  resolveTeamQueuedRunEditLock,
+} from "@t3tools/client-runtime/team";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { readTeamEnvironmentStateFromRegistry } from "../../state/team";
+import {
+  readTeamEnvironmentStateFromRegistry,
+  readTeamThreadLocation,
+  teamEnvironment,
+} from "../../state/team";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import {
@@ -223,6 +230,8 @@ function useEditQueuedRunCommand() {
   return useAtomCommand(threadEnvironment.editQueuedRun, { reportFailure: false });
 }
 
+const QUEUED_RUN_EDIT_LOCK_RENEW_INTERVAL_MS = 20_000;
+
 /** Edits preserve the thread draft; attachment removals stay local until save. */
 export function useQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -247,6 +256,9 @@ export function useQueuedRunEdit(input: {
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const setQueuedRunEditLock = useStableCallback(
+    useAtomCommand(teamEnvironment.setQueuedRunEditLock, { reportFailure: false }),
+  );
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
@@ -318,6 +330,19 @@ export function useQueuedRunEdit(input: {
 
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
     if (activeThreadId === null) return;
+    const teamLocation = readTeamThreadLocation(environmentId, activeThreadId, appAtomRegistry);
+    const activeEditLock = resolveTeamQueuedRunEditLock({
+      teamState: teamLocation?.teamState,
+      threadId: activeThreadId,
+      runId: request.runId,
+    });
+    if (activeEditLock !== null) {
+      toastManager.add({
+        type: "info",
+        title: m(msg`Currently being edited by ${{ author: activeEditLock.pseudo }}`),
+      });
+      return;
+    }
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
@@ -421,6 +446,67 @@ export function useQueuedRunEdit(input: {
     );
     focusComposerSoon();
   });
+  const editingThreadId = editing?.threadId ?? null;
+  const editingRunId = editing?.runId ?? null;
+  const routeEnvironmentId = routeThreadRef.environmentId;
+  const routeThreadId = routeThreadRef.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes ephemeral server edit-lock lease while editing a team queued message
+  useEffect(() => {
+    if (editingThreadId === null || editingRunId === null) return;
+    const location = readTeamThreadLocation(environmentId, editingThreadId, appAtomRegistry);
+    if (location === null || location.teamState.team === null) return;
+    const teamEnvironmentId = location.teamEnvironmentId;
+    const currentMemberId = location.teamState.currentMember?.id ?? null;
+    let cancelled = false;
+    let rejectedByOther = false;
+    const acquireOrRenew = async () => {
+      const result = await setQueuedRunEditLock({
+        environmentId: teamEnvironmentId,
+        input: { threadId: editingThreadId, runId: editingRunId, locked: true },
+      });
+      if (cancelled || result._tag !== "Success") return;
+      const holder = result.value.lock;
+      if (holder !== null && holder.memberId !== currentMemberId) {
+        rejectedByOther = true;
+        const currentEdit = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+        if (currentEdit?.runId === editingRunId) {
+          discardQueuedEditDraft(
+            queuedRunEditDraftId(
+              { environmentId: routeEnvironmentId, threadId: routeThreadId },
+              editingRunId,
+            ),
+          );
+          queuedRunEdits.end(editKey);
+        }
+        toastManager.add({
+          type: "info",
+          title: m(msg`Currently being edited by ${{ author: holder.pseudo }}`),
+        });
+      }
+    };
+    void acquireOrRenew();
+    const renewInterval = window.setInterval(() => {
+      void acquireOrRenew();
+    }, QUEUED_RUN_EDIT_LOCK_RENEW_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(renewInterval);
+      if (!rejectedByOther) {
+        void setQueuedRunEditLock({
+          environmentId: teamEnvironmentId,
+          input: { threadId: editingThreadId, runId: editingRunId, locked: false },
+        });
+      }
+    };
+  }, [
+    editKey,
+    editingRunId,
+    editingThreadId,
+    environmentId,
+    routeEnvironmentId,
+    routeThreadId,
+    setQueuedRunEditLock,
+  ]);
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);
@@ -510,7 +596,19 @@ export function useQueuedRunEdit(input: {
     )?.projection;
     if (!projection) return;
     const workflow = deriveThreadQueueWorkflowState(projection);
-    const teamState = readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId);
+    const teamState =
+      readTeamThreadLocation(environmentId, edited.threadId, appAtomRegistry)?.teamState ??
+      readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId);
+    const activeRunMessage =
+      workflow.activeRun !== null
+        ? projection.messages.find(
+            (candidate) => candidate.id === workflow.activeRun?.userMessageId,
+          )
+        : undefined;
+    const activeMessageContextAuthorMemberId =
+      activeRunMessage?.context?.guest === undefined
+        ? (activeRunMessage?.context?.teamAuthor?.memberId ?? null)
+        : null;
     if (
       teamState !== null &&
       !canCurrentMemberPromoteQueuedRun({
@@ -518,6 +616,7 @@ export function useQueuedRunEdit(input: {
         threadId: edited.threadId,
         activeRunId: workflow.activeRun?.id ?? null,
         activeUserMessageId: workflow.activeRun?.userMessageId ?? null,
+        activeMessageContextAuthorMemberId,
       })
     ) {
       return;

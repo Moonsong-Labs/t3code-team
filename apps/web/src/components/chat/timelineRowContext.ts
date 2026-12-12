@@ -17,6 +17,7 @@ import {
   type ServerProviderSkill,
   type RunId,
   type TeamMember,
+  type TeamRollbackPermission,
   type TeamThreadNote,
   ThreadId,
   type TurnItemId,
@@ -71,7 +72,12 @@ export interface TimelineRowSharedState {
   skills: ReadonlyArray<ServerProviderSkill>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
-  onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  onRevertToTurnCount: (
+    targetTurnCount: number,
+    messageId: MessageId,
+    options?: { readonly deleteOnly?: boolean },
+  ) => void;
+  revertPermissionByMessageId?: ReadonlyMap<string, TeamRollbackPermission> | null | undefined;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;

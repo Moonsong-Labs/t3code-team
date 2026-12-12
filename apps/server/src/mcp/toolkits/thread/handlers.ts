@@ -577,7 +577,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);
             yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "edit");
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
@@ -602,7 +602,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
             const { projection } = yield* readThread(input.threadId);
             yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "reorder");
             return yield* dispatch(projection.thread.id, (common) => ({
               ...common,
               type: "queued-run.reorder",
@@ -631,7 +631,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           default: {
             const { projection } = yield* readThread(input.threadId);
             yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "cancel");
             return yield* dispatch(projection.thread.id, (common) => ({
               ...common,
               type: "queued-run.cancel",

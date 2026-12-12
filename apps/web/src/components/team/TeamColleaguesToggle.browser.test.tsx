@@ -15,9 +15,16 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 import { SidebarProvider } from "~/components/ui/sidebar";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { setTeamSidebarFilterMode } from "~/state/team";
+import {
+  resetAllThreadsAuthorFilter,
+  setShowFollowedThreads,
+  setTeamSidebarFilterMode,
+  useExcludedAllThreadsAuthors,
+  useShowFollowedThreads,
+} from "~/state/team";
 import { render } from "../../../test/render";
 import { TeamColleaguesToggle } from "./TeamColleaguesToggle";
+import { TeamSidebarFilterBar } from "./TeamSidebarFilterBar";
 
 const envA = EnvironmentId.make("env-toggle-a");
 const teamId = TeamId.make("team-toggle-a");
@@ -177,5 +184,73 @@ describe("TeamColleaguesToggle", () => {
       </RegistryContext.Provider>,
     );
     await expect.element(badge).toHaveTextContent("9+");
+  });
+
+  it("renders author filter dropdown in all view and followed toggle in unread and mine views", async () => {
+    setTeamSidebarFilterMode("all");
+    setShowFollowedThreads(true);
+    resetAllThreadsAuthorFilter();
+    using _reset = {
+      [Symbol.dispose]() {
+        setTeamSidebarFilterMode("mine");
+        setShowFollowedThreads(true);
+        resetAllThreadsAuthorFilter();
+      },
+    };
+    function FilterStateProbe() {
+      const excluded = useExcludedAllThreadsAuthors();
+      const showFollowed = useShowFollowedThreads();
+      return (
+        <span
+          data-testid="filter-probe"
+          data-excluded={[...excluded].join(",")}
+          data-followed={String(showFollowed)}
+        />
+      );
+    }
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <SidebarProvider>
+          <TeamColleaguesToggle unreadCount={1} />
+          <TeamSidebarFilterBar activeTeamId={teamId} />
+          <FilterStateProbe />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+
+    // All threads view: author filter trigger opens dropdown with members + Scheduled threads.
+    const trigger = screen.getByTestId("team-all-threads-author-filter-trigger");
+    await expect.element(trigger).toBeVisible();
+    await trigger.click();
+    const aliceItem = screen.getByTestId(`team-author-filter-member-${memberId}`);
+    const scheduledItem = screen.getByTestId("team-author-filter-scheduled");
+    await expect.element(aliceItem).toBeVisible();
+    await expect.element(scheduledItem).toBeVisible();
+    await scheduledItem.click();
+    await expect
+      .element(screen.getByTestId("filter-probe"))
+      .toHaveAttribute("data-excluded", "__scheduled__");
+    await aliceItem.click();
+    await expect
+      .element(screen.getByTestId("filter-probe"))
+      .toHaveAttribute("data-excluded", `__scheduled__,${memberId}`);
+    await screen.getByTestId("team-author-filter-reset").click();
+    await expect.element(screen.getByTestId("filter-probe")).toHaveAttribute("data-excluded", "");
+
+    // Bell (unread) view: followed colleagues toggle appears and flips state.
+    await screen.getByTestId("team-followed-filter-toggle").click();
+    const followedToggle = screen.getByTestId("team-followed-threads-filter-toggle");
+    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "true");
+    await followedToggle.click();
+    await expect.element(followedToggle).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .element(screen.getByTestId("filter-probe"))
+      .toHaveAttribute("data-followed", "false");
+
+    // My threads (mine) view: followed colleagues toggle stays visible and reflects state.
+    await screen.getByTestId("team-me-filter-tab").click();
+    await expect
+      .element(screen.getByTestId("team-followed-threads-filter-toggle"))
+      .toHaveAttribute("aria-pressed", "false");
   });
 });

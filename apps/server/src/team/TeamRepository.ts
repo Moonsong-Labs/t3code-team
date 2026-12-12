@@ -932,6 +932,20 @@ export class TeamRepository extends Context.Service<
       }>,
       TeamRepositoryError
     >;
+    readonly listRunsAfterCheckpointInProjection: (
+      threadId: ThreadId,
+      checkpointId: string,
+    ) => Effect.Effect<
+      Option.Option<{
+        readonly runs: ReadonlyArray<{
+          readonly runId: string;
+          readonly status: string;
+          readonly userMessageId: string | null;
+        }>;
+        readonly userMessageIds: ReadonlyArray<string>;
+      }>,
+      TeamRepositoryError
+    >;
     readonly listThreadCreatedAtInProjection: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyMap<ThreadId, string>, TeamRepositoryError>;
@@ -3136,6 +3150,61 @@ const make = Effect.gen(function* () {
         runId: row.run_id,
         status: row.status,
         userMessageId: extractRunUserMessageId(row.payload_json),
+      });
+    }),
+
+    listRunsAfterCheckpointInProjection: Effect.fn(
+      "TeamRepository.listRunsAfterCheckpointInProjection",
+    )(function* (threadId, checkpointId) {
+      const checkpointRows = yield* runSql(
+        "listRunsAfterCheckpointInProjection.checkpoint",
+        sql<{ readonly target_ordinal: number }>`
+          SELECT COALESCE(app_run_ordinal, ordinal_within_scope) AS target_ordinal
+          FROM orchestration_v2_projection_checkpoints
+          WHERE thread_id = ${threadId}
+            AND checkpoint_id = ${checkpointId}
+          LIMIT 1
+        `,
+      );
+      const checkpoint = checkpointRows[0];
+      if (!checkpoint) return Option.none();
+      const runRows = yield* runSql(
+        "listRunsAfterCheckpointInProjection.runs",
+        sql<{
+          readonly run_id: string;
+          readonly status: string;
+          readonly payload_json: string;
+        }>`
+          SELECT run_id, status, payload_json
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+            AND ordinal > ${checkpoint.target_ordinal}
+            AND status NOT IN ('rolled_back', 'cancelled')
+          ORDER BY ordinal ASC
+        `,
+      );
+      const runs = runRows.map((row) => ({
+        runId: row.run_id,
+        status: row.status,
+        userMessageId: extractRunUserMessageId(row.payload_json),
+      }));
+      if (runs.length === 0) {
+        return Option.some({ runs, userMessageIds: [] as ReadonlyArray<string> });
+      }
+      const runIds = runs.map((run) => run.runId);
+      const messageRows = yield* runSql(
+        "listRunsAfterCheckpointInProjection.messages",
+        sql<{ readonly message_id: string }>`
+          SELECT message_id
+          FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${threadId}
+            AND role = 'user'
+            AND run_id IN ${sql.in(runIds)}
+        `,
+      );
+      return Option.some({
+        runs,
+        userMessageIds: messageRows.map((row) => row.message_id),
       });
     }),
 

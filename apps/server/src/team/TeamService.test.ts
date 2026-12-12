@@ -16,6 +16,8 @@ import {
   AuthRelayWriteScope,
   AuthSessionId,
   AuthStandardClientScopes,
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -5079,27 +5081,228 @@ describe("TeamService", () => {
         yield* Fiber.interrupt(charlieFiber);
         yield* Fiber.interrupt(triggerFiber);
 
-        // 5. Queued run management (cancel/edit): Charlie can cancel his own queued message, not Bob's; Alice can cancel any.
+        // 5. Queued run RBAC: regular (Eve) own or active turn author (including Send now); modo (Charlie) cancel-only on others; owner (Alice) all.
         yield* team.assertAndNormalizeDispatchCommand(charlie.sessionId, {
           type: "queued-run.cancel",
           commandId: CommandId.make("cmd-cancel-own"),
           threadId: bobThreadId,
           runId: charlieQueuedRunId,
         });
-        const charlieCancelBobExit = yield* Effect.exit(
+        // Modo CAN cancel Bob's queued message on unlocked thread...
+        yield* team.assertAndNormalizeDispatchCommand(charlie.sessionId, {
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd-cancel-other-modo"),
+          threadId: bobThreadId,
+          runId: bobQueuedRunId,
+        });
+        // ...but Modo CANNOT edit Bob's queued message!
+        const charlieEditBobExit = yield* Effect.exit(
           team.assertAndNormalizeDispatchCommand(charlie.sessionId, {
+            type: "queued-run.edit",
+            commandId: CommandId.make("cmd-edit-other-modo"),
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            text: "Rewritten by modo",
+          }),
+        );
+        expect(charlieEditBobExit._tag).toBe("Failure");
+        // Regular (Eve) CANNOT cancel or edit Bob's queued message when Eve is not the active turn author.
+        const eveCancelBobIdleExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(eve.sessionId, {
             type: "queued-run.cancel",
-            commandId: CommandId.make("cmd-cancel-other"),
+            commandId: CommandId.make("cmd-cancel-other-regular"),
             threadId: bobThreadId,
             runId: bobQueuedRunId,
           }),
         );
-        expect(charlieCancelBobExit._tag).toBe("Failure");
+        expect(eveCancelBobIdleExit._tag).toBe("Failure");
+        const eveEditBobIdleExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+            type: "queued-run.edit",
+            commandId: CommandId.make("cmd-edit-other-regular"),
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            text: "Rewritten by regular",
+          }),
+        );
+        expect(eveEditBobIdleExit._tag).toBe("Failure");
+        // When Eve IS the active turn author, Eve CAN edit, cancel, and Send now Bob's queued message!
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET status = 'running', completed_at = NULL
+          WHERE run_id = ${eveActiveRunId}
+        `;
+        yield* team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+          type: "queued-run.edit",
+          commandId: CommandId.make("cmd-edit-active-author"),
+          threadId: bobThreadId,
+          runId: bobQueuedRunId,
+          text: "Adjusted by active turn author",
+        });
+        yield* team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd-cancel-active-author"),
+          threadId: bobThreadId,
+          runId: bobQueuedRunId,
+        });
+        yield* team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("cmd-promote-active-author"),
+          threadId: bobThreadId,
+          queuedRunId: bobQueuedRunId,
+          targetRunId: eveActiveRunId,
+        });
+        // Thread creator Bob CANNOT promote/steer into Eve's active turn (credential isolation).
+        const bobPromoteDuringEveTurnExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(bob.sessionId, {
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("cmd-promote-creator-during-other-turn"),
+            threadId: bobThreadId,
+            queuedRunId: bobQueuedRunId,
+            targetRunId: eveActiveRunId,
+          }),
+        );
+        expect(bobPromoteDuringEveTurnExit._tag).toBe("Failure");
+        // Concurrent queued-run edit lock: Eve acquires lock -> Bob cannot edit, CAN still cancel.
+        const eveLockAcquire = yield* team.setQueuedRunEditLock({
+          sessionId: eve.sessionId,
+          payload: {
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            locked: true,
+          },
+        });
+        expect(eveLockAcquire.lock?.memberId).toBe(eve.member.id);
+        const bobLockConflict = yield* team.setQueuedRunEditLock({
+          sessionId: bob.sessionId,
+          payload: {
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            locked: true,
+          },
+        });
+        expect(bobLockConflict.lock?.memberId).toBe(eve.member.id);
+        const bobEditWhileLockedExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(bob.sessionId, {
+            type: "queued-run.edit",
+            commandId: CommandId.make("cmd-edit-locked-by-eve"),
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            text: "Should be blocked while Eve edits",
+          }),
+        );
+        expect(bobEditWhileLockedExit._tag).toBe("Failure");
+        // Deletion remains allowed even while Eve holds the edit lock.
+        yield* team.assertAndNormalizeDispatchCommand(bob.sessionId, {
+          type: "queued-run.cancel",
+          commandId: CommandId.make("cmd-cancel-while-locked-by-eve"),
+          threadId: bobThreadId,
+          runId: bobQueuedRunId,
+        });
+        yield* team.setQueuedRunEditLock({
+          sessionId: eve.sessionId,
+          payload: {
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            locked: false,
+          },
+        });
+        const rollbackNowIso = "2026-01-01T00:05:00.000Z";
+        yield* sql`
+          UPDATE orchestration_v2_projection_runs
+          SET status = 'completed', completed_at = ${rollbackNowIso}
+          WHERE run_id = ${eveActiveRunId}
+        `;
+        yield* team.assertAndNormalizeDispatchCommand(aliceSession.sessionId, {
+          type: "queued-run.edit",
+          commandId: CommandId.make("cmd-edit-admin"),
+          threadId: bobThreadId,
+          runId: bobQueuedRunId,
+          text: "Edited by owner",
+        });
         yield* team.assertAndNormalizeDispatchCommand(aliceSession.sessionId, {
           type: "queued-run.cancel",
           commandId: CommandId.make("cmd-cancel-admin"),
           threadId: bobThreadId,
           runId: bobQueuedRunId,
+        });
+
+        // 5b. Checkpoint rollback RBAC: regular only own tail; modo and owner allowed on unlocked thread.
+        const eveLatestRunId = "run-m4-eve-latest";
+        yield* team.recordTurnAuthored({
+          sessionId: eve.sessionId,
+          threadId: bobThreadId,
+          turnId: eveLatestRunId,
+        });
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id,
+            status, requested_at, completed_at, payload_json
+          ) VALUES (
+            ${eveLatestRunId}, ${bobThreadId}, 102, 'codex', NULL,
+            'completed', ${rollbackNowIso}, ${rollbackNowIso}, '{}'
+          )
+        `;
+        const cpScopeId = CheckpointScopeId.make("scope-1");
+        const cp0Id = CheckpointId.make("cp-m4-0");
+        const cp3Id = CheckpointId.make("cp-m4-101");
+        yield* sql`
+          INSERT OR REPLACE INTO orchestration_v2_projection_checkpoints (
+            checkpoint_id, thread_id, scope_id, run_id, node_id,
+            ordinal_within_scope, app_run_ordinal, status, captured_at, payload_json
+          ) VALUES
+            (${cp0Id}, ${bobThreadId}, ${cpScopeId}, NULL, 'node-1', 0, 0, 'ready', ${rollbackNowIso}, '{}'),
+            (${cp3Id}, ${bobThreadId}, ${cpScopeId}, ${charliePromotedRunId}, 'node-1', 101, 101, 'ready', ${rollbackNowIso}, '{}')
+        `;
+        // Eve authored ordinal 4 (eveLatestRunId) -> rolling back to cp3Id affects only Eve's run -> ALLOWED.
+        yield* team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("cmd-rollback-eve-own"),
+          threadId: bobThreadId,
+          scopeId: cpScopeId,
+          checkpointId: cp3Id,
+          restoreFiles: false,
+        });
+        // Eve rolling back to cp0Id would wipe Bob's and Charlie's runs -> DENIED.
+        const eveRollbackBobExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(eve.sessionId, {
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("cmd-rollback-eve-bob"),
+            threadId: bobThreadId,
+            scopeId: cpScopeId,
+            checkpointId: cp0Id,
+            restoreFiles: false,
+          }),
+        );
+        expect(eveRollbackBobExit._tag).toBe("Failure");
+        // Bob (regular thread creator) rolling back Eve's last post -> DENIED.
+        const bobRollbackEveExit = yield* Effect.exit(
+          team.assertAndNormalizeDispatchCommand(bob.sessionId, {
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("cmd-rollback-bob-eve"),
+            threadId: bobThreadId,
+            scopeId: cpScopeId,
+            checkpointId: cp3Id,
+            restoreFiles: false,
+          }),
+        );
+        expect(bobRollbackEveExit._tag).toBe("Failure");
+        // Modo (Charlie) and Owner (Alice) -> ALLOWED on unlocked thread.
+        yield* team.assertAndNormalizeDispatchCommand(charlie.sessionId, {
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("cmd-rollback-modo"),
+          threadId: bobThreadId,
+          scopeId: cpScopeId,
+          checkpointId: cp3Id,
+          restoreFiles: false,
+        });
+        yield* team.assertAndNormalizeDispatchCommand(aliceSession.sessionId, {
+          type: "checkpoint.rollback",
+          commandId: CommandId.make("cmd-rollback-owner"),
+          threadId: bobThreadId,
+          scopeId: cpScopeId,
+          checkpointId: cp0Id,
+          restoreFiles: false,
         });
 
         // 6. Milestone 7 interrupt hook receives structured interrupt metadata and unsubscribes cleanly.

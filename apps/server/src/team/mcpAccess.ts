@@ -796,14 +796,14 @@ export const assertCanRespondToRuntimeRequest = Effect.fn(
 });
 
 export const assertCanManageQueuedRun = Effect.fn("TeamMcpAccess.assertCanManageQueuedRun")(
-  function* (threadId: ThreadId, runId: string) {
+  function* (threadId: ThreadId, runId: string, action?: "edit" | "cancel" | "reorder") {
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;
     yield* caller.value.teamService
       .assertActorCanExecuteOnThreadEnvironment(caller.value.actor, threadId)
       .pipe(Effect.mapError(toMcpForbidden));
     yield* caller.value.teamService
-      .assertActorCanManageQueuedRun(caller.value.actor, threadId, runId)
+      .assertActorCanManageQueuedRun(caller.value.actor, threadId, runId, action)
       .pipe(Effect.mapError(toMcpForbidden));
   },
 );

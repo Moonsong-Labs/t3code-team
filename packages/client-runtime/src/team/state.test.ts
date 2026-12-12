@@ -70,6 +70,7 @@ import {
   resolveTeamForkModelSelection,
   resolveTeamNotificationSoundPreset,
   resolveTeamQueuedRunAuthorPseudo,
+  resolveTeamQueuedRunEditLock,
   resolveTeamMessageAuthorPrefix,
   resolveTeamScheduledTaskMeta,
   resolveTeamThreadAcceptedNotes,
@@ -82,9 +83,11 @@ import {
   resolveTeamThreadPostPermission,
   resolveTeamThreadTurnControls,
   resolveTeamThreadView,
+  resolveTeamTimelineRevertPermissions,
   scanTeamStateStream,
   shouldNotifyForTeamThread,
   shouldShowThreadInTeamFilter,
+  TEAM_SCHEDULED_THREADS_AUTHOR_KEY,
 } from "./index.ts";
 
 const envId = EnvironmentId.make("env-team");
@@ -852,7 +855,7 @@ describe("team client-runtime state and presentation", () => {
     const charlieState = buildState(charlie);
     const bobState = buildState(bob);
 
-    // Queued run author pseudo resolution (by runId or msg:<messageId>).
+    // Queued run author pseudo resolution: shows colleague pseudo, hides thread creator's own queued message.
     expect(
       resolveTeamQueuedRunAuthorPseudo({
         teamState: bobState,
@@ -868,6 +871,13 @@ describe("team client-runtime state and presentation", () => {
         userMessageId: "msg-charlie-queued",
       }),
     ).toBe("charlie");
+    expect(
+      resolveTeamQueuedRunAuthorPseudo({
+        teamState: bobState,
+        threadId: bobThreadId,
+        runId: "run-bob-active",
+      }),
+    ).toBeNull();
 
     // Alice (owner) on Bob's thread: cannot Send now / steer, DOES get explicit admin Interrupt!
     expect(
@@ -1052,13 +1062,15 @@ describe("team client-runtime state and presentation", () => {
     });
     expect(bobAfterRemove.queuedMessageNotifications).toHaveLength(0);
 
-    // Queued run management: Charlie can manage his own queued message, not Alice's.
+    // Queued run management: Charlie (modo) can edit his own queued message, cancel Alice's (not edit),
+    // and Alice (owner) can edit/cancel any.
     expect(
       canCurrentMemberManageQueuedRun({
         teamState: charlieState,
         threadId: bobThreadId,
         runId: "run-unattributed",
         userMessageId: "msg-charlie-queued",
+        action: "edit",
       }),
     ).toBe(true);
     expect(
@@ -1066,14 +1078,167 @@ describe("team client-runtime state and presentation", () => {
         teamState: charlieState,
         threadId: bobThreadId,
         runId: "run-alice-queued",
+        action: "edit",
       }),
     ).toBe(false);
+    expect(
+      canCurrentMemberManageQueuedRun({
+        teamState: charlieState,
+        threadId: bobThreadId,
+        runId: "run-alice-queued",
+        action: "cancel",
+      }),
+    ).toBe(true);
     expect(
       canCurrentMemberManageQueuedRun({
         teamState: aliceState,
         threadId: bobThreadId,
         runId: "run-unattributed",
         userMessageId: "msg-charlie-queued",
+        action: "edit",
+      }),
+    ).toBe(true);
+    // Timeline revert permissions: regular only own tail; modo delete_only on colleagues; owner edit_and_delete.
+    const timelineMessages = [
+      { id: "msg-1", runId: "run-bob-active" },
+      { id: "msg-2", runId: "run-alice-queued" },
+    ];
+    expect(
+      resolveTeamTimelineRevertPermissions({
+        teamState: bobState,
+        threadId: bobThreadId,
+        messages: timelineMessages,
+      }),
+    ).toEqual(
+      new Map([
+        ["msg-1", "none"],
+        ["msg-2", "none"],
+      ]),
+    );
+    expect(
+      resolveTeamTimelineRevertPermissions({
+        teamState: charlieState,
+        threadId: bobThreadId,
+        messages: timelineMessages,
+      }),
+    ).toEqual(
+      new Map([
+        ["msg-1", "delete_only"],
+        ["msg-2", "delete_only"],
+      ]),
+    );
+    expect(
+      resolveTeamTimelineRevertPermissions({
+        teamState: aliceState,
+        threadId: bobThreadId,
+        messages: timelineMessages,
+      }),
+    ).toEqual(
+      new Map([
+        ["msg-1", "edit_and_delete"],
+        ["msg-2", "edit_and_delete"],
+      ]),
+    );
+
+    // Sidebar filters: hiding followed threads in unread/mine and excluding authors/scheduled in all view.
+    const aliceColleagueThreadId = ThreadId.make("thread-alice-colleague");
+    const scheduledThreadId = ThreadId.make("thread-scheduled-all");
+    const bobWithFollow = applyTeamStreamEvent(bobState, {
+      version: 1,
+      type: "threadFollowChanged",
+      payload: {
+        threadId: aliceColleagueThreadId,
+        memberId: bobId,
+        isFollowing: true,
+      },
+    });
+    const bobWithColleagueAndScheduled = applyTeamStreamEvent(
+      applyTeamStreamEvent(bobWithFollow, {
+        version: 1,
+        type: "threadAttributed",
+        payload: {
+          threadId: aliceColleagueThreadId,
+          teamId: team.id,
+          creatorMemberId: aliceId,
+          creatorPseudo: alice.pseudo,
+          viewId: defaultView.id,
+          locked: false,
+          lockedByMemberId: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      }),
+      {
+        version: 1,
+        type: "threadAttributed",
+        payload: {
+          threadId: scheduledThreadId,
+          teamId: team.id,
+          ownerKind: "team",
+          isScheduled: true,
+          creatorMemberId: null,
+          creatorPseudo: null,
+          viewId: defaultView.id,
+          locked: false,
+          lockedByMemberId: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+        },
+      },
+    );
+    const filterTeamStates = new Map([[envId, bobWithColleagueAndScheduled]]);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: aliceColleagueThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: false,
+        includeFollowedThreads: true,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: aliceColleagueThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: false,
+        includeFollowedThreads: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: aliceColleagueThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: false,
+        unreadOnly: true,
+        hasUnreadLatestEvent: true,
+        includeFollowedThreads: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: aliceColleagueThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: true,
+        excludedAuthorKeys: new Set([aliceId]),
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: scheduledThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: true,
+        excludedAuthorKeys: new Set([TEAM_SCHEDULED_THREADS_AUTHOR_KEY]),
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowThreadInTeamFilter({
+        environmentId: envId,
+        threadId: scheduledThreadId,
+        teamStates: filterTeamStates,
+        showColleaguesThreads: true,
+        excludedAuthorKeys: new Set([aliceId]),
       }),
     ).toBe(true);
 
@@ -2900,5 +3065,121 @@ describe("team client-runtime state and presentation", () => {
         },
       }),
     ).toBe("alan");
+  });
+
+  it("tracks queued-run edit locks in team state and hides Send now from creator during colleague active turns", () => {
+    const aliceId = TeamMemberId.make("member-lock-alice");
+    const bobId = TeamMemberId.make("member-lock-bob");
+    const lockThreadId = ThreadId.make("thread-lock-1");
+    let aliceState = applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
+      version: 1,
+      type: "snapshot",
+      payload: {
+        team,
+        currentMember: { ...alice, id: aliceId },
+        members: [
+          { ...alice, id: aliceId },
+          { ...bob, id: bobId },
+        ],
+        views: [defaultView],
+        invites: [],
+        threadAttributions: [
+          {
+            threadId: lockThreadId,
+            teamId,
+            creatorMemberId: aliceId,
+            creatorPseudo: alice.pseudo,
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        followedThreadIds: [],
+        latestTurnAttributions: [
+          {
+            turnId: "run-bob-active",
+            threadId: lockThreadId,
+            authorMemberId: bobId,
+            authorPseudo: bob.pseudo,
+            createdAt: "2026-01-01T00:01:00.000Z",
+          },
+        ],
+      },
+    });
+
+    // Alice created the thread, but Bob owns the running turn -> Alice cannot Send now / steer.
+    expect(
+      canCurrentMemberPromoteQueuedRun({
+        teamState: aliceState,
+        threadId: lockThreadId,
+        activeRunId: "run-bob-active",
+      }),
+    ).toBe(false);
+    // Once idle (no active run), Alice (creator) can promote again.
+    expect(
+      canCurrentMemberPromoteQueuedRun({
+        teamState: aliceState,
+        threadId: lockThreadId,
+      }),
+    ).toBe(true);
+
+    // Bob's lock is visible to Alice; Alice's own lock resolves to null.
+    aliceState = applyTeamStreamEvent(aliceState, {
+      version: 1,
+      type: "queuedRunEditLockChanged",
+      payload: {
+        threadId: lockThreadId,
+        runId: "run-q-1",
+        lock: {
+          threadId: lockThreadId,
+          runId: "run-q-1",
+          memberId: bobId,
+          pseudo: bob.pseudo,
+          lockedAt: "2026-01-01T00:02:00.000Z",
+        },
+      },
+    });
+    expect(
+      resolveTeamQueuedRunEditLock({
+        teamState: aliceState,
+        threadId: lockThreadId,
+        runId: "run-q-1",
+      })?.pseudo,
+    ).toBe("bob");
+    aliceState = applyTeamStreamEvent(aliceState, {
+      version: 1,
+      type: "queuedRunEditLockChanged",
+      payload: {
+        threadId: lockThreadId,
+        runId: "run-q-2",
+        lock: {
+          threadId: lockThreadId,
+          runId: "run-q-2",
+          memberId: aliceId,
+          pseudo: alice.pseudo,
+          lockedAt: "2026-01-01T00:02:00.000Z",
+        },
+      },
+    });
+    expect(
+      resolveTeamQueuedRunEditLock({
+        teamState: aliceState,
+        threadId: lockThreadId,
+        runId: "run-q-2",
+      }),
+    ).toBeNull();
+    aliceState = applyTeamStreamEvent(aliceState, {
+      version: 1,
+      type: "queuedRunEditLockChanged",
+      payload: { threadId: lockThreadId, runId: "run-q-1", lock: null },
+    });
+    expect(
+      resolveTeamQueuedRunEditLock({
+        teamState: aliceState,
+        threadId: lockThreadId,
+        runId: "run-q-1",
+      }),
+    ).toBeNull();
   });
 });

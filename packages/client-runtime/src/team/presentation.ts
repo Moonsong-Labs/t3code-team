@@ -12,6 +12,7 @@ import {
   canMemberPromoteTeamQueuedRun,
   canMemberReadTeamView,
   canMemberRespondToTeamRuntimeRequest,
+  canMemberRollbackTeamThreadTurn,
   canMemberSteerActiveTeamTurn,
   canToggleTeamThreadLock,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -41,6 +42,9 @@ import {
   type TeamNotificationSoundPreset,
   type TeamProjectAssignment,
   type TeamProvider,
+  type TeamQueuedRunAction,
+  type TeamQueuedRunEditLock,
+  type TeamRollbackPermission,
   type TeamScheduledTaskMeta,
   type TeamScheduledTaskAction,
   type TeamThreadAttribution,
@@ -243,17 +247,35 @@ function isTeamThreadLastTurnAuthor(input: {
   );
 }
 
+export const TEAM_SCHEDULED_THREADS_AUTHOR_KEY = "__scheduled__";
+
+function isTeamScheduledThreadAttribution(
+  attribution: Pick<TeamThreadAttribution, "isScheduled" | "ownerKind" | "creatorMemberId">,
+): boolean {
+  return attribution.isScheduled === true || isTeamOwnedThreadAttribution(attribution);
+}
+
+function resolveTeamThreadAuthorFilterKey(
+  attribution: Pick<TeamThreadAttribution, "isScheduled" | "ownerKind" | "creatorMemberId">,
+): string | null {
+  if (isTeamScheduledThreadAttribution(attribution)) {
+    return TEAM_SCHEDULED_THREADS_AUTHOR_KEY;
+  }
+  return attribution.creatorMemberId;
+}
+
 /**
  * Returns true when the current user is eligible to see unread/Done indicators and bold
  * title emphasis for a thread: non-team threads, unattributed legacy threads, the thread
- * author, the author of the last turn, or explicit followers.
+ * author, the author of the last turn, or (unless excluded) explicit followers.
  */
 export function isTeamThreadUnreadIndicatorEligible(input: {
   readonly teamState: TeamEnvironmentState | null | undefined;
   readonly threadId: ThreadId;
   readonly latestRunId?: string | null | undefined;
+  readonly includeFollowedThreads?: boolean | undefined;
 }): boolean {
-  const { teamState, threadId, latestRunId } = input;
+  const { teamState, threadId, latestRunId, includeFollowedThreads = true } = input;
   if (!teamState || teamState.team === null) {
     return true;
   }
@@ -269,7 +291,7 @@ export function isTeamThreadUnreadIndicatorEligible(input: {
   return (
     (attribution.creatorMemberId !== null &&
       attribution.creatorMemberId === teamState.currentMember.id) ||
-    teamState.followedThreadIds.has(threadId) ||
+    (includeFollowedThreads && teamState.followedThreadIds.has(threadId)) ||
     isTeamThreadLastTurnAuthor({ teamState, threadId, latestRunId })
   );
 }
@@ -283,6 +305,7 @@ export function isTeamUserOrFollowedThread(input: {
   readonly threadId: ThreadId;
   readonly teamStates: ReadonlyMap<EnvironmentId, TeamEnvironmentState>;
   readonly latestRunId?: string | null | undefined;
+  readonly includeFollowedThreads?: boolean | undefined;
 }): boolean {
   const teamState =
     resolveOwningTeamEnvironment(input)?.teamState ??
@@ -291,13 +314,13 @@ export function isTeamUserOrFollowedThread(input: {
     teamState,
     threadId: input.threadId,
     latestRunId: input.latestRunId,
+    includeFollowedThreads: input.includeFollowedThreads,
   });
 }
 
 /**
  * Evaluates whether a thread should appear in the sidebar given the user's
- * colleagues-thread and unread-only toggles. When `unreadOnly` is active, only
- * threads owned or followed by the user whose latest event is unread remain visible.
+ * colleagues-thread, unread-only, followed-threads, and all-threads author filters.
  */
 export function shouldShowThreadInTeamFilter(input: {
   readonly environmentId: EnvironmentId;
@@ -307,6 +330,8 @@ export function shouldShowThreadInTeamFilter(input: {
   readonly unreadOnly?: boolean;
   readonly hasUnreadLatestEvent?: boolean;
   readonly latestRunId?: string | null | undefined;
+  readonly includeFollowedThreads?: boolean | undefined;
+  readonly excludedAuthorKeys?: ReadonlySet<string> | undefined;
 }): boolean {
   if (input.unreadOnly) {
     return input.hasUnreadLatestEvent === true && isTeamUserOrFollowedThread(input);
@@ -317,16 +342,21 @@ export function shouldShowThreadInTeamFilter(input: {
   if (!teamState || teamState.team === null || teamState.currentMember === null) {
     return true;
   }
-  if (input.showColleaguesThreads) {
-    return true;
-  }
   const attribution = teamState.attributionByThreadId.get(input.threadId);
+  if (input.showColleaguesThreads) {
+    if (!input.excludedAuthorKeys || input.excludedAuthorKeys.size === 0 || !attribution) {
+      return true;
+    }
+    const authorKey = resolveTeamThreadAuthorFilterKey(attribution);
+    return authorKey === null || !input.excludedAuthorKeys.has(authorKey);
+  }
   if (!attribution) {
     return true;
   }
+  const includeFollowed = input.includeFollowedThreads ?? true;
   return (
     attribution.creatorMemberId === teamState.currentMember.id ||
-    teamState.followedThreadIds.has(input.threadId) ||
+    (includeFollowed && teamState.followedThreadIds.has(input.threadId)) ||
     teamState.pinnedByThreadId.has(input.threadId) ||
     isTeamThreadLastTurnAuthor({
       teamState,
@@ -563,20 +593,60 @@ function resolveTurnAttribution(input: {
   return undefined;
 }
 
+/**
+ * Returns the author's pseudo for a queued message when its author differs from the thread
+ * creator (or for team automation / team-owned threads). Returns null when the queued message
+ * was authored by the thread creator themselves.
+ */
 export function resolveTeamQueuedRunAuthorPseudo(input: {
   readonly teamState: TeamEnvironmentState | null | undefined;
   readonly threadId: ThreadId;
   readonly runId: string;
   readonly userMessageId?: string | null | undefined;
+  readonly context?:
+    | {
+        readonly guest?: unknown;
+        readonly teamAuthor?:
+          | {
+              readonly memberId: string;
+              readonly pseudo: string;
+              readonly threadCreatorPseudo?: string | undefined;
+            }
+          | undefined;
+      }
+    | undefined;
 }): string | null {
-  const { teamState, threadId, runId, userMessageId } = input;
-  if (!teamState || teamState.team === null) return null;
+  const { teamState, threadId, runId, userMessageId, context } = input;
+  if (context?.guest !== undefined) return null;
+  if (!teamState || teamState.team === null) {
+    return context?.teamAuthor?.threadCreatorPseudo !== undefined
+      ? context.teamAuthor.pseudo
+      : null;
+  }
   const turn = resolveTurnAttribution({ teamState, threadId, runId, userMessageId });
-  if (!turn) return null;
-  if (turn.authorKind === "team_automation" || turn.authorMemberId === null) {
+  if (turn && (turn.authorKind === "team_automation" || turn.authorMemberId === null)) {
     return teamState.team.name;
   }
-  return teamState.memberById.get(turn.authorMemberId)?.pseudo ?? turn.authorPseudo;
+  let authorMemberId: string | null = null;
+  let authorPseudo: string | null = null;
+  if (turn && turn.authorMemberId !== null) {
+    authorMemberId = turn.authorMemberId;
+    authorPseudo = teamState.memberById.get(turn.authorMemberId)?.pseudo ?? turn.authorPseudo;
+  } else if (context?.teamAuthor !== undefined) {
+    authorMemberId = context.teamAuthor.memberId;
+    authorPseudo =
+      teamState.memberById.get(context.teamAuthor.memberId as TeamMemberId)?.pseudo ??
+      context.teamAuthor.pseudo;
+  }
+  if (authorPseudo === null) return null;
+  const attribution = teamState.attributionByThreadId.get(threadId);
+  if (attribution !== undefined) {
+    if (attribution.creatorMemberId !== null && attribution.creatorMemberId === authorMemberId) {
+      return null;
+    }
+    return authorPseudo;
+  }
+  return context?.teamAuthor?.threadCreatorPseudo !== undefined ? authorPseudo : null;
 }
 
 /**
@@ -663,13 +733,47 @@ function resolveActiveTurnAuthorKindForClient(input: {
   );
 }
 
+function resolveActiveTurnAuthorMemberIdForClient(input: {
+  readonly teamState: TeamEnvironmentState;
+  readonly threadId: ThreadId;
+  readonly activeRunId?: string | null | undefined;
+  readonly activeUserMessageId?: string | null | undefined;
+  readonly activeMessageContextAuthorMemberId?: string | null | undefined;
+}): TeamMemberId | null {
+  if (
+    (input.activeRunId === undefined || input.activeRunId === null) &&
+    (input.activeUserMessageId === undefined || input.activeUserMessageId === null)
+  ) {
+    return null;
+  }
+  const activeTurn = resolveTurnAttribution({
+    teamState: input.teamState,
+    threadId: input.threadId,
+    runId: input.activeRunId,
+    userMessageId: input.activeUserMessageId,
+  });
+  if (activeTurn) {
+    return activeTurn.authorKind === "team_automation" ? null : activeTurn.authorMemberId;
+  }
+  return input.activeMessageContextAuthorMemberId
+    ? (input.activeMessageContextAuthorMemberId as TeamMemberId)
+    : null;
+}
+
 export function canCurrentMemberSteerActiveTurn(input: {
   readonly teamState: TeamEnvironmentState | null | undefined;
   readonly threadId: ThreadId;
   readonly activeRunId?: string | null | undefined;
   readonly activeUserMessageId?: string | null | undefined;
+  readonly activeMessageContextAuthorMemberId?: string | null | undefined;
 }): boolean {
-  const { teamState, threadId, activeRunId, activeUserMessageId } = input;
+  const {
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  } = input;
   if (!teamState || teamState.team === null) return true;
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
   if (attribution === null) return true;
@@ -680,12 +784,20 @@ export function canCurrentMemberSteerActiveTurn(input: {
     activeRunId,
     activeUserMessageId,
   });
+  const activeTurnAuthorMemberId = resolveActiveTurnAuthorMemberIdForClient({
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  });
   return canMemberSteerActiveTeamTurn({
     teamType: teamState.team.teamType,
     member: teamState.currentMember,
     attribution,
     view,
     activeTurnAuthorKind,
+    activeTurnAuthorMemberId,
   });
 }
 
@@ -694,8 +806,15 @@ export function canCurrentMemberPromoteQueuedRun(input: {
   readonly threadId: ThreadId;
   readonly activeRunId?: string | null | undefined;
   readonly activeUserMessageId?: string | null | undefined;
+  readonly activeMessageContextAuthorMemberId?: string | null | undefined;
 }): boolean {
-  const { teamState, threadId, activeRunId, activeUserMessageId } = input;
+  const {
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  } = input;
   if (!teamState || teamState.team === null) return true;
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
   if (attribution === null) return true;
@@ -706,12 +825,20 @@ export function canCurrentMemberPromoteQueuedRun(input: {
     activeRunId,
     activeUserMessageId,
   });
+  const activeTurnAuthorMemberId = resolveActiveTurnAuthorMemberIdForClient({
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  });
   return canMemberPromoteTeamQueuedRun({
     teamType: teamState.team.teamType,
     member: teamState.currentMember,
     attribution,
     view,
     activeTurnAuthorKind,
+    activeTurnAuthorMemberId,
   });
 }
 
@@ -810,20 +937,127 @@ export function canCurrentMemberManageQueuedRun(input: {
   readonly threadId: ThreadId;
   readonly runId: string;
   readonly userMessageId?: string | null | undefined;
+  readonly activeRunId?: string | null | undefined;
+  readonly activeUserMessageId?: string | null | undefined;
+  readonly activeMessageContextAuthorMemberId?: string | null | undefined;
+  readonly action?: TeamQueuedRunAction | undefined;
+  readonly context?:
+    | {
+        readonly teamAuthor?: { readonly memberId: string } | undefined;
+      }
+    | undefined;
 }): boolean {
-  const { teamState, threadId, runId, userMessageId } = input;
+  const {
+    teamState,
+    threadId,
+    runId,
+    userMessageId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+    action = "edit",
+    context,
+  } = input;
   if (!teamState || teamState.team === null) return true;
   const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
   if (attribution === null) return true;
   const view = resolveTeamThreadView({ teamState, threadId });
   const queuedTurn = resolveTurnAttribution({ teamState, threadId, runId, userMessageId });
+  const queuedRunAuthorMemberId: TeamMemberId | null =
+    queuedTurn !== undefined
+      ? queuedTurn.authorMemberId
+      : context?.teamAuthor?.memberId !== undefined
+        ? (context.teamAuthor.memberId as TeamMemberId)
+        : null;
+  const activeTurnAuthorMemberId = resolveActiveTurnAuthorMemberIdForClient({
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  });
   return canMemberManageTeamQueuedRun({
     teamType: teamState?.team?.teamType,
     member: teamState.currentMember,
     attribution,
     view,
-    queuedRunAuthorMemberId: queuedTurn?.authorMemberId ?? null,
+    queuedRunAuthorMemberId,
+    activeTurnAuthorMemberId,
+    action,
   });
+}
+
+export function resolveTeamQueuedRunEditLock(input: {
+  readonly teamState: TeamEnvironmentState | null | undefined;
+  readonly threadId: ThreadId;
+  readonly runId: string;
+}): TeamQueuedRunEditLock | null {
+  const { teamState, threadId, runId } = input;
+  if (!teamState || teamState.team === null) return null;
+  const lock = teamState.queuedRunEditLockByRunKey?.get(`${threadId}:${runId}`) ?? null;
+  if (lock === null) return null;
+  if (teamState.currentMember !== null && lock.memberId === teamState.currentMember.id) {
+    return null;
+  }
+  const latestPseudo = teamState.memberById.get(lock.memberId)?.pseudo ?? lock.pseudo;
+  return latestPseudo === lock.pseudo ? lock : { ...lock, pseudo: latestPseudo };
+}
+
+export function resolveTeamTimelineRevertPermissions(input: {
+  readonly teamState: TeamEnvironmentState | null | undefined;
+  readonly threadId: ThreadId | null | undefined;
+  readonly messages: ReadonlyArray<{
+    readonly id: string;
+    readonly runId?: string | null | undefined;
+    readonly context?:
+      | {
+          readonly guest?: unknown;
+          readonly teamAuthor?: { readonly memberId: string } | undefined;
+        }
+      | undefined;
+  }>;
+}): ReadonlyMap<string, TeamRollbackPermission> | null {
+  const { teamState, threadId, messages } = input;
+  if (!teamState || teamState.team === null || threadId == null) return null;
+  const attribution = teamState.attributionByThreadId.get(threadId) ?? null;
+  if (attribution === null) return null;
+  const view = resolveTeamThreadView({ teamState, threadId });
+  const currentMember = teamState.currentMember;
+  const permissions = new Map<string, TeamRollbackPermission>();
+  let allSubsequentAuthoredByCurrentMember = currentMember !== null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    let authorMemberId: string | null = null;
+    if (message.context?.guest === undefined) {
+      if (message.context?.teamAuthor?.memberId !== undefined) {
+        authorMemberId = message.context.teamAuthor.memberId;
+      } else {
+        const turn = resolveTurnAttribution({
+          teamState,
+          threadId,
+          runId: message.runId,
+          userMessageId: message.id,
+        });
+        if (turn && turn.authorKind !== "team_automation" && turn.authorMemberId !== null) {
+          authorMemberId = turn.authorMemberId;
+        }
+      }
+    }
+    if (currentMember === null || authorMemberId !== currentMember.id) {
+      allSubsequentAuthoredByCurrentMember = false;
+    }
+    permissions.set(
+      message.id,
+      canMemberRollbackTeamThreadTurn({
+        teamType: teamState.team.teamType,
+        member: currentMember,
+        attribution,
+        view,
+        allAffectedTurnsAuthoredByMember: allSubsequentAuthoredByCurrentMember,
+      }),
+    );
+  }
+  return permissions;
 }
 
 export interface TeamThreadTurnControls {

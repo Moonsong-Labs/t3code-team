@@ -72,6 +72,14 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 vi.mock(import("../../state/team"), async (importOriginal) => ({
   ...(await importOriginal()),
   useTeamEnvironmentState: (() => state.teamState) as never,
+  useTeamThreadLocation: (() =>
+    state.teamState
+      ? {
+          teamState: state.teamState,
+          teamEnvironmentId: "environment:local",
+          threadId: "thread:test",
+        }
+      : null) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -345,4 +353,149 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("enforces queued edit/delete/send-now RBAC for regular, modo, and active turn author, and hides author when it matches thread creator", async () => {
+  setup();
+  const { applyTeamStreamEvent, EMPTY_TEAM_ENVIRONMENT_STATE } =
+    await import("@t3tools/client-runtime/team");
+  const { ALL_TEAM_ROLES, TeamId, TeamMemberId, TeamViewId } = await import("@t3tools/contracts");
+  const teamId = TeamId.make("team:rbac");
+  const viewId = TeamViewId.make("view:rbac");
+  const bobId = TeamMemberId.make("member:bob-creator");
+  const charlieId = TeamMemberId.make("member:charlie-modo");
+  const eveId = TeamMemberId.make("member:eve-regular");
+  const mkMember = (id: typeof bobId, pseudo: string, role: "regular" | "modo") => ({
+    id,
+    teamId,
+    pseudo: pseudo as never,
+    role,
+    status: "active" as const,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const bob = mkMember(bobId, "bob", "regular");
+  const charlie = mkMember(charlieId, "charlie", "modo");
+  const eve = mkMember(eveId, "eve", "regular");
+  const makeState = (currentMember: typeof bob) =>
+    applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
+      version: 1,
+      type: "snapshot",
+      payload: {
+        team: {
+          creatorMemberId: null,
+          teamType: "professional",
+          id: teamId,
+          name: "RBAC Team",
+          defaultViewId: viewId,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        currentMember,
+        members: [bob, charlie, eve],
+        views: [
+          {
+            id: viewId,
+            teamId,
+            name: "Default",
+            description: null,
+            isDefault: true,
+            readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            postRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        invites: [],
+        threadAttributions: [
+          {
+            threadId: ThreadId.make("thread:test"),
+            teamId,
+            creatorMemberId: bobId,
+            creatorPseudo: bob.pseudo,
+            viewId,
+            locked: false,
+            lockedByMemberId: null,
+            createdAt: "2026-01-01T00:00:01.000Z",
+          },
+        ],
+        followedThreadIds: [],
+        latestTurnAttributions: [
+          {
+            turnId: "run:active-eve",
+            threadId: ThreadId.make("thread:test"),
+            authorMemberId: eveId,
+            authorPseudo: eve.pseudo,
+            createdAt: "2026-01-01T00:00:02.000Z",
+          },
+          {
+            turnId: "run:queued-bob",
+            threadId: ThreadId.make("thread:test"),
+            authorMemberId: bobId,
+            authorPseudo: bob.pseudo,
+            createdAt: "2026-01-01T00:00:03.000Z",
+          },
+        ],
+      },
+    });
+
+  state.workflow = {
+    activeRun: { id: "run:active-eve", userMessageId: "message:active-eve" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued-bob", userMessageId: "message:queued-bob" },
+        text: "Queued by creator Bob",
+        attachments: [],
+      },
+    ],
+  };
+
+  // Modo (Charlie) on Bob's queued message: sees Remove, does NOT see Edit or Send now; creator's own queued message omits author label.
+  state.teamState = makeState(charlie);
+  await using screen = await renderQueue();
+  expect(screen.getByTestId("team-queued-author").query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Edit queued message" }).query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Remove queued message" })).toBeVisible();
+  expect(screen.getByTestId("queued-send-now-button").query()).toBeNull();
+
+  // Active turn author (Eve, regular) on Bob's queued message: sees Edit, Remove, AND Send now!
+  state.teamState = makeState(eve);
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+  await expect.element(screen.getByRole("button", { name: "Edit queued message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Remove queued message" })).toBeVisible();
+  await expect.element(screen.getByTestId("queued-send-now-button")).toBeVisible();
+
+  // Thread creator (Bob) while Eve runs the active turn: can Edit & Remove his own queued message,
+  // but CANNOT Send now into Eve's active turn.
+  state.teamState = makeState(bob);
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+  await expect.element(screen.getByRole("button", { name: "Edit queued message" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Remove queued message" })).toBeVisible();
+  expect(screen.getByTestId("queued-send-now-button").query()).toBeNull();
+
+  // While Bob holds the edit lock on run:queued-bob, Eve (who has canEdit) sees a disabled Lock icon
+  // with hover/aria tooltip "Currently being edited by bob", while Remove stays enabled.
+  state.teamState = applyTeamStreamEvent(makeState(eve), {
+    version: 1,
+    type: "queuedRunEditLockChanged",
+    payload: {
+      threadId: ThreadId.make("thread:test"),
+      runId: "run:queued-bob",
+      lock: {
+        threadId: ThreadId.make("thread:test"),
+        runId: "run:queued-bob",
+        memberId: bobId,
+        pseudo: bob.pseudo,
+        lockedAt: "2026-01-01T00:05:00.000Z",
+      },
+    },
+  });
+  await screen.rerender(<QueuedRunsControl {...baseProps} />);
+  expect(screen.getByRole("button", { name: "Edit queued message" }).query()).toBeNull();
+  const lockButton = screen.getByTestId("queued-edit-locked-button");
+  await expect.element(lockButton).toBeVisible();
+  await expect.element(lockButton).toBeDisabled();
+  await expect.element(lockButton).toHaveAttribute("aria-label", "Currently being edited by bob");
+  await expect.element(screen.getByRole("button", { name: "Remove queued message" })).toBeEnabled();
 });

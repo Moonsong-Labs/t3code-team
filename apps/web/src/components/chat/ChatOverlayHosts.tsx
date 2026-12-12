@@ -205,6 +205,7 @@ export function BranchRestoreConfirmHost(props: {
 interface PendingRevert {
   readonly turnCount: number;
   readonly messageId: MessageId;
+  readonly deleteOnly?: boolean;
 }
 
 const revertConfirmAtom = makeThreadOverlayAtom<PendingRevert>("revert-confirm");
@@ -223,7 +224,12 @@ export function RevertConfirmHost(props: {
     "checkpoints" | "checkpointScopes"
   > | null;
   readonly worktreePath: string | null;
-  readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
+  readonly onConfirm: (
+    turnCount: number,
+    messageId: MessageId,
+    restoreFiles: boolean,
+    deleteOnly?: boolean,
+  ) => void;
 }) {
   const pending = useThreadOverlay(revertConfirmAtom, props.threadKey);
   const checkpoint =
@@ -249,8 +255,13 @@ export function RevertConfirmHost(props: {
   const confirm = (restoreFiles: boolean) => {
     if (pending === null || (restoreFiles && fileRestore === null)) return;
     closeThreadOverlay(revertConfirmAtom);
-    props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
+    if (pending.deleteOnly) {
+      props.onConfirm(pending.turnCount, pending.messageId, restoreFiles, true);
+    } else {
+      props.onConfirm(pending.turnCount, pending.messageId, restoreFiles);
+    }
   };
+  const deleteOnly = pending?.deleteOnly === true;
   return (
     <AlertDialog
       open={pending !== null}
@@ -261,10 +272,23 @@ export function RevertConfirmHost(props: {
       <AlertDialogPopup>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            <T>Edit from here?</T>
+            {deleteOnly ? <T>Delete from here?</T> : <T>Edit from here?</T>}
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {fileRestore === "repositories" ? (
+            {deleteOnly ? (
+              fileRestore === "repositories" ? (
+                <T>
+                  Delete this message and later turns from the chat. “Revert repositories too” also
+                  undoes edits in this thread’s repository worktrees. Files in the project folder
+                  itself stay as they are.
+                </T>
+              ) : (
+                <T>
+                  Delete this message and later turns from the chat. “Revert files too” also undoes
+                  edits made after this checkpoint.
+                </T>
+              )
+            ) : fileRestore === "repositories" ? (
               <T>
                 Rewind chat to before this message. Your prompt and attachments return to the
                 composer. “Revert repositories too” also undoes your own edits in this thread’s

@@ -56,13 +56,43 @@ import { environmentSummaries } from "./presentation";
 
 const SHOW_COLLEAGUES_THREADS_STORAGE_KEY = "t3code:team:show-colleagues-threads";
 const SHOW_UNREAD_THREADS_ONLY_STORAGE_KEY = "t3code:team:show-unread-threads-only";
+const SHOW_FOLLOWED_THREADS_STORAGE_KEY = "t3code:team:show-followed-threads";
+const ALL_THREADS_EXCLUDED_AUTHORS_STORAGE_KEY = "t3code:team:all-threads-excluded-authors";
 
-function readStoredBoolean(key: string): boolean {
-  if (typeof window === "undefined") return false;
+function readStoredBoolean(key: string, defaultValue = false): boolean {
+  if (typeof window === "undefined") return defaultValue;
   try {
-    return window.localStorage.getItem(key) === "true";
+    const raw = window.localStorage.getItem(key);
+    if (raw === null) return defaultValue;
+    return raw === "true";
   } catch {
-    return false;
+    return defaultValue;
+  }
+}
+
+function readStoredStringSet(key: string): ReadonlySet<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((entry): entry is string => typeof entry === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeStoredStringSet(key: string, values: ReadonlySet<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (values.size === 0) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    window.localStorage.setItem(key, JSON.stringify([...values]));
+  } catch {
+    // Ignore storage quota or private-mode errors.
   }
 }
 
@@ -89,6 +119,14 @@ const showUnreadThreadsOnlyAtom = Atom.make(initialUnreadOnly).pipe(
   Atom.keepAlive,
   Atom.withLabel("team:show-unread-threads-only"),
 );
+
+const showFollowedThreadsAtom = Atom.make(
+  readStoredBoolean(SHOW_FOLLOWED_THREADS_STORAGE_KEY, true),
+).pipe(Atom.keepAlive, Atom.withLabel("team:show-followed-threads"));
+
+const excludedAllThreadsAuthorsAtom = Atom.make<ReadonlySet<string>>(
+  readStoredStringSet(ALL_THREADS_EXCLUDED_AUTHORS_STORAGE_KEY),
+).pipe(Atom.keepAlive, Atom.withLabel("team:all-threads-excluded-authors"));
 
 export function useShowColleaguesThreads(): boolean {
   return useAtomValue(showColleaguesThreadsAtom);
@@ -161,6 +199,46 @@ export function toggleShowUnreadThreadsOnly(): boolean {
   const next = !appAtomRegistry.get(showUnreadThreadsOnlyAtom);
   setShowUnreadThreadsOnly(next);
   return next;
+}
+
+export function useShowFollowedThreads(): boolean {
+  return useAtomValue(showFollowedThreadsAtom);
+}
+
+export function setShowFollowedThreads(next: boolean): void {
+  appAtomRegistry.set(showFollowedThreadsAtom, next);
+  writeStoredBoolean(SHOW_FOLLOWED_THREADS_STORAGE_KEY, next);
+}
+
+export function toggleShowFollowedThreads(): boolean {
+  const next = !appAtomRegistry.get(showFollowedThreadsAtom);
+  setShowFollowedThreads(next);
+  return next;
+}
+
+export function useExcludedAllThreadsAuthors(): ReadonlySet<string> {
+  return useAtomValue(excludedAllThreadsAuthorsAtom);
+}
+
+export function setExcludedAllThreadsAuthors(next: ReadonlySet<string>): void {
+  const copy = new Set(next);
+  appAtomRegistry.set(excludedAllThreadsAuthorsAtom, copy);
+  writeStoredStringSet(ALL_THREADS_EXCLUDED_AUTHORS_STORAGE_KEY, copy);
+}
+
+export function toggleAllThreadsAuthorExcluded(authorKey: string): void {
+  const current = appAtomRegistry.get(excludedAllThreadsAuthorsAtom);
+  const next = new Set(current);
+  if (next.has(authorKey)) {
+    next.delete(authorKey);
+  } else {
+    next.add(authorKey);
+  }
+  setExcludedAllThreadsAuthors(next);
+}
+
+export function resetAllThreadsAuthorFilter(): void {
+  setExcludedAllThreadsAuthors(new Set());
 }
 
 export const teamEnvironment = createTeamEnvironmentAtoms(connectionAtomRuntime);

@@ -16,6 +16,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
+import { resolveTeamTimelineRevertPermissions } from "@t3tools/client-runtime/team";
 import { threadEnvironment } from "../../state/threads";
 import { useTeamEnvironmentState, useTeamThreadLocation } from "../../state/team";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -339,7 +340,11 @@ interface MessagesTimelineProps {
   supportsConversationRollback: boolean;
   threadStartCheckpointAvailable?: boolean;
   availableRevertTurnCounts?: ReadonlyMap<RunId | null, number> | undefined;
-  onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
+  onRevertToTurnCount: (
+    targetTurnCount: number,
+    messageId: MessageId,
+    options?: { readonly deleteOnly?: boolean },
+  ) => void;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
   onRunShellCommand?: (command: string) => void;
@@ -1361,6 +1366,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const localUserMessages = timelineEntries.flatMap((entry) =>
+    entry.kind === "message" &&
+    entry.message.role === "user" &&
+    entry.projectedItem?.visibility !== "inherited"
+      ? [entry.message]
+      : [],
+  );
+  const revertPermissionByMessageId = resolveTeamTimelineRevertPermissions({
+    teamState: timelineTeamState,
+    threadId: citationThreadRef?.threadId ?? null,
+    messages: localUserMessages,
+  });
   const sharedState: TimelineRowSharedState = {
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
@@ -1380,6 +1397,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runs,
     activeThreadEnvironmentId,
     onRevertToTurnCount,
+    revertPermissionByMessageId,
     onRunShellCommand,
     findActive,
     onImageExpand,

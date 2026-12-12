@@ -318,6 +318,7 @@ const RPC_AGGREGATES = {
   [TEAM_WS_METHODS.teamDeleteView]: "team",
   [TEAM_WS_METHODS.teamSetThreadView]: "team",
   [TEAM_WS_METHODS.teamSetThreadLocked]: "team",
+  [TEAM_WS_METHODS.teamSetQueuedRunEditLock]: "team",
   [TEAM_WS_METHODS.teamAssignProject]: "team",
   [TEAM_WS_METHODS.teamUnassignProject]: "team",
   [TEAM_WS_METHODS.teamAttachEnvironment]: "team",
