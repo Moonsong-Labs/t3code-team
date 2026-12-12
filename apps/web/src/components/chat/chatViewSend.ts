@@ -188,6 +188,7 @@ export async function rewindToMessage(input: {
   readonly restoreFiles: boolean;
   readonly checkpoint: ReturnType<typeof findRevertCheckpoint>;
   readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly deleteOnly?: boolean;
   readonly composerHasPendingAttachments: boolean;
   readonly createAssetUrl: Parameters<
     typeof prepareRevertedMessageAttachments
@@ -205,26 +206,29 @@ export async function rewindToMessage(input: {
   }) => Promise<AtomCommandResult<unknown, unknown>>;
 }): Promise<
   | { readonly error: string; readonly prompt?: never }
-  | { readonly error: null; readonly prompt: string }
+  | { readonly error: null; readonly prompt: string | null }
 > {
-  const { message, environmentId, draftTarget } = input;
+  const { message, environmentId, draftTarget, deleteOnly = false } = input;
   try {
-    if (input.composerHasPendingAttachments) {
+    if (!deleteOnly && input.composerHasPendingAttachments) {
       throw new Error(m(msg("Wait for attachments to finish preparing before rewinding.")));
     }
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("The environment is not connected.")));
-    const files = await prepareRevertedMessageAttachments({
-      message,
-      environmentId,
-      httpBaseUrl: connection.httpBaseUrl,
-      createAssetUrl: input.createAssetUrl,
-    });
+    const files = deleteOnly
+      ? []
+      : await prepareRevertedMessageAttachments({
+          message,
+          environmentId,
+          httpBaseUrl: connection.httpBaseUrl,
+          createAssetUrl: input.createAssetUrl,
+        });
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(draftTarget);
     if (
+      !deleteOnly &&
       (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       throw new Error(
         m(msg("Make room for this message's attachments in the composer before rewinding.")),
@@ -265,6 +269,9 @@ export async function rewindToMessage(input: {
           )}`,
         ),
       });
+    }
+    if (deleteOnly) {
+      return { error: null, prompt: null };
     }
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];

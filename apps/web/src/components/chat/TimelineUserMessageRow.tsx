@@ -50,6 +50,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  Trash2Icon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -418,6 +419,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     "";
 
   const revertTurnCount = row.revertTurnCount;
+  const revertPermission = row.revertPermission ?? "edit_and_delete";
   const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
   const bodyMounted = expanded || ctx.findActive;
@@ -479,8 +481,12 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               alwaysVisible
             />
             <div className="flex items-center gap-0.5">
-              {typeof revertTurnCount === "number" && (
-                <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+              {typeof revertTurnCount === "number" && revertPermission !== "none" && (
+                <RevertUserMessageButton
+                  turnCount={revertTurnCount}
+                  messageId={row.message.id}
+                  deleteOnly={revertPermission === "delete_only"}
+                />
               )}
               <MessageCopyButton text={text} variant="ghost" />
               {promptLink !== null && (
@@ -645,6 +651,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
+  const revertPermission = row.revertPermission ?? "edit_and_delete";
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
       const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));
@@ -1010,8 +1017,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+        {typeof revertTurnCount === "number" && revertPermission !== "none" && (
+          <RevertUserMessageButton
+            turnCount={revertTurnCount}
+            messageId={row.message.id}
+            deleteOnly={revertPermission === "delete_only"}
+          />
         )}
         {copyText && (
           <MessageCopyButton
@@ -1331,9 +1342,11 @@ function UserMessageIntentMarker({
 function RevertUserMessageButton({
   turnCount,
   messageId,
+  deleteOnly = false,
 }: {
   turnCount: number;
   messageId: MessageId;
+  deleteOnly?: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const activity = use(TimelineRowActivityCtx);
@@ -1347,17 +1360,19 @@ function RevertUserMessageButton({
           size="xs"
           variant="ghost"
           disabled={activity.isRevertingCheckpoint || activity.isWorking}
-          onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
-          aria-label={gt`Edit from here`}
+          onClick={() =>
+            ctx.onRevertToTurnCount(
+              turnCount,
+              messageId,
+              deleteOnly ? { deleteOnly: true } : undefined,
+            )
+          }
+          aria-label={deleteOnly ? gt`Delete from here` : gt`Edit from here`}
         />
       }
-      label={
-        <>
-          <T>Edit from here</T>
-        </>
-      }
+      label={deleteOnly ? <T>Delete from here</T> : <T>Edit from here</T>}
     >
-      <PencilIcon className="size-3" />
+      {deleteOnly ? <Trash2Icon className="size-3" /> : <PencilIcon className="size-3" />}
     </SharedTooltipTrigger>
   );
 }

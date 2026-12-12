@@ -764,9 +764,9 @@ export function canMemberPostInTeamThread(input: {
 }
 
 /**
- * Only the thread creator may steer an active turn or promote a queued run (`Send now`).
- * Even `owner` and `admin` cannot steer/promote on someone else's thread, and nobody may
- * `Send now` / steer on team-owned threads or active automation runs.
+ * When a human turn is actively running, ONLY its author may steer or `Send now`
+ * (preventing another member—even the thread creator—from acting under the active turn's credentials).
+ * When no active turn author is known, falls back to the thread creator on unlocked member threads.
  */
 export function canMemberSteerActiveTeamTurn(input: {
   readonly teamType?: TeamType | undefined;
@@ -777,17 +777,23 @@ export function canMemberSteerActiveTeamTurn(input: {
     | undefined;
   readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
   readonly activeTurnAuthorKind?: TeamTurnAuthorKind | null | undefined;
+  readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
 }): boolean {
-  const { member, attribution, view, activeTurnAuthorKind } = input;
+  const { member, attribution, view, activeTurnAuthorKind, activeTurnAuthorMemberId } = input;
   if (!member || member.status !== "active" || !attribution) return false;
-  if (isTeamOwnedThreadAttribution(attribution)) return false;
   if (activeTurnAuthorKind === "team_automation") return false;
-  if (attribution.creatorMemberId !== member.id) return false;
   if (input.teamType !== "personal" && attribution.locked && !isTeamAdminRole(member.role))
     return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
     return false;
-  return true;
+  if (input.teamType === "personal") {
+    return !isTeamOwnedThreadAttribution(attribution) && attribution.creatorMemberId === member.id;
+  }
+  if (activeTurnAuthorMemberId != null) {
+    return activeTurnAuthorMemberId === member.id;
+  }
+  if (isTeamOwnedThreadAttribution(attribution)) return false;
+  return attribution.creatorMemberId === member.id;
 }
 
 export function canMemberPromoteTeamQueuedRun(
@@ -877,9 +883,12 @@ export function canMemberRespondToTeamRuntimeRequest(input: {
   return false;
 }
 
+export type TeamQueuedRunAction = "edit" | "cancel" | "reorder";
+
 /**
- * Who may edit or cancel a queued run in a team thread (excluding `Send now` promotion,
- * which is strictly thread-creator-only via `canMemberPromoteTeamQueuedRun`).
+ * Who may edit, cancel, or reorder a queued run in a team thread (excluding `Send now`):
+ * owners/admins always; on unlocked threads, the queued run author, the active turn author,
+ * or `modo` for `cancel` only.
  */
 export function canMemberManageTeamQueuedRun(input: {
   readonly teamType?: TeamType | undefined;
@@ -890,6 +899,8 @@ export function canMemberManageTeamQueuedRun(input: {
     | undefined;
   readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
   readonly queuedRunAuthorMemberId?: TeamMemberId | null | undefined;
+  readonly activeTurnAuthorMemberId?: TeamMemberId | null | undefined;
+  readonly action?: TeamQueuedRunAction | undefined;
 }): boolean {
   if (input.teamType === "personal")
     return (
@@ -897,21 +908,59 @@ export function canMemberManageTeamQueuedRun(input: {
       input.attribution?.creatorMemberId === input.member.id &&
       (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
     );
-  const { member, attribution, view, queuedRunAuthorMemberId } = input;
+  const {
+    member,
+    attribution,
+    view,
+    queuedRunAuthorMemberId,
+    activeTurnAuthorMemberId,
+    action = "edit",
+  } = input;
   if (!member || member.status !== "active") return false;
   if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType }))
     return false;
   if (isTeamAdminRole(member.role)) return true;
   if (attribution?.locked) return false;
-  if (
-    attribution &&
-    !isTeamOwnedThreadAttribution(attribution) &&
-    attribution.creatorMemberId === member.id
-  ) {
-    return true;
-  }
   if (queuedRunAuthorMemberId != null && queuedRunAuthorMemberId === member.id) return true;
+  if (activeTurnAuthorMemberId != null && activeTurnAuthorMemberId === member.id) return true;
+  if (action === "cancel" && member.role === "modo") return true;
   return false;
+}
+
+export type TeamRollbackPermission = "none" | "delete_only" | "edit_and_delete";
+
+/**
+ * Who may rewind/edit or delete a sent timeline message via `checkpoint.rollback`:
+ * owners/admins always; on unlocked threads, the author of every affected turn (`edit_and_delete`),
+ * or `modo` (`delete_only` on colleagues' turns).
+ */
+export function canMemberRollbackTeamThreadTurn(input: {
+  readonly teamType?: TeamType | undefined;
+  readonly member: Pick<TeamMember, "id" | "role" | "status"> | null | undefined;
+  readonly attribution:
+    | Pick<TeamThreadAttribution, "ownerKind" | "creatorMemberId" | "locked">
+    | null
+    | undefined;
+  readonly view?: Pick<TeamView, "readRule" | "postRule"> | null | undefined;
+  readonly allAffectedTurnsAuthoredByMember: boolean;
+}): TeamRollbackPermission {
+  if (input.teamType === "personal") {
+    return input.member?.status === "active" &&
+      input.attribution?.creatorMemberId === input.member.id &&
+      (input.view === undefined || canMemberReadTeamView(input.member, input.view, "personal"))
+      ? "edit_and_delete"
+      : "none";
+  }
+  const { member, attribution, view, allAffectedTurnsAuthoredByMember } = input;
+  if (!member || member.status !== "active") return "none";
+  if (view !== undefined && !canMemberReadTeamThread({ member, view, teamType: input.teamType })) {
+    return "none";
+  }
+  if (isTeamAdminRole(member.role)) return "edit_and_delete";
+  if (attribution?.locked) return "none";
+  if (allAffectedTurnsAuthoredByMember) return "edit_and_delete";
+  if (member.role === "modo") return "delete_only";
+  return "none";
 }
 
 export const TeamThreadAttribution = Schema.Struct({
@@ -1563,6 +1612,27 @@ export const TeamGitHubRemoteLeaseRevokeResponse = Schema.Struct({
 });
 export type TeamGitHubRemoteLeaseRevokeResponse = typeof TeamGitHubRemoteLeaseRevokeResponse.Type;
 
+export const TeamQueuedRunEditLock = Schema.Struct({
+  threadId: ThreadId,
+  runId: TrimmedNonEmptyString,
+  memberId: TeamMemberId,
+  pseudo: TeamPseudo,
+  lockedAt: IsoDateTime,
+});
+export type TeamQueuedRunEditLock = typeof TeamQueuedRunEditLock.Type;
+
+export const TeamSetQueuedRunEditLockInput = Schema.Struct({
+  threadId: ThreadId,
+  runId: TrimmedNonEmptyString,
+  locked: Schema.Boolean,
+});
+export type TeamSetQueuedRunEditLockInput = typeof TeamSetQueuedRunEditLockInput.Type;
+
+export const TeamSetQueuedRunEditLockResult = Schema.Struct({
+  lock: Schema.NullOr(TeamQueuedRunEditLock),
+});
+export type TeamSetQueuedRunEditLockResult = typeof TeamSetQueuedRunEditLockResult.Type;
+
 export const TeamQueuedMessageNotification = Schema.Struct({
   threadId: ThreadId,
   queuedRunId: TrimmedNonEmptyString,
@@ -1641,6 +1711,8 @@ export const TeamStateSnapshot = Schema.Struct({
   githubAppConfig: Schema.optionalKey(Schema.NullOr(TeamGitHubAppConfig)),
   /** Sidecar metadata for team scheduled tasks visible to `currentMember`. */
   scheduledTaskMetas: Schema.optionalKey(Schema.Array(TeamScheduledTaskMeta)),
+  /** Ephemeral edit locks on queued messages currently being edited by team members. */
+  queuedRunEditLocks: Schema.optionalKey(Schema.Array(TeamQueuedRunEditLock)),
 });
 export type TeamStateSnapshot = typeof TeamStateSnapshot.Type;
 
@@ -1836,6 +1908,15 @@ export const TeamStateStreamEvent = Schema.Union([
     version: Schema.Literal(1),
     type: Schema.Literal("automationCodexAuthUpdated"),
     payload: Schema.NullOr(TeamAutomationCodexAuthStatus),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("queuedRunEditLockChanged"),
+    payload: Schema.Struct({
+      threadId: ThreadId,
+      runId: TrimmedNonEmptyString,
+      lock: Schema.NullOr(TeamQueuedRunEditLock),
+    }),
   }),
 ]);
 export type TeamStateStreamEvent = typeof TeamStateStreamEvent.Type;

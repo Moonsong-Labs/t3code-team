@@ -18,6 +18,7 @@ import {
   type TeamProjectAssignment,
   type TeamProvider,
   type TeamQueuedMessageNotification,
+  type TeamQueuedRunEditLock,
   type TeamScheduledTaskMeta,
   type TeamSkill,
   type TeamStateSnapshot,
@@ -103,6 +104,7 @@ export interface TeamEnvironmentState {
   readonly scheduledTaskMetas: ReadonlyArray<TeamScheduledTaskMeta>;
   readonly scheduledTaskMetaByTaskId: ReadonlyMap<ScheduledTaskId, TeamScheduledTaskMeta>;
   readonly queuedMessageNotifications: ReadonlyArray<TeamQueuedMessageNotification>;
+  readonly queuedRunEditLockByRunKey?: ReadonlyMap<string, TeamQueuedRunEditLock>;
 }
 
 export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
@@ -140,7 +142,12 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   scheduledTaskMetas: [],
   scheduledTaskMetaByTaskId: new Map(),
   queuedMessageNotifications: [],
+  queuedRunEditLockByRunKey: new Map(),
 };
+
+function teamQueuedRunEditLockKey(threadId: ThreadId, runId: string): string {
+  return `${threadId}:${runId}`;
+}
 
 function sortTeamEnvironments(
   environments: Iterable<TeamEnvironment>,
@@ -218,6 +225,11 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
   const scheduledTaskMetaByTaskId = new Map<ScheduledTaskId, TeamScheduledTaskMeta>(
     scheduledTaskMetas.map((meta) => [meta.taskId, meta] as const),
   );
+  const queuedRunEditLockByRunKey = new Map<string, TeamQueuedRunEditLock>(
+    (snapshot.queuedRunEditLocks ?? []).map(
+      (lock) => [teamQueuedRunEditLockKey(lock.threadId, lock.runId), lock] as const,
+    ),
+  );
   return {
     team: snapshot.team,
     currentMember: snapshot.currentMember,
@@ -255,6 +267,7 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     scheduledTaskMetas,
     scheduledTaskMetaByTaskId,
     queuedMessageNotifications: [],
+    queuedRunEditLockByRunKey,
   };
 }
 
@@ -329,6 +342,14 @@ export function applyTeamStreamEvent(
           notesChanged = true;
         }
       }
+      const queuedRunEditLockByRunKey = new Map(current.queuedRunEditLockByRunKey);
+      let locksChanged = false;
+      for (const [key, lock] of queuedRunEditLockByRunKey) {
+        if (lock.memberId === member.id && lock.pseudo !== member.pseudo) {
+          queuedRunEditLockByRunKey.set(key, { ...lock, pseudo: member.pseudo });
+          locksChanged = true;
+        }
+      }
       return {
         ...current,
         currentMember,
@@ -342,6 +363,7 @@ export function applyTeamStreamEvent(
           : {}),
         ...(turnsChanged ? { latestTurnByThreadId, turnAuthorByTurnId } : {}),
         ...(notesChanged ? { threadNotesByThreadId } : {}),
+        ...(locksChanged ? { queuedRunEditLockByRunKey } : {}),
       };
     }
 
@@ -464,6 +486,14 @@ export function applyTeamStreamEvent(
       );
       const hadQueuedNotifications =
         filteredQueuedNotifications.length !== current.queuedMessageNotifications.length;
+      const queuedRunEditLockByRunKey = new Map(current.queuedRunEditLockByRunKey);
+      let hadEditLocks = false;
+      for (const [key, lock] of queuedRunEditLockByRunKey) {
+        if (lock.threadId === threadId) {
+          queuedRunEditLockByRunKey.delete(key);
+          hadEditLocks = true;
+        }
+      }
       if (
         !hadAttribution &&
         !hadFollow &&
@@ -472,7 +502,8 @@ export function applyTeamStreamEvent(
         !hadVisit &&
         !turnsChanged &&
         !hadNotes &&
-        !hadQueuedNotifications
+        !hadQueuedNotifications &&
+        !hadEditLocks
       ) {
         return current;
       }
@@ -493,6 +524,7 @@ export function applyTeamStreamEvent(
         ...(hadQueuedNotifications
           ? { queuedMessageNotifications: filteredQueuedNotifications }
           : {}),
+        ...(hadEditLocks ? { queuedRunEditLockByRunKey } : {}),
       };
     }
 
@@ -779,6 +811,21 @@ export function applyTeamStreamEvent(
         queuedMessageNotifications: next,
       };
     }
+
+    case "queuedRunEditLockChanged": {
+      const { threadId, runId, lock } = event.payload;
+      const key = teamQueuedRunEditLockKey(threadId, runId);
+      const queuedRunEditLockByRunKey = new Map(current.queuedRunEditLockByRunKey);
+      if (lock === null) {
+        if (!queuedRunEditLockByRunKey.delete(key)) return current;
+      } else {
+        queuedRunEditLockByRunKey.set(key, lock);
+      }
+      return {
+        ...current,
+        queuedRunEditLockByRunKey,
+      };
+    }
   }
 }
 
@@ -964,6 +1011,10 @@ export function createTeamEnvironmentAtoms<R, E>(
     listThreadNotes: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:list-thread-notes",
       tag: TEAM_WS_METHODS.teamListThreadNotes,
+    }),
+    setQueuedRunEditLock: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:set-queued-run-edit-lock",
+      tag: TEAM_WS_METHODS.teamSetQueuedRunEditLock,
     }),
     upsertProvider: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:upsert-provider",

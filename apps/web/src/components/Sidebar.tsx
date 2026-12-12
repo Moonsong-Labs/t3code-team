@@ -300,12 +300,15 @@ import {
   readIsPersonalTeamPeerThread,
   readTeamThreadPostPermission,
   readTeamThreadWorkspacePermissions,
+  useExcludedAllThreadsAuthors,
   useShowColleaguesThreads,
+  useShowFollowedThreads,
   useShowUnreadThreadsOnly,
   useTeamStatesByEnvironment,
 } from "../state/team";
 import { TeamWorkspaceBar, useSidebarWorkspace } from "./team/TeamWorkspaceBar";
 import { TeamColleaguesToggle } from "./team/TeamColleaguesToggle";
+import { TeamSidebarFilterBar } from "./team/TeamSidebarFilterBar";
 import { useTeamThreadAccessActions } from "./team/useTeamThreadAccessActions";
 import { useTeamThreadFollowToggle } from "./team/useTeamThreadFollowToggle";
 import {
@@ -580,6 +583,8 @@ function useSidebarThreads(input: {
   const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const showColleaguesThreads = useShowColleaguesThreads();
   const showUnreadThreadsOnly = useShowUnreadThreadsOnly();
+  const showFollowedThreads = useShowFollowedThreads();
+  const excludedAllThreadsAuthors = useExcludedAllThreadsAuthors();
   const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const workspaceTeamThreads = (() => {
     if (!input.teamWorkspaceActive) {
@@ -618,6 +623,8 @@ function useSidebarThreads(input: {
     teamStates: teamStatesByEnvironment,
     showColleaguesThreads,
     showUnreadThreadsOnly,
+    showFollowedThreads,
+    excludedAllThreadsAuthors,
     localLastVisitedAtById,
     scopedProjectKeys,
     delegatedUnderParent,
@@ -792,6 +799,8 @@ function resolveTeamSidebarThreads(input: {
   readonly teamStates: ReturnType<typeof useTeamStatesByEnvironment>;
   readonly showColleaguesThreads: boolean;
   readonly showUnreadThreadsOnly: boolean;
+  readonly showFollowedThreads: boolean;
+  readonly excludedAllThreadsAuthors: ReadonlySet<string>;
   readonly localLastVisitedAtById: Readonly<Record<string, string>>;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
@@ -828,6 +837,7 @@ function resolveTeamSidebarThreads(input: {
         threadId: thread.id,
         teamStates: input.teamStates,
         latestRunId: thread.latestRun?.runId ?? null,
+        includeFollowedThreads: input.showFollowedThreads,
       }) && isThreadUnread(thread),
   );
   const teamFilteredThreads = input.showUnreadThreadsOnly
@@ -840,6 +850,8 @@ function resolveTeamSidebarThreads(input: {
           showColleaguesThreads: input.showColleaguesThreads,
           unreadOnly: false,
           latestRunId: thread.latestRun?.runId ?? null,
+          includeFollowedThreads: input.showFollowedThreads,
+          excludedAuthorKeys: input.excludedAllThreadsAuthors,
         }),
       );
   return {
@@ -3903,6 +3915,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {workspace.activeTeam !== null ? (
+              <TeamSidebarFilterBar activeTeamId={workspace.activeTeam} />
+            ) : null}
           </SidebarGroup>
         }
       >

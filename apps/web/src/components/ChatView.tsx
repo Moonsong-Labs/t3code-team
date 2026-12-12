@@ -1886,11 +1886,22 @@ export default function ChatView(props: ChatViewProps) {
         run.status === "waiting",
     ) ??
     null;
+  const activeRunningTurnMessage =
+    activeRunningTurn !== null
+      ? serverProjection?.messages.find(
+          (candidate) => candidate.id === activeRunningTurn.userMessageId,
+        )
+      : undefined;
+  const activeMessageContextAuthorMemberId =
+    activeRunningTurnMessage?.context?.guest === undefined
+      ? (activeRunningTurnMessage?.context?.teamAuthor?.memberId ?? null)
+      : null;
   const teamThreadTurnControls = useTeamThreadTurnControls({
     environmentId,
     threadId,
     activeRunId: activeRunningTurn?.id ?? activeRuntime?.activeRunId ?? null,
     activeUserMessageId: activeRunningTurn?.userMessageId ?? null,
+    activeMessageContextAuthorMemberId,
   });
   const canRespondToRuntimeRequest =
     canExecuteActiveTeamThreadEnv &&

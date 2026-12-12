@@ -24,7 +24,6 @@ import {
   type KeybindingShortcut,
   type MessageId,
   type RunId,
-  TeamMemberId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -32,6 +31,7 @@ import {
   canCurrentMemberManageQueuedRun,
   canCurrentMemberPromoteQueuedRun,
   resolveTeamQueuedRunAuthorPseudo,
+  resolveTeamQueuedRunEditLock,
 } from "@t3tools/client-runtime/team";
 import { Link } from "@tanstack/react-router";
 import {
@@ -40,6 +40,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   Clock3Icon,
+  LockIcon,
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
@@ -51,7 +52,7 @@ import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref 
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
-import { useTeamEnvironmentState } from "../../state/team";
+import { useTeamEnvironmentState, useTeamThreadLocation } from "../../state/team";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -132,7 +133,9 @@ export function QueuedRunsControl({
   const projection = useQuietThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
-  const teamState = useTeamEnvironmentState(props.environmentId);
+  const activeEnvironmentTeamState = useTeamEnvironmentState(props.environmentId);
+  const teamThreadLocation = useTeamThreadLocation(props.environmentId, props.threadId);
+  const teamState = teamThreadLocation?.teamState ?? activeEnvironmentTeamState;
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
@@ -151,14 +154,23 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
+  const activeRunMessage =
+    activeRun !== null
+      ? projection?.messages.find((candidate) => candidate.id === activeRun.userMessageId)
+      : undefined;
+  const activeMessageContextAuthorMemberId =
+    activeRunMessage?.context?.guest === undefined
+      ? (activeRunMessage?.context?.teamAuthor?.memberId ?? null)
+      : null;
   const canPromoteQueuedRun = canCurrentMemberPromoteQueuedRun({
     teamState,
     threadId: props.threadId,
     activeRunId: activeRun?.id ?? null,
     activeUserMessageId: activeRun?.userMessageId ?? null,
+    activeMessageContextAuthorMemberId,
   });
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  // In team mode, `Send now` (promoting a queued run) is strictly restricted to the thread creator.
+  // In team mode, `Send now` follows the active turn author while running (or thread creator when idle).
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     canPromoteQueuedRun &&
     !props.workspaceMissing &&
@@ -175,6 +187,19 @@ export function QueuedRunsControl({
   const optimisticQueued = props.optimisticMessages.filter(
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
+  const threadAttribution =
+    teamState !== null && teamState.team !== null
+      ? (teamState.attributionByThreadId.get(props.threadId) ?? null)
+      : null;
+  const optimisticAuthorPseudo =
+    teamState !== null &&
+    teamState.team !== null &&
+    teamState.currentMember !== null &&
+    threadAttribution !== null &&
+    (threadAttribution.creatorMemberId === null ||
+      threadAttribution.creatorMemberId !== teamState.currentMember.id)
+      ? teamState.currentMember.pseudo
+      : null;
   const items = [
     ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
@@ -185,22 +210,50 @@ export function QueuedRunsControl({
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
-      authorPseudo:
-        resolveTeamQueuedRunAuthorPseudo({
-          teamState,
-          threadId: props.threadId,
-          runId: run.id,
-          userMessageId: run.userMessageId,
-        }) ??
-        (context?.teamAuthor
-          ? (teamState?.memberById.get(TeamMemberId.make(context.teamAuthor.memberId))?.pseudo ??
-            context.teamAuthor.pseudo)
-          : null),
-      canManage: canCurrentMemberManageQueuedRun({
+      authorPseudo: resolveTeamQueuedRunAuthorPseudo({
         teamState,
         threadId: props.threadId,
         runId: run.id,
         userMessageId: run.userMessageId,
+        context,
+      }),
+      editLock: resolveTeamQueuedRunEditLock({
+        teamState,
+        threadId: props.threadId,
+        runId: run.id,
+      }),
+      canEdit: canCurrentMemberManageQueuedRun({
+        teamState,
+        threadId: props.threadId,
+        runId: run.id,
+        userMessageId: run.userMessageId,
+        activeRunId: activeRun?.id ?? null,
+        activeUserMessageId: activeRun?.userMessageId ?? null,
+        activeMessageContextAuthorMemberId,
+        action: "edit",
+        context,
+      }),
+      canCancel: canCurrentMemberManageQueuedRun({
+        teamState,
+        threadId: props.threadId,
+        runId: run.id,
+        userMessageId: run.userMessageId,
+        activeRunId: activeRun?.id ?? null,
+        activeUserMessageId: activeRun?.userMessageId ?? null,
+        activeMessageContextAuthorMemberId,
+        action: "cancel",
+        context,
+      }),
+      canReorder: canCurrentMemberManageQueuedRun({
+        teamState,
+        threadId: props.threadId,
+        runId: run.id,
+        userMessageId: run.userMessageId,
+        activeRunId: activeRun?.id ?? null,
+        activeUserMessageId: activeRun?.userMessageId ?? null,
+        activeMessageContextAuthorMemberId,
+        action: "reorder",
+        context,
       }),
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
       editable: context?.guest === undefined,
@@ -224,11 +277,11 @@ export function QueuedRunsControl({
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
-      authorPseudo:
-        teamState !== null && teamState.team !== null
-          ? (teamState.currentMember?.pseudo ?? null)
-          : null,
-      canManage: true,
+      authorPseudo: optimisticAuthorPseudo,
+      editLock: null,
+      canEdit: true,
+      canCancel: true,
+      canReorder: true,
       editable: true,
       attachments: [] as ReadonlyArray<ContractChatAttachment>,
       thumbnails: (message.attachments ?? []).filter(isImageAttachment),
@@ -295,7 +348,17 @@ export function QueuedRunsControl({
           threadId: props.threadId,
           runId: latest.run.id,
           userMessageId: latest.run.userMessageId,
+          activeRunId: activeRun?.id ?? null,
+          activeUserMessageId: activeRun?.userMessageId ?? null,
+          activeMessageContextAuthorMemberId,
+          action: "edit",
+          context: latest.context,
         }) ||
+        resolveTeamQueuedRunEditLock({
+          teamState,
+          threadId: props.threadId,
+          runId: latest.run.id,
+        }) !== null ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -403,6 +466,7 @@ export function QueuedRunsControl({
                 onImageExpand={props.onImageExpand}
               >
                 {props.canOperateThread &&
+                item.canReorder &&
                 item.serverIndex !== null &&
                 queued.length > 1 &&
                 !isEditing ? (
@@ -507,62 +571,84 @@ export function QueuedRunsControl({
                       <T>Cancel</T>
                     </Button>
                   </>
-                ) : item.canManage ? (
+                ) : item.canEdit || item.canCancel ? (
                   <>
-                    {/* The span keeps the tooltip, and its reason, on a disabled button. */}
-                    <SharedTooltipTrigger
-                      render={<span className="flex shrink-0" />}
-                      label={
-                        props.editBlockedReason ??
-                        (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                          ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
-                          : gt`Edit in the composer`)
-                      }
-                    >
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={gt`Edit queued message`}
-                        disabled={
-                          item.runId === null ||
-                          !item.editable ||
-                          busyRunId !== null ||
-                          props.editBlockedReason !== null
-                        }
-                        onClick={() => {
-                          if (item.runId !== null && item.messageId !== null) {
-                            props.onEditQueuedRun({
-                              runId: item.runId,
-                              messageId: item.messageId,
-                              text: item.text,
-                              attachments: item.attachments,
-                            });
+                    {item.canEdit ? (
+                      item.editLock !== null ? (
+                        /* The span keeps the tooltip on a disabled lock icon when a colleague is editing. */
+                        <SharedTooltipTrigger
+                          render={<span className="flex shrink-0" />}
+                          label={gt`Currently being edited by ${{ author: item.editLock.pseudo }}`}
+                        >
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            data-testid="queued-edit-locked-button"
+                            aria-label={gt`Currently being edited by ${{ author: item.editLock.pseudo }}`}
+                            disabled
+                          >
+                            <LockIcon />
+                          </Button>
+                        </SharedTooltipTrigger>
+                      ) : (
+                        /* The span keeps the tooltip, and its reason, on a disabled button. */
+                        <SharedTooltipTrigger
+                          render={<span className="flex shrink-0" />}
+                          label={
+                            props.editBlockedReason ??
+                            (item.serverIndex === queued.length - 1 && props.editShortcutLabel
+                              ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
+                              : gt`Edit in the composer`)
                           }
-                        }}
+                        >
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={gt`Edit queued message`}
+                            disabled={
+                              item.runId === null ||
+                              !item.editable ||
+                              busyRunId !== null ||
+                              props.editBlockedReason !== null
+                            }
+                            onClick={() => {
+                              if (item.runId !== null && item.messageId !== null) {
+                                props.onEditQueuedRun({
+                                  runId: item.runId,
+                                  messageId: item.messageId,
+                                  text: item.text,
+                                  attachments: item.attachments,
+                                });
+                              }
+                            }}
+                          >
+                            <PencilIcon />
+                          </Button>
+                        </SharedTooltipTrigger>
+                      )
+                    ) : null}
+                    {item.canCancel ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-xs"
+                            variant="ghost-muted"
+                            aria-label={gt`Remove queued message`}
+                            disabled={item.runId === null || busyRunId !== null}
+                            onClick={() => {
+                              if (item.runId !== null) void remove(item.runId);
+                            }}
+                          />
+                        }
+                        label={
+                          <>
+                            <T>Remove from queue</T>
+                          </>
+                        }
                       >
-                        <PencilIcon />
-                      </Button>
-                    </SharedTooltipTrigger>
-                    <SharedTooltipTrigger
-                      render={
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-muted"
-                          aria-label={gt`Remove queued message`}
-                          disabled={item.runId === null || busyRunId !== null}
-                          onClick={() => {
-                            if (item.runId !== null) void remove(item.runId);
-                          }}
-                        />
-                      }
-                      label={
-                        <>
-                          <T>Remove from queue</T>
-                        </>
-                      }
-                    >
-                      <XIcon />
-                    </SharedTooltipTrigger>
+                        <XIcon />
+                      </SharedTooltipTrigger>
+                    ) : null}
                   </>
                 ) : null}
               </QueuedMessage>
@@ -690,9 +776,9 @@ function QueuedMessage(props: {
       {presentation?.guestName === undefined && props.authorPseudo ? (
         <span
           data-testid="team-queued-author"
-          className="me-1 text-2xs font-medium text-muted-foreground/80"
+          className="me-1 text-xs font-medium text-muted-foreground"
         >
-          {props.authorPseudo}
+          <bdi>{props.authorPseudo}</bdi>
         </span>
       ) : null}
       {/* Dashed and unfilled: a turn that has not been sent yet. */}
