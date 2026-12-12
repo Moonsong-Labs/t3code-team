@@ -1,7 +1,7 @@
 import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
-// @effect-diagnostics globalFetch:off -- Runs fetch inside the browser, outside the Effect runtime.
+// oxlint-disable effecttsgo/global-fetch -- Runs fetch inside the browser, outside the Effect runtime.
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { parseTeamJoinLink } from "@t3tools/contracts";

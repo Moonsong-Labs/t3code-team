@@ -3660,6 +3660,11 @@ export const layerWsRpc = (
           ),
         [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
           taskFolders.worktreeThreadIds(input.worktreePath).pipe(
+            Effect.flatMap((threadIds) =>
+              teamService
+                .filterReadableThreadIds(currentSessionId, threadIds)
+                .pipe(Effect.map((readable) => threadIds.filter((id) => readable.has(id)))),
+            ),
             Effect.map((threadIds) => ({ threadIds })),
             Effect.mapError(
               (cause) =>
@@ -4857,6 +4862,9 @@ export const layerWsRpc = (
             Effect.andThen(teamService.assertCanPostInThread(currentSessionId, input.threadId)),
             Effect.andThen(
               teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
+            ),
+            Effect.andThen(
+              input.answer.type === "decline" ? Effect.void : assertPersonalTeamRemoteAccessAllowed,
             ),
             Effect.andThen(
               input.answer.type === "link"

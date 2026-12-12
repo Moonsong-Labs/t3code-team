@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Git HTTP fixture verifies the push authentication boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Real Git HTTP fixture verifies the push authentication boundary.
 import * as NodeHttp from "node:http";
 import * as NodeFS from "node:fs";
 import * as NodeChildProcess from "node:child_process";

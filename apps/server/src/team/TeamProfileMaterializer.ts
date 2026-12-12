@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses lstat/symlink/chmod for isolated team profile skill precedence and 0600 ephemeral tokens.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses lstat/symlink/chmod for isolated team profile skill precedence and 0600 ephemeral tokens.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

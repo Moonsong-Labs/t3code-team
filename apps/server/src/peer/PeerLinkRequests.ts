@@ -306,7 +306,17 @@ const make = Effect.gen(function* () {
       case "decline":
         return Effect.succeed({ linkStatus: "declined" });
       case "use-existing":
-        return usableLink(answer.environmentId).pipe(
+        return PeerLinks.readDisabled(peerLinks).pipe(
+          Effect.flatMap((disabledReason) =>
+            disabledReason !== undefined
+              ? Effect.fail(
+                  new PeerLinkError({
+                    reason: "disabled",
+                    message: disabledReason,
+                  }),
+                )
+              : usableLink(answer.environmentId),
+          ),
           Effect.flatMap(
             Option.match({
               onNone: () =>

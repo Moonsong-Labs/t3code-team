@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local HTTP mock server for GitHub API verification tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Local HTTP mock server for GitHub API verification tests.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

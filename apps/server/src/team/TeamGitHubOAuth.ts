@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Server-side PKCE S256 hashing and random state generation.
+// oxlint-disable effecttsgo/node-builtin-import -- Server-side PKCE S256 hashing and random state generation.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -537,6 +537,7 @@ const postGitHubOAuthForm = Effect.fn("TeamGitHubOAuth.postOAuthForm")(function*
   const res = yield* input.httpClient.execute(req).pipe(
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.timeout("15 seconds"),
+    Effect.tapError((cause) => Effect.logDebug("Could not reach GitHub OAuth endpoint", { cause })),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -552,6 +553,9 @@ const postGitHubOAuthForm = Effect.fn("TeamGitHubOAuth.postOAuthForm")(function*
     });
   }
   const bodyText = yield* res.text.pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not read GitHub OAuth response body", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({

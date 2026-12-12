@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Server-side AES-256-GCM credential encryption and DNS/IP SSRF validation.
+// oxlint-disable effecttsgo/node-builtin-import -- Server-side AES-256-GCM credential encryption and DNS/IP SSRF validation.
 import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
@@ -123,6 +123,9 @@ const getOrCreateEncryptionKey = Effect.fn("TeamGitHubRepository.getOrCreateEncr
   ): Effect.fn.Return<Uint8Array | null, TeamOperationError> {
     if (!createIfMissing) {
       const existing = yield* secrets.get(TEAM_GITHUB_ENCRYPTION_KEY_NAME).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("Could not access GitHub credential encryption key", { cause }),
+        ),
         Effect.mapError(
           () =>
             new TeamOperationError({
@@ -141,6 +144,9 @@ const getOrCreateEncryptionKey = Effect.fn("TeamGitHubRepository.getOrCreateEncr
       return existing.value;
     }
     const key = yield* secrets.getOrCreateRandom(TEAM_GITHUB_ENCRYPTION_KEY_NAME, 32).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Could not initialize GitHub credential encryption key", { cause }),
+      ),
       Effect.mapError(
         () =>
           new TeamOperationError({
@@ -206,6 +212,7 @@ export const readTeamGitHubSecret = Effect.fn("TeamGitHubRepository.readSecret")
     return yield* repository.value.readEphemeralSecret(secretKey);
   }
   const raw = yield* secrets.get(secretKey).pipe(
+    Effect.tapError((cause) => Effect.logDebug("Could not read GitHub credentials", { cause })),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -268,6 +275,7 @@ export const writeTeamGitHubSecret = Effect.fn("TeamGitHubRepository.writeSecret
     ciphertext: ciphertext.toString("base64"),
   });
   yield* secrets.set(secretKey, encoder.encode(envelope)).pipe(
+    Effect.tapError((cause) => Effect.logDebug("Could not persist GitHub credentials", { cause })),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -300,6 +308,7 @@ export const removeTeamGitHubSecret = Effect.fn("TeamGitHubRepository.removeSecr
     return yield* repository.value.removeEphemeralSecret(secretKey);
   }
   yield* secrets.remove(secretKey).pipe(
+    Effect.tapError((cause) => Effect.logDebug("Could not remove GitHub credentials", { cause })),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -339,6 +348,9 @@ export const readTeamGitHubAppClientSecret = Effect.fn("TeamGitHubRepository.rea
     secretKey: string,
   ): Effect.fn.Return<string | null, TeamOperationError> {
     const raw = yield* secrets.get(secretKey).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Could not read GitHub App client secret", { cause }),
+      ),
       Effect.mapError(
         () =>
           new TeamOperationError({
@@ -384,6 +396,9 @@ export const writeTeamGitHubAppClientSecret = Effect.fn(
     ciphertext: ciphertext.toString("base64"),
   });
   yield* secrets.set(secretKey, encoder.encode(envelope)).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not persist GitHub App client secret", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -743,6 +758,9 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
   const userRes = yield* input.httpClient.execute(userReq).pipe(
     Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     Effect.timeout("15 seconds"),
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not reach GitHub API to verify token", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -786,6 +804,9 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
     classifyGitHubPatKind(token) ?? (tokenScopes !== null ? "classic" : null);
 
   const rawBody = yield* userRes.text.pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not read GitHub user profile response", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({

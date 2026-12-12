@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Isolated, synchronous filesystem transaction and read-only SQLite probes.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated, synchronous filesystem transaction and read-only SQLite probes.
 import * as DateTime from "effect/DateTime";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

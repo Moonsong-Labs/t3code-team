@@ -560,9 +560,38 @@ export const layer = Layer.effect(
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamBwrapSandbox === true;
     const teamHubOnly =
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true;
+    const isTeamProtected = Effect.fn("ScheduledTaskService.isTeamProtected")(function* (
+      taskId?: ScheduledTaskId,
+    ) {
+      if (processSandbox.enabled) return true;
+      if (Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())) {
+        return true;
+      }
+      if (
+        taskId !== undefined &&
+        Option.isSome(teamRepositoryOption) &&
+        (yield* teamRepositoryOption.value
+          .getRunnerTaskTeam(taskId)
+          .pipe(Effect.orElseSucceed(() => null))) !== null
+      ) {
+        return true;
+      }
+      const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+      return (
+        Option.isSome(store) &&
+        (yield* RunnerBinding.readRunnerBinding(store.value).pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => true),
+        ))
+      );
+    });
     const validateExistingWorktreePath = Effect.fn(
       "ScheduledTaskService.validateExistingWorktreePath",
-    )(function* (root: string, worktreePath: string): Effect.fn.Return<string, string> {
+    )(function* (
+      root: string,
+      worktreePath: string,
+      taskId?: ScheduledTaskId,
+    ): Effect.fn.Return<string, string> {
       if (worktreePath === root) return worktreePath;
       if (Option.isSome(gitVcsOption) && Option.isSome(fileSystemOption)) {
         const real = (target: string) =>
@@ -578,9 +607,7 @@ export const layer = Layer.effect(
         }
         return yield* Effect.fail("worktreePath must be one of the project's git worktrees.");
       }
-      const isTeam =
-        Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured());
-      if (processSandbox.enabled || isTeam) {
+      if (yield* isTeamProtected(taskId)) {
         return yield* Effect.fail("Could not verify that worktreePath belongs to the project.");
       }
       return worktreePath;
@@ -605,6 +632,9 @@ export const layer = Layer.effect(
               strategy.worktreePath,
             ).pipe(Effect.mapError((message) => taskError(message)));
             return { ...strategy, worktreePath: validated } as const;
+          }
+          if (yield* isTeamProtected()) {
+            return yield* taskError("Could not resolve project root to validate worktreePath.");
           }
           return strategy;
         }
@@ -1222,14 +1252,12 @@ export const layer = Layer.effect(
       } else if (task.workspaceStrategy.type === "existing_worktree") {
         if (root !== undefined) {
           const validated = yield* Effect.result(
-            validateExistingWorktreePath(root, task.workspaceStrategy.worktreePath),
+            validateExistingWorktreePath(root, task.workspaceStrategy.worktreePath, task.id),
           );
           if (Result.isFailure(validated)) return validated.failure;
           worktreePath = validated.success;
         } else {
-          const isTeam =
-            Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured());
-          if (processSandbox.enabled || isTeam) {
+          if (yield* isTeamProtected(task.id)) {
             return "Could not find the project folder for the gate script.";
           }
           worktreePath = task.workspaceStrategy.worktreePath;
@@ -1417,12 +1445,15 @@ export const layer = Layer.effect(
               }
               return { task: active, threadId: null, dispatchFailed: true };
             }
-          } else if (Option.isSome(teamRepositoryOption)) {
+          }
+          if (Option.isSome(teamRepositoryOption)) {
             const runnerTeamId = yield* teamRepositoryOption.value.getRunnerTaskTeam(active.id);
             if (runnerTeamId !== null) {
               const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
               const installed = Option.isSome(store)
-                ? yield* RunnerBinding.readRunnerBinding(store.value)
+                ? yield* RunnerBinding.readRunnerBinding(store.value).pipe(
+                    Effect.orElseSucceed(() => Option.none()),
+                  )
                 : Option.none();
               if (Option.isNone(installed) || installed.value.teamId !== runnerTeamId) {
                 yield* rescheduleMissedRun(
@@ -1432,6 +1463,51 @@ export const layer = Layer.effect(
                   "The scheduled task's team runner binding is unavailable.",
                 );
                 yield* setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore);
+                return { task: active, threadId: null, dispatchFailed: true };
+              }
+              const gateThreadId =
+                active.threadId === null
+                  ? ThreadId.make(`thread:${yield* random.uuidV4()}`)
+                  : ThreadId.make(active.threadId);
+              const gateTurnId = `gate:${yield* random.uuidV4()}`;
+              const client = yield* HttpClient.HttpClient.pipe(
+                Effect.provide(FetchHttpClient.layer),
+              );
+              const hubAuth = yield* Effect.result(
+                RunnerBinding.authorizeRunnerGate(client, installed.value, {
+                  environmentId: installed.value.environmentId,
+                  taskId: active.id,
+                  projectId: active.projectId,
+                  providerInstanceId: active.modelSelection.instanceId,
+                  threadId: gateThreadId,
+                  turnId: gateTurnId,
+                  isNewThread: active.threadId === null,
+                  taskTitle: active.title,
+                }),
+              );
+              if (Result.isFailure(hubAuth)) {
+                const inactiveOwner =
+                  hubAuth.failure._tag === "RunnerPrepareError" && hubAuth.failure.inactiveOwner;
+                const reason =
+                  hubAuth.failure._tag === "RunnerPrepareError"
+                    ? hubAuth.failure.message
+                    : "Could not authorize the scheduled gate check with the team hub.";
+                if (inactiveOwner) {
+                  yield* setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore);
+                  yield* sql`
+                    UPDATE scheduled_tasks
+                    SET last_run_status = 'failed', last_run_error = ${reason}
+                    WHERE task_id = ${active.id} AND enabled = 0
+                  `.pipe(Effect.ignore);
+                  yield* notifyChanged;
+                } else {
+                  yield* rescheduleMissedRun(
+                    active,
+                    yield* localNow,
+                    "team runner hub authorization denied before gate script",
+                    reason,
+                  );
+                }
                 return { task: active, threadId: null, dispatchFailed: true };
               }
             }

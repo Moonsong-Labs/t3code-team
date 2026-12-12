@@ -780,6 +780,10 @@ export class TeamService extends Context.Service<
       readonly expectedCreatedAt?: string;
       readonly skipGitHubVerification?: boolean;
     }) => Effect.Effect<TeamMemberId | null, EnvironmentAuthorizationError>;
+    readonly authorizeRunnerScheduledGate: (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      runnerHash: string,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly prepareRunnerScheduledTurn: (
       input: TeamRunnerScheduledTurnPrepareRequest,
       runnerHash: string,
@@ -10240,6 +10244,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const authorizeRunnerScheduledGate = Effect.fn("TeamService.authorizeRunnerScheduledGate")(
+    function* (input: TeamRunnerScheduledTurnPrepareRequest, runnerHash: string) {
+      yield* authorizeRunnerScheduledTask(input, false, runnerHash).pipe(
+        Effect.tapError((error) =>
+          error.requiredPermission === "team:scheduled_owner_inactive"
+            ? repository.setRunnerTaskEnabled(input.taskId, false).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      );
+    },
+    withMembershipMutationGate,
+  );
+
   const prepareRunnerScheduledTurn = Effect.fn("TeamService.prepareRunnerScheduledTurn")(function* (
     input: TeamRunnerScheduledTurnPrepareRequest,
     runnerHash: string,
@@ -15989,6 +16006,7 @@ const make = Effect.gen(function* () {
     assertCanUseScheduledTasks,
     authorizeScheduledMemberLease,
     authorizeMemberScheduledRun,
+    authorizeRunnerScheduledGate,
     prepareRunnerScheduledTurn,
     loadRunnerProvider,
     validateRunnerScheduledTurn,

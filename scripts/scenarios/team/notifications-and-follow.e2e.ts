@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe script and coordinates turn release files.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario registers a local ACP probe script and coordinates turn release files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { configureTeamApiProbe } from "./api-provider-fixture.ts";

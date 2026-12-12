@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 hashing for local sync token lookup.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing for local sync token lookup.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -689,6 +689,44 @@ const handleRunnerValidate = Effect.fn("TeamGitHubHttp.validateRunnerTurn")(func
   return HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS });
 });
 
+const handleRunnerAuthorizeGate = Effect.fn("TeamGitHubHttp.authorizeRunnerGate")(function* (
+  links: PeerLinks["Service"],
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const token = extractBearerToken(request);
+  const unauthorized = () =>
+    jsonResponse(403, {
+      code: "forbidden",
+      message: "The attached runner credential is required.",
+    });
+  if (request.headers.origin !== undefined || token === null) return unauthorized();
+  const parsed = decodeRunnerPrepareRequest(
+    yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+  );
+  if (Option.isNone(parsed)) return jsonResponse(400, { code: "invalid_request" });
+  const input = parsed.value;
+  const auth = yield* runnerTurnSecret(request, input, links);
+  if (auth === null) return unauthorized();
+  if (!(yield* auth.isRunnerBindingActive)) {
+    return jsonResponse(403, {
+      code: "forbidden",
+      message: "The attached runner peer session is inactive.",
+    });
+  }
+  const team = yield* TeamService.TeamService;
+  const authorized = yield* Effect.result(team.authorizeRunnerScheduledGate(input, auth.hash));
+  if (authorized._tag === "Failure") {
+    return jsonResponse(403, {
+      code:
+        authorized.failure.requiredPermission === "team:scheduled_owner_inactive"
+          ? "inactive_owner"
+          : "forbidden",
+      message: authorized.failure.message,
+    });
+  }
+  return HttpServerResponse.empty({ status: 204, headers: NO_STORE_HEADERS });
+});
+
 const handleRunnerPrepare = Effect.fn("TeamGitHubHttp.prepareRunnerTurn")(function* (
   links: PeerLinks["Service"],
 ) {
@@ -1042,6 +1080,11 @@ export const runnerLayer = Layer.unwrap(
     const links = yield* PeerLinks;
     return Layer.mergeAll(
       HttpRouter.add("POST", RunnerBinding.RUNNER_BINDING_PATH, handleRunnerBinding()),
+      HttpRouter.add(
+        "POST",
+        "/api/team/runner/scheduled-turn/authorize",
+        handleRunnerAuthorizeGate(links),
+      ),
       HttpRouter.add("POST", "/api/team/runner/scheduled-turn/prepare", handleRunnerPrepare(links)),
       HttpRouter.add(
         "POST",

@@ -1,5 +1,5 @@
 import * as TeamProviderManager from "./TeamProviderManager.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Local mock GitHub API for remote lease HTTP route tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Local mock GitHub API for remote lease HTTP route tests.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -520,6 +520,7 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
           });
           yield* sql`UPDATE team_scheduled_task_meta SET project_id = 'project', runner_provider_id = ${providerInstanceId}
             WHERE task_id = ${scheduledTaskId}`;
+          const authorizeEndpoint = "http://team.local/api/team/runner/scheduled-turn/authorize";
           const prepareEndpoint = "http://team.local/api/team/runner/scheduled-turn/prepare";
           const prepareRequest = {
             ...scheduledRequest,
@@ -529,6 +530,12 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
             providerInstanceId,
             isNewThread: true,
           };
+          expect((yield* callHandler(authorizeEndpoint, prepareRequest, aliceToken)).status).toBe(
+            403,
+          );
+          expect((yield* callHandler(authorizeEndpoint, prepareRequest, runnerToken)).status).toBe(
+            204,
+          );
           expect((yield* callHandler(prepareEndpoint, prepareRequest, aliceToken)).status).toBe(
             403,
           );

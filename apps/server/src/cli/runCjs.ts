@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pre-CLI SEA bootstrap runs before Effect starts.
+// oxlint-disable effecttsgo/node-builtin-import -- Pre-CLI SEA bootstrap runs before Effect starts.
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 

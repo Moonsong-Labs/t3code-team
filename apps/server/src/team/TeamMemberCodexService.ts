@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses lstat/chmod/rm for strictly contained per-member CODEX_HOME isolation.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses lstat/chmod/rm for strictly contained per-member CODEX_HOME isolation.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

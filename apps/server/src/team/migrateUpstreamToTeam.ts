@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses synchronous UUID generation for deterministic atomic DB migration writes.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses synchronous UUID generation for deterministic atomic DB migration writes.
 import * as NodeCrypto from "node:crypto";
 
 import { TeamPseudo, TeamRole, TrimmedNonEmptyString } from "@t3tools/contracts";

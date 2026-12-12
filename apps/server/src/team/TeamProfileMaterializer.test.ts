@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test asserts exact permissions and filesystem isolation on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Test asserts exact permissions and filesystem isolation on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

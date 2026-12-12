@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses mkdtemp/chmod/symlink/net/spawnSync to test canonical path resolution, Unix sockets, git worktrees, and optional real bwrap execution.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses mkdtemp/chmod/symlink/net/spawnSync to test canonical path resolution, Unix sockets, git worktrees, and optional real bwrap execution.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

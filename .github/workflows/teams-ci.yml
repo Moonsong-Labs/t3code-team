@@ -115,9 +115,9 @@ jobs:
         run: vp run check
 
   build:
-    name: Build and Typecheck
+    name: Build
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.build != 'false' || needs.changes.outputs.typecheck != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

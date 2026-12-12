@@ -1,6 +1,6 @@
 import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 import { selectTeamWorkspace } from "./ui-helpers.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns git/gh probe ACP agent and inspects bare repo commits.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns git/gh probe ACP agent and inspects bare repo commits.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Password hashing must use Node's asynchronous scrypt and constant-time comparison.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Password hashing must use Node's asynchronous scrypt and constant-time comparison.
 import * as NodeCrypto from "node:crypto";
 
 const derive = (password: string, salt: Buffer) =>

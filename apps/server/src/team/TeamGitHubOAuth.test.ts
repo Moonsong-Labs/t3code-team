@@ -1,5 +1,5 @@
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- Local mock GitHub OAuth & REST API server for Phase 7b tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Local mock GitHub OAuth & REST API server for Phase 7b tests.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 

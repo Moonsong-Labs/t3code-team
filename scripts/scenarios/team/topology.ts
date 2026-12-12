@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- lightweight HTTP + WebSocket upgrade reverse proxy & Fake Git HTTP/GitHub server per E2E run
+// oxlint-disable effecttsgo/node-builtin-import -- lightweight HTTP + WebSocket upgrade reverse proxy & Fake Git HTTP/GitHub server per E2E run
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -144,7 +144,10 @@ export class PeerLinks extends Context.Service<
 
 export const readDisabled = (
   links: Pick<PeerLinks["Service"], "disabled" | "isDisabled">,
-): Effect.Effect<string | undefined> => links.isDisabled ?? Effect.succeed(links.disabled);
+): Effect.Effect<string | undefined> =>
+  Object.hasOwn(links, "isDisabled") && links.isDisabled !== undefined
+    ? links.isDisabled
+    : Effect.succeed(links.disabled);
 
 interface PeerLinkRow {
   readonly environment_id: string;
