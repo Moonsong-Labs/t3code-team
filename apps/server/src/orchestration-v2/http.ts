@@ -1,4 +1,3 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { sharedMessage, sharedProject, sharedTurnItem } from "../team/sharedText.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import {
@@ -12,7 +11,6 @@ import {
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
@@ -306,7 +304,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const request = yield* HttpServerRequest.HttpServerRequest;
           const upstreamCompat = !isTeamAwareClientRequest(
             request,
@@ -324,7 +322,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadSnapshot",
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const request = yield* HttpServerRequest.HttpServerRequest;
           const upstreamCompat = !isTeamAwareClientRequest(
             request,
@@ -358,7 +356,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadTranscript",
         Effect.fn("environment.orchestration.threadTranscript")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const request = yield* HttpServerRequest.HttpServerRequest;
           const upstreamCompat = !isTeamAwareClientRequest(
             request,
@@ -422,7 +420,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadBoundedSnapshot",
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const request = yield* HttpServerRequest.HttpServerRequest;
           const upstreamCompat = !isTeamAwareClientRequest(
             request,
@@ -493,7 +491,7 @@ export const layer = HttpApiBuilder.group(
       .handle(
         "threadHistoryPage",
         Effect.fn("environment.orchestration.threadHistoryPage")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const session = yield* requireEnvironmentScope(AuthOrchestrationReadScope);
           yield* assertTeamThreadReadable(session.sessionId, args.params.threadId);
           const decoded = Result.try(() => decodeThreadHistoryCursor(args.query.cursor));
@@ -587,4 +585,4 @@ export const layer = HttpApiBuilder.group(
         }),
       );
   }),
-).pipe(Layer.provide(NodeCrypto.layerDigest));
+);

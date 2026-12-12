@@ -5,7 +5,7 @@ import "@fontsource-variable/inter";
 import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
-import { hasCloudPublicConfig } from "./cloud/publicConfig";
+import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
@@ -18,11 +18,12 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
-const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+const cloudConfig = resolveCloudPublicConfig();
+const { clerkPublishableKey } = cloudConfig;
 
 const app = <AppRoot router={router} />;
 
-const cloudAuthConfigured = Boolean(clerkPublishableKey && hasCloudPublicConfig());
+const cloudAuthConfigured = Boolean(clerkPublishableKey && hasCloudPublicConfig(cloudConfig));
 const deferElectronClerk =
   cloudAuthConfigured &&
   shouldDeferElectronClerkMount({

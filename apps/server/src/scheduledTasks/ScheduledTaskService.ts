@@ -35,8 +35,10 @@ import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
@@ -50,11 +52,16 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorThreadMovedError,
+} from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -104,7 +111,9 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
 const WEBHOOK_FILTERED_DELIVERY_RETENTION = 20;
@@ -261,6 +270,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly run_count: number;
+  readonly gate_script: string | null;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
 }
@@ -287,6 +297,11 @@ export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
     readonly list: () => Effect.Effect<ScheduledTaskListResult, ScheduledTaskError>;
+    readonly find: (id: ScheduledTaskId) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
+    /** Like `find`, but waits out a run in progress so `nextRunAt` reflects its completion. */
+    readonly findSettled: (
+      id: ScheduledTaskId,
+    ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
@@ -415,6 +430,12 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   return errorMessage(failure);
 }
 
+/** A thread that moved to another environment refuses every later run here too. */
+function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
+  const failure = Cause.squash(cause);
+  return isOrchestratorThreadMovedError(failure) && failure.state === "departed";
+}
+
 function webhookPath(taskId: string, token: string): string {
   return `${WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(taskId)}/${token}`;
 }
@@ -461,6 +482,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
       runCount: row.run_count,
+      ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
       ...(webhook === undefined ? {} : { webhook }),
     });
   },
@@ -526,6 +548,11 @@ export const layer = Layer.effect(
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
     const teamRepositoryOption = yield* Effect.serviceOption(TeamRepository);
+    const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const processSandbox = yield* ProcessSandbox;
+    const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const teamBwrapSandbox =
+      Option.isSome(serverConfigOption) && serverConfigOption.value.teamBwrapSandbox === true;
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -601,6 +628,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -643,6 +671,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         run_count,
+        gate_script,
         webhook_token,
         webhook_secret
       FROM scheduled_tasks
@@ -659,6 +688,19 @@ export const layer = Layer.effect(
       if (row === undefined) return null;
       return withPolicy(yield* decodeRow(row, yield* readWebhookOrigin));
     });
+
+    // A run's turn can finish before runTask records it, so wait for the completion write.
+    const findSettled = Effect.fn("ScheduledTaskService.findSettled")(function* (
+      id: ScheduledTaskId,
+    ) {
+      // Subscribe before reading so a write between the read and the wait still wakes it.
+      const subscription = yield* PubSub.subscribe(changesPubSub);
+      while (true) {
+        const task = yield* findTask(id);
+        if (task?.lastRunStatus !== "running") return task;
+        yield* PubSub.take(subscription);
+      }
+    }, Effect.scoped);
 
     const findWebhookCredentials = (id: ScheduledTaskId) =>
       getRows(id).pipe(
@@ -723,6 +765,7 @@ export const layer = Layer.effect(
           last_run_status,
           last_run_error,
           run_count,
+          gate_script,
           webhook_token,
           webhook_secret
         )
@@ -748,6 +791,7 @@ export const layer = Layer.effect(
           ${task.lastRunStatus},
           ${task.lastRunError},
           ${task.runCount},
+          ${task.gateScript ?? null},
           ${webhook.token},
           ${webhook.secret}
         WHERE ${requireExisting ? 0 : 1} = 1
@@ -771,6 +815,7 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
+          gate_script = excluded.gate_script,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
           -- another edit changed the schedule or enabled state meanwhile.
@@ -847,6 +892,7 @@ export const layer = Layer.effect(
       readonly status: "succeeded" | "failed";
       readonly error: string | null;
       readonly startedAtIso: string;
+      readonly disable: boolean;
       readonly pendingOutcome: {
         readonly threadId: ThreadId;
         readonly messageId: MessageId;
@@ -855,6 +901,7 @@ export const layer = Layer.effect(
       sql`
         UPDATE scheduled_tasks
         SET updated_at = ${input.completedAtIso},
+            ${input.disable ? sql`enabled = 0,` : sql``}
             next_run_at = ${input.nextRunAtIso},
             last_run_status = ${input.status},
             last_run_error = ${input.error},
@@ -1092,6 +1139,91 @@ export const layer = Layer.effect(
         Effect.asVoid,
       );
 
+    // Passed: exit 0. Skipped: any other exit. A string: the command could not finish.
+    const checkGate = Effect.fn("ScheduledTaskService.checkGate")(function* (
+      task: ScheduledTask,
+      script: string,
+    ) {
+      if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
+      if (teamBwrapSandbox && !processSandbox.enabled) {
+        return "Gate scripts cannot run while --team-bwrap-sandbox is enabled without an active sandbox.";
+      }
+      // A bound run works in its thread's folder, whatever strategy the task saved.
+      const thread =
+        task.threadId === null
+          ? null
+          : yield* threadManagement
+              .getThreadShell(ThreadId.make(task.threadId))
+              .pipe(Effect.orElseSucceed(() => null));
+      if (task.threadId !== null && thread === null) {
+        return "Could not find the thread for the gate script.";
+      }
+      const [project] = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${thread?.projectId ?? task.projectId} AND deleted_at IS NULL
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.orElseSucceed(() => []),
+      );
+      const root = project?.workspace_root;
+      const worktreePath =
+        thread !== null
+          ? thread.worktreePath
+          : task.workspaceStrategy.type === "existing_worktree"
+            ? task.workspaceStrategy.worktreePath
+            : null;
+      const cwd = worktreePath ?? root;
+      if (cwd === undefined) return "Could not find the project folder for the gate script.";
+      const shell = (yield* HostProcess.isWindows)
+        ? { command: "cmd.exe", args: ["/d", "/s", "/c", script] }
+        : { command: "/bin/sh", args: ["-c", script] };
+      const runIn = Effect.fnUntraced(function* (folder: string) {
+        if (processSandbox.enabled) {
+          const wrapped = yield* processSandbox.wrap({
+            command: shell.command,
+            args: shell.args,
+            cwd: folder,
+            name: "scheduled-task-gate",
+            ...(task.threadId !== null ? { threadId: task.threadId } : {}),
+            allowExternalExecutableBind: false,
+          });
+          return yield* processRunner.value.run({
+            command: wrapped.command,
+            args: wrapped.args,
+            cwd: folder,
+            ...(wrapped.hostEnv !== undefined ? { env: wrapped.hostEnv, extendEnv: false } : {}),
+            timeout: GATE_TIMEOUT,
+            timeoutBehavior: "timedOutResult",
+            maxOutputBytes: 4096,
+            outputMode: "truncate",
+          });
+        }
+        return yield* processRunner.value.run({
+          ...shell,
+          cwd: folder,
+          timeout: GATE_TIMEOUT,
+          timeoutBehavior: "timedOutResult",
+          maxOutputBytes: 4096,
+          outputMode: "truncate",
+        });
+      });
+      const result = yield* runIn(cwd).pipe(
+        // Storage cleanup removes a thread's worktree but keeps its path; only the run recreates it.
+        Effect.catchIf(
+          (error) =>
+            thread !== null &&
+            root !== undefined &&
+            root !== cwd &&
+            (processSandbox.enabled || ("_tag" in error && error._tag === "ProcessSpawnError")),
+          () => runIn(root!),
+        ),
+        Effect.result,
+      );
+      if (Result.isFailure(result)) return `Gate script could not run: ${result.failure.message}`;
+      if (result.success.timedOut) return `Gate script timed out after ${GATE_TIMEOUT}.`;
+      return result.success.code === 0 ? "passed" : "skipped";
+    });
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "webhook",
@@ -1145,11 +1277,9 @@ export const layer = Layer.effect(
         }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
-        if (
-          trigger === "scheduled" &&
-          active.schedule.type !== "once" &&
-          active.threadId !== null
-        ) {
+        const checksQueuedRun =
+          trigger === "scheduled" && active.schedule.type !== "once" && active.threadId !== null;
+        if (checksQueuedRun && active.threadId !== null) {
           const occurrence = yield* unfinishedOccurrence(
             active.id,
             ThreadId.make(active.threadId),
@@ -1166,6 +1296,26 @@ export const layer = Layer.effect(
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
+        }
+        // Run now and webhook deliveries are explicit requests, so only timed runs check first.
+        if (trigger === "scheduled" && active.gateScript !== undefined) {
+          const gate = yield* checkGate(active, active.gateScript);
+          if (gate !== "passed") {
+            yield* rescheduleMissedRun(
+              active,
+              yield* localNow,
+              "gate script did not pass",
+              gate === "skipped" ? undefined : gate,
+            );
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
+        // A pause or edit while the checks above awaited wins; the next poll reads the saved task.
+        if (
+          (checksQueuedRun || (trigger === "scheduled" && active.gateScript !== undefined)) &&
+          (yield* findTask(active.id))?.updatedAt !== active.updatedAt
+        ) {
+          return { task: active, threadId: null, dispatchFailed: false };
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {
@@ -1457,6 +1607,7 @@ export const layer = Layer.effect(
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value : null;
+        const moved = result._tag === "Failure" && threadMovedAway(result.cause);
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1465,11 +1616,16 @@ export const layer = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
+          // A save that pointed the task at another thread mid-run is not refused by this move.
+          const movedOff = moved && scheduleSource.threadId === active.threadId;
           const completed: ScheduledTask = {
             ...scheduleSource,
+            enabled: scheduleSource.enabled && !movedOff,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt: nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+            nextRunAt: movedOff
+              ? null
+              : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
             lastRunStatus,
             lastRunError,
             runCount: scheduleSource.runCount + 1,
@@ -1485,6 +1641,7 @@ export const layer = Layer.effect(
             status: lastRunStatus,
             error: lastRunError,
             startedAtIso,
+            disable: movedOff,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;
@@ -1645,8 +1802,11 @@ export const layer = Layer.effect(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),
+              // Not awaited: a dispatch that never returns would hold the scheduler's
+              // permit and stop every other task. activeRuns keeps a task to one run.
+              Effect.forkIn(serviceScope, { startImmediately: true }),
             ),
-          { concurrency: 1, discard: true },
+          { discard: true },
         );
       },
     );
@@ -1907,42 +2067,39 @@ export const layer = Layer.effect(
           : input.schedule.type === "once"
             ? { type: "once", runAt: iso(DateTime.makeUnsafe(input.schedule.runAt)) }
             : input.schedule;
-      const webhook =
-        input.schedule.type === "webhook"
-          ? yield* Effect.gen(function* () {
-              const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
-              const token = existing?.token ?? (yield* newWebhookToken);
-              const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
-              // A secretRef is a value the user entered for an agent; this
-              // save consumes it, so it cannot be used again. A replay of a
-              // save that already used it keeps the secret that save stored.
-              const replay = input.commandId !== undefined && existing?.secret != null;
-              const fromRef =
-                signature?.secretRef === undefined
-                  ? undefined
-                  : yield* secretRequests
-                      .consume({ ref: signature.secretRef, projectId: input.projectId })
-                      .pipe(
-                        Effect.catch((error) =>
-                          replay
-                            ? Effect.void
-                            : Effect.fail(taskError(error.message, { taskId: id })),
-                        ),
-                      );
-              // A ref, when given, is the only source: a plain secret sent
-              // alongside it must not replace what a replayed save stored.
-              const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-              const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
-              const secretChanged =
-                signature == null || provided !== undefined || existing === null;
-              if (signature != null && secret === null) {
-                return yield* taskError("A webhook signature check needs a signing secret.", {
-                  taskId: id,
-                });
-              }
-              return { token, secret, secretChanged };
-            })
-          : { token: null, secret: null, secretChanged: true };
+      let webhook;
+      if (input.schedule.type === "webhook") {
+        const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
+        const token = existing?.token ?? (yield* newWebhookToken);
+        const signature = input.schedule.type === "webhook" ? input.schedule.signature : null;
+        // A secretRef is a value the user entered for an agent; this
+        // save consumes it, so it cannot be used again. A replay of a
+        // save that already used it keeps the secret that save stored.
+        const replay = input.commandId !== undefined && existing?.secret != null;
+        const fromRef =
+          signature?.secretRef === undefined
+            ? undefined
+            : yield* secretRequests
+                .consume({ ref: signature.secretRef, projectId: input.projectId })
+                .pipe(
+                  Effect.catch((error) =>
+                    replay ? Effect.void : Effect.fail(taskError(error.message, { taskId: id })),
+                  ),
+                );
+        // A ref, when given, is the only source: a plain secret sent
+        // alongside it must not replace what a replayed save stored.
+        const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
+        const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
+        const secretChanged = signature == null || provided !== undefined || existing === null;
+        if (signature != null && secret === null) {
+          return yield* taskError("A webhook signature check needs a signing secret.", {
+            taskId: id,
+          });
+        }
+        webhook = { token, secret, secretChanged };
+      } else {
+        webhook = { token: null, secret: null, secretChanged: true };
+      }
       const workspaceStrategy = yield* resolveWorkspaceStrategy(
         input.projectId,
         input.workspaceStrategy,
@@ -1953,6 +2110,8 @@ export const layer = Layer.effect(
         isSameSchedule(existingTask.schedule, schedule);
       if (!scheduleUnchanged)
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
+      const gateScript =
+        input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -1977,6 +2136,7 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...(gateScript == null ? {} : { gateScript }),
       };
       const persistTransaction = sql
         .withTransaction(
@@ -3107,6 +3267,8 @@ export const layer = Layer.effect(
 
     return ScheduledTaskService.of({
       list,
+      find: findTask,
+      findSettled,
       subscribeList,
       upsert,
       setEnabled,

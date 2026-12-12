@@ -64,6 +64,7 @@ import { canCurrentMemberPromoteQueuedRun } from "@t3tools/client-runtime/team";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readTeamEnvironmentStateFromRegistry } from "../../state/team";
 import { environmentServerConfigsAtom } from "../../state/server";
+import { readPreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -72,7 +73,10 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  environmentFileAttachmentBytes,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   attachmentContextIdsForRecord,
@@ -135,10 +139,13 @@ async function submitQueuedRunEdit(input: {
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId) ?? null;
       const reason = fileAttachmentCapabilityBlockReason({
         files,
+        environmentId,
         attachmentUploadsCapabilityKnown: config !== null,
         supportsAttachmentUploads: config !== null,
-        maxFileAttachmentBytes:
-          config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+        maxFileAttachmentBytes: environmentFileAttachmentBytes(
+          config,
+          readPreparedConnection(environmentId),
+        ),
       });
       if (reason !== null) throw new Error(reason);
     };
@@ -521,7 +528,7 @@ export function useQueuedRunEdit(input: {
       workflow.activeRun === null ||
       !workflow.canPromoteToSteer ||
       queued.stopBlocksPromotion ||
-      (queued.run.freshContext === true && !workflow.promoteSkipsCompaction)
+      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
     ) {
       return;
     }
@@ -592,13 +599,16 @@ export function useQueuedRunEdit(input: {
       draftChanged,
     });
     const changedAfterSave = error === null && draftChanged();
-    setThreadError(
-      editing.threadId,
-      changedAfterSave
-        ? m(msg("The earlier edit was saved. Review your newer changes and save again."))
-        : error,
-    );
     const current = finishSave(error === null && !changedAfterSave);
+    // Once the edit has closed, there are no newer changes left to save again.
+    if (current || !changedAfterSave) {
+      setThreadError(
+        editing.threadId,
+        changedAfterSave
+          ? m(msg("The earlier edit was saved. Review your newer changes and save again."))
+          : error,
+      );
+    }
     if (!current) {
       // A failed save can recover into the thread draft; a newer edit can also retain resources.
       const drafts = Object.values(useComposerDraftStore.getState().draftsByThreadKey);

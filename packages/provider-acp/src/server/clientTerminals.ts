@@ -278,58 +278,59 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
           const posixShell =
             gitExecutable === undefined ? undefined : gitForWindowsBash(gitExecutable);
           const terminalScope = yield* Scope.make();
-          const commandToSpawn = processSandbox.enabled
-            ? yield* Effect.gen(function* () {
-                const isShellSource =
-                  options.shellCommands === true && (request.args?.length ?? 0) === 0;
-                const rawCommand = isShellSource ? "/bin/sh" : request.command;
-                const rawArgs = isShellSource ? ["-c", request.command] : (request.args ?? []);
-                // Only pass server-owned env (never untrusted request.env) when resolving sandbox binds
-                // and when launching the host bwrap binary; forward request.env strictly inside bwrap.
-                const trustedEnv = mergeEnvironments(isWindows, [
-                  Object.entries(inheritedEnvironment),
-                  Object.entries(sessionEnvironment ?? {}),
-                ]);
-                const requestEnvRecord =
-                  request.env !== undefined && request.env.length > 0
-                    ? Object.fromEntries(
-                        request.env.map((variable) => [variable.name, variable.value] as const),
-                      )
-                    : undefined;
-                const wrapped = yield* processSandbox
-                  .wrap({
-                    command: rawCommand,
-                    args: rawArgs,
-                    cwd: options.defaultCwd,
-                    ...(request.cwd == null ? {} : { chdir: request.cwd }),
-                    env: trustedEnv,
-                    ...(requestEnvRecord === undefined ? {} : { sandboxEnv: requestEnvRecord }),
-                    allowExternalExecutableBind: false,
-                    name: "acp-terminal",
-                  })
-                  .pipe(
-                    Effect.mapError((cause) =>
-                      terminalRequestError(
-                        `Sandboxed ACP terminal command '${request.command}' was rejected.`,
-                        cause,
-                      ),
-                    ),
-                  );
-                return ChildProcess.make(wrapped.command, wrapped.args, {
-                  cwd: options.defaultCwd,
-                  env: wrapped.hostEnv ?? sanitizeHostEnvForSandboxLaunch(trustedEnv),
-                  forceKillAfter,
-                  shell: false,
-                });
+          let commandToSpawn: ChildProcess.Command;
+          if (processSandbox.enabled) {
+            const isShellSource =
+              options.shellCommands === true && (request.args?.length ?? 0) === 0;
+            const rawCommand = isShellSource ? "/bin/sh" : request.command;
+            const rawArgs = isShellSource ? ["-c", request.command] : (request.args ?? []);
+            // Only pass server-owned env (never untrusted request.env) when resolving sandbox binds
+            // and when launching the host bwrap binary; forward request.env strictly inside bwrap.
+            const trustedEnv = mergeEnvironments(isWindows, [
+              Object.entries(inheritedEnvironment),
+              Object.entries(sessionEnvironment ?? {}),
+            ]);
+            const requestEnvRecord =
+              request.env !== undefined && request.env.length > 0
+                ? Object.fromEntries(
+                    request.env.map((variable) => [variable.name, variable.value] as const),
+                  )
+                : undefined;
+            const wrapped = yield* processSandbox
+              .wrap({
+                command: rawCommand,
+                args: rawArgs,
+                cwd: options.defaultCwd,
+                ...(request.cwd == null ? {} : { chdir: request.cwd }),
+                env: trustedEnv,
+                ...(requestEnvRecord === undefined ? {} : { sandboxEnv: requestEnvRecord }),
+                allowExternalExecutableBind: false,
+                name: "acp-terminal",
               })
-            : acpTerminalCommand({
-                request,
-                shellCommands: options.shellCommands,
-                posixShell,
-                defaultCwd: options.defaultCwd,
-                environment,
-                forceKillAfter,
-              });
+              .pipe(
+                Effect.mapError((cause) =>
+                  terminalRequestError(
+                    `Sandboxed ACP terminal command '${request.command}' was rejected.`,
+                    cause,
+                  ),
+                ),
+              );
+            commandToSpawn = ChildProcess.make(wrapped.command, wrapped.args, {
+              cwd: options.defaultCwd,
+              env: wrapped.hostEnv ?? sanitizeHostEnvForSandboxLaunch(trustedEnv),
+              forceKillAfter,
+              shell: false,
+            });
+          } else {
+            commandToSpawn = acpTerminalCommand({
+              request,
+              shellCommands: options.shellCommands,
+              posixShell,
+              defaultCwd: options.defaultCwd,
+              environment,
+              forceKillAfter,
+            });
+          }
           const child = yield* restore(
             spawner.spawn(commandToSpawn).pipe(
               Effect.provideService(Scope.Scope, terminalScope),
@@ -340,11 +341,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
                 ),
               ),
             ),
-          ).pipe(
-            Effect.onExit((exit) =>
-              Exit.isFailure(exit) ? Scope.close(terminalScope, Exit.void) : Effect.void,
-            ),
-          );
+          ).pipe(Effect.onError(() => Scope.close(terminalScope, Exit.void)));
 
           const terminalId = `t3-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;

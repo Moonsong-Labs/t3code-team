@@ -1107,16 +1107,11 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
 
         // PeerLinks automatically enables peer linking when teamHubOnly is active.
         const peerLayer = PeerLinks.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              ServerSettings.layerTest({ linkedEnvironmentsEnabled: false }),
-              FetchHttpClient.layer,
-            ),
-          ),
+          Layer.provide(Layer.mergeAll(ServerSettings.layerTest({}), FetchHttpClient.layer)),
         );
         yield* Effect.gen(function* () {
           const peerLinks = yield* PeerLinks.PeerLinks;
-          expect(yield* peerLinks.enabled).toBe(true);
+          expect(peerLinks.disabled).toBeUndefined();
         }).pipe(Effect.provide(peerLayer));
       }).pipe(Effect.provide(makeTeamLayer({ teamHubOnly: true }))),
   );

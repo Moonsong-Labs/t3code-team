@@ -4,6 +4,7 @@ import {
   AuthStandardClientScopes,
   type EnvironmentId,
   EnvironmentHttpApi,
+  managedCapabilityDenial,
   type PeerLinkClientPairingCredential,
   type PeerLinkClientPairingInput,
   type PeerLinkClientPairingRequest,
@@ -26,7 +27,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { isTeamHubOnlyServer, isPersonalTeamServer } from "../team/hubOnly.ts";
+import { isPersonalTeamServer } from "../team/hubOnly.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
@@ -114,22 +115,18 @@ const makeIssuer = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const policyContext = yield* Effect.context<never>();
   const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
-  const enabled = Effect.gen(function* () {
-    if (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext))) return false;
-    if (yield* isTeamHubOnlyServer.pipe(Effect.provide(policyContext))) return true;
-    return yield* serverSettings.getSettings.pipe(
-      Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-      Effect.orElseSucceed(() => false),
-    );
-  });
+  const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
   const issue: PeerClientPairingIssuer["Service"]["issue"] = Effect.fn(
     "PeerClientPairingIssuer.issue",
   )(function* (caller, request) {
-    if (!(yield* enabled)) {
+    if (disabled !== undefined) {
+      return yield* new PeerClientPairingRefused({ reason: "disabled", message: disabled });
+    }
+    if (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext))) {
       return yield* new PeerClientPairingRefused({
         reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+        message: "Peer client pairing is disabled on Personal Team servers.",
       });
     }
     // A full-access link's agents already run as this machine's user and could run
@@ -194,10 +191,13 @@ const makeIssuer = Effect.gen(function* () {
   const revokeSubject: PeerClientPairingIssuer["Service"]["revokeSubject"] = Effect.fn(
     "PeerClientPairingIssuer.revokeSubject",
   )(function* (caller, request) {
-    if (!(yield* enabled)) {
+    if (disabled !== undefined) {
+      return yield* new PeerClientPairingRefused({ reason: "disabled", message: disabled });
+    }
+    if (yield* isPersonalTeamServer.pipe(Effect.provide(policyContext))) {
       return yield* new PeerClientPairingRefused({
         reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+        message: "Peer client pairing is disabled on Personal Team servers.",
       });
     }
     if (!caller.peerLink || caller.access !== "full-access") {
@@ -242,11 +242,8 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     payload: (clientLabel: string) => PeerLinkClientPairingRequest,
   ) {
-    if (!(yield* links.enabled)) {
-      return yield* new PeerLinkError({
-        reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
-      });
+    if (links.disabled !== undefined) {
+      return yield* new PeerLinkError({ reason: "disabled", message: links.disabled });
     }
     const stored = yield* links.get(input.environmentId);
     if (Option.isNone(stored)) {
@@ -334,7 +331,7 @@ const make = Effect.gen(function* () {
     if (!subjectPrefix.startsWith(TEAM_MEMBER_REMOTE_SUBJECT_PREFIX)) {
       return { ok: false as const, reason: "invalid_subject_prefix" };
     }
-    if (!(yield* links.enabled)) {
+    if (links.disabled !== undefined) {
       return { ok: false as const, reason: "disabled" };
     }
     const stored = yield* links.get(environmentId).pipe(Effect.orElseSucceed(() => Option.none()));
