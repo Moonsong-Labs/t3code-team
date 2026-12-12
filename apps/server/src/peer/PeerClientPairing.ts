@@ -242,8 +242,9 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     payload: (clientLabel: string) => PeerLinkClientPairingRequest,
   ) {
-    if (links.disabled !== undefined) {
-      return yield* new PeerLinkError({ reason: "disabled", message: links.disabled });
+    const disabledReason = yield* PeerLinks.readDisabled(links);
+    if (disabledReason !== undefined) {
+      return yield* new PeerLinkError({ reason: "disabled", message: disabledReason });
     }
     const stored = yield* links.get(input.environmentId);
     if (Option.isNone(stored)) {
@@ -331,7 +332,7 @@ const make = Effect.gen(function* () {
     if (!subjectPrefix.startsWith(TEAM_MEMBER_REMOTE_SUBJECT_PREFIX)) {
       return { ok: false as const, reason: "invalid_subject_prefix" };
     }
-    if (links.disabled !== undefined) {
+    if ((yield* PeerLinks.readDisabled(links)) !== undefined) {
       return { ok: false as const, reason: "disabled" };
     }
     const stored = yield* links.get(environmentId).pipe(Effect.orElseSucceed(() => Option.none()));

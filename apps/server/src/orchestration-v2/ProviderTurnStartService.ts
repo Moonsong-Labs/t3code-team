@@ -504,18 +504,6 @@ const resolveScheduledAutomationTaskId = Effect.fn(
   return null;
 });
 
-export const resolveIsScheduledAutomationRun = <E = never>(input: {
-  readonly threadId: ThreadId;
-  readonly run: OrchestrationV2Run;
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
-  readonly initialMessages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-  readonly loadMessagesById: (
-    threadId: ThreadId,
-    messageIds: ReadonlyArray<MessageId>,
-  ) => Effect.Effect<ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>, E>;
-}): Effect.Effect<boolean, E> =>
-  resolveScheduledAutomationTaskId(input).pipe(Effect.map((taskId) => taskId !== null));
-
 export interface ProviderTurnStartServiceV2Shape {
   readonly start: (input: {
     readonly threadId: ThreadId;

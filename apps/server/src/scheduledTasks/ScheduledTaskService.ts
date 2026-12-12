@@ -40,6 +40,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Duration from "effect/Duration";
 import * as Metric from "effect/Metric";
 import * as Layer from "effect/Layer";
@@ -68,8 +69,10 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as TeamService from "../team/TeamService.ts";
+import { isBwrapSandboxPathError } from "../team/bwrapSandbox.ts";
 import * as RunnerBinding from "../team/RunnerBinding.ts";
 import { syncRunnerProvider } from "../team/RunnerProviderSetup.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { TeamRepository } from "../team/TeamRepository.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { FetchHttpClient, HttpClient } from "effect/http";
@@ -549,16 +552,62 @@ export const layer = Layer.effect(
     const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
     const teamRepositoryOption = yield* Effect.serviceOption(TeamRepository);
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    const gitVcsOption = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+    const fileSystemOption = yield* Effect.serviceOption(FileSystem.FileSystem);
     const processSandbox = yield* ProcessSandbox;
     const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const teamBwrapSandbox =
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamBwrapSandbox === true;
+    const teamHubOnly =
+      Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true;
+    const validateExistingWorktreePath = Effect.fn(
+      "ScheduledTaskService.validateExistingWorktreePath",
+    )(function* (root: string, worktreePath: string): Effect.fn.Return<string, string> {
+      if (worktreePath === root) return worktreePath;
+      if (Option.isSome(gitVcsOption) && Option.isSome(fileSystemOption)) {
+        const real = (target: string) =>
+          fileSystemOption.value.realPath(target).pipe(Effect.orElseSucceed(() => null));
+        const requested = yield* real(worktreePath);
+        const realRoot = yield* real(root);
+        if (requested !== null && realRoot !== null && requested === realRoot) return root;
+        const registered = yield* gitVcsOption.value
+          .listWorktreePaths(root)
+          .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+        for (const candidate of registered) {
+          if (requested !== null && (yield* real(candidate)) === requested) return candidate;
+        }
+        return yield* Effect.fail("worktreePath must be one of the project's git worktrees.");
+      }
+      const isTeam =
+        Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured());
+      if (processSandbox.enabled || isTeam) {
+        return yield* Effect.fail("Could not verify that worktreePath belongs to the project.");
+      }
+      return worktreePath;
+    });
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
     // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
+        if (strategy.type === "existing_worktree") {
+          const [project] = yield* sql<{ readonly workspace_root: string }>`
+            SELECT workspace_root FROM projection_projects
+            WHERE project_id = ${projectId} AND deleted_at IS NULL
+          `.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.orElseSucceed(() => []),
+          );
+          if (project?.workspace_root !== undefined) {
+            const validated = yield* validateExistingWorktreePath(
+              project.workspace_root,
+              strategy.worktreePath,
+            ).pipe(Effect.mapError((message) => taskError(message)));
+            return { ...strategy, worktreePath: validated } as const;
+          }
+          return strategy;
+        }
         return strategy.type === "worktree" &&
           ((yield* managedFolders.isScratchProject(projectId)) ||
             ((strategy.repositories ?? []).length === 0 &&
@@ -1145,6 +1194,7 @@ export const layer = Layer.effect(
       script: string,
     ) {
       if (Option.isNone(processRunner)) return "Gate scripts cannot run on this server.";
+      if (teamHubOnly) return "Gate scripts cannot run on a --team-hub-only server.";
       if (teamBwrapSandbox && !processSandbox.enabled) {
         return "Gate scripts cannot run while --team-bwrap-sandbox is enabled without an active sandbox.";
       }
@@ -1166,12 +1216,17 @@ export const layer = Layer.effect(
         Effect.orElseSucceed(() => []),
       );
       const root = project?.workspace_root;
-      const worktreePath =
-        thread !== null
-          ? thread.worktreePath
-          : task.workspaceStrategy.type === "existing_worktree"
-            ? task.workspaceStrategy.worktreePath
-            : null;
+      let worktreePath: string | null = null;
+      if (thread !== null) {
+        worktreePath = thread.worktreePath;
+      } else if (task.workspaceStrategy.type === "existing_worktree") {
+        if (root === undefined) return "Could not find the project folder for the gate script.";
+        const validated = yield* Effect.result(
+          validateExistingWorktreePath(root, task.workspaceStrategy.worktreePath),
+        );
+        if (Result.isFailure(validated)) return validated.failure;
+        worktreePath = validated.success;
+      }
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";
       const shell = (yield* HostProcess.isWindows)
@@ -1214,7 +1269,8 @@ export const layer = Layer.effect(
             thread !== null &&
             root !== undefined &&
             root !== cwd &&
-            (processSandbox.enabled || ("_tag" in error && error._tag === "ProcessSpawnError")),
+            (("_tag" in error && error._tag === "ProcessSpawnError") ||
+              (isBwrapSandboxPathError(error) && error.reason === "missing_path")),
           () => runIn(root!),
         ),
         Effect.result,
@@ -1297,8 +1353,81 @@ export const layer = Layer.effect(
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
+        const teamServiceForRun =
+          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
+            ? teamServiceOption.value
+            : null;
+        const authorizeTeamRun =
+          teamServiceForRun === null
+            ? Effect.succeed(null)
+            : Effect.gen(function* () {
+                const providerInstanceId =
+                  active.threadId === null
+                    ? active.modelSelection.instanceId
+                    : (yield* threadManagement.getThreadShell(ThreadId.make(active.threadId)))
+                        ?.modelSelection.instanceId;
+                return yield* teamServiceForRun
+                  .authorizeMemberScheduledRun({
+                    taskId: active.id,
+                    taskTitle: active.title,
+                    threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+                    ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
+                    requireEnabled: true,
+                    expectedCreatedAt: active.createdAt,
+                  })
+                  .pipe(
+                    Effect.tapError((error) =>
+                      error.requiredPermission === "team:scheduled_owner_inactive"
+                        ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
+                        : Effect.void,
+                    ),
+                  );
+              });
         // Run now and webhook deliveries are explicit requests, so only timed runs check first.
         if (trigger === "scheduled" && active.gateScript !== undefined) {
+          // Revalidate team member/view/lock authorization and runner binding before running shell code.
+          if (teamServiceForRun !== null) {
+            const authResult = yield* Effect.result(authorizeTeamRun);
+            if (Result.isFailure(authResult)) {
+              if (
+                "requiredPermission" in authResult.failure &&
+                authResult.failure.requiredPermission === "team:scheduled_owner_inactive"
+              ) {
+                yield* sql`
+                  UPDATE scheduled_tasks
+                  SET last_run_status = 'failed', last_run_error = ${authResult.failure.message}
+                  WHERE task_id = ${active.id} AND enabled = 0
+                `.pipe(Effect.ignore);
+                yield* notifyChanged;
+              } else {
+                yield* rescheduleMissedRun(
+                  active,
+                  yield* localNow,
+                  "team authorization denied before gate script",
+                  authResult.failure.message,
+                );
+              }
+              return { task: active, threadId: null, dispatchFailed: true };
+            }
+          } else if (Option.isSome(teamRepositoryOption)) {
+            const runnerTeamId = yield* teamRepositoryOption.value.getRunnerTaskTeam(active.id);
+            if (runnerTeamId !== null) {
+              const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+              const installed = Option.isSome(store)
+                ? yield* RunnerBinding.readRunnerBinding(store.value)
+                : Option.none();
+              if (Option.isNone(installed) || installed.value.teamId !== runnerTeamId) {
+                yield* rescheduleMissedRun(
+                  active,
+                  yield* localNow,
+                  "team runner binding unavailable before gate script",
+                  "The scheduled task's team runner binding is unavailable.",
+                );
+                yield* setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore);
+                return { task: active, threadId: null, dispatchFailed: true };
+              }
+            }
+          }
           const gate = yield* checkGate(active, active.gateScript);
           if (gate !== "passed") {
             yield* rescheduleMissedRun(
@@ -1332,10 +1461,6 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        const teamServiceForRun =
-          Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())
-            ? teamServiceOption.value
-            : null;
         if (trigger === "manual" && !active.enabled && teamServiceForRun !== null) {
           const meta = yield* teamServiceForRun.getScheduledTaskMeta(active.id);
           if (Option.isSome(meta) && meta.value.ownerKind === "member") {
@@ -1407,33 +1532,6 @@ export const layer = Layer.effect(
                       ),
               }),
             );
-
-        const authorizeTeamRun =
-          teamServiceForRun === null
-            ? Effect.succeed(null)
-            : Effect.gen(function* () {
-                const providerInstanceId =
-                  active.threadId === null
-                    ? active.modelSelection.instanceId
-                    : (yield* threadManagement.getThreadShell(ThreadId.make(active.threadId)))
-                        ?.modelSelection.instanceId;
-                return yield* teamServiceForRun
-                  .authorizeMemberScheduledRun({
-                    taskId: active.id,
-                    taskTitle: active.title,
-                    threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
-                    ...(providerInstanceId === undefined ? {} : { providerInstanceId }),
-                    requireEnabled: true,
-                    expectedCreatedAt: active.createdAt,
-                  })
-                  .pipe(
-                    Effect.tapError((error) =>
-                      error.requiredPermission === "team:scheduled_owner_inactive"
-                        ? setEnabled({ id: active.id, enabled: false }).pipe(Effect.ignore)
-                        : Effect.void,
-                    ),
-                  );
-              });
 
         const prepareAttachedRunner = Effect.fn("ScheduledTaskService.prepareAttachedRunner")(
           function* (existingThreadId: ThreadId | null) {

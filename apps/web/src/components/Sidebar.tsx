@@ -4278,6 +4278,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   return project &&
                                     project.archivedAt == null &&
                                     connectedEnvironmentIds.includes(projectRef.environmentId) &&
+                                    !isTeamHubOnlyServerConfig(
+                                      serverConfigs.get(projectRef.environmentId),
+                                    ) &&
+                                    canCurrentMemberExecuteOnTeamHost(
+                                      executionTeamStates.get(projectRef.environmentId) ?? null,
+                                    ) &&
                                     readEnvironmentThreadGroupsEnabled(projectRef.environmentId) &&
                                     readEnvironmentScope(
                                       projectRef.environmentId,

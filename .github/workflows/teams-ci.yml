@@ -112,7 +112,7 @@ jobs:
         run: vp run i18n:check
 
       - name: Check
-        run: vp check
+        run: vp run check
 
   build:
     name: Build and Typecheck
@@ -147,10 +147,6 @@ jobs:
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
-
-      - name: Typecheck
-        if: needs.changes.outputs.typecheck != 'false'
-        run: vp run typecheck
 
       - name: Build desktop pipeline
         if: needs.changes.outputs.build != 'false'

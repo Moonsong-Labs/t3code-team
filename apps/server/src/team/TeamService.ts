@@ -8113,7 +8113,6 @@ const make = Effect.gen(function* () {
         "thread.pin.reorder",
         "thread.snooze",
         "thread.unsnooze",
-        "thread.group.set",
       ].includes(command.type)
     )
       yield* assertActorCanExecuteLocally(actor);

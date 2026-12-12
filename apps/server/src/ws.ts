@@ -3392,13 +3392,14 @@ export const layerWsRpc = (
             })
             .pipe(
               Effect.andThen(
-                teamService.assertCanInterruptThread(currentSessionId, input.threadId),
+                teamService.assertCanInterruptThread(currentSessionId, input.threadId, input.runId),
               ),
               Effect.andThen(threadManagement.forceStopThread(input)),
               Effect.tap(() =>
                 teamService.notifyTurnInterrupted({
                   actor: { kind: "session", sessionId: currentSessionId },
                   threadId: input.threadId,
+                  ...(input.runId !== undefined ? { runId: input.runId } : {}),
                   reason: "force_stop",
                 }),
               ),
@@ -5323,6 +5324,13 @@ export const layerWsRpc = (
         [WS_METHODS.projectCloneAttachExisting]: Effect.fn("WsRpc.projectCloneAttachExisting")(
           function* (input) {
             yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+            if (yield* teamService.isTeamConfigured()) {
+              yield* teamService.assertActorIsAdmin(
+                { kind: "session", sessionId: currentSessionId },
+                "Only owner and admin members can attach an existing local project directory.",
+                "team:project:write",
+              );
+            }
             const validated = yield* sourceControlRepositories.validateExistingClone({
               destinationPath: input.destinationPath,
               remoteUrl: input.remoteUrl,

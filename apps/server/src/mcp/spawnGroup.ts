@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 
 import { newGroupFor } from "../orchestration-v2/threadGroups.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as TeamMcpAccess from "../team/mcpAccess.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 type Threads = ThreadManagement.ThreadManagementService["Service"];
@@ -105,6 +106,11 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   once?: string,
 ) {
   if (scope.threadGroups !== true) return;
+  const canMutateParent = yield* TeamMcpAccess.assertCanPostInThread(parentId).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!canMutateParent) return;
   yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) => groupInBatch(batch, threads, parentId, joinChild, once),

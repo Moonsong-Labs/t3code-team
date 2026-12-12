@@ -193,8 +193,9 @@ export const make = Effect.gen(function* () {
     requestId: string,
     here: EnvironmentId,
   ) {
-    if (links.disabled !== undefined) {
-      return yield* new WorkflowAgentError({ reason: links.disabled });
+    const disabledReason = yield* PeerLinks.readDisabled(links);
+    if (disabledReason !== undefined) {
+      return yield* new WorkflowAgentError({ reason: disabledReason });
     }
     const outputSchema =
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };

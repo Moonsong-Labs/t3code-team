@@ -142,11 +142,12 @@ const make = Effect.gen(function* () {
     PeerLinkThreadReadError,
     Scope.Scope
   > {
-    if (links.disabled !== undefined) {
+    const disabledReason = yield* PeerLinks.readDisabled(links);
+    if (disabledReason !== undefined) {
       return yield* new PeerLinkThreadReadError({
         reason: "disabled",
         label: null,
-        message: links.disabled,
+        message: disabledReason,
       });
     }
     const link = yield* links.get(input.environmentId).pipe(

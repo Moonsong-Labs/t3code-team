@@ -266,10 +266,17 @@ const make = Effect.gen(function* () {
       },
     );
 
-  // While a policy turns links off, agents start nothing over them. Tasks already running there
+  // While a policy or Personal Team turns links off, agents start nothing over them. Tasks already running there
   // keep following through readThread, waitForThread and interruptThread, so they still finish.
-  const requireEnabled =
-    links.disabled === undefined ? Effect.void : Effect.fail(linkedEnvironmentsOff);
+  const requireEnabled = PeerLinks.readDisabled(links).pipe(
+    Effect.flatMap((disabledReason) =>
+      disabledReason === undefined
+        ? Effect.void
+        : Effect.fail(
+            new OrchestratorMcpFailure({ code: "capability_denied", message: disabledReason }),
+          ),
+    ),
+  );
 
   // Older peers page some cursorless reads forward; ask for the newest page, as a read here gets.
   const newestPage = (toolName: string, params: unknown) => {
