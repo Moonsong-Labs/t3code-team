@@ -10,7 +10,13 @@ import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import { assertLocalAgentMcpExecutionAllowed } from "../../../team/hubOnly.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
-import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
+import {
+  assertSendableThread,
+  dispatchFailure,
+  newCommandId,
+  readThread,
+  unavailable,
+} from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
 export function resolveAttachmentReferences(
@@ -91,6 +97,7 @@ export const layer = McpToolAccess.toLayer(
             );
             yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
             yield* assertLocalAgentMcpExecutionAllowed;
+            yield* assertSendableThread(projection.thread, caller?.id);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",

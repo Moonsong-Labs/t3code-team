@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { assertPersonalTeamRemoteAccessAllowed } from "./team/hubOnly.ts";
 import { loadMemberSnoozeOverlay } from "./team/threadSnooze.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -71,6 +71,7 @@ import {
   ClientWebDeployment,
   type DiscoveredLocalServerList,
   type EditorId,
+  type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
@@ -93,6 +94,7 @@ import {
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -339,6 +341,7 @@ import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import { failEnvironmentAuthInvalid, failEnvironmentInternal } from "./auth/http.ts";
+import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
@@ -456,6 +459,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
+  scratchRoot: Effect.Effect<Option.Option<string>>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -512,9 +516,22 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
+  // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
+  const lateScratchRoot =
+    config.scratchWorkspaceRoot === undefined
+      ? Stream.fromEffect(scratchRoot).pipe(
+          Stream.catchCause(() => Stream.empty),
+          Stream.filter(Option.isSome),
+          Stream.map((root) => ({ type: "scratchRootResolved" as const, root: root.value })),
+        )
+      : Stream.empty;
+
   return Stream.merge(
     labelledUpdates,
-    Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
+    Stream.merge(
+      lateEditorConfig,
+      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+    ),
   ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
@@ -569,6 +586,10 @@ const withLateConfigDiscovery = <E, R>(
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
+          }
+          case "scratchRootResolved": {
+            const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
@@ -684,7 +705,10 @@ function withoutWorkspaceSnapshots(
     return catalogDigests
       ? {
           ...provider,
-          slashCommands: [],
+          // Kept so clients can offer compaction before they load the catalog.
+          slashCommands: provider.slashCommands
+            .filter(({ name }) => name === "compact")
+            .map(({ name }) => ({ name })),
           skills: [],
           catalogDigest: machineCatalogDigest(provider),
         }
@@ -2190,6 +2214,8 @@ export const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   upstreamCompat = false,
   awaitSocketDisconnect?: Effect.Effect<void>,
+  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2283,7 +2309,6 @@ export const layerWsRpc = (
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
         yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-      const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
       const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
       const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
@@ -2798,7 +2823,16 @@ export const layerWsRpc = (
         });
 
         const response: ServerConfigPayload = {
-          environment,
+          environment:
+            directFileAttachments && environment.capabilities.fileAttachments !== undefined
+              ? {
+                  ...environment,
+                  capabilities: {
+                    ...environment.capabilities,
+                    fileAttachments: directFileAttachments,
+                  },
+                }
+              : environment,
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
@@ -2946,9 +2980,7 @@ export const layerWsRpc = (
       // Rows the shell can omit, read with the same snapshot sequence the shell uses.
       const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
         function* (
-          options:
-            | { readonly location: "active"; readonly familyOf: ThreadId }
-            | { readonly worktreePath: string },
+          options: { readonly location: "active"; readonly familyOf: ThreadId },
           message: string,
         ) {
           const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
@@ -3230,9 +3262,9 @@ export const layerWsRpc = (
                           ThreadManagementService.withCreationProvenance(effectiveCommand, {
                             createdBy: "user",
                             creationSource:
-                              "creationSource" in effectiveCommand
+                              ("creationSource" in effectiveCommand
                                 ? effectiveCommand.creationSource
-                                : "web",
+                                : undefined) ?? "web",
                           }),
                           {
                             managesProviders:
@@ -3360,13 +3392,14 @@ export const layerWsRpc = (
             })
             .pipe(
               Effect.andThen(
-                teamService.assertCanInterruptThread(currentSessionId, input.threadId),
+                teamService.assertCanInterruptThread(currentSessionId, input.threadId, input.runId),
               ),
               Effect.andThen(threadManagement.forceStopThread(input)),
               Effect.tap(() =>
                 teamService.notifyTurnInterrupted({
                   actor: { kind: "session", sessionId: currentSessionId },
                   threadId: input.threadId,
+                  ...(input.runId !== undefined ? { runId: input.runId } : {}),
                   reason: "force_stop",
                 }),
               ),
@@ -3626,11 +3659,21 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]: (input) =>
-          // Archived threads still own their checkout, so they keep the worktree too.
-          readOmittableShellRows(
-            { worktreePath: input.worktreePath },
-            "Failed to load the worktree's threads",
-          ).pipe(Effect.map(({ threads }) => ({ threadIds: threads.map((thread) => thread.id) }))),
+          taskFolders.worktreeThreadIds(input.worktreePath).pipe(
+            Effect.flatMap((threadIds) =>
+              teamService
+                .filterReadableThreadIds(currentSessionId, threadIds)
+                .pipe(Effect.map((readable) => threadIds.filter((id) => readable.has(id)))),
+            ),
+            Effect.map((threadIds) => ({ threadIds })),
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetShellSnapshotError({
+                  message: "Failed to load the worktree's threads",
+                  cause,
+                }),
+            ),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
           const pruneOffWindowMessages = input.acceptPrunedOffWindowMessages === true;
           const omitCheckpointFiles = input.omitCheckpointFiles === true;
@@ -3829,6 +3872,7 @@ export const layerWsRpc = (
                           commandId: input.commandId,
                           projectId: input.projectId,
                           workspaceStrategy,
+                          ...(input.group === undefined ? {} : { group: input.group }),
                         }),
                       ),
                       Effect.flatMap((workspaceStrategy) =>
@@ -3847,6 +3891,7 @@ export const layerWsRpc = (
                           runtimeMode: input.runtimeMode,
                           interactionMode: input.interactionMode,
                           workspaceStrategy,
+                          ...(input.group === undefined ? {} : { group: input.group }),
                           ...(input.initialMessage === undefined
                             ? {}
                             : {
@@ -4819,6 +4864,9 @@ export const layerWsRpc = (
               teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
             ),
             Effect.andThen(
+              input.answer.type === "decline" ? Effect.void : assertPersonalTeamRemoteAccessAllowed,
+            ),
+            Effect.andThen(
               input.answer.type === "link"
                 ? teamService.assertActorIsAdmin(
                     { kind: "session", sessionId: currentSessionId },
@@ -5006,6 +5054,18 @@ export const layerWsRpc = (
                 { kind: "session", sessionId: currentSessionId },
                 "Only owner and admin members can manage Team voice settings.",
                 "team:voice:write",
+              );
+            }
+            if (
+              isTeamConfigured &&
+              (patch.threadGroupsEnabled !== undefined ||
+                patch.backgroundCompactionEnabled !== undefined ||
+                patch.disabledAgentMcpServers !== undefined)
+            ) {
+              yield* teamService.assertActorIsAdmin(
+                { kind: "session", sessionId: currentSessionId },
+                "Only owner and admin members can change Team feature settings.",
+                "team:settings:write",
               );
             }
             if (
@@ -5261,19 +5321,9 @@ export const layerWsRpc = (
                             }),
                       ),
                     ),
-                onCloned: (project) =>
-                  repositoryIdentityResolver.resolve(project.workspaceRoot, { refresh: true }).pipe(
-                    Effect.andThen(
-                      projectService.update({
-                        commandId: CommandId.make(`project-clone-done:${project.projectId}`),
-                        projectId: project.projectId,
-                      }),
-                    ),
-                    Effect.andThen(refreshGitStatus(project.workspaceRoot)),
-                    // The folder was empty when the project was created, so the cached
-                    // enrichment says "no repository" and clients cannot group it yet.
-                    Effect.andThen(projectEnrichment.invalidate([project.workspaceRoot])),
-                    Effect.andThen(projectEnrichment.request(project.workspaceRoot)),
+                onCloned: (clone) =>
+                  projectService.finishClone(clone).pipe(
+                    Effect.flatMap((project) => refreshGitStatus(project.workspaceRoot)),
                     Effect.ignoreCause({ log: true }),
                   ),
               }),
@@ -5282,6 +5332,13 @@ export const layerWsRpc = (
         [WS_METHODS.projectCloneAttachExisting]: Effect.fn("WsRpc.projectCloneAttachExisting")(
           function* (input) {
             yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+            if (yield* teamService.isTeamConfigured()) {
+              yield* teamService.assertActorIsAdmin(
+                { kind: "session", sessionId: currentSessionId },
+                "Only owner and admin members can attach an existing local project directory.",
+                "team:project:write",
+              );
+            }
             const validated = yield* sourceControlRepositories.validateExistingClone({
               destinationPath: input.destinationPath,
               remoteUrl: input.remoteUrl,
@@ -5319,20 +5376,14 @@ export const layerWsRpc = (
                     }),
                 ),
               );
-            yield* repositoryIdentityResolver
-              .resolve(validated.destinationPath, { refresh: true })
+            yield* projectService
+              .finishClone({
+                projectId,
+                workspaceRoot: validated.destinationPath,
+                subdirectory: null,
+              })
               .pipe(
-                Effect.andThen(
-                  projectService.update({
-                    commandId: CommandId.make(
-                      `project-attach-done:${projectId}:${input.projectId}`,
-                    ),
-                    projectId,
-                  }),
-                ),
-                Effect.andThen(refreshGitStatus(validated.destinationPath)),
-                Effect.andThen(projectEnrichment.invalidate([validated.destinationPath])),
-                Effect.andThen(projectEnrichment.request(validated.destinationPath)),
+                Effect.flatMap((project) => refreshGitStatus(project.workspaceRoot)),
                 Effect.ignoreCause({ log: true }),
               );
             return {
@@ -5398,6 +5449,12 @@ export const layerWsRpc = (
             });
             if (teamRepository !== undefined && (yield* teamService.isTeamConfigured())) {
               const assignment = yield* teamRepository.getProjectAssignment(targetProjectId).pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning(
+                    "WsRpc.moveThreadWorkspace failed to verify destination project view permissions",
+                    { targetProjectId, cause },
+                  ),
+                ),
                 Effect.mapError(
                   () =>
                     new EnvironmentAuthorizationError({
@@ -5943,23 +6000,22 @@ export const layerWsRpc = (
           teamService.assertCanAccessLocalEnvironment(currentSessionId).pipe(
             Effect.andThen(
               taskFolders
-                .removeIfTaskFolder({
+                .removeWorktree({
+                  cwd: input.cwd,
                   path: input.path,
                   force: input.force === true,
                   projectCommands,
                 })
                 .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new GitCommandError({
-                        operation: "TaskFolders.remove",
-                        command: "git worktree remove",
-                        cwd: input.cwd,
-                        detail: cause.detail,
-                      }),
-                  ),
-                  Effect.flatMap((removed) =>
-                    removed ? Effect.void : gitWorkflow.removeWorktree(input),
+                  Effect.mapError((cause) =>
+                    cause._tag === "TaskFolderError"
+                      ? new GitCommandError({
+                          operation: "TaskFolders.remove",
+                          command: "git worktree remove",
+                          cwd: input.cwd,
+                          detail: cause.detail,
+                        })
+                      : cause,
                   ),
                   // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
                   // second refresh would queue behind this one and reread an unchanged repository.
@@ -6481,6 +6537,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
               const events = Stream.concat(
@@ -6645,6 +6702,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const teamService = yield* TeamService.TeamService;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -6670,6 +6728,7 @@ export const layer = Layer.unwrap(
             failEnvironmentAuthInvalid(
               EnvironmentAuth.serverAuthCredentialReason(error),
               EnvironmentAuth.serverAuthDpopFailureReason(error),
+              EnvironmentAuth.serverAuthCredentialFailureReason(error),
             ),
           ),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
@@ -6731,6 +6790,12 @@ export const layer = Layer.unwrap(
               readSettingsClient(url.value),
               !isTeamAwareClientRequest(request, url.value),
               Deferred.await(socketClosed),
+              isDirectRouteRequest(request)
+                ? {
+                    maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                    ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
+                  }
+                : undefined,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
@@ -6764,8 +6829,15 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(TeamService.TeamService, teamService)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(TeamService.TeamService, teamService),
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                  Option.isSome(eventSinkOption)
+                    ? Layer.succeed(EventSink.EventSinkV2, eventSinkOption.value)
+                    : Layer.empty,
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

@@ -1,12 +1,17 @@
 import { TeamViewId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import type { ContextMenuItem } from "@t3tools/contracts";
+
+import {
+  buildSidebarThreadMenuItems,
+  buildThreadActionMenuItems,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
   branch: null,
-  projectFilter: null,
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
@@ -150,5 +155,68 @@ describe("buildThreadActionMenuItems", () => {
       id: "team-unlock",
       icon: "unlock",
     });
+  });
+});
+
+describe("buildSidebarThreadMenuItems", () => {
+  it("keeps guest sharing, copying and triage open to read-only clients", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: true,
+      grouped: false,
+      branch: "main",
+      canShareWithGuest: true,
+      canContinueElsewhere: true,
+      canMoveWorkspace: true,
+      confirmsDelete: true,
+    });
+    const disabled = (list: ReadonlyArray<ContextMenuItem>): string[] =>
+      list.flatMap((item) => [
+        ...(item.disabled ? [item.id] : []),
+        ...disabled(item.children ?? []),
+      ]);
+    expect(disabled(items)).toEqual([
+      "pin",
+      "rename",
+      "regenerate-title",
+      "organize",
+      "group",
+      "move-workspace",
+      "continue-elsewhere",
+      "archive",
+      "delete",
+    ]);
+  });
+
+  it("includes team actions, respects per-member pin/snooze triage, and filters personal peers", () => {
+    const viewId = TeamViewId.make("view-default");
+    const teamItems = buildSidebarThreadMenuItems({
+      ...baseState,
+      canOperate: false,
+      canTriage: false,
+      canTriagePin: true,
+      canTriageSnooze: true,
+      teamFollow: { isFollowing: false },
+      teamView: { currentViewId: viewId, views: [{ id: viewId, name: "Default" }] },
+      teamLock: { isLocked: false },
+      confirmsDelete: false,
+    });
+    expect(teamItems.find((item) => item.id === "pin")?.disabled).toBeFalsy();
+    expect(teamItems.find((item) => item.id === "snooze")?.disabled).toBeFalsy();
+    expect(teamItems.find((item) => item.id === "settle")?.disabled).toBe(true);
+    expect(teamItems.map((item) => item.id)).toEqual(
+      expect.arrayContaining(["follow", "team-view", "team-lock"]),
+    );
+
+    const peerItems = buildSidebarThreadMenuItems({
+      ...baseState,
+      readOnlyPersonalPeer: true,
+      canTriageSnooze: true,
+      teamFollow: { isFollowing: true },
+      confirmsDelete: false,
+    });
+    expect(peerItems.map((item) => item.id)).toEqual(["snooze", "mark-unread", "unfollow", "copy"]);
+    expect(peerItems[0]?.separatorBefore).toBeFalsy();
   });
 });

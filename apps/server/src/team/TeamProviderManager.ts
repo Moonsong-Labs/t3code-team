@@ -1,6 +1,6 @@
 import { readTeamProviderSecret, writeTeamProviderSecret } from "./TeamProviderSecrets.ts";
 import { isTeamProviderInstanceId } from "@t3tools/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Uses synchronous CSPRNG for ephemeral in-memory Team Server loopback proxy tokens.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses synchronous CSPRNG for ephemeral in-memory Team Server loopback proxy tokens.
 import * as NodeCrypto from "node:crypto";
 
 import {

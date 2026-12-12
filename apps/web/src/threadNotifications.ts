@@ -182,6 +182,8 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
 }
 
 function ensureUnlockedNotificationAudio(): Promise<void> | null {
+  // Firefox's dom.webaudio.enabled=false removes AudioContext.
+  if (typeof AudioContext === "undefined") return null;
   const firstUnlock = audioContext === undefined;
   audioContext ??= new AudioContext();
   const resumePromise = audioContext.state === "running" ? null : audioContext.resume();

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Compare the binding digest without sending the credential.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Compare the binding digest without sending the credential.
 import * as NodeCrypto from "node:crypto";
 import { makeTeamProviderInstanceId, ScheduledTaskError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

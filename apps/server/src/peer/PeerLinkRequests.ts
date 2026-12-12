@@ -191,10 +191,11 @@ const make = Effect.gen(function* () {
         "t3_environment_link",
       );
       const threadId = threadScope.thread.threadId;
-      if (!(yield* peerLinks.enabled)) {
+      const disabledReason = yield* PeerLinks.readDisabled(peerLinks);
+      if (disabledReason !== undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+          message: disabledReason,
         });
       }
       const unreadable = (error: unknown) =>
@@ -305,7 +306,17 @@ const make = Effect.gen(function* () {
       case "decline":
         return Effect.succeed({ linkStatus: "declined" });
       case "use-existing":
-        return usableLink(answer.environmentId).pipe(
+        return PeerLinks.readDisabled(peerLinks).pipe(
+          Effect.flatMap((disabledReason) =>
+            disabledReason !== undefined
+              ? Effect.fail(
+                  new PeerLinkError({
+                    reason: "disabled",
+                    message: disabledReason,
+                  }),
+                )
+              : usableLink(answer.environmentId),
+          ),
           Effect.flatMap(
             Option.match({
               onNone: () =>

@@ -7,7 +7,7 @@ import { hashMemberPassword, verifyMemberPassword } from "./password.ts";
 import { isTeamHubOnlyServer } from "./hubOnly.ts";
 import * as Schema from "effect/Schema";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 digest for invite token hashing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 digest for invite token hashing.
 import * as NodeCrypto from "node:crypto";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
 import {
@@ -780,6 +780,10 @@ export class TeamService extends Context.Service<
       readonly expectedCreatedAt?: string;
       readonly skipGitHubVerification?: boolean;
     }) => Effect.Effect<TeamMemberId | null, EnvironmentAuthorizationError>;
+    readonly authorizeRunnerScheduledGate: (
+      input: TeamRunnerScheduledTurnPrepareRequest,
+      runnerHash: string,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly prepareRunnerScheduledTurn: (
       input: TeamRunnerScheduledTurnPrepareRequest,
       runnerHash: string,
@@ -2610,24 +2614,22 @@ const make = Effect.gen(function* () {
                   ),
               }),
             );
-          const seededAssets =
-            team.teamType !== "personal" && Option.isSome(assetsRepositoryOption)
-              ? yield* Effect.gen(function* () {
-                  const validated = yield* validateTeamPrepromptPayload(
-                    DEFAULT_GITHUB_PREPROMPT,
-                  ).pipe(Effect.mapError(toInternalError));
-                  return yield* assetsRepositoryOption.value
-                    .upsertPreprompt({
-                      ...DEFAULT_GITHUB_PREPROMPT,
-                      id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-                      teamId,
-                      contentHash: validated.contentHash,
-                      updatedByMemberId: ownerId,
-                      now: nowIso,
-                    })
-                    .pipe(Effect.mapError(toInternalError));
-                })
-              : null;
+          let seededAssets = null;
+          if (team.teamType !== "personal" && Option.isSome(assetsRepositoryOption)) {
+            const validated = yield* validateTeamPrepromptPayload(DEFAULT_GITHUB_PREPROMPT).pipe(
+              Effect.mapError(toInternalError),
+            );
+            seededAssets = yield* assetsRepositoryOption.value
+              .upsertPreprompt({
+                ...DEFAULT_GITHUB_PREPROMPT,
+                id: TeamPrepromptId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+                teamId,
+                contentHash: validated.contentHash,
+                updatedByMemberId: ownerId,
+                now: nowIso,
+              })
+              .pipe(Effect.mapError(toInternalError));
+          }
           return { defaultEnvironment: yield* ensureDefaultEnvironmentForTeam(team), seededAssets };
         }),
       ),
@@ -3642,29 +3644,27 @@ const make = Effect.gen(function* () {
 
             // 2. Revoke every team-bound pairing grant BEFORE deleting team_pairing_meta so
             //    no surviving pairing grant can be treated as an ordinary personal pairing grant.
-            if (targets.pairingLinkIds.length > 0) {
-              for (const pairingLinkId of targets.pairingLinkIds) {
-                if (Option.isSome(pairingGrantStoreOption)) {
-                  yield* pairingGrantStoreOption.value.revoke(pairingLinkId).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new TeamOperationError({
-                          code: "internal",
-                          message: `Failed to revoke team pairing grant before deleting team: ${String(cause)}`,
-                        }),
-                    ),
-                  );
-                } else if (Option.isSome(environmentAuthOption)) {
-                  yield* environmentAuthOption.value.revokePairingLink(pairingLinkId).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new TeamOperationError({
-                          code: "internal",
-                          message: `Failed to revoke team pairing grant before deleting team: ${String(cause)}`,
-                        }),
-                    ),
-                  );
-                }
+            for (const pairingLinkId of targets.pairingLinkIds) {
+              if (Option.isSome(pairingGrantStoreOption)) {
+                yield* pairingGrantStoreOption.value.revoke(pairingLinkId).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new TeamOperationError({
+                        code: "internal",
+                        message: `Failed to revoke team pairing grant before deleting team: ${String(cause)}`,
+                      }),
+                  ),
+                );
+              } else if (Option.isSome(environmentAuthOption)) {
+                yield* environmentAuthOption.value.revokePairingLink(pairingLinkId).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new TeamOperationError({
+                        code: "internal",
+                        message: `Failed to revoke team pairing grant before deleting team: ${String(cause)}`,
+                      }),
+                  ),
+                );
               }
             }
 
@@ -8330,6 +8330,7 @@ const make = Effect.gen(function* () {
       case "thread.unsettle":
       case "thread.auto-settle.set":
       case "thread.tag.set":
+      case "thread.group.set":
       case "thread.active.reorder":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
@@ -10241,6 +10242,19 @@ const make = Effect.gen(function* () {
       if (scope.ownerKind === "member" && memberId === null) return yield* denied;
       return { teamId: scope.teamId, memberId, leaseVersion, mcpAccessLevel: scope.mcpAccessLevel };
     },
+  );
+
+  const authorizeRunnerScheduledGate = Effect.fn("TeamService.authorizeRunnerScheduledGate")(
+    function* (input: TeamRunnerScheduledTurnPrepareRequest, runnerHash: string) {
+      yield* authorizeRunnerScheduledTask(input, false, runnerHash).pipe(
+        Effect.tapError((error) =>
+          error.requiredPermission === "team:scheduled_owner_inactive"
+            ? repository.setRunnerTaskEnabled(input.taskId, false).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+      );
+    },
+    withMembershipMutationGate,
   );
 
   const prepareRunnerScheduledTurn = Effect.fn("TeamService.prepareRunnerScheduledTurn")(function* (
@@ -13107,6 +13121,9 @@ const make = Effect.gen(function* () {
 
   const requireAssetsRepository = () =>
     Effect.fromOption(assetsRepositoryOption).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Team assets repository is not available on this server.", { cause }),
+      ),
       Effect.mapError(
         () =>
           new TeamOperationError({
@@ -13340,6 +13357,9 @@ const make = Effect.gen(function* () {
 
   const requireMemberCodexService = () =>
     Effect.fromOption(memberCodexServiceOption).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Per-member Codex service is unavailable on this server.", { cause }),
+      ),
       Effect.mapError(
         () =>
           new TeamOperationError({
@@ -15986,6 +16006,7 @@ const make = Effect.gen(function* () {
     assertCanUseScheduledTasks,
     authorizeScheduledMemberLease,
     authorizeMemberScheduledRun,
+    authorizeRunnerScheduledGate,
     prepareRunnerScheduledTurn,
     loadRunnerProvider,
     validateRunnerScheduledTurn,

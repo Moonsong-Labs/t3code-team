@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Standalone CLI migration script run directly with Node.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Standalone CLI migration script run directly with Node.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

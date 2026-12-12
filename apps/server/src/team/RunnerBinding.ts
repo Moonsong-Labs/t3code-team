@@ -357,6 +357,37 @@ class RunnerPrepareError extends Schema.TaggedError<RunnerPrepareError>()("Runne
   inactiveOwner: Schema.Boolean,
 }) {}
 
+export const authorizeRunnerGate = Effect.fn("RunnerBinding.authorizeGate")(function* (
+  client: HttpClient.HttpClient,
+  installed: RunnerBinding,
+  input: TeamRunnerScheduledTurnPrepareRequest,
+) {
+  const response = yield* client
+    .execute(
+      HttpClientRequest.post(
+        `${installed.teamServerUrl}/api/team/runner/scheduled-turn/authorize`,
+      ).pipe(
+        HttpClientRequest.bearerToken(installed.runnerSecret),
+        HttpClientRequest.bodyText(
+          yield* Schema.encodeEffect(prepareRequestJson)(input),
+          "application/json",
+        ),
+      ),
+    )
+    .pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.timeout("15 seconds"),
+    );
+  if (response.status === 204) return;
+  const body = yield* response.text;
+  const parsed = Schema.decodeOption(prepareErrorJson)(body);
+  return yield* new RunnerPrepareError({
+    message:
+      Option.getOrUndefined(parsed)?.message ?? "The team hub refused the scheduled gate check.",
+    inactiveOwner: Option.getOrUndefined(parsed)?.code === "inactive_owner",
+  });
+});
+
 export const prepareRunnerTurn = Effect.fn("RunnerBinding.prepareTurn")(function* (
   store: ServerSecretStore.ServerSecretStore["Service"],
   client: HttpClient.HttpClient,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spins up an ephemeral loopback mock upstream LLM & OAuth server.
+// oxlint-disable effecttsgo/node-builtin-import -- Spins up an ephemeral loopback mock upstream LLM & OAuth server.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

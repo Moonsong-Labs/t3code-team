@@ -20,6 +20,9 @@ export const readTeamProviderSecret = Effect.fn("TeamProviderSecrets.readSecret"
   secretKey: string,
 ): Effect.fn.Return<StoredTeamProviderSecret | null, TeamOperationError> {
   const raw = yield* secrets.get(secretKey).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not read team provider credentials", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -40,6 +43,9 @@ export const writeTeamProviderSecret = Effect.fn("TeamProviderSecrets.writeSecre
 ): Effect.fn.Return<void, TeamOperationError> {
   const bytes = encoder.encode(encodeStoredSecret(payload));
   yield* secrets.set(secretKey, bytes).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not persist team provider credentials", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({
@@ -55,6 +61,9 @@ export const removeTeamProviderSecret = Effect.fn("TeamProviderSecrets.removeSec
   secretKey: string,
 ): Effect.fn.Return<void, TeamOperationError> {
   yield* secrets.remove(secretKey).pipe(
+    Effect.tapError((cause) =>
+      Effect.logDebug("Could not remove team provider credentials", { cause }),
+    ),
     Effect.mapError(
       () =>
         new TeamOperationError({

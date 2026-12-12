@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 hashing for team asset content integrity.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing for team asset content integrity.
 import * as NodeCrypto from "node:crypto";
 import {
   TeamOperationError,

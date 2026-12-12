@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host PATH lookup mirrors TeamGitHubBroker's gh wrapper.
+// oxlint-disable effecttsgo/node-builtin-import -- Host PATH lookup mirrors TeamGitHubBroker's gh wrapper.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

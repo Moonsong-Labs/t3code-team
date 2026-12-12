@@ -90,6 +90,7 @@ export const layer = HttpApiBuilder.group(
             });
           const proof = args.headers.dpop
             ? yield* checkRequestDpopProof({ request }).pipe(
+                Effect.tapError((cause) => Effect.logDebug("Invalid DPoP proof header", { cause })),
                 Effect.mapError(
                   () =>
                     new TeamHttpBadRequestError({
@@ -143,6 +144,9 @@ export const layer = HttpApiBuilder.group(
               result.accessToken,
               DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
             ).pipe(
+              Effect.tapError((cause) =>
+                Effect.logDebug("Could not set browser session cookie", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new TeamHttpInternalError({
@@ -181,6 +185,7 @@ export const layer = HttpApiBuilder.group(
             });
           const proof = args.headers.dpop
             ? yield* checkRequestDpopProof({ request }).pipe(
+                Effect.tapError((cause) => Effect.logDebug("Invalid DPoP proof", { cause })),
                 Effect.mapError(
                   () =>
                     new TeamHttpBadRequestError({
@@ -195,6 +200,7 @@ export const layer = HttpApiBuilder.group(
               .previewReconnect(args.payload.token)
               .pipe(Effect.mapError(mapTeamHttpError));
             yield* proof.consume.pipe(
+              Effect.tapError((cause) => Effect.logDebug("DPoP proof consume failed", { cause })),
               Effect.mapError(
                 () =>
                   new TeamHttpBadRequestError({
@@ -228,6 +234,9 @@ export const layer = HttpApiBuilder.group(
               result.accessToken,
               DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
             ).pipe(
+              Effect.tapError((cause) =>
+                Effect.logDebug("Could not set browser session cookie", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new TeamHttpInternalError({
@@ -265,6 +274,7 @@ export const layer = HttpApiBuilder.group(
             });
           const proof = args.headers.dpop
             ? yield* checkRequestDpopProof({ request }).pipe(
+                Effect.tapError((cause) => Effect.logDebug("Invalid DPoP proof header", { cause })),
                 Effect.mapError(
                   () =>
                     new TeamHttpBadRequestError({
@@ -323,6 +333,9 @@ export const layer = HttpApiBuilder.group(
               result.accessToken,
               DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
             ).pipe(
+              Effect.tapError((cause) =>
+                Effect.logDebug("Could not set browser session cookie", { cause }),
+              ),
               Effect.mapError(
                 () =>
                   new TeamHttpInternalError({

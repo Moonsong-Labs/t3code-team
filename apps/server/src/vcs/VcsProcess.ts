@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Checks enclosing .git markers and resolves repo roots safely for sandboxed host Git calls.
+// oxlint-disable effecttsgo/node-builtin-import -- Checks enclosing .git markers and resolves repo roots safely for sandboxed host Git calls.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

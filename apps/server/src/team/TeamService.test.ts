@@ -1,7 +1,7 @@
 import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import { makeThreadVisitOverlay } from "./threadSnooze.ts";
 import * as PersonalTeamHub from "./hubOnly.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Local mock GitHub API server for TeamService GitHub identity tests.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Local mock GitHub API server for TeamService GitHub identity tests.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

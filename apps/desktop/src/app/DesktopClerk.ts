@@ -1,7 +1,7 @@
 import { createClerkBridge } from "@clerk/electron";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pre-ready sync check reads clerk-tokens.json without invoking safeStorage.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pre-ready sync check reads clerk-tokens.json without invoking safeStorage.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pre-ready path resolution for clerk-tokens.json before Effect FS is ready.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pre-ready path resolution for clerk-tokens.json before Effect FS is ready.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { storage } from "@clerk/electron/storage";
@@ -194,6 +194,9 @@ function createDesktopClerkBridge(tokenStorage: ClerkTokenStorage, isDevelopment
   });
 }
 
+// Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
+const DEV_SUPERVISED_LAUNCH_FLAG = "--t3code-dev-supervised";
+
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -345,6 +348,9 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
       handleSecondInstance = (argv) => {
+        // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
+        // window still running must not pull that window forward.
+        if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
         if (
           argv?.some(
             (value) =>

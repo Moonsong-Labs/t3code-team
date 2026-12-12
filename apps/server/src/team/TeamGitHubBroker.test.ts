@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns git/gh helper scripts and runs a local fake GitHub API for broker verification.
+// oxlint-disable effecttsgo/node-builtin-import -- Spawns git/gh helper scripts and runs a local fake GitHub API for broker verification.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

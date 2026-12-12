@@ -1,5 +1,5 @@
 import { readTeamProviderSecret } from "./TeamProviderSecrets.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous SHA-256 hashing for local sync token lookup.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing for local sync token lookup.
 import * as NodeCrypto from "node:crypto";
 
 import {

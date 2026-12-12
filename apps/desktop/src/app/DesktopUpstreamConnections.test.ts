@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Isolated migration fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated migration fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

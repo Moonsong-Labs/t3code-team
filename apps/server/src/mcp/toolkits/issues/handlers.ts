@@ -96,6 +96,7 @@ const make = Effect.gen(function* () {
       const projectId = input.projectId ?? (yield* callerThread())?.projectId;
       if (projectId === undefined) return yield* new IssueProjectRequiredError();
       yield* TeamMcpAccess.assertCanAccessProject(projectId).pipe(
+        Effect.tapError((cause) => Effect.logDebug("Team project access denied", { cause })),
         Effect.mapError(() => new IssueProjectNotFoundError({ projectId })),
       );
       const projectOpt = yield* projects
@@ -145,6 +146,7 @@ const make = Effect.gen(function* () {
     const threadId = requested ?? scope.thread?.threadId;
     if (threadId === undefined) return yield* new IssueThreadRequiredError();
     yield* TeamMcpAccess.assertCanReadThread(threadId).pipe(
+      Effect.tapError((cause) => Effect.logDebug("Team thread access denied", { cause })),
       Effect.mapError(() => new IssueThreadNotFoundError({ threadId })),
     );
     const thread = yield* engine.getThreadShell(threadId).pipe(
@@ -167,6 +169,7 @@ const make = Effect.gen(function* () {
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
     yield* TeamMcpAccess.assertCanAccessProject(projectId).pipe(
+      Effect.tapError((cause) => Effect.logDebug("Team project access denied", { cause })),
       Effect.mapError(() => new IssueProjectNotFoundError({ projectId })),
     );
     const project = yield* projects
@@ -201,12 +204,14 @@ const make = Effect.gen(function* () {
       if (input.projectId !== undefined) {
         const requestedProjectId = input.projectId;
         yield* TeamMcpAccess.assertCanAccessProject(requestedProjectId).pipe(
+          Effect.tapError((cause) => Effect.logDebug("Team project access denied", { cause })),
           Effect.mapError(() => new IssueProjectNotFoundError({ projectId: requestedProjectId })),
         );
       }
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
       const resolved = yield* issues.resolveUrl(input.url, preferred);
       yield* TeamMcpAccess.assertCanAccessProject(resolved.projectId).pipe(
+        Effect.tapError((cause) => Effect.logDebug("Team project access denied", { cause })),
         Effect.mapError(() => new IssueProjectNotFoundError({ projectId: resolved.projectId })),
       );
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
@@ -295,40 +300,36 @@ const make = Effect.gen(function* () {
   return {
     list_issues: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const result =
-          input.repository !== undefined
-            ? yield* Effect.gen(function* () {
-                const explicit = yield* resolveExplicitRepository({
-                  repository: input.repository!,
-                  host: input.host,
-                  projectId: input.projectId,
-                  operation: "list",
-                });
-                const cursorKey = `${explicit.host} ${explicit.scope.toLowerCase()}`;
-                const cursor = input.cursors?.[cursorKey] ?? Object.values(input.cursors ?? {})[0];
-                return yield* issues.listRepository({
-                  host: explicit.host,
-                  repository: explicit.scope,
-                  state: input.state ?? "open",
-                  projectId: explicit.projectId,
-                  ...(explicit.projectTitle === undefined
-                    ? {}
-                    : { projectTitle: explicit.projectTitle }),
-                  ...(input.query === undefined ? {} : { query: input.query }),
-                  ...(input.limit === undefined ? {} : { limit: input.limit }),
-                  ...(cursor === undefined ? {} : { cursor }),
-                });
-              })
-            : yield* Effect.gen(function* () {
-                const { projectId } = yield* requireProjectScope(input.projectId);
-                return yield* issues.list({
-                  projectId,
-                  state: input.state ?? "open",
-                  ...(input.query === undefined ? {} : { query: input.query }),
-                  ...(input.limit === undefined ? {} : { limit: input.limit }),
-                  ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
-                });
-              });
+        let result;
+        if (input.repository !== undefined) {
+          const explicit = yield* resolveExplicitRepository({
+            repository: input.repository,
+            host: input.host,
+            projectId: input.projectId,
+            operation: "list",
+          });
+          const cursorKey = `${explicit.host} ${explicit.scope.toLowerCase()}`;
+          const cursor = input.cursors?.[cursorKey] ?? Object.values(input.cursors ?? {})[0];
+          result = yield* issues.listRepository({
+            host: explicit.host,
+            repository: explicit.scope,
+            state: input.state ?? "open",
+            projectId: explicit.projectId,
+            ...(explicit.projectTitle === undefined ? {} : { projectTitle: explicit.projectTitle }),
+            ...(input.query === undefined ? {} : { query: input.query }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+            ...(cursor === undefined ? {} : { cursor }),
+          });
+        } else {
+          const { projectId } = yield* requireProjectScope(input.projectId);
+          result = yield* issues.list({
+            projectId,
+            state: input.state ?? "open",
+            ...(input.query === undefined ? {} : { query: input.query }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+            ...(input.cursors === undefined ? {} : { cursors: input.cursors }),
+          });
+        }
         return {
           issues: result.entries.map((entry) => ({
             projectId: entry.projectId,

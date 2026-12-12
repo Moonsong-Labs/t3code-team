@@ -113,7 +113,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
       label,
       message:
         code === "linked_environments_off"
-          ? `${label} has Linked environments turned off. Turn it on in its Settings → Labs.`
+          ? `${label} has linked environments turned off. If it runs an older T3 Code version, update it or turn them on in its Settings → Labs.`
           : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
@@ -142,11 +142,12 @@ const make = Effect.gen(function* () {
     PeerLinkThreadReadError,
     Scope.Scope
   > {
-    if (!(yield* links.enabled)) {
+    const disabledReason = yield* PeerLinks.readDisabled(links);
+    if (disabledReason !== undefined) {
       return yield* new PeerLinkThreadReadError({
         reason: "disabled",
         label: null,
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+        message: disabledReason,
       });
     }
     const link = yield* links.get(input.environmentId).pipe(

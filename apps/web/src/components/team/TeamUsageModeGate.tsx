@@ -68,7 +68,7 @@ function TeamUsageModeGateContent({
     });
   }
   const pendingInvite = useAtomValue(teamJoinDialogRequestAtom);
-  const { environments, isReady = true } = useEnvironments();
+  const { environments, isReady } = useEnvironments();
   const [mode, setMode] = useState<"join" | "create">("join");
   const [inviteLink, setInviteLink] = useState("");
   const [addingServer, setAddingServer] = useState(false);

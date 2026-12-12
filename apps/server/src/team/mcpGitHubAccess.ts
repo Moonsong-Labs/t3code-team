@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Credential fingerprints match the broker SHA-256 hashes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Credential fingerprints match the broker SHA-256 hashes.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";

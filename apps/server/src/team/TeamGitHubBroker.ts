@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Server-owned private Unix socket / loopback broker and helper scripts.
+// oxlint-disable effecttsgo/node-builtin-import -- Server-owned private Unix socket / loopback broker and helper scripts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

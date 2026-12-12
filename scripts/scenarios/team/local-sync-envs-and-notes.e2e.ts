@@ -1,5 +1,5 @@
 import { installTeamApiProbe } from "./api-provider-fixture.ts";
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario registers a local ACP probe script and reads its JSONL log.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario registers a local ACP probe script and reads its JSONL log.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

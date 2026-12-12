@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Installs a scenario-only Pi executable in isolated test homes.
+// oxlint-disable effecttsgo/node-builtin-import -- Installs a scenario-only Pi executable in isolated test homes.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import {

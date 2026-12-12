@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses O_NOFOLLOW/lstat/realpath/stat to enforce canonical mount validation and symlink/userdata escape prevention.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses O_NOFOLLOW/lstat/realpath/stat to enforce canonical mount validation and symlink/userdata escape prevention.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
