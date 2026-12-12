@@ -3255,7 +3255,7 @@ export const layerWsRpc = (
                     currentSessionId,
                     effectiveCommand,
                   );
-                  return yield* startup.enqueueCommand(
+                  const dispatchEffect = startup.enqueueCommand(
                     (effectiveCommand.type === "prepared-run.retry"
                       ? threadLaunch.retryPreparation(effectiveCommand)
                       : ThreadMessageIntake.dispatchCommand(
@@ -3273,6 +3273,18 @@ export const layerWsRpc = (
                         )
                     ).pipe(Effect.provide(intakeContext)),
                   );
+                  if (
+                    effectiveCommand.type === "queued-run.edit" &&
+                    typeof teamService.withQueuedRunEditLockGuard === "function"
+                  ) {
+                    return yield* teamService.withQueuedRunEditLockGuard({
+                      actor: { kind: "session", sessionId: currentSessionId },
+                      threadId: effectiveCommand.threadId,
+                      runId: effectiveCommand.runId,
+                      effect: dispatchEffect,
+                    });
+                  }
+                  return yield* dispatchEffect;
                 }).pipe(
                   Effect.onError(() =>
                     Effect.all([

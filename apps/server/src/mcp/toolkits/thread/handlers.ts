@@ -594,8 +594,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                   : dispatchFailure(error),
               ),
             );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-            yield* TeamMcpAccess.clearQueuedRunEditLock(projection.thread.id, runId);
+            const result = yield* TeamMcpAccess.withQueuedRunEditLockGuard(
+              projection.thread.id,
+              runId,
+              threads.dispatch(command).pipe(Effect.mapError(dispatchFailure)),
+            );
             return { sequence: result.sequence };
           }
           case "reorder": {

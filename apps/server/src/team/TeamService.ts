@@ -1152,6 +1152,14 @@ export class TeamService extends Context.Service<
       threadId: ThreadId,
       targetRunId?: string | null,
     ) => Effect.Effect<boolean>;
+    readonly canSteerTargetTurn: (input: {
+      readonly threadId: ThreadId;
+      readonly targetRunId: string;
+      readonly targetUserMessageId?: string | null;
+      readonly targetMessageTeamAuthorMemberId?: string | null;
+      readonly senderMessageId?: string | null;
+      readonly senderTeamAuthorMemberId?: string | null;
+    }) => Effect.Effect<boolean>;
     readonly assertActorCanSteerActiveTurn: (
       actor: TeamActor,
       threadId: ThreadId,
@@ -1183,6 +1191,12 @@ export class TeamService extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly withQueuedRunEditLockGuard: <A, E, R>(input: {
+      readonly actor: TeamActor;
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly effect: Effect.Effect<A, E, R>;
+    }) => Effect.Effect<A, E | EnvironmentAuthorizationError, R>;
     readonly assertActorCanRollbackCheckpoint: (
       actor: TeamActor,
       threadId: ThreadId,
@@ -4032,6 +4046,12 @@ const make = Effect.gen(function* () {
           }
         }
 
+        yield* queuedRunEditLockSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            queuedRunEditLocks.clear();
+            yield* cancelQueuedRunEditLockExpiryTimer();
+          }),
+        );
         yield* publish({ version: 1, type: "teamDeleted", payload: { teamId: team.id } });
         yield* publishAccessChange({ type: "workspace" });
         yield* notifyProviderManagerChanged();
@@ -6226,6 +6246,81 @@ const make = Effect.gen(function* () {
   const assertCanPostInThread = (sessionId: AuthSessionId, threadId: ThreadId) =>
     assertActorCanPostInThread(sessionActor(sessionId), threadId);
 
+  const resolveActiveTargetRunForSteer = Effect.fn("TeamService.resolveActiveTargetRunForSteer")(
+    function* (threadId: ThreadId, targetRunId?: string | null) {
+      if (targetRunId == null) return "ok" as const;
+      const [activeRun, targetRun] = yield* Effect.all([
+        repository
+          .getActiveRunInProjection(threadId)
+          .pipe(Effect.orElseSucceed(() => Option.none())),
+        repository
+          .getRunInProjection(threadId, targetRunId)
+          .pipe(Effect.orElseSucceed(() => Option.none())),
+      ]);
+      if (Option.isSome(activeRun) && activeRun.value.runId !== targetRunId) {
+        return "deny" as const;
+      }
+      if (Option.isSome(targetRun) && !ACTIVE_RUN_STATUSES.has(targetRun.value.status)) {
+        return "deny" as const;
+      }
+      return "ok" as const;
+    },
+  );
+
+  const canSteerTargetTurn = Effect.fn("TeamService.canSteerTargetTurn")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly targetRunId: string;
+    readonly targetUserMessageId?: string | null;
+    readonly targetMessageTeamAuthorMemberId?: string | null;
+    readonly senderMessageId?: string | null;
+    readonly senderTeamAuthorMemberId?: string | null;
+  }) {
+    return yield* Effect.gen(function* () {
+      const workspace = yield* repository
+        .getWorkspace()
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      // Non-team servers and Personal Teams (strictly owner-executed) have no cross-member credential risk.
+      if (Option.isNone(workspace) || workspace.value.teamType === "personal") {
+        return true;
+      }
+      const targetAuthorKind = yield* resolveActiveTurnAuthorKind(
+        input.threadId,
+        input.targetRunId,
+      );
+      if (targetAuthorKind === "team_automation") {
+        return false;
+      }
+      const targetAuthorOption = yield* resolveTurnAuthorMemberId({
+        threadId: input.threadId,
+        runId: input.targetRunId,
+        userMessageId: input.targetUserMessageId ?? null,
+      });
+      const targetMemberId =
+        Option.getOrNull(targetAuthorOption) ?? input.targetMessageTeamAuthorMemberId ?? null;
+      if (targetMemberId === null) {
+        return true;
+      }
+      let senderMemberId = input.senderTeamAuthorMemberId ?? null;
+      if (senderMemberId === null && input.senderMessageId != null) {
+        const senderAuthorOption = yield* resolveTurnAuthorMemberId({
+          threadId: input.threadId,
+          userMessageId: input.senderMessageId,
+        });
+        senderMemberId = Option.getOrNull(senderAuthorOption);
+      }
+      return senderMemberId !== null && senderMemberId === targetMemberId;
+    }).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("TeamService.canSteerTargetTurn failed; denying steer", {
+          threadId: input.threadId,
+          targetRunId: input.targetRunId,
+          cause,
+        }),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const canActorSteerActiveTurn = Effect.fn("TeamService.canActorSteerActiveTurn")(function* (
     actor: TeamActor,
     threadId: ThreadId,
@@ -6240,6 +6335,9 @@ const make = Effect.gen(function* () {
         if (isMinimalAutomationActor(actor)) return false;
         if (!ctx.member || ctx.member.status !== "active") return false;
         return ctx.isLegacyPreTeam || isTeamAdminOrOwner(ctx.member);
+      }
+      if ((yield* resolveActiveTargetRunForSteer(threadId, targetRunId)) === "deny") {
+        return false;
       }
       const [activeTurnAuthorKind, activeTurnAuthorOption] = yield* Effect.all([
         resolveActiveTurnAuthorKind(threadId, targetRunId),
@@ -6324,6 +6422,11 @@ const make = Effect.gen(function* () {
           );
         }
         return;
+      }
+      if ((yield* resolveActiveTargetRunForSteer(threadId, targetRunId)) === "deny") {
+        return yield* teamPostAuthError(
+          "Only the active turn author (or thread creator when idle) can send a queued message now.",
+        );
       }
       const [activeTurnAuthorKind, activeTurnAuthorOption] = yield* Effect.all([
         resolveActiveTurnAuthorKind(threadId, targetRunId),
@@ -8475,6 +8578,47 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const withQueuedRunEditLockGuard = Effect.fn("TeamService.withQueuedRunEditLockGuard")(function* <
+    A,
+    E,
+    R,
+  >(input: {
+    readonly actor: TeamActor;
+    readonly threadId: ThreadId;
+    readonly runId: string;
+    readonly effect: Effect.Effect<A, E, R>;
+  }): Effect.fn.Return<A, E | EnvironmentAuthorizationError, R> {
+    if (!(yield* isTeamConfigured())) {
+      return yield* input.effect;
+    }
+    const memberOption = yield* resolveMemberForActor(input.actor).pipe(
+      Effect.orElseSucceed(() => Option.none<TeamMember>()),
+    );
+    const actingMemberId = Option.isSome(memberOption) ? memberOption.value.id : null;
+    return yield* queuedRunEditLockSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        yield* pruneExpiredQueuedRunEditLocks();
+        const key = queuedRunEditLockKey(input.threadId, input.runId);
+        const existing = queuedRunEditLocks.get(key);
+        if (existing && (actingMemberId === null || existing.lock.memberId !== actingMemberId)) {
+          return yield* teamPostAuthError(
+            `This queued message is currently being edited by ${existing.lock.pseudo}.`,
+          );
+        }
+        const result = yield* input.effect;
+        if (queuedRunEditLocks.delete(key)) {
+          yield* publish({
+            version: 1,
+            type: "queuedRunEditLockChanged",
+            payload: { threadId: input.threadId, runId: input.runId, lock: null },
+          });
+          yield* scheduleQueuedRunEditLockExpiry();
+        }
+        return result;
+      }),
+    );
+  });
+
   const setQueuedRunEditLock = Effect.fn("TeamService.setQueuedRunEditLock")(function* (input: {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamSetQueuedRunEditLockInput;
@@ -8787,9 +8931,12 @@ const make = Effect.gen(function* () {
           effectiveCommand.deliveryIntent === "steer" ||
           effectiveCommand.deliveryIntent === "restart"
         ) {
+          // CommandPolicy ignores dispatchMode.targetRunId when deliveryIntent is set,
+          // so only validate dispatchMode.targetRunId when deliveryIntent is absent.
           const explicitTargetRunId =
-            effectiveCommand.dispatchMode.type === "steer_active" ||
-            effectiveCommand.dispatchMode.type === "restart_active"
+            effectiveCommand.deliveryIntent === undefined &&
+            (effectiveCommand.dispatchMode.type === "steer_active" ||
+              effectiveCommand.dispatchMode.type === "restart_active")
               ? effectiveCommand.dispatchMode.targetRunId
               : null;
           yield* assertActorCanSteerActiveTurn(
@@ -16630,12 +16777,14 @@ const make = Effect.gen(function* () {
     assertActorCanPostInThread,
     assertActorCanCreateThreadInView,
     canActorSteerActiveTurn,
+    canSteerTargetTurn,
     assertActorCanSteerActiveTurn,
     assertActorCanPromoteQueuedRun,
     assertActorCanInterruptThread,
     assertActorCanRespondToRuntimeRequest,
     assertActorCanManageQueuedRun,
     assertActorQueuedRunNotLockedForEditByOther: assertQueuedRunNotLockedForEditByOther,
+    withQueuedRunEditLockGuard,
     assertActorCanRollbackCheckpoint,
     assertActorCanUseWorkflows,
     assertActorCanUseScheduledTasks,

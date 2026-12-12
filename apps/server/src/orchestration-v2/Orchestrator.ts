@@ -8432,37 +8432,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Enforce active-turn author credential isolation under the per-thread lock so an
     // auto/steer dispatch checked before a run transition can never steer into another member's turn.
+    // Internal server-generated messages (e.g. async runtime-request answers) are already authorized.
     if (
+      command.creationSource !== "server" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
       Option.isSome(teamServiceOption) &&
-      typeof teamServiceOption.value.isTeamConfigured === "function" &&
-      typeof teamServiceOption.value.resolveTurnPrincipal === "function" &&
-      (yield* teamServiceOption.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => false)))
+      typeof teamServiceOption.value.canSteerTargetTurn === "function"
     ) {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
-      const targetPrincipal = yield* teamServiceOption.value
-        .resolveTurnPrincipal({
-          threadId: command.threadId,
-          runId: targetRunId,
-          userMessageId: target?.userMessageId ?? null,
-        })
-        .pipe(Effect.orElseSucceed(() => Option.none()));
       const targetMessage =
         target === undefined
           ? undefined
           : projection.messages.find((message) => message.id === target.userMessageId);
-      const targetMemberId =
-        Option.isSome(targetPrincipal) && targetPrincipal.value.kind === "member"
-          ? targetPrincipal.value.memberId
-          : (targetMessage?.context?.teamAuthor?.memberId ?? null);
-      const isTargetTeamAutomation =
-        Option.isSome(targetPrincipal) && targetPrincipal.value.kind === "team_automation";
-      const senderMemberId = command.context?.teamAuthor?.memberId ?? null;
-      const isWrongTeamTurnOwner =
-        isTargetTeamAutomation ||
-        (targetMemberId !== null && (senderMemberId === null || targetMemberId !== senderMemberId));
-      if (isWrongTeamTurnOwner) {
+      const canSteerTarget = yield* teamServiceOption.value
+        .canSteerTargetTurn({
+          threadId: command.threadId,
+          targetRunId,
+          targetUserMessageId: target?.userMessageId ?? null,
+          targetMessageTeamAuthorMemberId: targetMessage?.context?.teamAuthor?.memberId ?? null,
+          senderMessageId: command.messageId,
+          senderTeamAuthorMemberId: command.context?.teamAuthor?.memberId ?? null,
+        })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!canSteerTarget) {
         if (command.deliveryIntent === "auto") {
           dispatchMode = { type: "queue_after_active" };
         } else {

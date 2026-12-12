@@ -5163,6 +5163,26 @@ describe("TeamService", () => {
           }),
         );
         expect(bobPromoteDuringEveTurnExit._tag).toBe("Failure");
+        // Atomic Orchestrator steer check: allows Eve (including MCP msg attribution), blocks Bob.
+        yield* team.recordTurnAuthored({
+          sessionId: eve.sessionId,
+          threadId: bobThreadId,
+          turnId: "msg:mcp-eve-steer",
+        });
+        expect(
+          yield* team.canSteerTargetTurn({
+            threadId: bobThreadId,
+            targetRunId: eveActiveRunId,
+            senderMessageId: "mcp-eve-steer",
+          }),
+        ).toBe(true);
+        expect(
+          yield* team.canSteerTargetTurn({
+            threadId: bobThreadId,
+            targetRunId: eveActiveRunId,
+            senderTeamAuthorMemberId: bob.member.id,
+          }),
+        ).toBe(false);
         // Insert bobQueuedRunId as a real 'queued' run so edit-lock validation and rollback
         // filtering (leaving untouched queued runs alone) are exercised against projection SQL.
         const queuedNowIso = "2026-01-01T00:04:00.000Z";

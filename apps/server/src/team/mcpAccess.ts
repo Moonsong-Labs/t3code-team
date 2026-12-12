@@ -835,6 +835,35 @@ export const clearQueuedRunEditLock = Effect.fn("TeamMcpAccess.clearQueuedRunEdi
     .pipe(Effect.ignore);
 });
 
+export const withQueuedRunEditLockGuard = Effect.fn("TeamMcpAccess.withQueuedRunEditLockGuard")(
+  function* <A, E, R>(threadId: ThreadId, runId: string, effect: Effect.Effect<A, E, R>) {
+    const caller = yield* resolveTeamMcpCaller();
+    if (
+      Option.isNone(caller) ||
+      typeof caller.value.teamService.withQueuedRunEditLockGuard !== "function"
+    ) {
+      return yield* effect;
+    }
+    return yield* caller.value.teamService
+      .withQueuedRunEditLockGuard({
+        actor: caller.value.actor,
+        threadId,
+        runId,
+        effect,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          typeof error === "object" &&
+          error !== null &&
+          "_tag" in error &&
+          error._tag === "EnvironmentAuthorizationError"
+            ? toMcpForbidden(error as EnvironmentAuthorizationError)
+            : (error as E),
+        ),
+      );
+  },
+);
+
 export const assertCanUseWorkflows = Effect.fn("TeamMcpAccess.assertCanUseWorkflows")(function* () {
   const caller = yield* resolveTeamMcpCaller();
   if (Option.isNone(caller)) return;

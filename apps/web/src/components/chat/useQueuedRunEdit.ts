@@ -465,7 +465,13 @@ export function useQueuedRunEdit(input: {
         input: { threadId: editingThreadId, runId: editingRunId, locked: true },
       });
       if (cancelled) {
-        if (result._tag === "Success" && result.value.lock?.memberId === currentMemberId) {
+        const stillEditingSameRun =
+          appAtomRegistry.get(queuedRunEdits.atom)[editKey]?.runId === editingRunId;
+        if (
+          !stillEditingSameRun &&
+          result._tag === "Success" &&
+          result.value.lock?.memberId === currentMemberId
+        ) {
           void setQueuedRunEditLock({
             environmentId: teamEnvironmentId,
             input: { threadId: editingThreadId, runId: editingRunId, locked: false },
