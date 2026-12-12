@@ -1220,12 +1220,20 @@ export const layer = Layer.effect(
       if (thread !== null) {
         worktreePath = thread.worktreePath;
       } else if (task.workspaceStrategy.type === "existing_worktree") {
-        if (root === undefined) return "Could not find the project folder for the gate script.";
-        const validated = yield* Effect.result(
-          validateExistingWorktreePath(root, task.workspaceStrategy.worktreePath),
-        );
-        if (Result.isFailure(validated)) return validated.failure;
-        worktreePath = validated.success;
+        if (root !== undefined) {
+          const validated = yield* Effect.result(
+            validateExistingWorktreePath(root, task.workspaceStrategy.worktreePath),
+          );
+          if (Result.isFailure(validated)) return validated.failure;
+          worktreePath = validated.success;
+        } else {
+          const isTeam =
+            Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured());
+          if (processSandbox.enabled || isTeam) {
+            return "Could not find the project folder for the gate script.";
+          }
+          worktreePath = task.workspaceStrategy.worktreePath;
+        }
       }
       const cwd = worktreePath ?? root;
       if (cwd === undefined) return "Could not find the project folder for the gate script.";

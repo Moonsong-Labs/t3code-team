@@ -1998,7 +1998,11 @@ export const make = Effect.gen(function* () {
         let revokedPairingLinks = 0;
         for (const link of activeLinks) {
           if (!link.subject.startsWith(subjectPrefix)) continue;
-          if (yield* revokePairingLink(link.id)) {
+          if (
+            yield* bootstrapCredentials
+              .revoke(link.id)
+              .pipe(Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })))
+          ) {
             revokedPairingLinks += 1;
           }
         }
