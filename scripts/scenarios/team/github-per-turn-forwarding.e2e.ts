@@ -713,9 +713,9 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     token: fakeGitHub.tokens.bob,
   });
 
-  // 6. Mid-turn Send now (creator Alice steering Bob's foreign-authored active turn):
-  //    Bob starts Turn 3 with HOLD_TURN -> Bob's token is live while running.
-  //    Alice (thread creator) queues a message and clicks Send now -> Bob's GitHub lease is IMMEDIATELY revoked!
+  // 6. Mid-turn credential isolation: creator Alice cannot Send now / steer into Bob's active turn;
+  //    her message queues while Bob (active turn author) sees Send now, and after Turn 3 ends
+  //    Alice's queued message runs in its own turn under Alice's GitHub credentials (never Bob's).
   await bobComposer.click();
   await bobComposer.fill("Bob HOLD_TURN 3");
   await bobComposer.press("Enter");
@@ -727,24 +727,45 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   // While Turn 3 is actively running, Bob's broker lease works:
   expect(queryCapturedGhToken(turn3).stdout.trim()).toBe(fakeGitHub.tokens.bob);
 
-  // Thread creator Alice queues a message (or sees Send now) and clicks Send now to steer Bob's turn:
+  // Thread creator Alice sends a message while Bob's turn is running -> must queue, NOT steer:
   await aliceComposer.click();
-  await aliceComposer.fill("Alice creator steer on Bob turn");
+  await aliceComposer.fill("Alice creator queued on Bob turn");
   await aliceComposer.press("Enter");
-  const sendNowButton = alice.page.getByTestId("queued-send-now-button");
-  if ((await sendNowButton.count()) > 0) {
-    await sendNowButton.click();
-  }
-  // Bob's foreign-authored active turn GitHub credential lease is IMMEDIATELY revoked!
-  await expect.poll(() => queryCapturedGhToken(turn3).status, { timeout: 15_000 }).not.toBe(0);
-  expect(queryCapturedAskpass(turn3, fakeGitHub.origin).status).not.toBe(0);
+  await alice.page
+    .getByText("Alice creator queued on Bob turn")
+    .waitFor({ state: "visible", timeout: 15_000 });
+  // Alice (thread creator) MUST NOT see Send now into Bob's active turn:
+  expect(await alice.page.getByTestId("queued-send-now-button").count()).toBe(0);
+  // Bob (active turn author) DOES see Send now on Alice's queued message:
+  await expect
+    .poll(async () => await bob.page.getByTestId("queued-send-now-button").count(), {
+      timeout: 15_000,
+    })
+    .toBe(1);
+  // Bob's Turn 3 GitHub credential lease remains intact while running:
+  expect(queryCapturedGhToken(turn3).stdout.trim()).toBe(fakeGitHub.tokens.bob);
 
-  // Release Turn 3 probe so thread settles cleanly (and wait for Alice's steered turn to settle too).
+  // Release Turn 3 probe so Turn 3 finishes and Alice's queued message dequeues under Alice's credentials.
   NodeFS.writeFileSync(
     NodePath.join(projectDir, `github-probe-release-${turn3.turnNum}`),
     "ok",
     "utf8",
   );
+  await expect
+    .poll(
+      () =>
+        readProbeRecords(probeLogPath).some((r) =>
+          r.promptText.includes("Alice creator queued on Bob turn"),
+        ),
+      { timeout: 25_000 },
+    )
+    .toBe(true);
+  const aliceQueuedTurn = readProbeRecords(probeLogPath).find((r) =>
+    r.promptText.includes("Alice creator queued on Bob turn"),
+  )!;
+  expect(aliceQueuedTurn.pid).not.toBe(turn3.pid);
+  expect(aliceQueuedTurn.gitAuthorName).toBe("Alice Owner");
+  expect(aliceQueuedTurn.gitAuthorEmail).toBe("alice@test.example");
   await expect
     .poll(async () => await bob.page.getByRole("button", { name: "Stop generation" }).count(), {
       timeout: 20_000,
