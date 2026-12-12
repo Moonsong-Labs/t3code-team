@@ -757,14 +757,14 @@ export const assertCanSteerActiveTurn = Effect.fn("TeamMcpAccess.assertCanSteerA
 );
 
 export const assertCanPromoteQueuedRun = Effect.fn("TeamMcpAccess.assertCanPromoteQueuedRun")(
-  function* (threadId: ThreadId) {
+  function* (threadId: ThreadId, targetRunId?: string | null) {
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;
     yield* caller.value.teamService
       .assertActorCanExecuteOnThreadEnvironment(caller.value.actor, threadId)
       .pipe(Effect.mapError(toMcpForbidden));
     yield* caller.value.teamService
-      .assertActorCanPromoteQueuedRun(caller.value.actor, threadId)
+      .assertActorCanPromoteQueuedRun(caller.value.actor, threadId, targetRunId)
       .pipe(Effect.mapError(toMcpForbidden));
   },
 );
@@ -796,17 +796,44 @@ export const assertCanRespondToRuntimeRequest = Effect.fn(
 });
 
 export const assertCanManageQueuedRun = Effect.fn("TeamMcpAccess.assertCanManageQueuedRun")(
-  function* (threadId: ThreadId, runId: string) {
+  function* (threadId: ThreadId, runId: string, action?: "edit" | "cancel" | "reorder") {
     const caller = yield* resolveTeamMcpCaller();
     if (Option.isNone(caller)) return;
     yield* caller.value.teamService
       .assertActorCanExecuteOnThreadEnvironment(caller.value.actor, threadId)
       .pipe(Effect.mapError(toMcpForbidden));
     yield* caller.value.teamService
-      .assertActorCanManageQueuedRun(caller.value.actor, threadId, runId)
+      .assertActorCanManageQueuedRun(caller.value.actor, threadId, runId, action)
       .pipe(Effect.mapError(toMcpForbidden));
+    if (
+      (action === undefined || action === "edit") &&
+      typeof caller.value.teamService.assertActorQueuedRunNotLockedForEditByOther === "function"
+    ) {
+      yield* caller.value.teamService
+        .assertActorQueuedRunNotLockedForEditByOther(caller.value.actor, threadId, runId)
+        .pipe(Effect.mapError(toMcpForbidden));
+    }
   },
 );
+
+export const clearQueuedRunEditLock = Effect.fn("TeamMcpAccess.clearQueuedRunEditLock")(function* (
+  threadId: ThreadId,
+  runId?: string | null,
+) {
+  const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
+  if (
+    Option.isNone(teamServiceOption) ||
+    typeof teamServiceOption.value.clearQueuedRunEditLock !== "function"
+  ) {
+    return;
+  }
+  yield* teamServiceOption.value
+    .clearQueuedRunEditLock({
+      threadId,
+      ...(runId !== undefined ? { runId } : {}),
+    })
+    .pipe(Effect.ignore);
+});
 
 export const assertCanUseWorkflows = Effect.fn("TeamMcpAccess.assertCanUseWorkflows")(function* () {
   const caller = yield* resolveTeamMcpCaller();

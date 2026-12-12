@@ -499,6 +499,9 @@ export function makeTeamWsRpcHandlers(
           ? { repositoryIdentityResolver: deps.repositoryIdentityResolver }
           : {}),
       }),
+    [TEAM_WS_METHODS.teamSetQueuedRunEditLock]: (
+      payload: Parameters<typeof teamService.setQueuedRunEditLock>[0]["payload"],
+    ) => teamService.setQueuedRunEditLock({ sessionId, payload }),
   };
 }
 
@@ -539,6 +542,21 @@ export const recordTeamDispatchEvents = (
           turnId: event.payload.id,
         });
       }
+      if (event.type === "run.updated" && event.payload.status !== "queued") {
+        if (typeof teamService.clearQueuedRunEditLock === "function") {
+          return teamService.clearQueuedRunEditLock({
+            threadId: event.payload.threadId,
+            runId: event.payload.id,
+          });
+        }
+      }
+      if (event.type === "thread.deleted") {
+        if (typeof teamService.clearQueuedRunEditLock === "function") {
+          return teamService.clearQueuedRunEditLock({
+            threadId: event.payload.id,
+          });
+        }
+      }
       if (event.type === "message.updated" && event.payload.role === "user") {
         const messageTimestamp = event.payload.updatedAt ?? event.occurredAt;
         const visitedAt = DateTime.isDateTime(messageTimestamp)
@@ -577,6 +595,18 @@ export const recordTeamDispatchEvents = (
     },
     { discard: true },
   ).pipe(
+    Effect.andThen(() => {
+      if (
+        typeof teamService.clearQueuedRunEditLock === "function" &&
+        (command?.type === "queued-run.edit" || command?.type === "queued-run.cancel")
+      ) {
+        return teamService.clearQueuedRunEditLock({
+          threadId: command.threadId,
+          runId: command.runId,
+        });
+      }
+      return Effect.void;
+    }),
     Effect.andThen(() => {
       if (typeof teamService.notifyQueuedMessage !== "function") {
         return Effect.void;

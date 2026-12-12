@@ -72,10 +72,15 @@ import {
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  type TeamRollbackPermission,
   type TeamThreadNote,
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import {
+  resolveTeamTimelineRevertPermissions,
+  type TeamEnvironmentState,
+} from "@t3tools/client-runtime/team";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -690,6 +695,7 @@ type MessagesTimelineRowContent =
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
+      revertPermission?: TeamRollbackPermission | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
       groupedWithNext?: boolean;
       /** Another of your messages sits directly above, so the joined corners tighten. */
@@ -1892,6 +1898,8 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    teamState?: TeamEnvironmentState | null | undefined;
+    teamThreadId?: ThreadId | null | undefined;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1920,6 +1928,20 @@ export function deriveMessagesTimelineRows(
         availableRevertTurnCounts: input.availableRevertTurnCounts,
       })
     : new Map<MessageId, number>();
+  const revertPermissionByMessageId =
+    input.supportsConversationRollback && input.teamState != null && input.teamThreadId != null
+      ? resolveTeamTimelineRevertPermissions({
+          teamState: input.teamState,
+          threadId: input.teamThreadId,
+          messages: input.timelineEntries.flatMap((entry) =>
+            entry.kind === "message" &&
+            entry.message.role === "user" &&
+            entry.projectedItem?.visibility !== "inherited"
+              ? [entry.message]
+              : [],
+          ),
+        })
+      : null;
   const nextRows: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -2651,6 +2673,10 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
+      revertPermission:
+        timelineEntry.message.role === "user"
+          ? revertPermissionByMessageId?.get(timelineEntry.message.id)
+          : undefined,
     });
   }
 
@@ -3252,6 +3278,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&
+        a.revertPermission === bm.revertPermission &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
         a.continuesSteer === bm.continuesSteer

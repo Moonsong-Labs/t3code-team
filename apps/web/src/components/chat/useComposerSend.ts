@@ -157,6 +157,7 @@ import {
   clearTeamDraftAccessOptions,
   readTeamDraftAccessOptions,
   readTeamEnvironmentStateFromRegistry,
+  readTeamThreadLocation,
   readTeamThreadNoteMode,
   readTeamThreadNotesForSend,
   readTeamThreadPostPermission,
@@ -1142,13 +1143,27 @@ export function useComposerSend(input: ComposerSendInput) {
     const activeWorkflowForSend = activeProjectionForSend
       ? deriveThreadQueueWorkflowState(activeProjectionForSend)
       : null;
+    const activeRunForSend = activeWorkflowForSend?.activeRun ?? null;
+    const activeRunMessageForSend =
+      activeRunForSend !== null
+        ? activeProjectionForSend?.messages.find(
+            (candidate) => candidate.id === activeRunForSend.userMessageId,
+          )
+        : undefined;
+    const activeMessageContextAuthorMemberId =
+      activeRunMessageForSend?.context?.guest === undefined
+        ? (activeRunMessageForSend?.context?.teamAuthor?.memberId ?? null)
+        : null;
     const canSteerTeamActiveTurn =
       !isServerThread ||
       canCurrentMemberSteerActiveTurn({
-        teamState: readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId),
+        teamState:
+          readTeamThreadLocation(environmentId, threadIdForSend, appAtomRegistry)?.teamState ??
+          readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId),
         threadId: threadIdForSend,
-        activeRunId: activeWorkflowForSend?.activeRun?.id ?? null,
-        activeUserMessageId: activeWorkflowForSend?.activeRun?.userMessageId ?? null,
+        activeRunId: activeRunForSend?.id ?? null,
+        activeUserMessageId: activeRunForSend?.userMessageId ?? null,
+        activeMessageContextAuthorMemberId,
       });
     const effectiveDispatchMode =
       !canSteerTeamActiveTurn && (phase === "running" || phase === "connecting")

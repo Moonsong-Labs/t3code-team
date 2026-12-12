@@ -42,6 +42,7 @@ import {
   canMemberPromoteTeamQueuedRun,
   canMemberReadTeamThread,
   canMemberRespondToTeamRuntimeRequest,
+  canMemberRollbackTeamThreadTurn,
   canMemberSteerActiveTeamTurn,
   canModifyTeamMember,
   canToggleTeamThreadLock,
@@ -269,6 +270,36 @@ describe("team view read/post and locking rules", () => {
         view: defaultView,
       }),
     ).toBe(true);
+    // When another member owns the active turn, ONLY the active turn author can steer / Send now
+    // (never the thread creator, who must not run under the active turn author's credentials).
+    const colleagueRegular = {
+      ...regular,
+      id: TeamMemberId.make("m-regular-colleague"),
+    };
+    expect(
+      canMemberPromoteTeamQueuedRun({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        activeTurnAuthorMemberId: colleagueRegular.id,
+      }),
+    ).toBe(false);
+    expect(
+      canMemberSteerActiveTeamTurn({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        activeTurnAuthorMemberId: colleagueRegular.id,
+      }),
+    ).toBe(false);
+    expect(
+      canMemberPromoteTeamQueuedRun({
+        member: colleagueRegular,
+        attribution: bobAttribution,
+        view: defaultView,
+        activeTurnAuthorMemberId: colleagueRegular.id,
+      }),
+    ).toBe(true);
 
     // Interrupt: owner/admin can interrupt any readable thread (including locked);
     // modo can interrupt unlocked readable threads (not locked); regular can interrupt own unlocked thread or own active turn.
@@ -387,13 +418,14 @@ describe("team view read/post and locking rules", () => {
       }),
     ).toBe(true);
 
-    // Queued run management (edit/cancel): owner/admin, thread creator (if can post), or queued run author (if can post).
+    // Queued run management (edit/cancel): owner/admin all; active turn author all; modo can cancel others (not edit); regular only own or active turn author.
     expect(
       canMemberManageTeamQueuedRun({
         member: owner,
         attribution: bobAttribution,
         view: defaultView,
         queuedRunAuthorMemberId: modo.id,
+        action: "edit",
       }),
     ).toBe(true);
     expect(
@@ -402,6 +434,7 @@ describe("team view read/post and locking rules", () => {
         attribution: bobAttribution,
         view: defaultView,
         queuedRunAuthorMemberId: modo.id,
+        action: "edit",
       }),
     ).toBe(true);
     expect(
@@ -410,8 +443,36 @@ describe("team view read/post and locking rules", () => {
         attribution: bobAttribution,
         view: defaultView,
         queuedRunAuthorMemberId: regular.id,
+        action: "edit",
       }),
     ).toBe(false);
+    expect(
+      canMemberManageTeamQueuedRun({
+        member: modo,
+        attribution: bobAttribution,
+        view: defaultView,
+        queuedRunAuthorMemberId: regular.id,
+        action: "cancel",
+      }),
+    ).toBe(true);
+    expect(
+      canMemberManageTeamQueuedRun({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        queuedRunAuthorMemberId: modo.id,
+        activeTurnAuthorMemberId: regular.id,
+        action: "edit",
+      }),
+    ).toBe(true);
+    expect(
+      canMemberPromoteTeamQueuedRun({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        activeTurnAuthorMemberId: regular.id,
+      }),
+    ).toBe(true);
     expect(
       canMemberManageTeamQueuedRun({
         member: regular,
@@ -420,6 +481,38 @@ describe("team view read/post and locking rules", () => {
         queuedRunAuthorMemberId: regular.id,
       }),
     ).toBe(false);
+    expect(
+      canMemberRollbackTeamThreadTurn({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        allAffectedTurnsAuthoredByMember: false,
+      }),
+    ).toBe("none");
+    expect(
+      canMemberRollbackTeamThreadTurn({
+        member: regular,
+        attribution: bobAttribution,
+        view: defaultView,
+        allAffectedTurnsAuthoredByMember: true,
+      }),
+    ).toBe("edit_and_delete");
+    expect(
+      canMemberRollbackTeamThreadTurn({
+        member: modo,
+        attribution: bobAttribution,
+        view: defaultView,
+        allAffectedTurnsAuthoredByMember: false,
+      }),
+    ).toBe("delete_only");
+    expect(
+      canMemberRollbackTeamThreadTurn({
+        member: owner,
+        attribution: bobLockedAttribution,
+        view: defaultView,
+        allAffectedTurnsAuthoredByMember: false,
+      }),
+    ).toBe("edit_and_delete");
   });
 });
 

@@ -87,6 +87,8 @@ import {
   TeamSetAllowMemberCodexLoginInput,
   TeamSetAutomationGitHubInput,
   TeamSetGitHubAppConfigInput,
+  TeamSetQueuedRunEditLockInput,
+  TeamSetQueuedRunEditLockResult,
   TeamSetThreadLockedInput,
   TeamSetThreadViewInput,
   TeamSkill,
@@ -214,6 +216,7 @@ export const TEAM_WS_METHODS = {
   teamPollGitHubDeviceFlow: "team.pollGitHubDeviceFlow",
   teamCancelGitHubDeviceFlow: "team.cancelGitHubDeviceFlow",
   teamListGitHubRepositories: "team.listGitHubRepositories",
+  teamSetQueuedRunEditLock: "team.setQueuedRunEditLock",
 } as const;
 
 export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
@@ -291,6 +294,7 @@ export const TEAM_CLIENT_GUARDED_RPC_SCOPES = {
   [TEAM_WS_METHODS.teamStartGitHubDeviceFlow]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamPollGitHubDeviceFlow]: AuthOrchestrationOperateScope,
   [TEAM_WS_METHODS.teamCancelGitHubDeviceFlow]: AuthOrchestrationOperateScope,
+  [TEAM_WS_METHODS.teamSetQueuedRunEditLock]: AuthOrchestrationOperateScope,
 } as const;
 
 export const TEAM_RPC_REQUIRED_SCOPES = {
@@ -863,6 +867,11 @@ export const TeamWsRpcGroup = RpcGroup.make(
   Rpc.make(TEAM_WS_METHODS.teamDisconnectLocalCodex, {
     payload: TeamLocalCodexTeamInput,
     success: TeamDisconnectMyCodexResult,
+    error: TeamRpcError,
+  }),
+  Rpc.make(TEAM_WS_METHODS.teamSetQueuedRunEditLock, {
+    payload: TeamSetQueuedRunEditLockInput,
+    success: TeamSetQueuedRunEditLockResult,
     error: TeamRpcError,
   }),
 );

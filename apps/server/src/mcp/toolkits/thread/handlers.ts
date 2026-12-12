@@ -576,8 +576,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           case "edit": {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);
-            yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "edit");
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
@@ -596,13 +595,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ),
             );
             const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+            yield* TeamMcpAccess.clearQueuedRunEditLock(projection.thread.id, runId);
             return { sequence: result.sequence };
           }
           case "reorder": {
             const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
             const { projection } = yield* readThread(input.threadId);
-            yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "reorder");
             return yield* dispatch(projection.thread.id, (common) => ({
               ...common,
               type: "queued-run.reorder",
@@ -614,13 +613,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
             const { projection } = yield* readThread(input.threadId);
             yield* assertLocalAgentMcpExecutionAllowed;
-            yield* TeamMcpAccess.assertCanPromoteQueuedRun(projection.thread.id);
+            yield* TeamMcpAccess.assertCanPromoteQueuedRun(projection.thread.id, targetRunId);
             const dispatched = yield* dispatch(projection.thread.id, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",
               queuedRunId: runId,
               targetRunId,
             }));
+            yield* TeamMcpAccess.clearQueuedRunEditLock(projection.thread.id, runId);
             yield* TeamMcpAccess.notifyTurnInterruptedByCaller({
               threadId: projection.thread.id,
               runId: targetRunId,
@@ -630,13 +630,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           default: {
             const { projection } = yield* readThread(input.threadId);
-            yield* TeamMcpAccess.assertCanPostInThread(projection.thread.id);
-            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId);
-            return yield* dispatch(projection.thread.id, (common) => ({
+            yield* TeamMcpAccess.assertCanManageQueuedRun(projection.thread.id, runId, "cancel");
+            const dispatched = yield* dispatch(projection.thread.id, (common) => ({
               ...common,
               type: "queued-run.cancel",
               runId,
             }));
+            yield* TeamMcpAccess.clearQueuedRunEditLock(projection.thread.id, runId);
+            return dispatched;
           }
         }
       }),
