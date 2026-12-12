@@ -1008,7 +1008,7 @@ const layerMakeRoutes = Layer.mergeAll(
     TeamGitHubHttp.runnerLayer,
     RunnerScheduledTaskHttp.layer,
     ServerHttp.layerStaticAndDevRoute,
-    Ws.layer,
+    Ws.layer.pipe(Layer.provide(RuntimeLayer.layerEventSink)),
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),

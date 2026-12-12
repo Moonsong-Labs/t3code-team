@@ -124,7 +124,7 @@ it("keeps a held side popup in place when its trigger moves as the pointer enter
           align="start"
           sideOffset={0}
           holdPositionOnExit
-          render={<button type="button" className="group-hover:mr-24" />}
+          render={<button type="button" className="[.group:hover_&]:mr-24" />}
         >
           Badge
         </SharedTooltipTrigger>

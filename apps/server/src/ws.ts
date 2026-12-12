@@ -6702,6 +6702,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const teamService = yield* TeamService.TeamService;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const eventSinkOption = yield* Effect.serviceOption(EventSink.EventSinkV2);
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -6828,8 +6829,15 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerLinkRequests.PeerLinkRequests, peerLinkRequests)),
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
-              Layer.provide(Layer.succeed(TeamService.TeamService, teamService)),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(TeamService.TeamService, teamService),
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                  Option.isSome(eventSinkOption)
+                    ? Layer.succeed(EventSink.EventSinkV2, eventSinkOption.value)
+                    : Layer.empty,
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
