@@ -419,8 +419,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
     "";
 
   const revertTurnCount = row.revertTurnCount;
-  const revertPermission =
-    ctx.revertPermissionByMessageId?.get(row.message.id) ?? "edit_and_delete";
+  const revertPermission = row.revertPermission ?? "edit_and_delete";
   const promptLink = promptLinkFor(text);
   // Find reads the DOM, so a folded prompt stays mounted but hidden while find is open.
   const bodyMounted = expanded || ctx.findActive;
@@ -652,8 +651,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const isAnnotationScreenshot = (image: { readonly id: string }) =>
     annotationScreenshotIds.has(image.id);
   const revertTurnCount = row.revertTurnCount;
-  const revertPermission =
-    ctx.revertPermissionByMessageId?.get(row.message.id) ?? "edit_and_delete";
+  const revertPermission = row.revertPermission ?? "edit_and_delete";
   const attachmentReferences = collectComposerContextReferences(resolvedContext.text).flatMap(
     (occurrence) => {
       const record = asKnownContextRecord(resolvedContext.recordsById.get(occurrence.contextId));

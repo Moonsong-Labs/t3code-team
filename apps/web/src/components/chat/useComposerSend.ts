@@ -157,6 +157,7 @@ import {
   clearTeamDraftAccessOptions,
   readTeamDraftAccessOptions,
   readTeamEnvironmentStateFromRegistry,
+  readTeamThreadLocation,
   readTeamThreadNoteMode,
   readTeamThreadNotesForSend,
   readTeamThreadPostPermission,
@@ -1156,7 +1157,9 @@ export function useComposerSend(input: ComposerSendInput) {
     const canSteerTeamActiveTurn =
       !isServerThread ||
       canCurrentMemberSteerActiveTurn({
-        teamState: readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId),
+        teamState:
+          readTeamThreadLocation(environmentId, threadIdForSend, appAtomRegistry)?.teamState ??
+          readTeamEnvironmentStateFromRegistry(appAtomRegistry, environmentId),
         threadId: threadIdForSend,
         activeRunId: activeRunForSend?.id ?? null,
         activeUserMessageId: activeRunForSend?.userMessageId ?? null,

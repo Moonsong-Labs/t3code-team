@@ -231,6 +231,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -1149,14 +1150,17 @@ export class TeamService extends Context.Service<
     readonly canActorSteerActiveTurn: (
       actor: TeamActor,
       threadId: ThreadId,
+      targetRunId?: string | null,
     ) => Effect.Effect<boolean>;
     readonly assertActorCanSteerActiveTurn: (
       actor: TeamActor,
       threadId: ThreadId,
+      targetRunId?: string | null,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertActorCanPromoteQueuedRun: (
       actor: TeamActor,
       threadId: ThreadId,
+      targetRunId?: string | null,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertActorCanInterruptThread: (
       actor: TeamActor,
@@ -1173,6 +1177,11 @@ export class TeamService extends Context.Service<
       threadId: ThreadId,
       runId: string,
       action?: TeamQueuedRunAction,
+    ) => Effect.Effect<void, EnvironmentAuthorizationError>;
+    readonly assertActorQueuedRunNotLockedForEditByOther: (
+      actor: TeamActor,
+      threadId: ThreadId,
+      runId: string,
     ) => Effect.Effect<void, EnvironmentAuthorizationError>;
     readonly assertActorCanRollbackCheckpoint: (
       actor: TeamActor,
@@ -1542,6 +1551,7 @@ const decodeLocalGitHubShare = Schema.decodeEffect(Schema.fromJsonString(TeamCon
 const encodeLocalGitHubShare = Schema.encodeEffect(Schema.fromJsonString(TeamConnectMyGitHubInput));
 
 const make = Effect.gen(function* () {
+  const serviceScope = yield* Effect.scope;
   const repository = yield* TeamRepository.TeamRepository;
   const sessionStore = yield* SessionStore.SessionStore;
   const random = yield* SecureRandom.SecureRandom;
@@ -1609,7 +1619,20 @@ const make = Effect.gen(function* () {
       readonly expiresAtMs: number;
     }
   >();
+  const activeStreamCountBySessionId = new Map<AuthSessionId, number>();
+  let queuedRunEditLockExpiryFiber: Fiber.Fiber<void, never> | null = null;
+  let queuedRunEditLockExpiryGeneration = 0;
   const queuedRunEditLockKey = (threadId: ThreadId, runId: string) => `${threadId}\0${runId}`;
+  const cancelQueuedRunEditLockExpiryTimer = Effect.fn(
+    "TeamService.cancelQueuedRunEditLockExpiryTimer",
+  )(function* () {
+    queuedRunEditLockExpiryGeneration += 1;
+    const existing = queuedRunEditLockExpiryFiber;
+    queuedRunEditLockExpiryFiber = null;
+    if (existing !== null) {
+      yield* Effect.forkIn(Fiber.interrupt(existing).pipe(Effect.ignore), serviceScope);
+    }
+  });
   const pruneExpiredQueuedRunEditLocks = Effect.fn("TeamService.pruneExpiredQueuedRunEditLocks")(
     function* () {
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -1627,6 +1650,41 @@ const make = Effect.gen(function* () {
           payload: { threadId: item.threadId, runId: item.runId, lock: null },
         });
       }
+    },
+  );
+  const scheduleQueuedRunEditLockExpiry: (options?: {
+    readonly interruptExisting?: boolean;
+  }) => Effect.Effect<void> = Effect.fn("TeamService.scheduleQueuedRunEditLockExpiry")(
+    function* (options?: { readonly interruptExisting?: boolean }) {
+      if (options?.interruptExisting !== false) {
+        yield* cancelQueuedRunEditLockExpiryTimer();
+      }
+      if (queuedRunEditLocks.size === 0) return;
+      let soonestExpiresAtMs = Number.POSITIVE_INFINITY;
+      for (const entry of queuedRunEditLocks.values()) {
+        if (entry.expiresAtMs < soonestExpiresAtMs) {
+          soonestExpiresAtMs = entry.expiresAtMs;
+        }
+      }
+      if (!Number.isFinite(soonestExpiresAtMs)) return;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const delayMs = Math.max(0, soonestExpiresAtMs - nowMs);
+      const generation = ++queuedRunEditLockExpiryGeneration;
+      const fiber = yield* Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          queuedRunEditLockSemaphore.withPermits(1)(
+            Effect.gen(function* () {
+              if (queuedRunEditLockExpiryGeneration !== generation) return;
+              queuedRunEditLockExpiryFiber = null;
+              yield* pruneExpiredQueuedRunEditLocks();
+              yield* scheduleQueuedRunEditLockExpiry({ interruptExisting: false });
+            }),
+          ),
+        ),
+        Effect.ignore,
+        Effect.forkIn(serviceScope),
+      );
+      queuedRunEditLockExpiryFiber = fiber;
     },
   );
   const releaseQueuedRunEditLocksForSession = Effect.fn(
@@ -1647,6 +1705,9 @@ const make = Effect.gen(function* () {
             type: "queuedRunEditLockChanged",
             payload: { threadId: item.threadId, runId: item.runId, lock: null },
           });
+        }
+        if (released.length > 0) {
+          yield* scheduleQueuedRunEditLockExpiry();
         }
       }),
     );
@@ -1669,6 +1730,9 @@ const make = Effect.gen(function* () {
             type: "queuedRunEditLockChanged",
             payload: { threadId: item.threadId, runId: item.runId, lock: null },
           });
+        }
+        if (released.length > 0) {
+          yield* scheduleQueuedRunEditLockExpiry();
         }
       }),
     );
@@ -2647,6 +2711,10 @@ const make = Effect.gen(function* () {
           Stream.filter(Option.isSome),
           Stream.map((maybeEvent) => maybeEvent.value),
         );
+        activeStreamCountBySessionId.set(
+          sessionId,
+          (activeStreamCountBySessionId.get(sessionId) ?? 0) + 1,
+        );
         return Stream.concat(
           rpcInitialItems([
             {
@@ -2656,7 +2724,19 @@ const make = Effect.gen(function* () {
             },
           ]),
           liveEvents,
-        ).pipe(Stream.ensuring(releaseQueuedRunEditLocksForSession(sessionId).pipe(Effect.ignore)));
+        ).pipe(
+          Stream.ensuring(
+            Effect.gen(function* () {
+              const remaining = (activeStreamCountBySessionId.get(sessionId) ?? 1) - 1;
+              if (remaining <= 0) {
+                activeStreamCountBySessionId.delete(sessionId);
+                yield* releaseQueuedRunEditLocksForSession(sessionId).pipe(Effect.ignore);
+              } else {
+                activeStreamCountBySessionId.set(sessionId, remaining);
+              }
+            }),
+          ),
+        );
       }),
     );
 
@@ -3467,6 +3547,7 @@ const make = Effect.gen(function* () {
               // committing to SQLite so live streamState subscribers flip currentMember.status
               // to "removed" and refresh scrubbed views/environments once per subscriber.
               yield* publish({ version: 1, type: "memberUpserted", payload: left.value.member });
+              yield* releaseQueuedRunEditLocksForMember(left.value.member.id).pipe(Effect.ignore);
               const firstUpdatedView = left.value.updatedViews[0];
               const firstUpdatedEnv = left.value.updatedEnvironments[0];
               if (firstUpdatedView !== undefined) {
@@ -5452,13 +5533,21 @@ const make = Effect.gen(function* () {
   );
 
   const resolveActiveTurnAuthorKind = Effect.fn("TeamService.resolveActiveTurnAuthorKind")(
-    function* (threadId: ThreadId): Effect.fn.Return<TeamTurnAuthorKind | null> {
-      const activeRun = yield* repository
-        .getActiveRunInProjection(threadId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (Option.isNone(activeRun)) return null;
+    function* (
+      threadId: ThreadId,
+      targetRunId?: string | null,
+    ): Effect.fn.Return<TeamTurnAuthorKind | null> {
+      const targetRun =
+        targetRunId != null
+          ? yield* repository
+              .getRunInProjection(threadId, targetRunId)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : yield* repository
+              .getActiveRunInProjection(threadId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isNone(targetRun)) return null;
       const byRun = yield* repository
-        .getTurnAttribution(activeRun.value.runId)
+        .getTurnAttribution(targetRun.value.runId)
         .pipe(Effect.orElseSucceed(() => Option.none<TeamTurnAttribution>()));
       if (Option.isSome(byRun) && byRun.value.threadId === threadId) {
         return (
@@ -5466,9 +5555,9 @@ const make = Effect.gen(function* () {
           (byRun.value.authorMemberId === null ? "team_automation" : "member")
         );
       }
-      if (activeRun.value.userMessageId !== null) {
+      if (targetRun.value.userMessageId !== null) {
         const byMsg = yield* repository
-          .getTurnAttribution(`msg:${activeRun.value.userMessageId}`)
+          .getTurnAttribution(`msg:${targetRun.value.userMessageId}`)
           .pipe(Effect.orElseSucceed(() => Option.none<TeamTurnAttribution>()));
         if (Option.isSome(byMsg) && byMsg.value.threadId === threadId) {
           return (
@@ -6140,6 +6229,7 @@ const make = Effect.gen(function* () {
   const canActorSteerActiveTurn = Effect.fn("TeamService.canActorSteerActiveTurn")(function* (
     actor: TeamActor,
     threadId: ThreadId,
+    targetRunId?: string | null,
   ) {
     return yield* Effect.gen(function* () {
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId);
@@ -6152,8 +6242,11 @@ const make = Effect.gen(function* () {
         return ctx.isLegacyPreTeam || isTeamAdminOrOwner(ctx.member);
       }
       const [activeTurnAuthorKind, activeTurnAuthorOption] = yield* Effect.all([
-        resolveActiveTurnAuthorKind(threadId),
-        resolveTurnAuthorMemberId({ threadId }),
+        resolveActiveTurnAuthorKind(threadId, targetRunId),
+        resolveTurnAuthorMemberId({
+          threadId,
+          ...(targetRunId != null ? { runId: targetRunId } : {}),
+        }),
       ]);
       return canMemberSteerActiveTeamTurn({
         teamType: ctx.team.teamType,
@@ -6175,18 +6268,18 @@ const make = Effect.gen(function* () {
   });
 
   const assertActorCanSteerActiveTurn = Effect.fn("TeamService.assertActorCanSteerActiveTurn")(
-    function* (actor: TeamActor, threadId: ThreadId) {
-      const allowed = yield* canActorSteerActiveTurn(actor, threadId);
+    function* (actor: TeamActor, threadId: ThreadId, targetRunId?: string | null) {
+      const allowed = yield* canActorSteerActiveTurn(actor, threadId, targetRunId);
       if (!allowed) {
         return yield* teamPostAuthError(
-          "Only the thread creator or active turn author can steer an active turn. Queue your message instead.",
+          "Only the active turn author can steer a running turn. Queue your message instead.",
         );
       }
     },
   );
 
   const assertActorCanPromoteQueuedRun = Effect.fn("TeamService.assertActorCanPromoteQueuedRun")(
-    function* (actor: TeamActor, threadId: ThreadId) {
+    function* (actor: TeamActor, threadId: ThreadId, targetRunId?: string | null) {
       yield* assertActorCanExecuteLocally(actor);
       const ctx = yield* resolveThreadAccessContextForActor(actor, threadId).pipe(
         Effect.tapError((cause) =>
@@ -6197,7 +6290,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(() =>
           teamPostAuthError(
-            "Only the thread creator or active turn author can send a queued message now.",
+            "Only the active turn author (or thread creator when idle) can send a queued message now.",
           ),
         ),
       );
@@ -6213,7 +6306,7 @@ const make = Effect.gen(function* () {
         );
       if (ctx.kind === "wrong_team") {
         return yield* teamPostAuthError(
-          "Only the thread creator or active turn author can send a queued message now.",
+          "Only the active turn author (or thread creator when idle) can send a queued message now.",
         );
       }
       if (ctx.kind === "unattributed") {
@@ -6227,14 +6320,17 @@ const make = Effect.gen(function* () {
         }
         if (!ctx.isLegacyPreTeam && !isTeamAdminOrOwner(ctx.member)) {
           return yield* teamPostAuthError(
-            "Only the thread creator or active turn author can send a queued message now.",
+            "Only the active turn author (or thread creator when idle) can send a queued message now.",
           );
         }
         return;
       }
       const [activeTurnAuthorKind, activeTurnAuthorOption] = yield* Effect.all([
-        resolveActiveTurnAuthorKind(threadId),
-        resolveTurnAuthorMemberId({ threadId }),
+        resolveActiveTurnAuthorKind(threadId, targetRunId),
+        resolveTurnAuthorMemberId({
+          threadId,
+          ...(targetRunId != null ? { runId: targetRunId } : {}),
+        }),
       ]);
       if (
         !canMemberPromoteTeamQueuedRun({
@@ -6249,7 +6345,7 @@ const make = Effect.gen(function* () {
         return yield* teamPostAuthError(
           ctx.attribution.locked
             ? "This thread is locked. Only owners and admins can post, and queued messages cannot be promoted by non-creators."
-            : "Only the thread creator or active turn author can send a queued message now.",
+            : "Only the active turn author (or thread creator when idle) can send a queued message now.",
         );
       }
     },
@@ -6656,16 +6752,8 @@ const make = Effect.gen(function* () {
     if (!ctx.member || ctx.member.status !== "active") {
       return yield* teamPostAuthError("This session is not bound to an active team member.");
     }
-    if (isTeamAdminOrOwner(ctx.member)) {
-      return;
-    }
-    if (ctx.attribution.locked) {
-      return yield* teamPostAuthError(
-        "This thread is locked. Only owners and admins can edit or delete posts.",
-      );
-    }
     let allAffectedTurnsAuthoredByMember = false;
-    if (ctx.member.role !== "modo") {
+    if (!isTeamAdminOrOwner(ctx.member) && !ctx.attribution.locked && ctx.member.role !== "modo") {
       const affectedOption = yield* repository
         .listRunsAfterCheckpointInProjection(threadId, checkpointId)
         .pipe(
@@ -6697,7 +6785,7 @@ const make = Effect.gen(function* () {
               threadId,
               userMessageId: messageId,
             });
-            if (Option.isSome(msgAuthorOption) && msgAuthorOption.value !== ctx.member.id) {
+            if (Option.isNone(msgAuthorOption) || msgAuthorOption.value !== ctx.member.id) {
               everyTurnOwned = false;
               break;
             }
@@ -6715,7 +6803,9 @@ const make = Effect.gen(function* () {
     });
     if (permission === "none") {
       return yield* teamPostAuthError(
-        "You can only edit or delete your own post unless you are a moderator (delete only), an admin, or an owner.",
+        ctx.attribution.locked
+          ? "This thread is locked. Only owners and admins can edit or delete posts."
+          : "You can only edit or delete your own post unless you are a moderator (delete only), an admin, or an owner.",
       );
     }
   });
@@ -8401,7 +8491,10 @@ const make = Effect.gen(function* () {
       const memberOption = yield* resolveMemberForActor(actor).pipe(
         Effect.orElseSucceed(() => Option.none<TeamMember>()),
       );
-      const memberId = Option.isSome(memberOption) ? memberOption.value.id : null;
+      if (Option.isNone(memberOption) || memberOption.value.status !== "active") {
+        return { lock: null };
+      }
+      const memberId = memberOption.value.id;
       return yield* queuedRunEditLockSemaphore.withPermits(1)(
         Effect.gen(function* () {
           yield* pruneExpiredQueuedRunEditLocks();
@@ -8409,8 +8502,7 @@ const make = Effect.gen(function* () {
           const existing = queuedRunEditLocks.get(key);
           if (
             existing &&
-            (existing.sessionId === input.sessionId ||
-              (memberId !== null && existing.lock.memberId === memberId))
+            (existing.sessionId === input.sessionId || existing.lock.memberId === memberId)
           ) {
             queuedRunEditLocks.delete(key);
             yield* publish({
@@ -8418,13 +8510,13 @@ const make = Effect.gen(function* () {
               type: "queuedRunEditLockChanged",
               payload: { threadId, runId, lock: null },
             });
-            return { lock: null };
+            yield* scheduleQueuedRunEditLockExpiry();
           }
-          return { lock: existing?.lock ?? null };
+          // Never return another member's lock on release (prevents cross-view lock metadata leaks).
+          return { lock: null };
         }),
       );
     }
-    yield* assertActorCanPostInThread(actor, threadId);
     yield* assertActorCanExecuteOnThreadEnvironment(actor, threadId);
     yield* assertActorCanManageQueuedRun(actor, threadId, runId, "edit");
     const memberOption = yield* resolveMemberForActor(actor).pipe(Effect.mapError(toInternalError));
@@ -8432,9 +8524,22 @@ const make = Effect.gen(function* () {
       return yield* teamPostAuthError("This session is not bound to an active team member.");
     }
     const member = memberOption.value;
+    const preCheckRun = yield* repository
+      .getRunInProjection(threadId, runId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(preCheckRun) || preCheckRun.value.status !== "queued") {
+      return { lock: null };
+    }
     return yield* queuedRunEditLockSemaphore.withPermits(1)(
       Effect.gen(function* () {
         yield* pruneExpiredQueuedRunEditLocks();
+        // Re-check queued status inside the lock semaphore so concurrent cancel/dequeue cannot leave a ghost lock.
+        const currentRun = yield* repository
+          .getRunInProjection(threadId, runId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isNone(currentRun) || currentRun.value.status !== "queued") {
+          return { lock: null };
+        }
         const key = queuedRunEditLockKey(threadId, runId);
         const existing = queuedRunEditLocks.get(key);
         if (existing && existing.lock.memberId !== member.id) {
@@ -8454,6 +8559,7 @@ const make = Effect.gen(function* () {
           sessionId: input.sessionId,
           expiresAtMs: DateTime.toEpochMillis(now) + QUEUED_RUN_EDIT_LOCK_TTL_MS,
         });
+        yield* scheduleQueuedRunEditLockExpiry();
         if (changed) {
           yield* publish({
             version: 1,
@@ -8494,6 +8600,9 @@ const make = Effect.gen(function* () {
             type: "queuedRunEditLockChanged",
             payload: { threadId: item.threadId, runId: item.runId, lock: null },
           });
+        }
+        if (cleared.length > 0) {
+          yield* scheduleQueuedRunEditLockExpiry();
         }
       }),
     );
@@ -8678,7 +8787,16 @@ const make = Effect.gen(function* () {
           effectiveCommand.deliveryIntent === "steer" ||
           effectiveCommand.deliveryIntent === "restart"
         ) {
-          yield* assertActorCanSteerActiveTurn(actor, effectiveCommand.threadId);
+          const explicitTargetRunId =
+            effectiveCommand.dispatchMode.type === "steer_active" ||
+            effectiveCommand.dispatchMode.type === "restart_active"
+              ? effectiveCommand.dispatchMode.targetRunId
+              : null;
+          yield* assertActorCanSteerActiveTurn(
+            actor,
+            effectiveCommand.threadId,
+            explicitTargetRunId,
+          );
           return effectiveCommand;
         }
         const canSteer = yield* canActorSteerActiveTurn(actor, effectiveCommand.threadId);
@@ -8693,6 +8811,9 @@ const make = Effect.gen(function* () {
         return effectiveCommand;
       }
       case "queued-message.promote-to-steer":
+        yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
+        yield* assertActorCanPromoteQueuedRun(actor, command.threadId, command.targetRunId);
+        return command;
       case "queued-run.start":
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
         yield* assertActorCanPromoteQueuedRun(actor, command.threadId);
@@ -8712,23 +8833,19 @@ const make = Effect.gen(function* () {
         yield* assertActorCanRespondToRuntimeRequest(actor, command.threadId);
         return command;
       case "queued-run.edit":
-        yield* assertActorCanPostInThread(actor, command.threadId, compatOptions);
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
         yield* assertActorCanManageQueuedRun(actor, command.threadId, command.runId, "edit");
         yield* assertQueuedRunNotLockedForEditByOther(actor, command.threadId, command.runId);
         return command;
       case "queued-run.cancel":
-        yield* assertActorCanPostInThread(actor, command.threadId, compatOptions);
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
         yield* assertActorCanManageQueuedRun(actor, command.threadId, command.runId, "cancel");
         return command;
       case "queued-run.reorder":
-        yield* assertActorCanPostInThread(actor, command.threadId, compatOptions);
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
         yield* assertActorCanManageQueuedRun(actor, command.threadId, command.runId, "reorder");
         return command;
       case "checkpoint.rollback":
-        yield* assertActorCanPostInThread(actor, command.threadId, compatOptions);
         yield* assertActorCanExecuteOnThreadEnvironment(actor, command.threadId, compatOptions);
         yield* assertActorCanRollbackCheckpoint(actor, command.threadId, command.checkpointId);
         return command;
@@ -16518,6 +16635,7 @@ const make = Effect.gen(function* () {
     assertActorCanInterruptThread,
     assertActorCanRespondToRuntimeRequest,
     assertActorCanManageQueuedRun,
+    assertActorQueuedRunNotLockedForEditByOther: assertQueuedRunNotLockedForEditByOther,
     assertActorCanRollbackCheckpoint,
     assertActorCanUseWorkflows,
     assertActorCanUseScheduledTasks,

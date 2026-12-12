@@ -180,6 +180,7 @@ import {
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import * as TeamService from "../team/TeamService.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -1840,6 +1841,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+  const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -8426,6 +8428,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 turn.status !== "running"))))
       ) {
         dispatchMode = { type: "start_immediately" };
+      }
+    }
+    // Enforce active-turn author credential isolation under the per-thread lock so an
+    // auto/steer dispatch checked before a run transition can never steer into another member's turn.
+    if (
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") &&
+      Option.isSome(teamServiceOption) &&
+      typeof teamServiceOption.value.isTeamConfigured === "function" &&
+      typeof teamServiceOption.value.resolveTurnPrincipal === "function" &&
+      (yield* teamServiceOption.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      const targetRunId = dispatchMode.targetRunId;
+      const target = projection.runs.find((run) => run.id === targetRunId);
+      const targetPrincipal = yield* teamServiceOption.value
+        .resolveTurnPrincipal({
+          threadId: command.threadId,
+          runId: targetRunId,
+          userMessageId: target?.userMessageId ?? null,
+        })
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const targetMessage =
+        target === undefined
+          ? undefined
+          : projection.messages.find((message) => message.id === target.userMessageId);
+      const targetMemberId =
+        Option.isSome(targetPrincipal) && targetPrincipal.value.kind === "member"
+          ? targetPrincipal.value.memberId
+          : (targetMessage?.context?.teamAuthor?.memberId ?? null);
+      const isTargetTeamAutomation =
+        Option.isSome(targetPrincipal) && targetPrincipal.value.kind === "team_automation";
+      const senderMemberId = command.context?.teamAuthor?.memberId ?? null;
+      const isWrongTeamTurnOwner =
+        isTargetTeamAutomation ||
+        (targetMemberId !== null && (senderMemberId === null || targetMemberId !== senderMemberId));
+      if (isWrongTeamTurnOwner) {
+        if (command.deliveryIntent === "auto") {
+          dispatchMode = { type: "queue_after_active" };
+        } else {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Only the active turn author can steer this running turn.",
+          });
+        }
       }
     }
     // Stop leaves the run reading as running until its provider stops. A plain
@@ -19166,6 +19212,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       withoutParentSpan,
       Effect.forkScoped,
     );
+
+  if (
+    Option.isSome(teamServiceOption) &&
+    typeof teamServiceOption.value.clearQueuedRunEditLock === "function"
+  ) {
+    const clearLock = teamServiceOption.value.clearQueuedRunEditLock;
+    yield* eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" && stored.event.payload.status !== "queued",
+        ),
+        Stream.runForEach((stored) =>
+          stored.event.type === "run.updated"
+            ? clearLock({
+                threadId: stored.event.threadId,
+                runId: stored.event.payload.id,
+              }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        withoutParentSpan,
+        Effect.forkScoped,
+      );
+    yield* eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "thread.deleted" })
+      .pipe(
+        Stream.runForEach((stored) =>
+          stored.event.type === "thread.deleted"
+            ? clearLock({ threadId: stored.event.payload.id }).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        withoutParentSpan,
+        Effect.forkScoped,
+      );
+  }
 
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })

@@ -464,7 +464,16 @@ export function useQueuedRunEdit(input: {
         environmentId: teamEnvironmentId,
         input: { threadId: editingThreadId, runId: editingRunId, locked: true },
       });
-      if (cancelled || result._tag !== "Success") return;
+      if (cancelled) {
+        if (result._tag === "Success" && result.value.lock?.memberId === currentMemberId) {
+          void setQueuedRunEditLock({
+            environmentId: teamEnvironmentId,
+            input: { threadId: editingThreadId, runId: editingRunId, locked: false },
+          });
+        }
+        return;
+      }
+      if (result._tag !== "Success") return;
       const holder = result.value.lock;
       if (holder !== null && holder.memberId !== currentMemberId) {
         rejectedByOther = true;

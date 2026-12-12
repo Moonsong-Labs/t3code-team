@@ -564,8 +564,11 @@ export function useTeamThreadTurnControls(input: {
   readonly threadId: ThreadId;
   readonly activeRunId?: string | null;
   readonly activeUserMessageId?: string | null;
+  readonly activeMessageContextAuthorMemberId?: string | null;
 }): TeamThreadTurnControls {
-  const teamState = useTeamEnvironmentState(input.environmentId);
+  const directTeamState = useTeamEnvironmentState(input.environmentId);
+  const teamLocation = useTeamThreadLocation(input.environmentId, input.threadId);
+  const teamState = teamLocation?.teamState ?? directTeamState;
   if (teamState.team === null) {
     return TEAM_THREAD_TURN_CONTROLS_DEFAULT;
   }
@@ -574,6 +577,7 @@ export function useTeamThreadTurnControls(input: {
     threadId: input.threadId,
     activeRunId: input.activeRunId,
     activeUserMessageId: input.activeUserMessageId,
+    activeMessageContextAuthorMemberId: input.activeMessageContextAuthorMemberId,
   });
 }
 

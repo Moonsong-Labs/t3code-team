@@ -5163,7 +5163,30 @@ describe("TeamService", () => {
           }),
         );
         expect(bobPromoteDuringEveTurnExit._tag).toBe("Failure");
-        // Concurrent queued-run edit lock: Eve acquires lock -> Bob cannot edit, CAN still cancel.
+        // Insert bobQueuedRunId as a real 'queued' run so edit-lock validation and rollback
+        // filtering (leaving untouched queued runs alone) are exercised against projection SQL.
+        const queuedNowIso = "2026-01-01T00:04:00.000Z";
+        yield* sql`
+          INSERT OR REPLACE INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id,
+            status, requested_at, completed_at, payload_json
+          ) VALUES (
+            ${bobQueuedRunId}, ${bobThreadId}, 103, 'codex', NULL,
+            'queued', ${queuedNowIso}, NULL, '{}'
+          )
+        `;
+        // Non-queued (running) run cannot acquire a ghost edit lock.
+        const runningRunLock = yield* team.setQueuedRunEditLock({
+          sessionId: eve.sessionId,
+          payload: {
+            threadId: bobThreadId,
+            runId: eveActiveRunId,
+            locked: true,
+          },
+        });
+        expect(runningRunLock.lock).toBeNull();
+        // Concurrent queued-run edit lock: Eve acquires lock -> Bob cannot edit (WS or MCP),
+        // release by non-holder does not leak lock metadata, and Cancel remains allowed.
         const eveLockAcquire = yield* team.setQueuedRunEditLock({
           sessionId: eve.sessionId,
           payload: {
@@ -5173,6 +5196,15 @@ describe("TeamService", () => {
           },
         });
         expect(eveLockAcquire.lock?.memberId).toBe(eve.member.id);
+        const bobReleaseNonHolder = yield* team.setQueuedRunEditLock({
+          sessionId: bob.sessionId,
+          payload: {
+            threadId: bobThreadId,
+            runId: bobQueuedRunId,
+            locked: false,
+          },
+        });
+        expect(bobReleaseNonHolder.lock).toBeNull();
         const bobLockConflict = yield* team.setQueuedRunEditLock({
           sessionId: bob.sessionId,
           payload: {
@@ -5192,6 +5224,14 @@ describe("TeamService", () => {
           }),
         );
         expect(bobEditWhileLockedExit._tag).toBe("Failure");
+        const bobMcpLockCheckExit = yield* Effect.exit(
+          team.assertActorQueuedRunNotLockedForEditByOther(
+            { kind: "session", sessionId: bob.sessionId },
+            bobThreadId,
+            bobQueuedRunId,
+          ),
+        );
+        expect(bobMcpLockCheckExit._tag).toBe("Failure");
         // Deletion remains allowed even while Eve holds the edit lock.
         yield* team.assertAndNormalizeDispatchCommand(bob.sessionId, {
           type: "queued-run.cancel",

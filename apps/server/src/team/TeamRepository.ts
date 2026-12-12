@@ -3179,7 +3179,7 @@ const make = Effect.gen(function* () {
           FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId}
             AND ordinal > ${checkpoint.target_ordinal}
-            AND status NOT IN ('rolled_back', 'cancelled')
+            AND status IN ('completed', 'interrupted', 'failed', 'cancelled')
           ORDER BY ordinal ASC
         `,
       );

@@ -1083,8 +1083,15 @@ export function resolveTeamThreadTurnControls(input: {
   readonly threadId: ThreadId;
   readonly activeRunId?: string | null | undefined;
   readonly activeUserMessageId?: string | null | undefined;
+  readonly activeMessageContextAuthorMemberId?: string | null | undefined;
 }): TeamThreadTurnControls {
-  const { teamState, threadId, activeRunId, activeUserMessageId } = input;
+  const {
+    teamState,
+    threadId,
+    activeRunId,
+    activeUserMessageId,
+    activeMessageContextAuthorMemberId,
+  } = input;
   if (
     !teamState ||
     teamState.team === null ||
@@ -1105,12 +1112,14 @@ export function resolveTeamThreadTurnControls(input: {
       threadId,
       activeRunId,
       activeUserMessageId,
+      activeMessageContextAuthorMemberId,
     }),
     canPromoteQueuedRun: canCurrentMemberPromoteQueuedRun({
       teamState,
       threadId,
       activeRunId,
       activeUserMessageId,
+      activeMessageContextAuthorMemberId,
     }),
     canInterrupt: interrupt.canInterrupt,
     canRespondToRuntimeRequest: canCurrentMemberRespondToRuntimeRequest({
