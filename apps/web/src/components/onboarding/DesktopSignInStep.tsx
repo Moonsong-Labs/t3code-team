@@ -14,6 +14,7 @@ import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { GitHubIcon, GoogleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -88,6 +89,7 @@ export function DesktopSignInStep({
   const hydrated = useClientSettingsHydrationStatus() === "ready";
   const onboardingDone = useClientSettings((settings) => settings.onboardingCompletedAt) !== null;
   const connectDenied = managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") !== undefined;
+  const { deferred: clerkDeferred } = useDeferredElectronClerk();
   const [skipped, setSkipped] = useLocalStorage(SKIPPED_STORAGE_KEY, false, Schema.Boolean);
   // Skip works even when storage refuses the write; storing it only spares the next launch.
   const [skippedNow, setSkippedNow] = useState(false);
@@ -95,6 +97,7 @@ export function DesktopSignInStep({
     !enabled ||
     !isElectron ||
     !hasCloudPublicConfig() ||
+    clerkDeferred ||
     !hydrated ||
     onboardingDone ||
     connectDenied ||
@@ -115,7 +118,7 @@ export function DesktopSignInStep({
   );
 }
 
-// Clerk hooks need the provider, which exists only when Connect is configured.
+// Clerk hooks need the provider, which exists only when Connect is configured and not deferred.
 function SignedOutGate({
   onSkip,
   children,
