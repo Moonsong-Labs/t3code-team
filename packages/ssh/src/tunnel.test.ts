@@ -1719,8 +1719,13 @@ describe("SSH host verification", () => {
 
   it.live.each([
     "changed",
+    "revoked",
     "strict",
     "strict-no-session",
+    "strict-exec",
+    "strict-changed",
+    "dest-mismatch",
+    "lookup-failed",
     "proxyjump-no-session",
     "accept-new",
     "proxyjump",
@@ -1747,6 +1752,7 @@ describe("SSH host verification", () => {
       });
       const failure = "Host key verification failed.\r\n";
       const changed = "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n" + failure;
+      const revoked = "WARNING: REVOKED HOST KEY DETECTED!\n" + failure;
       const writeFailed =
         "Failed to add the host to the list of known hosts (/ro/known_hosts).\r\nalice@devbox: Permission denied (publickey).\r\n";
       const spawner = ChildProcessSpawner.make((command) =>
@@ -1758,10 +1764,17 @@ describe("SSH host verification", () => {
               stderr: Stream.make(new TextEncoder().encode("OpenSSH_for_Windows_9.5p2")),
             };
           if (args.includes("-G")) {
+            if (scenario === "lookup-failed" && operations > 0) {
+              return failed("ssh_config error\r\n");
+            }
             const noSession = args.includes("-N");
+            const separatorIndex = args.indexOf("--");
+            const hasRemoteCommand = separatorIndex !== -1 && separatorIndex + 2 < args.length;
             let policy = scenario === "accept-new" ? "accept-new" : "ask";
-            if (!noSession && scenario === "strict") policy = "yes";
+            if (!noSession && (scenario === "strict" || scenario === "strict-changed"))
+              policy = "yes";
             if (noSession && scenario === "strict-no-session") policy = "true";
+            if (hasRemoteCommand && scenario === "strict-exec") policy = "true";
             const jump =
               scenario === "proxyjump" || (noSession && scenario === "proxyjump-no-session")
                 ? "proxyjump bastion.example.test\n"
@@ -1770,7 +1783,13 @@ describe("SSH host verification", () => {
               scenario === "proxycommand"
                 ? "proxycommand ssh -W %h:%p bastion.example.test\n"
                 : "proxycommand none\n";
-            return makeSuccessfulProcess(`stricthostkeychecking ${policy}\n${jump}${proxyCmd}`);
+            const hostname =
+              noSession && scenario === "dest-mismatch"
+                ? "hostname other.example.test\n"
+                : "hostname devbox\n";
+            return makeSuccessfulProcess(
+              `${hostname}port 2222\nstricthostkeychecking ${policy}\n${jump}${proxyCmd}`,
+            );
           }
           if (args.includes("PreferredAuthentications=none")) {
             probes++;
@@ -1832,7 +1851,13 @@ describe("SSH host verification", () => {
           if (scenario === "tunnel" && !args.includes("-N"))
             return makeSuccessfulProcess('{"remotePort":3773}\n');
           operations++;
-          return failed(scenario === "changed" || scenario === "tunnel" ? changed : failure);
+          return failed(
+            scenario === "changed" || scenario === "strict-changed" || scenario === "tunnel"
+              ? changed
+              : scenario === "revoked"
+                ? revoked
+                : failure,
+          );
         }),
       );
       const layer = Layer.mergeAll(
@@ -1888,12 +1913,25 @@ describe("SSH host verification", () => {
       else if (scenario === "write-failed") {
         assert.include(error.message, "Failed to add the host");
         assert.notInclude(error.message, "Permission denied");
-      } else if (scenario === "strict" || scenario === "strict-no-session") {
+      } else if (
+        scenario === "strict" ||
+        scenario === "strict-no-session" ||
+        scenario === "strict-exec"
+      ) {
         assert.include(error.message, "StrictHostKeyChecking=yes");
         assert.include(error.message, "pre-verified host key for alice@devbox");
         assert.include(error.message, "known_hosts");
         assert.notInclude(error.message, "StrictHostKeyChecking=ask");
-      } else if (["changed", "tunnel", "raced-inspection", "raced-changed"].includes(scenario))
+      } else if (scenario === "strict-changed") {
+        assert.include(error.message, "ssh-keygen -R");
+        assert.include(error.message, "known_hosts");
+        assert.notInclude(error.message, "StrictHostKeyChecking=ask");
+      } else if (scenario === "lookup-failed") {
+        assert.include(error.message, "server administrator");
+        assert.notInclude(error.message, "StrictHostKeyChecking=ask");
+      } else if (
+        ["changed", "revoked", "tunnel", "raced-inspection", "raced-changed"].includes(scenario)
+      )
         assert.include(error.message, "ssh-keygen -R");
       else assert.include(error.message, "ssh -o StrictHostKeyChecking=ask -p 2222 alice@devbox");
     }),

@@ -8,6 +8,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { askpassEnvironment, SshHostKeyPrompt } from "./auth.ts";
 import {
+  HOST_KEY_CHANGED_PATTERN,
   baseSshArgs,
   buildSshHostSpecEffect,
   hostKeyVerificationMessage,
@@ -18,7 +19,7 @@ import {
 } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError } from "./errors.ts";
 
-const changed = /REMOTE HOST IDENTIFICATION HAS CHANGED|REVOKED HOST KEY|POSSIBLE DNS SPOOFING/u;
+const changed = HOST_KEY_CHANGED_PATTERN;
 const authenticationDenied = /(?:^|\r?\n)[^\r\n]*Permission denied \([^)\r\n]+\)\.?\s*$/u;
 
 export function parseHostKeyPrompt(prompt: string) {
@@ -57,28 +58,60 @@ process.exit(0);
 `;
 
 const INTERACTIVE_HOST_KEY_POLICIES = new Set(["ask", "accept-new", "no", "false"]);
+const HOST_IDENTITY_CONFIG_KEYS = [
+  "hostname",
+  "port",
+  "hostkeyalias",
+  "userknownhostsfile",
+  "globalknownhostsfile",
+] as const;
+
+function extractRemoteCommandArgs(command: ReadonlyArray<string>): ReadonlyArray<string> {
+  const separatorIndex = command.indexOf("--");
+  if (separatorIndex === -1 || separatorIndex + 2 >= command.length) return [];
+  return command.slice(separatorIndex + 2);
+}
 
 const inspectHostKeyPolicy = Effect.fn("ssh/hostKey.inspectHostKeyPolicy")(function* (
   target: DesktopSshEnvironmentTarget,
+  failedCommand: ReadonlyArray<string>,
 ) {
-  // Match sessiontype can apply different policies to the original command and the -N probe.
-  const configs = yield* Effect.forEach([["-G"], ["-G", "-N"]], (preHostArgs) =>
-    runSshCommand(target, { preHostArgs, timeoutMs: 5000 }).pipe(
+  const remoteCommandArgs = extractRemoteCommandArgs(failedCommand);
+  // Match sessiontype / Match command can apply different policies, proxies, or destinations to
+  // the failing operation vs. the -N probe. Inspect both effective configurations.
+  const queries: ReadonlyArray<{
+    readonly preHostArgs: ReadonlyArray<string>;
+    readonly remoteCommandArgs?: ReadonlyArray<string>;
+  }> = [
+    remoteCommandArgs.length > 0
+      ? { preHostArgs: ["-G"], remoteCommandArgs }
+      : { preHostArgs: ["-G"] },
+    { preHostArgs: ["-G", "-N"] },
+  ];
+  const configs = yield* Effect.forEach(queries, (query) =>
+    runSshCommand(target, { ...query, timeoutMs: 5000 }).pipe(
       Effect.map(({ stdout }) => parseSshConfigOutput(stdout)),
       Effect.orElseSucceed(() => null),
     ),
   );
+  const [operationConfig, probeConfig] = configs;
+  if (!operationConfig || !probeConfig) return "lookup-failed" as const;
   let interactive = true;
-  for (const config of configs) {
-    const policy = config?.get("stricthostkeychecking")?.toLowerCase() ?? "";
+  for (const config of [operationConfig, probeConfig]) {
+    const policy = config.get("stricthostkeychecking")?.toLowerCase() ?? "";
     if (policy === "true" || policy === "yes") return "strict" as const;
     if (!INTERACTIVE_HOST_KEY_POLICIES.has(policy)) interactive = false;
     for (const option of ["proxyjump", "proxycommand"]) {
-      const proxy = config?.get(option)?.toLowerCase();
+      const proxy = config.get(option)?.toLowerCase();
       if (proxy && proxy !== "none") interactive = false;
     }
   }
-  return interactive ? ("interactive" as const) : null;
+  for (const key of HOST_IDENTITY_CONFIG_KEYS) {
+    const operationValue = operationConfig.get(key)?.trim().toLowerCase() ?? "";
+    const probeValue = probeConfig.get(key)?.trim().toLowerCase() ?? "";
+    if (operationValue !== probeValue) interactive = false;
+  }
+  return interactive ? ("interactive" as const) : ("disallowed" as const);
 });
 
 interface HostKeyApproval {
@@ -156,34 +189,11 @@ const probeHostKey = Effect.fn("ssh/hostKey.probeHostKey")(
   Effect.orElseSucceed(() => null),
 );
 
-const handshake = Effect.fn("ssh/hostKey.handshake")(
-  function* (
-    target: DesktopSshEnvironmentTarget,
-    error: SshCommandError,
-    approval?: HostKeyApproval,
-  ) {
-    const policy = yield* inspectHostKeyPolicy(target);
-    if (policy === "strict") {
-      const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
-        Effect.orElseSucceed(() => target.alias.trim() || target.hostname.trim()),
-      );
-      return yield* new SshCommandError({
-        command: error.command,
-        exitCode: error.exitCode,
-        stderr: error.stderr,
-        message: strictHostKeyVerificationMessage(hostSpec, error.stderr),
-      });
-    }
-    if (!policy || changed.test(error.stderr)) return null;
-    return yield* probeHostKey(target, approval);
-  },
-  Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed(null) }),
-);
-
 const changedHostKeyError = Effect.fn("ssh/hostKey.changedHostKeyError")(function* (
   target: DesktopSshEnvironmentTarget,
   destination: string,
   stderr: string,
+  strictPolicy = false,
 ) {
   const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
     Effect.orElseSucceed(() => destination),
@@ -193,9 +203,63 @@ const changedHostKeyError = Effect.fn("ssh/hostKey.changedHostKeyError")(functio
     command: ["ssh"],
     exitCode: 255,
     stderr,
-    message: hostKeyVerificationMessage({ target, hostSpec, stderr, platform }) ?? stderr.trim(),
+    message:
+      hostKeyVerificationMessage({ target, hostSpec, stderr, platform, strictPolicy }) ??
+      stderr.trim(),
   });
 });
+
+const handshake = Effect.fn("ssh/hostKey.handshake")(
+  function* (
+    target: DesktopSshEnvironmentTarget,
+    error: SshCommandError,
+    approval?: HostKeyApproval,
+  ) {
+    const policy = yield* inspectHostKeyPolicy(target, error.command);
+    const destination = target.alias.trim() || target.hostname.trim();
+    if (changed.test(error.stderr)) {
+      return yield* changedHostKeyError(
+        target,
+        destination,
+        error.stderr,
+        policy === "strict" || policy === "lookup-failed",
+      );
+    }
+    if (policy === "strict") {
+      const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
+        Effect.orElseSucceed(() => destination),
+      );
+      return yield* new SshCommandError({
+        command: error.command,
+        exitCode: error.exitCode,
+        stderr: error.stderr,
+        message: strictHostKeyVerificationMessage(hostSpec, error.stderr),
+      });
+    }
+    if (policy === "lookup-failed") {
+      const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
+        Effect.orElseSucceed(() => destination),
+      );
+      const platform = yield* HostProcess.Platform;
+      return yield* new SshCommandError({
+        command: error.command,
+        exitCode: error.exitCode,
+        stderr: error.stderr,
+        message:
+          hostKeyVerificationMessage({
+            target,
+            hostSpec,
+            stderr: error.stderr,
+            platform,
+            strictPolicy: true,
+          }) ?? error.stderr.trim(),
+      });
+    }
+    if (policy !== "interactive") return null;
+    return yield* probeHostKey(target, approval);
+  },
+  Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed(null) }),
+);
 
 export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey")(function* (
   target: DesktopSshEnvironmentTarget,

@@ -192,6 +192,9 @@ function terminalArg(value: string, platform: NodeJS.Platform): string {
   return platform === "win32" ? `"${value}"` : shellSingleQuote(value);
 }
 
+export const HOST_KEY_CHANGED_PATTERN =
+  /REMOTE HOST IDENTIFICATION HAS CHANGED|REVOKED HOST KEY|POSSIBLE DNS SPOOFING/u;
+
 export function strictHostKeyVerificationMessage(hostSpec: string, stderr: string): string {
   return `Your SSH configuration (StrictHostKeyChecking=yes) requires a pre-verified host key for ${hostSpec}. Obtain the verified host key from your server administrator and add it to known_hosts according to your SSH policy, then try again.\n\n${stderr.trim()}`;
 }
@@ -201,9 +204,17 @@ export function hostKeyVerificationMessage(input: {
   readonly hostSpec: string;
   readonly stderr: string;
   readonly platform: NodeJS.Platform;
+  readonly strictPolicy?: boolean;
 }): string | null {
-  const { target, hostSpec, stderr, platform } = input;
+  const { target, hostSpec, stderr, platform, strictPolicy = false } = input;
   if (!stderr.includes("Host key verification failed")) return null;
+  const isChanged = HOST_KEY_CHANGED_PATTERN.test(stderr);
+  if (strictPolicy) {
+    const guidance = isChanged
+      ? `The host key for ${hostSpec} failed verification (changed, revoked, or spoofed). Only if you expect this change, remove the old key with the \`ssh-keygen -R\` command in the output below, obtain the verified host key from your server administrator and add it to known_hosts according to your SSH policy, then try again.`
+      : `SSH could not verify the host key for ${hostSpec}. Obtain the verified host key from your server administrator and add it to known_hosts according to your SSH policy, then try again.`;
+    return `${guidance}\n\n${stderr.trim()}`;
+  }
   const command = [
     "ssh",
     "-o",
@@ -214,8 +225,8 @@ export function hostKeyVerificationMessage(input: {
   ]
     .map((arg) => terminalArg(arg, platform))
     .join(" ");
-  const guidance = stderr.includes("REMOTE HOST IDENTIFICATION HAS CHANGED")
-    ? `The host key for ${hostSpec} has changed since it was trusted. Only if you expect this change, remove the old key with the \`ssh-keygen -R\` command in the output below, run \`${command}\` in a terminal, check that the new host key fingerprint is the one you expect, then try again.`
+  const guidance = isChanged
+    ? `The host key for ${hostSpec} failed verification (changed, revoked, or spoofed). Only if you expect this change, remove the old key with the \`ssh-keygen -R\` command in the output below, run \`${command}\` in a terminal, check that the new host key fingerprint is the one you expect, then try again.`
     : `SSH could not verify the host key for ${hostSpec}. Run \`${command}\` in a terminal, check that the host key fingerprint is the one you expect, then try again.`;
   return `${guidance}\n\n${stderr.trim()}`;
 }
