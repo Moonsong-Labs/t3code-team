@@ -163,7 +163,7 @@ function toSshPasswordPromptError(
       message = "SSH authentication was cancelled because the app window closed.";
       break;
     case "DesktopSshPromptServiceStoppedError":
-      message = "SSH password prompt service stopped.";
+      message = "SSH verification prompt service stopped.";
       break;
     default:
       return unexpectedPasswordPromptError(cause);
@@ -183,6 +183,7 @@ const makePasswordPrompt = (
 export const make = Effect.gen(function* () {
   const manager = yield* SshTunnel.SshEnvironmentManager;
   const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+  const hostKeys = yield* DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts;
   const runtimeContext = yield* Effect.context<DesktopSshEnvironmentRuntimeServices>();
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
@@ -202,6 +203,12 @@ export const make = Effect.gen(function* () {
       function* (target, ensureOptions) {
         return yield* manager.ensureEnvironment(target, ensureOptions);
       },
+      Effect.provideService(SshAuth.SshHostKeyPrompt, {
+        isAvailable: true,
+        requireKnownHost: true,
+        request: (request) =>
+          hostKeys.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
+      }),
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),
@@ -210,6 +217,11 @@ export const make = Effect.gen(function* () {
       function* (target) {
         return yield* manager.disconnectEnvironment(target);
       },
+      Effect.provideService(SshAuth.SshHostKeyPrompt, {
+        isAvailable: false,
+        requireKnownHost: true,
+        request: () => Effect.succeed(false),
+      }),
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),

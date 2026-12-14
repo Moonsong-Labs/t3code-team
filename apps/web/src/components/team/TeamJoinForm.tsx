@@ -18,7 +18,10 @@ import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { previewTeamInvite, redeemTeamInvite } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { parseManualDesktopSshTarget } from "../settings/ConnectionsSettings.logic";
+import {
+  formatDesktopSshConnectionError,
+  parseManualDesktopSshTarget,
+} from "../settings/ConnectionsSettings.logic";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -126,7 +129,11 @@ export function TeamJoinForm({
     }
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
-    setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`);
+    setErrorMessage(
+      transport === "ssh"
+        ? formatDesktopSshConnectionError(error, m, gt`Could not verify this team invite.`)
+        : (thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`),
+    );
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads HTTP invite preview metadata; SSH invites require explicit user confirmation before connecting
@@ -249,7 +256,9 @@ export function TeamJoinForm({
           setSubmitting(false);
           onSubmittingChange?.(false);
           const error = squashAtomCommandFailure(previewResult);
-          setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`);
+          setErrorMessage(
+            formatDesktopSshConnectionError(error, m, gt`Could not verify this team invite.`),
+          );
           return;
         }
         resolvedPreview = previewResult.value;
@@ -287,7 +296,7 @@ export function TeamJoinForm({
       }
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      setErrorMessage(thrownErrorMessage(error, m) ?? gt`Could not join the team.`);
+      setErrorMessage(formatDesktopSshConnectionError(error, m, gt`Could not join the team.`));
       return;
     }
 
@@ -607,7 +616,11 @@ export function TeamJoinForm({
         </div>
       )}
       {errorMessage ? (
-        <p className="text-xs text-destructive" role="alert" data-testid="team-join-error">
+        <p
+          className="text-xs whitespace-pre-wrap break-words text-destructive"
+          role="alert"
+          data-testid="team-join-error"
+        >
           {errorMessage}
         </p>
       ) : null}

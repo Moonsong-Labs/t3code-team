@@ -12288,6 +12288,19 @@
   "d1873219f29d35d7": "Försök med inspelningen igen.",
   "be40f211fbbc30c2": "SSH-verifieringsfrågan misslyckades.",
   "525b4957642458df": "Den här SSH-verifieringsfrågan har gått ut. Försök ansluta igen.",
+  "b35e5e4fd56aaa31": "Kopiera fingeravtryck",
+  "27522b2652beb9f6": "Verifiera SSH-värdnyckel",
+  "47db9871025c66a3": "Kontrollera hela fingeravtrycket med serveradministratören innan du litar på värden.",
+  "851462fbedb96620": [
+    "Om du litar på värden sparar SSH dess nyckel i din lokala fil ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    "."
+  ],
+  "b7252830deff9a36": "Lita på värden och fortsätt",
   "f76ea65218a25f9f": "SSH-verifiering krävs",
   "cfbb06329c48922a": [
     "Ange lösenordet eller verifieringskoden som krävs av",
@@ -22996,8 +23009,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Ange inbjudningslösenordet för att gå med i teamet.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Personligt team",
   "3805c0e527339847": "user@host eller SSH-konfigurationsalias",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

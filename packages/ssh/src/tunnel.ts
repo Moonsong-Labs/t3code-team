@@ -10,6 +10,7 @@ import type {
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -31,6 +32,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { verifyUnknownHostKey } from "./hostKey.ts";
 import * as SshAuth from "./auth.ts";
 import {
   baseSshArgs,
@@ -38,6 +40,7 @@ import {
   controlMasterArgs,
   findLiveControlPath,
   getLastNonEmptyOutputLine,
+  hostKeyVerificationMessage,
   remoteStateKey,
   resolveSshCommand,
   resolveSshTarget,
@@ -177,6 +180,7 @@ interface SshAuthOperationInput<T> {
 }
 
 interface SshAuthAttemptInput<T> extends SshAuthOperationInput<T> {
+  readonly verifiedHostKey: boolean;
   readonly promptCount: number;
   readonly authSecret: string | null;
 }
@@ -1672,7 +1676,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
   );
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
+  const platform = yield* HostProcess.Platform;
   const directArgs = [
+    ...(SshAuth.shouldRequireKnownHost(yield* SshAuth.SshHostKeyPrompt)
+      ? ["-o", "StrictHostKeyChecking=yes"]
+      : []),
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
     }),
@@ -1832,10 +1840,17 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         command: tunnelCommand,
         exitCode,
         stderr,
-        message: normalizeSshErrorMessage(
-          stderr,
-          `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
-        ),
+        message:
+          hostKeyVerificationMessage({
+            target: input.resolvedTarget,
+            hostSpec,
+            stderr,
+            platform,
+          }) ??
+          normalizeSshErrorMessage(
+            stderr,
+            `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
+          ),
       });
       return Effect.logWarning("ssh.tunnel.process.exited", {
         ...sshTargetLogFields(input.resolvedTarget),
@@ -2057,6 +2072,16 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         readonly error: SshEnvironmentEffectError;
       },
     ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+      if (
+        input.error._tag === "SshCommandError" &&
+        input.error.stderr.includes("Host key verification failed")
+      ) {
+        // OpenSSH can share a known_hosts entry across aliases, accounts, and ports.
+        authSecrets.clear();
+        if (input.verifiedHostKey) return yield* input.error;
+        yield* verifyUnknownHostKey(input.target, input.error);
+        return yield* runWithSshAuthAttempt({ ...input, verifiedHostKey: true, authSecret: null });
+      }
       if (!SshAuth.isSshAuthFailure(input.error)) {
         return yield* input.error;
       }
@@ -2115,6 +2140,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     return yield* runWithSshAuthAttempt({
       ...input,
+      verifiedHostKey: false,
       promptCount: 0,
       authSecret: authSecrets.get(input.key) ?? null,
     });
@@ -2191,6 +2217,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const digestService = yield* Digest.Digest;
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
+    const requireKnownHostOnFinalizer = SshAuth.shouldRequireKnownHost(
+      yield* SshAuth.SshHostKeyPrompt,
+    );
     yield* Scope.addFinalizer(
       entryScope,
       Effect.gen(function* () {
@@ -2238,6 +2267,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           Effect.provideService(Digest.Digest, digestService),
           Effect.provideService(FileSystem.FileSystem, fileSystemService),
           Effect.provideService(Path.Path, pathService),
+          Effect.provideService(SshAuth.SshHostKeyPrompt, {
+            isAvailable: false,
+            requireKnownHost: requireKnownHostOnFinalizer,
+            request: () => Effect.succeed(false),
+          }),
         );
         yield* Effect.logDebug("ssh.environment.tunnel.finalizer.succeeded", {
           ...sshTargetLogFields(tunnelEntry.target),

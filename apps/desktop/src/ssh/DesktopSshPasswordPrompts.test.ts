@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,7 @@ import type * as Electron from "electron";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  SSH_HOST_KEY_PROMPT_CHANNEL,
   SSH_PASSWORD_PROMPT_CHANNEL,
   SSH_PASSWORD_PROMPT_SETTLED_CHANNEL,
 } from "../ipc/channels.ts";
@@ -24,6 +26,7 @@ function makeTestWindow(
     readonly isDestroyedError?: unknown;
     readonly isMinimizedError?: unknown;
     readonly sendError?: unknown;
+    readonly onSend?: (message: SentMessage) => void;
   } = {},
 ) {
   const listeners = new Map<string, Set<() => void>>();
@@ -65,6 +68,7 @@ function makeTestWindow(
       send: (channel: string, ...args: readonly unknown[]) => {
         const message = { channel, args };
         sentMessages.push(message);
+        options.onSend?.(message);
         if (options.sendError !== undefined) {
           throw options.sendError;
         }
@@ -191,5 +195,59 @@ describe("DesktopSshPasswordPrompts", () => {
         );
       }).pipe(Effect.provide(layer(testWindow.window)));
     },
+  );
+});
+
+describe("DesktopSshHostKeyPrompts", () => {
+  it.effect.each(["approve", "cancel", "timeout", "close"] as const)(
+    "settles a host key request on %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const sent = yield* Deferred.make<SentMessage>();
+        const testWindow = makeTestWindow({
+          onSend: (message) => Deferred.doneUnsafe(sent, Effect.succeed(message)),
+        });
+        yield* Effect.gen(function* () {
+          const prompts = yield* DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts;
+          const passwords = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+          const request = {
+            destination: "devbox",
+            username: "alice",
+            port: 2222,
+            host: "devbox (203.0.113.42)",
+            algorithm: "ED25519",
+            fingerprint: "SHA256:tdAqLZcqbLo7E2/kxSlhWKMugfZg/P5YYUOg0F/7KUM",
+          };
+          const fiber = yield* prompts.request(request).pipe(Effect.result, Effect.forkScoped);
+          const message = yield* Deferred.await(sent);
+          assert.equal(message.channel, SSH_HOST_KEY_PROMPT_CHANNEL);
+          const { requestId } = message.args[0] as { requestId: string };
+          assert.include(message.args[0], request);
+          yield* Effect.flip(passwords.resolve({ requestId, password: "yes" }));
+          if (outcome === "close") testWindow.close();
+          else if (outcome === "timeout") yield* TestClock.adjust("1 second");
+          else yield* prompts.resolve({ requestId, approved: outcome === "approve" });
+          const result = yield* Fiber.join(fiber);
+          if (result._tag === "Success") {
+            assert.equal(outcome, "approve");
+            assert.isTrue(result.success);
+          } else {
+            assert.equal(
+              result.failure._tag,
+              outcome === "timeout"
+                ? "DesktopSshPromptTimedOutError"
+                : outcome === "close"
+                  ? "DesktopSshPromptWindowClosedError"
+                  : "DesktopSshPromptCancelledError",
+            );
+            assert.notEqual(outcome, "approve");
+          }
+          assert.equal(testWindow.closedListenerCount(), 0);
+          assert.equal(
+            (yield* Effect.flip(prompts.resolve({ requestId, approved: true })))._tag,
+            "DesktopSshPromptExpiredError",
+          );
+        }).pipe(Effect.provide(layer(testWindow.window)));
+      }),
   );
 });

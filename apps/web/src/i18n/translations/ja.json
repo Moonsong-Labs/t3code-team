@@ -11793,6 +11793,19 @@
   "d1873219f29d35d7": "もう一度キャプチャしてください。",
   "be40f211fbbc30c2": "SSH の確認プロンプトが失敗しました。",
   "525b4957642458df": "この SSH の確認プロンプトは期限切れです。もう一度接続してください。",
+  "b35e5e4fd56aaa31": "フィンガープリントをコピー",
+  "27522b2652beb9f6": "SSH ホスト鍵を確認",
+  "47db9871025c66a3": "このホストを信頼する前に、フィンガープリント全体が一致することをサーバー管理者に確認してください。",
+  "851462fbedb96620": [
+    "このホストを信頼すると、鍵がローカルの SSH の ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " ファイルに保存されます。"
+  ],
+  "b7252830deff9a36": "ホストを信頼して続行",
   "f76ea65218a25f9f": "SSH の確認が必要です",
   "cfbb06329c48922a": [
     {
@@ -22151,8 +22164,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "このチームに参加するには招待パスワードを入力してください。",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "個人チーム",
   "3805c0e527339847": "user@host または SSH 設定エイリアス",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

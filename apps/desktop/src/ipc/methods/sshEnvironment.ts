@@ -14,6 +14,7 @@ import {
   DesktopSshEnvironmentEnsureResultSchema,
   DesktopSshEnvironmentTargetSchema,
   DesktopSshHttpBaseUrlInputSchema,
+  DesktopSshHostKeyPromptResolutionInputSchema,
   DesktopSshPasswordPromptCancelledType,
   DesktopSshPasswordPromptResolutionInputSchema,
   ExecutionEnvironmentDescriptor,
@@ -238,5 +239,15 @@ export const resolveSshPasswordPrompt = DesktopIpc.makeIpcMethod({
   }) {
     const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
     yield* prompts.resolve({ requestId, password });
+  }),
+});
+
+export const resolveSshHostKeyPrompt = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RESOLVE_SSH_HOST_KEY_PROMPT_CHANNEL,
+  payload: DesktopSshHostKeyPromptResolutionInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.sshEnvironment.resolveHostKeyPrompt")(function* (input) {
+    const prompts = yield* DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts;
+    yield* prompts.resolve(input);
   }),
 });

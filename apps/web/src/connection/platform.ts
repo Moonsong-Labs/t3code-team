@@ -27,9 +27,11 @@ import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
+  DesktopSshPasswordPromptCancelledType,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
+  type DesktopSshEnvironmentEnsureResult,
   type DesktopSshEnvironmentTarget,
   type EnvironmentId,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -46,6 +48,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
+import { stripDesktopSshErrorPrefixes } from "../components/settings/ConnectionsSettings.logic";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
@@ -187,8 +190,32 @@ export function currentClientMetadata() {
   });
 }
 
+function isSshPromptCancelledResult(
+  result: DesktopSshEnvironmentEnsureResult,
+): result is Extract<
+  DesktopSshEnvironmentEnsureResult,
+  { readonly type: typeof DesktopSshPasswordPromptCancelledType }
+> {
+  return "type" in result && result.type === DesktopSshPasswordPromptCancelledType;
+}
+
+function unwrapDesktopSshEnsureResult(
+  result: DesktopSshEnvironmentEnsureResult,
+): Effect.Effect<DesktopSshEnvironmentBootstrap, ConnectionBlockedError> {
+  if (isSshPromptCancelledResult(result)) {
+    return Effect.fail(
+      new ConnectionBlockedError({
+        reason: "authentication",
+        detail: result.message || "SSH authentication cancelled.",
+      }),
+    );
+  }
+  return Effect.succeed(result);
+}
+
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const rawMessage = cause instanceof Error ? cause.message : String(cause);
+  const message = stripDesktopSshErrorPrefixes(rawMessage) || rawMessage;
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",
@@ -205,7 +232,7 @@ function sshPreparationError(cause: unknown) {
 // that interrupted waiter's unfinished setup.
 const pendingSshSetups = new Map<
   string,
-  { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
+  { readonly promise: Promise<DesktopSshEnvironmentEnsureResult>; signal: AbortSignal }
 >();
 
 const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
@@ -245,16 +272,20 @@ const ensureDesktopSshEnvironment = (
       const forget = () => {
         if (pendingSshSetups.get(key) === setup) pendingSshSetups.delete(key);
       };
-      void setup.promise.then((bootstrap) => {
+      void setup.promise.then((result) => {
         forget();
-        if (setup.signal.aborted && bootstrap.tunnelClaim !== undefined) {
-          return Effect.runPromise(releaseSshTunnelClaim(bridge, bootstrap.tunnelClaim));
+        if (
+          setup.signal.aborted &&
+          !isSshPromptCancelledResult(result) &&
+          result.tunnelClaim !== undefined
+        ) {
+          return Effect.runPromise(releaseSshTunnelClaim(bridge, result.tunnelClaim));
         }
       }, forget);
       return setup.promise;
     },
     catch: sshPreparationError,
-  });
+  }).pipe(Effect.flatMap(unwrapDesktopSshEnsureResult));
 
 const openDesktopSshTunnel = Effect.fn("web.connectionPlatform.ssh.openTunnel")(function* (
   bridge: DesktopBridge,
@@ -428,7 +459,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     const bootstrap = yield* Effect.tryPromise({
       try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
       catch: sshPreparationError,
-    });
+    }).pipe(Effect.flatMap(unwrapDesktopSshEnsureResult));
     // Check identity and Team Server status before sending saved credentials or pairing.
     const descriptor = yield* Effect.tryPromise({
       try: () => bridge.fetchSshEnvironmentDescriptor(bootstrap.httpBaseUrl),

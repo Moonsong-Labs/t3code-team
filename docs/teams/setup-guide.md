@@ -301,6 +301,10 @@ Open **Settings → Teams → Overview & Members → Invites**:
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
 2. Share the generated invite link (`t3code-team://team/join?server=...` for HTTP/HTTPS or `t3code-team://team/join?ssh=<host>&token=...` for direct desktop SSH) or have the member join manually in Settings using the server URL or SSH host and invite token.
 
+For direct SSH invites, share the server’s host key fingerprint over a trusted channel. For ED25519, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server. On a first connection, T3 Code Team shows the fingerprint in the desktop app. Compare the key type and the entire fingerprint with the owner’s copy before choosing **Trust host & continue**. OpenSSH saves the key in your local `known_hosts`.
+
+If `StrictHostKeyChecking yes`, `ProxyJump`, or `ProxyCommand` is set, preverify the server (and any jump hosts) in a terminal according to your SSH policy. If the key changed, stop and confirm the rotation with the owner before following the terminal recovery instructions. The app never offers to replace a changed key.
+
 These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable. Personal Teams do not allow role changes or transfer of host ownership.
 
 | Role          | Typical use                    | Key permissions                                                                                                                                                                                                                                                         |

@@ -13392,6 +13392,19 @@
   "d1873219f29d35d7": "Spróbuj przechwycenia ponownie.",
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
+  "b35e5e4fd56aaa31": "Kopiuj odcisk klucza",
+  "27522b2652beb9f6": "Zweryfikuj klucz hosta SSH",
+  "47db9871025c66a3": "Zanim zaufasz temu hostowi, potwierdź cały odcisk klucza u administratora serwera.",
+  "851462fbedb96620": [
+    "Gdy zaufasz temu hostowi, SSH zapisze jego klucz w lokalnym pliku ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    "."
+  ],
+  "b7252830deff9a36": "Zaufaj hostowi i kontynuuj",
   "f76ea65218a25f9f": "Wymagana weryfikacja SSH",
   "cfbb06329c48922a": [
     "Wpisz hasło lub kod weryfikacyjny wymagany przez",
@@ -24758,8 +24771,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Wprowadź hasło zaproszenia, aby dołączyć do tego zespołu.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Personal Team",
   "3805c0e527339847": "user@host lub alias z konfiguracji SSH",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

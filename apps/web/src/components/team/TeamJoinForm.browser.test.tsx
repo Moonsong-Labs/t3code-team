@@ -1,3 +1,5 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId, TeamId, TeamMemberId, TeamViewId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -303,4 +305,38 @@ it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits
       isReconnect: true,
     }),
   );
+});
+
+it("keeps multi-line SSH recovery guidance without Electron error prefixes", async () => {
+  setup("professional");
+  const guidance =
+    "Could not prepare the SSH environment: The host key has changed.\n\nssh-keygen -R devbox";
+  const failure = AsyncResult.failure(
+    Cause.fail(
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        detail: guidance,
+      }),
+    ),
+  );
+  mocks.preview.mockResolvedValueOnce(failure);
+  mocks.redeem.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(""))));
+  await using screen = await render(
+    <TeamJoinForm
+      initialServerUrl=""
+      initialSshHost="devbox"
+      initialToken="t3team_ssh"
+      initialPseudo="alice"
+      onJoined={vi.fn()}
+    />,
+  );
+  await screen.getByTestId("team-join-check-ssh").click();
+  const alert = screen.getByTestId("team-join-error");
+  await expect.element(alert).toBeVisible();
+  expect(alert.element().textContent).toBe(guidance);
+  expect(getComputedStyle(alert.element()).whiteSpace).toBe("pre-wrap");
+  await screen.getByRole("button", { name: "Join team", exact: true }).click();
+  await vi.waitFor(() => expect(mocks.redeem).toHaveBeenCalledOnce());
+  await expect.element(alert).toBeVisible();
+  expect(alert.element().textContent).toBe("Could not join the team.");
 });

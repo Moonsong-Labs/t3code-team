@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { SshHttpBridgeError } from "@t3tools/ssh/errors";
+import { SshHttpBridgeError, SshPasswordPromptError } from "@t3tools/ssh/errors";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -7,7 +7,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import { DesktopSshEnvironment } from "../../ssh/DesktopSshEnvironment.ts";
+import { DesktopSshPromptCancelledError } from "../../ssh/DesktopSshPasswordPrompts.ts";
 import {
+  ensureSshEnvironment,
   DesktopSshEnvironmentRequestError,
   fetchSshEnvironmentDescriptor,
 } from "./sshEnvironment.ts";
@@ -60,3 +63,28 @@ describe("SSH environment IPC", () => {
     }).pipe(Effect.provide(layer));
   });
 });
+
+it.effect("returns the desktop SSH cancellation result when a host key is declined", () =>
+  Effect.gen(function* () {
+    const cause = new DesktopSshPromptCancelledError({
+      requestId: "host-key",
+      destination: "devbox",
+    });
+    const result = yield* ensureSshEnvironment
+      .handler({
+        target: { alias: "devbox", hostname: "devbox", username: null, port: null },
+      })
+      .pipe(
+        Effect.provideService(DesktopSshEnvironment, {
+          discoverHosts: () => Effect.die("unexpected discovery"),
+          resolveHost: () => Effect.die("unexpected resolution"),
+          finishTunnelClaim: () => Effect.void,
+          disconnectEnvironment: () => Effect.void,
+          closeAllTunnels: Effect.void,
+          ensureEnvironment: () =>
+            Effect.fail(new SshPasswordPromptError({ message: cause.message, cause })),
+        }),
+      );
+    assert.deepEqual(result, { type: "ssh-password-prompt-cancelled", message: cause.message });
+  }),
+);

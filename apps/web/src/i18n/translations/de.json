@@ -12462,6 +12462,19 @@
   "d1873219f29d35d7": "Versuche die Aufnahme erneut.",
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
+  "b35e5e4fd56aaa31": "Fingerabdruck kopieren",
+  "27522b2652beb9f6": "SSH-Hostschlüssel überprüfen",
+  "47db9871025c66a3": "Vergleiche den vollständigen Fingerabdruck mit deinem Serveradministrator, bevor du diesem Host vertraust.",
+  "851462fbedb96620": [
+    "Wenn du diesem Host vertraust, speichert SSH seinen Schlüssel in deiner lokalen Datei ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    "."
+  ],
+  "b7252830deff9a36": "Host vertrauen und fortfahren",
   "f76ea65218a25f9f": "SSH-Verifizierung erforderlich",
   "cfbb06329c48922a": [
     "Gib das Passwort oder den Verifizierungscode ein, den",
@@ -23207,8 +23220,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Gib das Einladungspasswort ein, um diesem Team beizutreten.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Persönliches Team",
   "3805c0e527339847": "user@host oder SSH-Konfigurationsalias",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",
