@@ -1,7 +1,7 @@
 import { TEAM_SCHEDULED_THREADS_AUTHOR_KEY } from "@t3tools/client-runtime/team";
 import type { TeamId, TeamMemberId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CalendarClockIcon, EyeIcon, EyeOffIcon, ListFilterIcon } from "lucide-react";
+import { BellIcon, CalendarClockIcon, ListFilterIcon } from "lucide-react";
 
 import {
   resetAllThreadsAuthorFilter,
@@ -182,7 +182,7 @@ export function TeamSidebarFilterBar({ activeTeamId }: { readonly activeTeamId: 
             : gt`Hiding followed colleagues' threads`
         }
       >
-        {showFollowedThreads ? <EyeIcon /> : <EyeOffIcon />}
+        <BellIcon />
         <T>Followed</T>
       </SharedTooltipTrigger>
     </div>
