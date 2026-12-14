@@ -14,10 +14,12 @@ import {
   parseSshConfigOutput,
   resolveSshCommand,
   runSshCommand,
+  strictHostKeyVerificationMessage,
 } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError } from "./errors.ts";
 
 const changed = /REMOTE HOST IDENTIFICATION HAS CHANGED|REVOKED HOST KEY|POSSIBLE DNS SPOOFING/u;
+const authenticationDenied = /(?:^|\r?\n)[^\r\n]*Permission denied \([^)\r\n]+\)\.?\s*$/u;
 
 export function parseHostKeyPrompt(prompt: string) {
   const match =
@@ -56,19 +58,36 @@ process.exit(0);
 
 const INTERACTIVE_HOST_KEY_POLICIES = new Set(["ask", "accept-new", "no", "false"]);
 
-const handshake = Effect.fn("ssh/hostKey.handshake")(
-  function* (
-    target: DesktopSshEnvironmentTarget,
-    approval?: { readonly prompt: string; readonly answer: string },
-  ) {
-    const config = yield* runSshCommand(target, { preHostArgs: ["-G"], timeoutMs: 5000 });
-    const sshConfig = parseSshConfigOutput(config.stdout);
-    const strictPolicy = sshConfig.get("stricthostkeychecking")?.trim().toLowerCase() ?? "";
-    if (!INTERACTIVE_HOST_KEY_POLICIES.has(strictPolicy)) return null;
-    const proxyJump = sshConfig.get("proxyjump")?.trim().toLowerCase();
-    if (proxyJump && proxyJump !== "none") return null;
-    const proxyCommand = sshConfig.get("proxycommand")?.trim().toLowerCase();
-    if (proxyCommand && proxyCommand !== "none") return null;
+const inspectHostKeyPolicy = Effect.fn("ssh/hostKey.inspectHostKeyPolicy")(function* (
+  target: DesktopSshEnvironmentTarget,
+) {
+  // Match sessiontype can apply different policies to the original command and the -N probe.
+  const configs = yield* Effect.forEach([["-G"], ["-G", "-N"]], (preHostArgs) =>
+    runSshCommand(target, { preHostArgs, timeoutMs: 5000 }).pipe(
+      Effect.map(({ stdout }) => parseSshConfigOutput(stdout)),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+  let interactive = true;
+  for (const config of configs) {
+    const policy = config?.get("stricthostkeychecking")?.toLowerCase() ?? "";
+    if (policy === "true" || policy === "yes") return "strict" as const;
+    if (!INTERACTIVE_HOST_KEY_POLICIES.has(policy)) interactive = false;
+    for (const option of ["proxyjump", "proxycommand"]) {
+      const proxy = config?.get(option)?.toLowerCase();
+      if (proxy && proxy !== "none") interactive = false;
+    }
+  }
+  return interactive ? ("interactive" as const) : null;
+});
+
+interface HostKeyApproval {
+  readonly prompt: string;
+  readonly answer: string;
+}
+
+const probeHostKey = Effect.fn("ssh/hostKey.probeHostKey")(
+  function* (target: DesktopSshEnvironmentTarget, approval?: HostKeyApproval) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-host-" });
@@ -134,27 +153,63 @@ const handshake = Effect.fn("ssh/hostKey.handshake")(
     return { prompt, stderr, changed: false as const };
   },
   Effect.scoped,
-  Effect.timeout("15 seconds"),
   Effect.orElseSucceed(() => null),
 );
+
+const handshake = Effect.fn("ssh/hostKey.handshake")(
+  function* (
+    target: DesktopSshEnvironmentTarget,
+    error: SshCommandError,
+    approval?: HostKeyApproval,
+  ) {
+    const policy = yield* inspectHostKeyPolicy(target);
+    if (policy === "strict") {
+      const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
+        Effect.orElseSucceed(() => target.alias.trim() || target.hostname.trim()),
+      );
+      return yield* new SshCommandError({
+        command: error.command,
+        exitCode: error.exitCode,
+        stderr: error.stderr,
+        message: strictHostKeyVerificationMessage(hostSpec, error.stderr),
+      });
+    }
+    if (!policy || changed.test(error.stderr)) return null;
+    return yield* probeHostKey(target, approval);
+  },
+  Effect.timeoutOrElse({ duration: "15 seconds", orElse: () => Effect.succeed(null) }),
+);
+
+const changedHostKeyError = Effect.fn("ssh/hostKey.changedHostKeyError")(function* (
+  target: DesktopSshEnvironmentTarget,
+  destination: string,
+  stderr: string,
+) {
+  const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
+    Effect.orElseSucceed(() => destination),
+  );
+  const platform = yield* HostProcess.Platform;
+  return yield* new SshCommandError({
+    command: ["ssh"],
+    exitCode: 255,
+    stderr,
+    message: hostKeyVerificationMessage({ target, hostSpec, stderr, platform }) ?? stderr.trim(),
+  });
+});
 
 export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey")(function* (
   target: DesktopSshEnvironmentTarget,
   error: SshCommandError,
 ) {
   const service = yield* SshHostKeyPrompt;
-  if (!service.isAvailable || error.exitCode !== 255 || changed.test(error.stderr))
-    return yield* error;
-  const inspection = yield* handshake(target);
-  if (
-    !inspection ||
-    inspection.changed ||
-    !inspection.stderr.includes("Host key verification failed")
-  )
-    return yield* error;
+  if (!service.isAvailable || error.exitCode !== 255) return yield* error;
+  const destination = target.alias.trim() || target.hostname.trim();
+  const inspection = yield* handshake(target, error);
+  if (inspection?.changed)
+    return yield* changedHostKeyError(target, destination, inspection.stderr);
+  if (!inspection?.stderr.includes("Host key verification failed")) return yield* error;
   const key = parseHostKeyPrompt(inspection.prompt);
   if (!key) return yield* error;
-  const destination = target.alias.trim() || target.hostname.trim();
   const approved = yield* service.request({
     destination,
     username: target.username,
@@ -167,25 +222,8 @@ export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey"
     return yield* new SshPasswordPromptError({
       message: `SSH verification cancelled for ${destination}.`,
     });
-  const trust = yield* handshake(target, { prompt: inspection.prompt, answer: key.answer });
-  if (trust?.changed) {
-    const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
-      Effect.orElseSucceed(() => destination),
-    );
-    const platform = yield* HostProcess.Platform;
-    return yield* new SshCommandError({
-      command: ["ssh"],
-      exitCode: 255,
-      stderr: trust.stderr,
-      message:
-        hostKeyVerificationMessage({
-          target,
-          hostSpec,
-          stderr: trust.stderr,
-          platform,
-        }) ?? trust.stderr.trim(),
-    });
-  }
+  const trust = yield* handshake(target, error, { prompt: inspection.prompt, answer: key.answer });
+  if (trust?.changed) return yield* changedHostKeyError(target, destination, trust.stderr);
   if (trust && trust.prompt !== inspection.prompt) {
     return yield* new SshCommandError({
       command: ["ssh"],
@@ -200,14 +238,14 @@ export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey"
       command: ["ssh"],
       exitCode: 255,
       stderr: trust.stderr,
-      message: trust.stderr.trim(),
+      message: trust.stderr.replace(authenticationDenied, "").trim() || trust.stderr.trim(),
     });
   }
   // With authentication disabled, the expected result after host verification is denial.
   if (
     !trust ||
     trust.stderr.includes("Host key verification failed") ||
-    !/Permission denied \([^)]+\)\.?\s*$/u.test(trust.stderr)
+    !authenticationDenied.test(trust.stderr)
   )
     return yield* error;
 });

@@ -192,6 +192,10 @@ function terminalArg(value: string, platform: NodeJS.Platform): string {
   return platform === "win32" ? `"${value}"` : shellSingleQuote(value);
 }
 
+export function strictHostKeyVerificationMessage(hostSpec: string, stderr: string): string {
+  return `Your SSH configuration (StrictHostKeyChecking=yes) requires a pre-verified host key for ${hostSpec}. Obtain the verified host key from your server administrator and add it to known_hosts according to your SSH policy, then try again.\n\n${stderr.trim()}`;
+}
+
 export function hostKeyVerificationMessage(input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly hostSpec: string;

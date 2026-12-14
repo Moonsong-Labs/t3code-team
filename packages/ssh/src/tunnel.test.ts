@@ -1720,6 +1720,8 @@ describe("SSH host verification", () => {
   it.live.each([
     "changed",
     "strict",
+    "strict-no-session",
+    "proxyjump-no-session",
     "accept-new",
     "proxyjump",
     "proxycommand",
@@ -1728,6 +1730,7 @@ describe("SSH host verification", () => {
     "win32",
     "denied",
     "write-failed",
+    "raced-inspection",
     "raced-changed",
     "retry",
     "tunnel",
@@ -1745,7 +1748,7 @@ describe("SSH host verification", () => {
       const failure = "Host key verification failed.\r\n";
       const changed = "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n" + failure;
       const writeFailed =
-        "Failed to add the host to the list of known hosts (/ro/known_hosts).\r\n";
+        "Failed to add the host to the list of known hosts (/ro/known_hosts).\r\nalice@devbox: Permission denied (publickey).\r\n";
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
           const args = commandArgs(command);
@@ -1755,10 +1758,14 @@ describe("SSH host verification", () => {
               stderr: Stream.make(new TextEncoder().encode("OpenSSH_for_Windows_9.5p2")),
             };
           if (args.includes("-G")) {
-            const policy =
-              scenario === "strict" ? "true" : scenario === "accept-new" ? "accept-new" : "ask";
+            const noSession = args.includes("-N");
+            let policy = scenario === "accept-new" ? "accept-new" : "ask";
+            if (!noSession && scenario === "strict") policy = "yes";
+            if (noSession && scenario === "strict-no-session") policy = "true";
             const jump =
-              scenario === "proxyjump" ? "proxyjump bastion.example.test\n" : "proxyjump none\n";
+              scenario === "proxyjump" || (noSession && scenario === "proxyjump-no-session")
+                ? "proxyjump bastion.example.test\n"
+                : "proxyjump none\n";
             const proxyCmd =
               scenario === "proxycommand"
                 ? "proxycommand ssh -W %h:%p bastion.example.test\n"
@@ -1783,7 +1790,7 @@ describe("SSH host verification", () => {
             const helper = String(env?.SSH_ASKPASS);
             const capture = String(env?.T3_SSH_CAPTURE);
             captures.push(capture);
-            if (scenario === "raced-changed" && probes === 2) {
+            if (scenario === "raced-inspection" || (scenario === "raced-changed" && probes === 2)) {
               return failed(changed);
             }
             const swap = (scenario === "swapped" || scenario === "win32") && probes === 2;
@@ -1873,19 +1880,27 @@ describe("SSH host verification", () => {
         "retry",
       ].includes(scenario);
       assert.equal(prompts, shouldAsk ? 1 : 0);
-      assert.equal(probes, shouldAsk ? 2 : scenario === "malformed" ? 1 : 0);
+      const inspectionOnly = scenario === "malformed" || scenario === "raced-inspection";
+      assert.equal(probes, shouldAsk ? 2 : inspectionOnly ? 1 : 0);
       for (const file of captures) assert.isFalse(NodeFS.existsSync(file));
       if (scenario === "swapped" || scenario === "win32")
         assert.include(error.message, "fingerprint changed");
-      else if (scenario === "write-failed") assert.include(error.message, "Failed to add the host");
-      else if (scenario === "changed" || scenario === "tunnel" || scenario === "raced-changed")
+      else if (scenario === "write-failed") {
+        assert.include(error.message, "Failed to add the host");
+        assert.notInclude(error.message, "Permission denied");
+      } else if (scenario === "strict" || scenario === "strict-no-session") {
+        assert.include(error.message, "StrictHostKeyChecking=yes");
+        assert.include(error.message, "pre-verified host key for alice@devbox");
+        assert.include(error.message, "known_hosts");
+        assert.notInclude(error.message, "StrictHostKeyChecking=ask");
+      } else if (["changed", "tunnel", "raced-inspection", "raced-changed"].includes(scenario))
         assert.include(error.message, "ssh-keygen -R");
       else assert.include(error.message, "ssh -o StrictHostKeyChecking=ask -p 2222 alice@devbox");
     }),
   );
 
   it.live(
-    "enforces strict host keys on disconnect and evicts cached secrets across accounts on the same host",
+    "enforces strict host keys on disconnect and evicts cached secrets across accounts and ports",
     () =>
       Effect.gen(function* () {
         const disconnectCommands: Array<ReadonlyArray<string>> = [];
@@ -2009,13 +2024,13 @@ describe("SSH host verification", () => {
             }),
           );
 
-          // Alice caches a secret then encounters unknown host key and approves the new key.
+          // OpenSSH can fall back to the default port's host key for Bob's connection.
           yield* Effect.flip(
             manager.ensureEnvironment({
               alias: "devbox",
               hostname: "devbox",
               username: "alice",
-              port: 2222,
+              port: 22,
             }),
           ).pipe(
             Effect.provideService(SshAuth.SshHostKeyPrompt, {

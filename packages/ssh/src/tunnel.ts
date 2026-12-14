@@ -1947,24 +1947,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
-  const evictHostAuthSecrets = (target: DesktopSshEnvironmentTarget) => {
-    const port = String(target.port ?? "");
-    const hosts = new Set(
-      [target.hostname.trim().toLowerCase(), target.alias.trim().toLowerCase()].filter(
-        (value) => value.length > 0,
-      ),
-    );
-    for (const key of authSecrets.keys()) {
-      const [cachedAlias = "", cachedHostname = "", , cachedPort = ""] = key.split("\u0000");
-      if (
-        cachedPort === port &&
-        (hosts.has(cachedHostname.trim().toLowerCase()) ||
-          hosts.has(cachedAlias.trim().toLowerCase()))
-      ) {
-        authSecrets.delete(key);
-      }
-    }
-  };
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
@@ -2094,9 +2076,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         input.error._tag === "SshCommandError" &&
         input.error.stderr.includes("Host key verification failed")
       ) {
-        // Host trust is shared across accounts; evict any cached secrets for this host before retrying.
-        authSecrets.delete(input.key);
-        evictHostAuthSecrets(input.target);
+        // OpenSSH can share a known_hosts entry across aliases, accounts, and ports.
+        authSecrets.clear();
         if (input.verifiedHostKey) return yield* input.error;
         yield* verifyUnknownHostKey(input.target, input.error);
         return yield* runWithSshAuthAttempt({ ...input, verifiedHostKey: true, authSecret: null });
