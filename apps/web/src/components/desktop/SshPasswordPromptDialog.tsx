@@ -188,9 +188,17 @@ function SshHostKeyPromptDialog({ request }: { readonly request: DesktopSshHostK
             <DialogTitle>
               <T>Verify SSH host key</T>
             </DialogTitle>
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {isExpired ? gt`Expired` : remainingLabel}
-            </span>
+            {remainingLabel || isExpired ? (
+              <span
+                className={
+                  isExpired
+                    ? "shrink-0 text-xs font-medium text-destructive"
+                    : "shrink-0 text-xs tabular-nums text-muted-foreground"
+                }
+              >
+                {isExpired ? gt`Expired` : remainingLabel}
+              </span>
+            ) : null}
           </div>
           <DialogDescription>
             <T>

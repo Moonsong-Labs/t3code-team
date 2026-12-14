@@ -333,19 +333,23 @@ export function parseRemotePairingFields(
   return { host, pairingCode };
 }
 
-export function formatDesktopSshConnectionError(
-  error: unknown,
-  resolve: MessageResolver = m,
-): string {
-  const fallback = resolve(msg("Failed to connect SSH host."));
-  const rawMessage =
-    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
-  const withoutIpcPrefix = rawMessage.replace(
+export function stripDesktopSshErrorPrefixes(message: string): string {
+  const withoutIpcPrefix = message.replace(
     /^Error invoking remote method 'desktop:ensure-ssh-environment':\s*/u,
     "",
   );
-  const withoutTaggedErrorPrefix = withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "");
-  return withoutTaggedErrorPrefix.trim() || fallback;
+  return withoutIpcPrefix.replace(/^Ssh[A-Za-z]+Error:\s*/u, "").trim();
+}
+
+export function formatDesktopSshConnectionError(
+  error: unknown,
+  resolve: MessageResolver = m,
+  fallbackMessage?: string,
+): string {
+  const fallback = fallbackMessage ?? resolve(msg("Failed to connect SSH host."));
+  const rawMessage =
+    error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : fallback;
+  return stripDesktopSshErrorPrefixes(rawMessage) || fallback;
 }
 
 export function sortDesktopPairingLinks(links: ReadonlyArray<ServerPairingLinkRecord>) {

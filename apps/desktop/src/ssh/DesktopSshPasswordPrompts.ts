@@ -86,7 +86,7 @@ export class DesktopSshPromptPresentationError extends Schema.TaggedError<Deskto
   },
 ) {
   override get message(): string {
-    return `Failed to present SSH password prompt for ${this.destination}.`;
+    return `Failed to present SSH verification prompt for ${this.destination}.`;
   }
 }
 
@@ -134,7 +134,7 @@ export class DesktopSshPromptServiceStoppedError extends Schema.TaggedError<Desk
   },
 ) {
   override get message(): string {
-    return "SSH password prompt service stopped.";
+    return "SSH verification prompt service stopped.";
   }
 }
 
@@ -145,7 +145,7 @@ export class DesktopSshPromptInvalidRequestIdError extends Schema.TaggedError<De
   },
 ) {
   override get message(): string {
-    return "Invalid SSH password prompt id.";
+    return "Invalid SSH verification prompt id.";
   }
 }
 
@@ -156,7 +156,7 @@ export class DesktopSshPromptExpiredError extends Schema.TaggedError<DesktopSshP
   },
 ) {
   override get message(): string {
-    return "SSH password prompt expired. Try connecting again.";
+    return "SSH verification prompt expired. Try connecting again.";
   }
 }
 

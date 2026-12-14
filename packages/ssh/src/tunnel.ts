@@ -1678,7 +1678,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
   const platform = yield* HostProcess.Platform;
   const directArgs = [
-    ...((yield* SshAuth.SshHostKeyPrompt).isAvailable ? ["-o", "StrictHostKeyChecking=yes"] : []),
+    ...(SshAuth.shouldRequireKnownHost(yield* SshAuth.SshHostKeyPrompt)
+      ? ["-o", "StrictHostKeyChecking=yes"]
+      : []),
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
     }),
@@ -2075,8 +2077,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         input.error.stderr.includes("Host key verification failed")
       ) {
         if (input.verifiedHostKey) return yield* input.error;
+        // Drop any cached secret from an earlier host identity before retrying against a newly trusted host.
+        authSecrets.delete(input.key);
         yield* verifyUnknownHostKey(input.target, input.error);
-        return yield* runWithSshAuthAttempt({ ...input, verifiedHostKey: true });
+        return yield* runWithSshAuthAttempt({ ...input, verifiedHostKey: true, authSecret: null });
       }
       if (!SshAuth.isSshAuthFailure(input.error)) {
         return yield* input.error;
@@ -2213,6 +2217,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const digestService = yield* Digest.Digest;
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
+    const requireKnownHostOnFinalizer = SshAuth.shouldRequireKnownHost(
+      yield* SshAuth.SshHostKeyPrompt,
+    );
     yield* Scope.addFinalizer(
       entryScope,
       Effect.gen(function* () {
@@ -2260,6 +2267,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           Effect.provideService(Digest.Digest, digestService),
           Effect.provideService(FileSystem.FileSystem, fileSystemService),
           Effect.provideService(Path.Path, pathService),
+          Effect.provideService(SshAuth.SshHostKeyPrompt, {
+            isAvailable: false,
+            requireKnownHost: requireKnownHostOnFinalizer,
+            request: () => Effect.succeed(false),
+          }),
         );
         yield* Effect.logDebug("ssh.environment.tunnel.finalizer.succeeded", {
           ...sshTargetLogFields(tunnelEntry.target),

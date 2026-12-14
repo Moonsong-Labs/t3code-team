@@ -1720,10 +1720,14 @@ describe("SSH host verification", () => {
   it.live.each([
     "changed",
     "strict",
+    "accept-new",
+    "proxyjump",
     "malformed",
     "swapped",
     "win32",
     "denied",
+    "write-failed",
+    "raced-changed",
     "retry",
     "tunnel",
   ] as const)("fails closed and bounds host key recovery for %s", (scenario) =>
@@ -1739,6 +1743,8 @@ describe("SSH host verification", () => {
       });
       const failure = "Host key verification failed.\r\n";
       const changed = "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\n" + failure;
+      const writeFailed =
+        "Failed to add the host to the list of known hosts (/ro/known_hosts).\r\n";
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
           const args = commandArgs(command);
@@ -1747,10 +1753,13 @@ describe("SSH host verification", () => {
               ...makeSuccessfulProcess(""),
               stderr: Stream.make(new TextEncoder().encode("OpenSSH_for_Windows_9.5p2")),
             };
-          if (args.includes("-G"))
-            return makeSuccessfulProcess(
-              `stricthostkeychecking ${scenario === "strict" ? "yes" : "ask"}\n`,
-            );
+          if (args.includes("-G")) {
+            const policy =
+              scenario === "strict" ? "true" : scenario === "accept-new" ? "accept-new" : "ask";
+            const jump =
+              scenario === "proxyjump" ? "proxyjump bastion.example.test\n" : "proxyjump none\n";
+            return makeSuccessfulProcess(`stricthostkeychecking ${policy}\n${jump}`);
+          }
           if (args.includes("PreferredAuthentications=none")) {
             probes++;
             assert.includeMembers(
@@ -1763,6 +1772,9 @@ describe("SSH host verification", () => {
             const helper = String(env?.SSH_ASKPASS);
             const capture = String(env?.T3_SSH_CAPTURE);
             captures.push(capture);
+            if (scenario === "raced-changed" && probes === 2) {
+              return failed(changed);
+            }
             const swap = (scenario === "swapped" || scenario === "win32") && probes === 2;
             const key =
               scenario === "malformed"
@@ -1780,7 +1792,9 @@ describe("SSH host verification", () => {
                 env: { ...process.env, ...(env as NodeJS.ProcessEnv) },
               },
             );
-            assert.equal(NodeFS.statSync(capture).mode & 0o777, 0o600);
+            if (HostProcess.Platform.defaultValue() !== "win32") {
+              assert.equal(NodeFS.statSync(capture).mode & 0o777, 0o600);
+            }
             if (probes === 1 || swap) {
               assert.notEqual(result.status, 0);
               assert.equal(result.stdout, "");
@@ -1789,9 +1803,11 @@ describe("SSH host verification", () => {
             assert.equal(result.status, 0);
             assert.equal(result.stdout.trim(), fingerprint);
             return failed(
-              scenario === "denied"
-                ? "Connection closed"
-                : "alice@devbox: Permission denied (publickey).\r\n",
+              scenario === "write-failed"
+                ? writeFailed
+                : scenario === "denied"
+                  ? "Connection closed"
+                  : "alice@devbox: Permission denied (publickey).\r\n",
             );
           }
           assert.include(args, "StrictHostKeyChecking=yes");
@@ -1835,16 +1851,132 @@ describe("SSH host verification", () => {
         Effect.scoped,
       );
       assert.instanceOf(error, SshCommandError);
-      assert.equal(operations, scenario === "retry" ? 2 : 1);
-      const shouldAsk = ["swapped", "win32", "denied", "retry"].includes(scenario);
+      assert.equal(operations, scenario === "retry" || scenario === "accept-new" ? 2 : 1);
+      const shouldAsk = [
+        "accept-new",
+        "swapped",
+        "win32",
+        "denied",
+        "write-failed",
+        "raced-changed",
+        "retry",
+      ].includes(scenario);
       assert.equal(prompts, shouldAsk ? 1 : 0);
       assert.equal(probes, shouldAsk ? 2 : scenario === "malformed" ? 1 : 0);
       for (const file of captures) assert.isFalse(NodeFS.existsSync(file));
       if (scenario === "swapped" || scenario === "win32")
         assert.include(error.message, "fingerprint changed");
-      else if (scenario === "changed" || scenario === "tunnel")
+      else if (scenario === "write-failed") assert.include(error.message, "Failed to add the host");
+      else if (scenario === "changed" || scenario === "tunnel" || scenario === "raced-changed")
         assert.include(error.message, "ssh-keygen -R");
-      else assert.include(error.message, "ssh -p 2222 alice@devbox");
+      else assert.include(error.message, "ssh -o StrictHostKeyChecking=ask -p 2222 alice@devbox");
     }),
+  );
+
+  it.live(
+    "enforces strict host keys on disconnect and drops cached secrets after host-key verification",
+    () =>
+      Effect.gen(function* () {
+        const disconnectCommands: Array<ReadonlyArray<string>> = [];
+        const seenAuthSecrets: Array<string | undefined> = [];
+        let launchAttempt = 0;
+        const failed = (stderr: string) => ({
+          ...makeSuccessfulProcess(""),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+          stderr: Stream.make(new TextEncoder().encode(stderr)),
+        });
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            const args = commandArgs(command);
+            if (args.includes("-G"))
+              return makeSuccessfulProcess("stricthostkeychecking ask\nproxyjump none\n");
+            if (args.includes("PreferredAuthentications=none")) {
+              assert(ChildProcess.isStandardCommand(command));
+              const env = command.options.env;
+              const helper = String(env?.SSH_ASKPASS);
+              const result = NodeChildProcess.spawnSync(
+                "sh",
+                [helper, prompt("devbox (203.0.113.42)", "ED25519", fingerprint)],
+                {
+                  encoding: "utf8",
+                  env: { ...process.env, ...(env as NodeJS.ProcessEnv) },
+                },
+              );
+              return result.status === 0
+                ? failed("alice@devbox: Permission denied (publickey).\r\n")
+                : failed("Host key verification failed.\r\n");
+            }
+            if (args.includes("sh") && args.includes("-s")) {
+              disconnectCommands.push(args);
+              return failed("Host key verification failed.\r\n");
+            }
+            assert(ChildProcess.isStandardCommand(command));
+            const authSecret = command.options.env?.T3_SSH_AUTH_SECRET;
+            seenAuthSecrets.push(typeof authSecret === "string" ? authSecret : undefined);
+            launchAttempt++;
+            if (launchAttempt === 1)
+              return failed("alice@devbox: Permission denied (publickey,password).\r\n");
+            if (launchAttempt === 2) return failed("Host key verification failed.\r\n");
+            return failed("alice@devbox: Permission denied (publickey).\r\n");
+          }),
+        );
+        const passwordRequests: number[] = [];
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: (request) =>
+                Effect.sync(() => {
+                  passwordRequests.push(request.attempt);
+                  return passwordRequests.length === 1 ? "cached-old-secret" : null;
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          yield* Effect.flip(
+            manager.disconnectEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "alice",
+              port: 2222,
+            }),
+          ).pipe(
+            Effect.provideService(SshAuth.SshHostKeyPrompt, {
+              isAvailable: false,
+              requireKnownHost: true,
+              request: () => Effect.succeed(false),
+            }),
+          );
+          assert.equal(disconnectCommands.length, 1);
+          assert.include(disconnectCommands[0] ?? [], "StrictHostKeyChecking=yes");
+
+          yield* Effect.flip(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "alice",
+              port: 2222,
+            }),
+          ).pipe(
+            Effect.provideService(SshAuth.SshHostKeyPrompt, {
+              isAvailable: true,
+              requireKnownHost: true,
+              request: () => Effect.succeed(true),
+            }),
+          );
+          // Attempt 1: batch (no secret), attempt 2: cached-old-secret hits unknown host,
+          // attempt 3 after host key approval must NOT replay cached-old-secret.
+          assert.deepEqual(seenAuthSecrets, [undefined, "cached-old-secret", undefined]);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 });

@@ -131,7 +131,7 @@ export function TeamJoinForm({
     const error = squashAtomCommandFailure(result);
     setErrorMessage(
       transport === "ssh"
-        ? formatDesktopSshConnectionError(error)
+        ? formatDesktopSshConnectionError(error, m, gt`Could not verify this team invite.`)
         : (thrownErrorMessage(error, m) ?? gt`Could not verify this team invite.`),
     );
   });
@@ -256,7 +256,9 @@ export function TeamJoinForm({
           setSubmitting(false);
           onSubmittingChange?.(false);
           const error = squashAtomCommandFailure(previewResult);
-          setErrorMessage(formatDesktopSshConnectionError(error));
+          setErrorMessage(
+            formatDesktopSshConnectionError(error, m, gt`Could not verify this team invite.`),
+          );
           return;
         }
         resolvedPreview = previewResult.value;
@@ -294,7 +296,7 @@ export function TeamJoinForm({
       }
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      setErrorMessage(formatDesktopSshConnectionError(error));
+      setErrorMessage(formatDesktopSshConnectionError(error, m, gt`Could not join the team.`));
       return;
     }
 

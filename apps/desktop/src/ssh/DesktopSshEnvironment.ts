@@ -205,6 +205,7 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(SshAuth.SshHostKeyPrompt, {
         isAvailable: true,
+        requireKnownHost: true,
         request: (request) =>
           hostKeys.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
       }),
@@ -216,6 +217,11 @@ export const make = Effect.gen(function* () {
       function* (target) {
         return yield* manager.disconnectEnvironment(target);
       },
+      Effect.provideService(SshAuth.SshHostKeyPrompt, {
+        isAvailable: false,
+        requireKnownHost: true,
+        request: () => Effect.succeed(false),
+      }),
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),

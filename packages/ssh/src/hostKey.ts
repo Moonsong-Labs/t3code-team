@@ -10,6 +10,7 @@ import { askpassEnvironment, SshHostKeyPrompt } from "./auth.ts";
 import {
   baseSshArgs,
   buildSshHostSpecEffect,
+  hostKeyVerificationMessage,
   parseSshConfigOutput,
   resolveSshCommand,
   runSshCommand,
@@ -53,13 +54,19 @@ fs.writeSync(1, process.env.T3_SSH_ANSWER + "\\n");
 process.exit(0);
 `;
 
+const INTERACTIVE_HOST_KEY_POLICIES = new Set(["ask", "accept-new", "no", "false"]);
+
 const handshake = Effect.fn("ssh/hostKey.handshake")(
   function* (
     target: DesktopSshEnvironmentTarget,
     approval?: { readonly prompt: string; readonly answer: string },
   ) {
     const config = yield* runSshCommand(target, { preHostArgs: ["-G"], timeoutMs: 5000 });
-    if (parseSshConfigOutput(config.stdout).get("stricthostkeychecking") !== "ask") return null;
+    const sshConfig = parseSshConfigOutput(config.stdout);
+    const strictPolicy = sshConfig.get("stricthostkeychecking")?.trim().toLowerCase() ?? "";
+    if (!INTERACTIVE_HOST_KEY_POLICIES.has(strictPolicy)) return null;
+    const proxyJump = sshConfig.get("proxyjump")?.trim().toLowerCase();
+    if (proxyJump && proxyJump !== "none") return null;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-host-" });
@@ -116,9 +123,13 @@ const handshake = Effect.fn("ssh/hostKey.handshake")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) !== 255 || changed.test(stderr)) return null;
-    const prompt = yield* fs.readFileString(capture);
-    return { prompt, stderr };
+    if (Number(exitCode) !== 255) return null;
+    if (changed.test(stderr)) {
+      return { prompt: null, stderr, changed: true as const };
+    }
+    const prompt = yield* fs.readFileString(capture).pipe(Effect.orElseSucceed(() => null));
+    if (prompt === null) return null;
+    return { prompt, stderr, changed: false as const };
   },
   Effect.scoped,
   Effect.timeout("15 seconds"),
@@ -133,7 +144,12 @@ export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey"
   if (!service.isAvailable || error.exitCode !== 255 || changed.test(error.stderr))
     return yield* error;
   const inspection = yield* handshake(target);
-  if (!inspection?.stderr.includes("Host key verification failed")) return yield* error;
+  if (
+    !inspection ||
+    inspection.changed ||
+    !inspection.stderr.includes("Host key verification failed")
+  )
+    return yield* error;
   const key = parseHostKeyPrompt(inspection.prompt);
   if (!key) return yield* error;
   const destination = target.alias.trim() || target.hostname.trim();
@@ -150,6 +166,24 @@ export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey"
       message: `SSH verification cancelled for ${destination}.`,
     });
   const trust = yield* handshake(target, { prompt: inspection.prompt, answer: key.answer });
+  if (trust?.changed) {
+    const hostSpec = yield* buildSshHostSpecEffect(target).pipe(
+      Effect.orElseSucceed(() => destination),
+    );
+    const platform = yield* HostProcess.Platform;
+    return yield* new SshCommandError({
+      command: ["ssh"],
+      exitCode: 255,
+      stderr: trust.stderr,
+      message:
+        hostKeyVerificationMessage({
+          target,
+          hostSpec,
+          stderr: trust.stderr,
+          platform,
+        }) ?? trust.stderr.trim(),
+    });
+  }
   if (trust && trust.prompt !== inspection.prompt) {
     return yield* new SshCommandError({
       command: ["ssh"],
@@ -159,11 +193,18 @@ export const verifyUnknownHostKey = Effect.fn("ssh/hostKey.verifyUnknownHostKey"
         "The SSH host or fingerprint changed during verification. The key was not trusted. Check with your server administrator.",
     });
   }
+  if (trust && /Failed to add the host|Could not create directory/u.test(trust.stderr)) {
+    return yield* new SshCommandError({
+      command: ["ssh"],
+      exitCode: 255,
+      stderr: trust.stderr,
+      message: trust.stderr.trim(),
+    });
+  }
   // With authentication disabled, the expected result after host verification is denial.
   if (
     !trust ||
     trust.stderr.includes("Host key verification failed") ||
-    /Failed to add the host|Could not create directory/u.test(trust.stderr) ||
     !/Permission denied \([^)]+\)\.?\s*$/u.test(trust.stderr)
   )
     return yield* error;

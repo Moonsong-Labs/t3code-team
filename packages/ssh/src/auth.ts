@@ -16,12 +16,26 @@ import { SshPasswordPromptError } from "./errors.ts";
 
 export type SshHostKeyRequest = Omit<DesktopSshHostKeyPromptRequest, "requestId" | "expiresAt">;
 
-export const SshHostKeyPrompt = Context.Reference<{
+export interface SshHostKeyPromptShape {
   readonly isAvailable: boolean;
+  readonly requireKnownHost?: boolean;
   readonly request: (request: SshHostKeyRequest) => Effect.Effect<boolean, SshPasswordPromptError>;
-}>("@t3tools/ssh/auth/SshHostKeyPrompt", {
-  defaultValue: () => ({ isAvailable: false, request: () => Effect.succeed(false) }),
-});
+}
+
+export function shouldRequireKnownHost(prompt: SshHostKeyPromptShape): boolean {
+  return prompt.requireKnownHost ?? prompt.isAvailable;
+}
+
+export const SshHostKeyPrompt = Context.Reference<SshHostKeyPromptShape>(
+  "@t3tools/ssh/auth/SshHostKeyPrompt",
+  {
+    defaultValue: () => ({
+      isAvailable: false,
+      requireKnownHost: false,
+      request: () => Effect.succeed(false),
+    }),
+  },
+);
 
 export interface SshPasswordRequest {
   readonly destination: string;

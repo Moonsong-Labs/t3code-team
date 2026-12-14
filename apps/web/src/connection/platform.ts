@@ -27,6 +27,7 @@ import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
 import {
   AuthStandardClientScopes,
+  DesktopSshPasswordPromptCancelledType,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
   type DesktopSshEnvironmentBootstrap,
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
+import { stripDesktopSshErrorPrefixes } from "../components/settings/ConnectionsSettings.logic";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
@@ -188,8 +190,12 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
-  if (message.toLowerCase().includes("cancel")) {
+  const rawMessage = cause instanceof Error ? cause.message : String(cause);
+  const message = stripDesktopSshErrorPrefixes(rawMessage) || rawMessage;
+  const isPromptCancellation =
+    (cause instanceof Error && cause.name === DesktopSshPasswordPromptCancelledType) ||
+    message.toLowerCase().includes("cancel");
+  if (isPromptCancellation) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,

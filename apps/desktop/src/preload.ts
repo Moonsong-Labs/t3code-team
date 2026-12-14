@@ -100,7 +100,9 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
       "message" in result && typeof result.message === "string"
         ? result.message
         : "SSH authentication cancelled.";
-    throw new Error(message);
+    const error = new Error(message);
+    error.name = IpcChannels.SSH_PASSWORD_PROMPT_CANCELLED_RESULT;
+    throw error;
   }
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }

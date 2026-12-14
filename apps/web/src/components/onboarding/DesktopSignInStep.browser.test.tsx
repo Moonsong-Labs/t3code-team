@@ -14,6 +14,7 @@ it("opens agent setup without a Clerk provider on a fresh desktop install", asyn
     getRelayTelemetryEnabled: () => false,
     getAppBranding: () => null,
     getLocalEnvironmentEnabled: () => true,
+    getSystemLocale: () => null,
   });
   const { isElectron } = await import("../../env");
   const { hasCloudPublicConfig } = await import("../../cloud/publicConfig");

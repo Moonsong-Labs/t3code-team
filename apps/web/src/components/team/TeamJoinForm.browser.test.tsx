@@ -1,3 +1,4 @@
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId, TeamId, TeamMemberId, TeamViewId } from "@t3tools/contracts";
@@ -308,16 +309,18 @@ it("previews 'Sign in as <pseudo> to <Team Name>' for SSH reconnect links, omits
 
 it("keeps multi-line SSH recovery guidance without Electron error prefixes", async () => {
   setup("professional");
-  const guidance = "The host key has changed.\n\nssh-keygen -R devbox";
+  const guidance =
+    "Could not prepare the SSH environment: The host key has changed.\n\nssh-keygen -R devbox";
   const failure = AsyncResult.failure(
     Cause.fail(
-      new Error(
-        `Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: ${guidance}`,
-      ),
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        detail: guidance,
+      }),
     ),
   );
   mocks.preview.mockResolvedValueOnce(failure);
-  mocks.redeem.mockResolvedValueOnce(failure);
+  mocks.redeem.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(""))));
   await using screen = await render(
     <TeamJoinForm
       initialServerUrl=""
@@ -335,5 +338,5 @@ it("keeps multi-line SSH recovery guidance without Electron error prefixes", asy
   await screen.getByRole("button", { name: "Join team", exact: true }).click();
   await vi.waitFor(() => expect(mocks.redeem).toHaveBeenCalledOnce());
   await expect.element(alert).toBeVisible();
-  expect(alert.element().textContent).toBe(guidance);
+  expect(alert.element().textContent).toBe("Could not join the team.");
 });

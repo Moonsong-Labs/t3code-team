@@ -1,5 +1,6 @@
 import {
   AuthStandardClientScopes,
+  DesktopSshPasswordPromptCancelledType,
   EnvironmentId,
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
@@ -586,4 +587,42 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("desktop SSH preparation error classification", () => {
+  it.effect("treats timed-out SSH prompts with the cancellation discriminator as blocked", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      bridge.ensureSshEnvironment = async () => {
+        const error = new Error("SSH authentication timed out for devbox.");
+        error.name = DesktopSshPasswordPromptCancelledType;
+        throw error;
+      };
+
+      const failure = yield* Effect.flip(provisionDesktopSshEnvironment(bridge, TARGET));
+      expect(failure).toBeInstanceOf(ConnectionBlockedError);
+      expect(failure.detail).toBe("SSH authentication timed out for devbox.");
+    }),
+  );
+
+  it.effect(
+    "strips Electron IPC and SshCommandError prefixes before wrapping transient details",
+    () =>
+      Effect.gen(function* () {
+        const bridge = makeBridge([]);
+        bridge.ensureSshEnvironment = async () => {
+          throw new Error(
+            "Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: The host key has changed.\n\nssh-keygen -R devbox",
+          );
+        };
+
+        const failure = yield* Effect.flip(provisionDesktopSshEnvironment(bridge, TARGET));
+        expect(failure).toBeInstanceOf(ConnectionTransientError);
+        expect(failure.detail).toBe(
+          "Could not prepare the SSH environment: The host key has changed.\n\nssh-keygen -R devbox",
+        );
+        expect(failure.detail).not.toContain("Error invoking remote method");
+        expect(failure.detail).not.toContain("SshCommandError:");
+      }),
+  );
 });

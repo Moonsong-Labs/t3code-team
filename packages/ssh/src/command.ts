@@ -11,7 +11,12 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { SshHostKeyPrompt, buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import {
+  SshHostKeyPrompt,
+  buildSshChildEnvironment,
+  shouldRequireKnownHost,
+  type SshAuthOptions,
+} from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -197,6 +202,8 @@ export function hostKeyVerificationMessage(input: {
   if (!stderr.includes("Host key verification failed")) return null;
   const command = [
     "ssh",
+    "-o",
+    "StrictHostKeyChecking=ask",
     ...(target.port !== null ? ["-p", String(target.port)] : []),
     ...(hostSpec.startsWith("-") ? ["--"] : []),
     hostSpec,
@@ -263,7 +270,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ),
   );
   const requireKnownHost =
-    (yield* SshHostKeyPrompt).isAvailable && !input.preHostArgs?.includes("-G");
+    shouldRequireKnownHost(yield* SshHostKeyPrompt) && !input.preHostArgs?.includes("-G");
   const args = [
     ...(requireKnownHost ? ["-o", "StrictHostKeyChecking=yes"] : []),
     ...baseSshArgs(target, {
