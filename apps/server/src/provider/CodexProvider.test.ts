@@ -18,6 +18,8 @@ import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   codexCustomEndpoint,
+  codexOrganizationPlan,
+  codexPlanLabel,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
@@ -345,6 +347,24 @@ it("marks the most preferred available model as default", () => {
       { slug: "gpt-5.4", isDefault: undefined },
     ],
   );
+});
+
+it("distinguishes organization Codex subscriptions from similarly named personal plans", () => {
+  const plans = {
+    "Business Premium": ["self_serve_business_prolite"],
+    Business: ["business", "team", "self_serve_business_usage_based"],
+    Enterprise: ["enterprise", "ent26", "enterprise_cbp_automation", "enterprise_cbp_usage_based"],
+    Edu: ["edu", "edu_plus", "edu_pro"],
+  };
+  for (const [label, variants] of Object.entries(plans)) {
+    for (const plan of variants) {
+      assert.strictEqual(codexOrganizationPlan(plan), label);
+      assert.strictEqual(codexPlanLabel(plan), `ChatGPT ${label} Subscription`);
+    }
+  }
+  for (const plan of ["free", "go", "plus", "pro", "prolite", "promax", "unknown", null]) {
+    assert.strictEqual(codexOrganizationPlan(plan), undefined);
+  }
 });
 
 it("reports native quota only for an OpenAI login on a native route", () => {

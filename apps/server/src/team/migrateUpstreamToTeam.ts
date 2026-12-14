@@ -521,7 +521,6 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
   const providerMap = new Map<string, string>();
   for (const [source, target] of Object.entries(config.providerInstanceMap ?? {})) {
     const expanded = target.trim().replaceAll("{{teamId}}", teamId);
-    if (!expanded) continue;
     const qualified = expanded.startsWith("team:") ? expanded : `team:${teamId}:${expanded}`;
     if (parseTeamProviderInstanceId(qualified)?.teamId !== teamId) {
       return yield* new UpstreamToTeamMigrationError({
@@ -563,12 +562,17 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         identitySource: "existing",
       });
     } else if (overrides && Object.hasOwn(overrides, projectId)) {
-      const repoIdentityKey = overrides[projectId]?.trim().toLowerCase() || null;
-      if (repoIdentityKey && /:\/\/|[@?#]/.test(repoIdentityKey)) {
-        return yield* new UpstreamToTeamMigrationError({
-          code: "invalid_config",
-          detail: `Use a canonical repository key such as github.com/org/repo for project "${projectId}".`,
-        });
+      const key = overrides[projectId]?.trim().toLowerCase();
+      let repoIdentityKey: string | null = null;
+      if (key !== undefined) {
+        const remote = `https://${key}`;
+        if (/[@?#\\]/.test(key) || parseGitRemoteRepository(remote)?.host !== key.split("/")[0]) {
+          return yield* new UpstreamToTeamMigrationError({
+            code: "invalid_config",
+            detail: `Use a canonical repository key such as github.com/org/repo for project "${projectId}".`,
+          });
+        }
+        repoIdentityKey = sourceControlDefinitions.repositoryKeyFromRemote(remote);
       }
       projectsAssigned.push({ ...assignment, repoIdentityKey, identitySource: "config" });
     } else {

@@ -145,10 +145,14 @@ function formatReport(report: UpstreamToTeamMigrationReport): string {
     ),
     "",
     `Projects (${report.projectsAssigned.length}):`,
-    ...report.projectsAssigned.map(
-      (p) =>
-        `  - ${p.projectId} ${p.alreadyAssigned ? "[already assigned]" : "[assign]"} ${p.repoIdentityKey ?? "(no repository key)"} [${p.identitySource}]`,
-    ),
+    ...report.projectsAssigned.map((p) => {
+      const action = !p.alreadyAssigned
+        ? "assign"
+        : p.repoIdentityKey && p.identitySource !== "existing"
+          ? "backfill key"
+          : "already assigned";
+      return `  - ${p.projectId} [${action}] ${p.repoIdentityKey ?? "(no repository key)"} [${p.identitySource}]`;
+    }),
     "",
     `Live Threads (${report.threads.totalLive}):`,
     `  - Already attributed: ${report.threads.alreadyAttributed}`,

@@ -590,8 +590,19 @@ describe("migrateUpstreamToTeam", () => {
         team: baseConfig.team,
         members: baseConfig.members,
         environmentId: "env-local-1",
-        projectRepoIdentityKeys: { manual: " GitHub.com/Acme/Manual " },
+        projectRepoIdentityKeys: { manual: " GitHub.com/Acme/Manual.git/ " },
       };
+      const invalid = yield* Effect.result(
+        migrateUpstreamToTeam({
+          config: {
+            ...config,
+            projectIds: ["manual"],
+            projectRepoIdentityKeys: { manual: "acme/manual" },
+          },
+          mode: "dry-run",
+        }),
+      );
+      expect(invalid).toMatchObject({ _tag: "Failure", failure: { code: "invalid_config" } });
       const first = yield* migrateUpstreamToTeam({
         config: { ...config, projectIds: ["app", "manual", "deleted", "missing"] },
         mode: "apply",
