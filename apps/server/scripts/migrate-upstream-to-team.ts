@@ -6,8 +6,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ProcessRunner from "../src/processRunner.ts";
+import { readLiveServerRuntimeState } from "../src/serverRuntimeState.ts";
 import * as ServerOwnership from "../src/serverOwnership.ts";
 import {
   migrateUpstreamToTeam,
@@ -42,6 +45,12 @@ Options:
   --allow-unmatched         Allow --apply to proceed even if some live threads are unmatched
   --json                    Output full report as JSON
   --help                    Show this help
+
+Config:
+  Omit projectIds to assign all live projects. projectRepoIdentityKeys overrides
+  Git origin lookup by project ID (null skips lookup). Existing keys are kept.
+  providerInstanceMap accepts source names or team:{{teamId}}:<source>.
+  Set remapThreadProviders to true for threads. Tasks always use the map.
 `);
 }
 
@@ -54,7 +63,10 @@ function parseCliArgs(argv: ReadonlyArray<string>): CliArgs | null {
   let allowUnmatched = false;
   let json = false;
 
-  for (let i = 0; i < argv.length; i += 1) {
+  if (argv.includes("--apply") && argv.includes("--dry-run")) {
+    throw new Error("Choose either --dry-run or --apply.");
+  }
+  for (let i = argv[0] === "--" ? 1 : 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     if (arg === "--help" || arg === "-h") {
       printUsage();
@@ -134,7 +146,8 @@ function formatReport(report: UpstreamToTeamMigrationReport): string {
     "",
     `Projects (${report.projectsAssigned.length}):`,
     ...report.projectsAssigned.map(
-      (p) => `  - ${p.projectId} ${p.alreadyAssigned ? "[already assigned]" : "[assign]"}`,
+      (p) =>
+        `  - ${p.projectId} ${p.alreadyAssigned ? "[already assigned]" : "[assign]"} ${p.repoIdentityKey ?? "(no repository key)"} [${p.identitySource}]`,
     ),
     "",
     `Live Threads (${report.threads.totalLive}):`,
@@ -199,16 +212,20 @@ async function main(): Promise<void> {
     filename: args.dbPath,
     readonly: args.mode === "dry-run",
   });
-  const runtimeLayer = Layer.mergeAll(NodeServices.layer, sqliteLayer);
+  const runtimeLayer = Layer.merge(sqliteLayer, ProcessRunner.layer).pipe(
+    Layer.provideMerge(NodeServices.layer),
+  );
 
   const program = Effect.gen(function* () {
     if (args.mode === "apply") {
       // Refuse to mutate a database owned by a currently running T3 Code server.
-      const runtimeStatePath = NodePath.join(
-        NodePath.dirname(args.dbPath),
-        "server-runtime-state.json",
-      );
+      const runtimeStatePath = NodePath.join(NodePath.dirname(args.dbPath), "server-runtime.json");
       yield* ServerOwnership.holdServerOwnershipLock(runtimeStatePath);
+      if (Option.isSome(yield* readLiveServerRuntimeState(runtimeStatePath))) {
+        return yield* new ServerOwnership.ServerAlreadyRunningError({
+          stateDir: NodePath.dirname(args.dbPath),
+        });
+      }
     }
     return yield* migrateUpstreamToTeam({
       config,

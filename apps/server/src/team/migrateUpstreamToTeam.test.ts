@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { describe, expect, it } from "@effect/vitest";
 
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
@@ -18,12 +20,17 @@ const makeTestLayer = () => {
     Layer.provideMerge(platform),
   );
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(config));
-  return Layer.mergeAll(persistence, config);
+  return Layer.mergeAll(persistence, config, ProcessRunner.layer.pipe(Layer.provide(platform)));
 };
 
 const seedUpstreamState = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const now = "2026-04-01T10:00:00.000Z";
+
+  yield* sql`
+    INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES ('proj-1', 'Project', '/missing/project', '[]', ${now}, ${now})
+  `;
 
   // Seed live threads covering: override, direct pseudo prefix, alias prefix, scheduled prefix,
   // lineage parentThreadId, forkedFrom, subagent child, fallback, and soft-deleted (ignored).
@@ -113,7 +120,7 @@ const seedUpstreamState = Effect.gen(function* () {
         archived_at, deleted_at, payload_json
       )
       VALUES (
-        ${t.id}, ${t.projectId}, ${t.title}, 'claudeAgent', 'full-access',
+        ${t.id}, ${t.projectId}, ${t.title}, 'other', 'full-access',
         'default', NULL, ${now}, ${now},
         NULL, ${t.deletedAt}, ${JSON.stringify(t.payload)}
       )
@@ -198,6 +205,7 @@ const baseConfig: UpstreamToTeamMigrationConfig = {
     "t-override": "bob",
   },
   projectIds: ["proj-1"],
+  projectRepoIdentityKeys: { "proj-1": " GitHub.com/Acme/App " },
   providerInstanceMap: {
     claudeAgent: "team:{{teamId}}:company-claude",
   },
@@ -221,6 +229,14 @@ describe("migrateUpstreamToTeam", () => {
         expect(report.mode).toBe("dry-run");
         expect(report.createdWorkspace).toBe(true);
         expect(report.membersPreprovisioned).toHaveLength(2);
+        expect(report.projectsAssigned).toEqual([
+          {
+            projectId: "proj-1",
+            alreadyAssigned: false,
+            repoIdentityKey: "github.com/acme/app",
+            identitySource: "config",
+          },
+        ]);
         expect(report.threads.totalLive).toBe(8);
         expect(report.threads.byOverride).toBe(1);
         expect(report.threads.byPrefix).toBe(3);
@@ -394,7 +410,14 @@ describe("migrateUpstreamToTeam", () => {
         });
         expect(second.createdWorkspace).toBe(false);
         expect(second.membersPreprovisioned.every((m) => m.alreadyExisted)).toBe(true);
-        expect(second.projectsAssigned.every((p) => p.alreadyAssigned)).toBe(true);
+        expect(second.projectsAssigned).toEqual([
+          {
+            projectId: "proj-1",
+            alreadyAssigned: true,
+            repoIdentityKey: "github.com/acme/app",
+            identitySource: "existing",
+          },
+        ]);
         expect(second.threads.alreadyAttributed).toBe(8);
         expect(second.threads.prefixesStripped).toBe(0);
 
@@ -427,5 +450,174 @@ describe("migrateUpstreamToTeam", () => {
         expect(second.scheduledTasks.prefixesStripped).toBe(0);
         expect(second.scheduledTasks.providersRemapped).toBe(0);
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "qualifies provider IDs while keeping interactive and scheduled Codex identities separate",
+    () =>
+      Effect.gen(function* () {
+        yield* seedUpstreamState;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET provider_instance_id = CASE thread_id WHEN 't-alias-bob' THEN 'antigravity' ELSE 'codex' END,
+              payload_json = json_set(payload_json, '$.modelSelection.model', 'test-model')
+          WHERE thread_id IN ('t-prefix-alice', 't-alias-bob', 't-child-fork', 't-deleted')
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.providerInstanceId', 'legacy', '$.modelSelection.model', 'test-model')
+          WHERE thread_id = 't-scheduled'
+        `;
+        yield* sql`
+          UPDATE scheduled_tasks SET thread_id = 't-child-fork', title = 'scheduled: scheduled: report',
+            model_selection_json = '{"instanceId":"codex","model":"test-model","options":{"effort":"high"}}'
+        `;
+        const config = {
+          ...baseConfig,
+          fallbackMemberPseudo: "alice",
+          remapThreadProviders: true,
+          providerInstanceMap: {
+            codex: "member-codex",
+            antigravity: "antigravity",
+            claudeAgent: "claudeAgent",
+            legacy: "team:team-msl:explicit",
+            "team:team-msl:member-codex": "wrong",
+          },
+        };
+        const preview = yield* migrateUpstreamToTeam({ config, mode: "dry-run" });
+        const codex = "team:team-msl:member-codex";
+        expect(preview.threads.providersRemapped).toBe(5);
+        expect(preview.scheduledTasks.items[0]?.remappedProviderTo).toBe(codex);
+        const applied = yield* migrateUpstreamToTeam({ config, mode: "apply" });
+        expect(applied.threads).toEqual(preview.threads);
+        expect(applied.scheduledTasks).toEqual(preview.scheduledTasks);
+        const rows = yield* sql`
+          SELECT thread_id, default_provider, provider_instance_id,
+            json_extract(payload_json, '$.providerInstanceId') AS provider,
+            json_extract(payload_json, '$.modelSelection.instanceId') AS selection,
+            owner_kind, is_scheduled, pseudo
+          FROM orchestration_v2_projection_threads JOIN team_thread_meta USING(thread_id)
+          LEFT JOIN team_members ON creator_member_id = team_members.id
+          WHERE default_provider LIKE 'team:%' ORDER BY thread_id
+        `;
+        expect(rows).toEqual(
+          [
+            ["t-alias-bob", "team:team-msl:antigravity", "bob"],
+            ["t-child-fork", codex, null],
+            ["t-override", "team:team-msl:claudeAgent", "bob"],
+            ["t-prefix-alice", codex, "alice"],
+            ["t-scheduled", "team:team-msl:explicit", null],
+          ].map(([thread_id, provider, pseudo]) => ({
+            thread_id,
+            default_provider: provider,
+            provider_instance_id: provider,
+            provider,
+            selection: provider,
+            owner_kind: pseudo ? "member" : "team",
+            is_scheduled: pseudo ? 0 : 1,
+            pseudo,
+          })),
+        );
+        const again = yield* migrateUpstreamToTeam({ config, mode: "apply" });
+        expect(again.threads.providersRemapped).toBe(0);
+        expect(again.scheduledTasks.providersRemapped).toBe(0);
+        expect(again.scheduledTasks.prefixesStripped).toBe(0);
+        expect(
+          yield* sql`
+            SELECT title, owner_kind, owner_member_id, json_extract(model_selection_json, '$.instanceId') AS provider,
+              json_extract(model_selection_json, '$.model') AS model,
+              json_extract(model_selection_json, '$.options.effort') AS effort
+            FROM scheduled_tasks JOIN team_scheduled_task_meta USING(task_id)
+          `,
+        ).toEqual([
+          {
+            title: "scheduled: report",
+            owner_kind: "team",
+            owner_member_id: null,
+            provider: codex,
+            model: "test-model",
+            effort: "high",
+          },
+        ]);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.live("assigns live projects, detects Git origins and backfills only missing keys", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const git = (...args: Array<string>) => runner.run({ command: "git", args, cwd });
+      expect((yield* git("init", "--quiet")).code).toBe(0);
+      yield* sql`
+        INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+        VALUES ('app', 'App', ${cwd}, '[]', 'a', 'a', NULL),
+          ('manual', 'Manual', '/missing/manual', '[]', 'a', 'a', NULL),
+          ('skip', 'Skip', '/missing/skip', '[]', 'a', 'a', NULL),
+          ('deleted', 'Deleted', '/missing/deleted', '[]', 'a', 'a', 'b')
+      `;
+      const config = {
+        team: baseConfig.team,
+        members: baseConfig.members,
+        environmentId: "env-local-1",
+        projectRepoIdentityKeys: { manual: " GitHub.com/Acme/Manual " },
+      };
+      const first = yield* migrateUpstreamToTeam({
+        config: { ...config, projectIds: ["app", "manual", "deleted", "missing"] },
+        mode: "apply",
+      });
+      expect(first.projectsAssigned).toEqual([
+        { projectId: "app", alreadyAssigned: false, repoIdentityKey: null, identitySource: "none" },
+        {
+          projectId: "manual",
+          alreadyAssigned: false,
+          repoIdentityKey: "github.com/acme/manual",
+          identitySource: "config",
+        },
+      ]);
+      expect((yield* git("remote", "add", "origin", "git@GitHub.com:Acme/Project.git")).code).toBe(
+        0,
+      );
+      yield* sql`UPDATE projection_projects SET workspace_root = ${cwd} WHERE project_id = 'skip'`;
+      const backfill = {
+        ...config,
+        projectRepoIdentityKeys: { manual: "github.com/wrong/repo", skip: null },
+      };
+      const preview = yield* migrateUpstreamToTeam({ config: backfill, mode: "dry-run" });
+      expect(preview.projectsAssigned).toEqual([
+        {
+          projectId: "app",
+          alreadyAssigned: true,
+          repoIdentityKey: "github.com/acme/project",
+          identitySource: "origin",
+        },
+        {
+          projectId: "manual",
+          alreadyAssigned: true,
+          repoIdentityKey: "github.com/acme/manual",
+          identitySource: "existing",
+        },
+        {
+          projectId: "skip",
+          alreadyAssigned: false,
+          repoIdentityKey: null,
+          identitySource: "config",
+        },
+      ]);
+      expect(
+        yield* sql`SELECT repo_identity_key FROM team_project_meta WHERE project_id = 'app'`,
+      ).toEqual([{ repo_identity_key: null }]);
+      const applied = yield* migrateUpstreamToTeam({ config: backfill, mode: "apply" });
+      expect(applied.projectsAssigned).toEqual(preview.projectsAssigned);
+      expect(
+        yield* sql`SELECT project_id, repo_identity_key FROM team_project_meta ORDER BY project_id`,
+      ).toEqual([
+        { project_id: "app", repo_identity_key: "github.com/acme/project" },
+        { project_id: "manual", repo_identity_key: "github.com/acme/manual" },
+        { project_id: "skip", repo_identity_key: null },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
 });

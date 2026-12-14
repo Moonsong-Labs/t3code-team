@@ -159,32 +159,60 @@ Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Pr
 - **Antigravity (`gemini-api-key` proxy):** Select the **Antigravity (Gemini)** driver with `proxy` delivery (`https://generativelanguage.googleapis.com`, header `x-goog-api-key`, empty prefix). Each session receives a short-lived ephemeral proxy token via `GEMINI_API_KEY`; the real upstream Gemini API key stays on the Team Server.
 - **Claude Code (`claudeAgent`) enterprise gateways:** Point **Upstream base URL** at your organization's Anthropic-compatible gateway (for example `https://train.msldev.io`) and set **Auth header** / **Header prefix** as required (`Authorization` + `Bearer `, or `x-api-key` + empty prefix). Ambient `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` are stripped from isolated team profiles.
 
-### 3.1 _(Optional, Single-Account mode)_ Per-Member Isolated ChatGPT Enterprise Login for Codex
+### 3.1 _(Optional, Single-Account mode)_ Per-Member ChatGPT Login for Codex
 
 In **Single-Account (Trusted Team)** mode, owners and admins can optionally enable **Allow teammates to sign in with their own ChatGPT Enterprise account** under **Settings → Teams → Providers & GitHub → Team providers** (off by default):
 
-- Each teammate who has a company ChatGPT Enterprise account connects their **own** account via Device Code sign-in (works from both Desktop SSH and Web SSH tunnels) into a dedicated per-member `CODEX_HOME` on the Team Server (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`).
+- Each teammate with a ChatGPT Business (including Business Premium), Team, Enterprise, or Edu plan connects their **own** account via Device Code sign-in (works from both Desktop SSH and Web SSH tunnels) into a dedicated per-member `CODEX_HOME` on the Team Server (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`).
 - For **team-owned scheduled threads (`owner_kind = 'team'`)** running on the shared server, an owner or admin can also connect a dedicated **Team scheduled threads Codex account** stored separately in `<stateDir>/team-automation-profiles/<teamId>/codex/`. Team-owned scheduled threads never use any teammate's personal Codex login, and interactive member chats can never use or fall back to the team automation Codex account.
 - Credentials are never shared across teammates, never proxied to local environments or remote runners (`--team-hub-only` hubs do not enable this setting), and never fall back to host `~/.codex/auth.json`.
-- Teammates who do **not** have a ChatGPT Enterprise account can ignore this option and seamlessly use all other configured API-based Team Providers (`antigravity`, `claudeAgent`, etc.) with zero errors or blocking prompts.
+- Personal plans, unknown plans, and API keys are ineligible for this login. Teammates without an eligible plan can still use other Team Providers such as `antigravity` and `claudeAgent`.
 - Team `codex` skills and `AGENTS.md` pre-prompts materialize automatically into each connected member's isolated Codex profile and into the team automation Codex profile.
 - Disconnecting, suspending/removing a member, disabling the setting, or deleting the team immediately purges the isolated Codex credentials (including the team automation Codex profile when the setting is disabled or the team is deleted).
 
 ### 3.2 Migrating an Existing Shared Upstream Server to a Professional Team
 
-To migrate an existing shared upstream `statev2.sqlite` into a Professional Team in one maintenance window (pre-provisioning members so teammates claim their identities with one-time **Sign-in links** over Desktop SSH or Web tunnel):
+Stop the upstream server and back up the state directory. Rehearse on an offline copy of `statev2.sqlite` with its sibling `environment-id`. If that file is unavailable, supply `environmentId` in the config. Run the commands from the checkout using the repository's Node version.
 
-1. Stop the running T3 Code server and back up `statev2.sqlite`.
-2. Prepare a JSON migration config listing `team`, `members` (with `pseudo`, `role`, optional `githubLogin`/`aliases`), optional `threadOverrides`, `projectIds`, `fallbackMemberPseudo`, and `providerInstanceMap`.
-3. Preview the plan read-only first (`--dry-run` is the default):
-   ```sh
-   node apps/server/scripts/migrate-upstream-to-team.ts --db /path/to/statev2.sqlite --config migration.json --dry-run
-   ```
-4. Commit transactionally once the dry-run report shows zero unexpected unmatched threads:
-   ```sh
-   node apps/server/scripts/migrate-upstream-to-team.ts --db /path/to/statev2.sqlite --config migration.json --apply
-   ```
-5. Start the T3 Code Team server, configure your Team Providers, and issue one-time **Sign-in links** from **Settings → Teams → Members** for each pre-provisioned teammate.
+Create a local `migration.json` with the actual member names and upstream instance IDs. For example, this config assigns all live projects and keeps Codex accounts separate.
+
+```json
+{
+  "team": { "name": "Acme", "allowMemberCodexLogin": true },
+  "members": [
+    { "pseudo": "alice", "role": "owner", "githubLogin": "alice-gh" },
+    { "pseudo": "bob", "role": "regular", "aliases": ["robert"] }
+  ],
+  "threadOverrides": { "legacy-thread-id": "bob" },
+  "projectRepoIdentityKeys": { "project-id": "github.com/acme/app", "local-only-id": null },
+  "remapThreadProviders": true,
+  "providerInstanceMap": {
+    "antigravity": "antigravity",
+    "claudeAgent": "claudeAgent",
+    "codex": "member-codex"
+  }
+}
+```
+
+- Omit `projectIds` to assign all non-deleted projects. An array selects only the listed live projects, and `[]` skips project assignment. This filter does not restrict thread or task migration.
+- Existing nonempty repository keys win. For missing keys, `projectRepoIdentityKeys` accepts a canonical key or `null` to skip lookup. Otherwise the tool reads the local Git `origin` at the recorded workspace path. Missing checkouts or origins leave the project assigned without a key. Check these projects before enabling local repository matching. You can rerun with the checkouts mounted or with explicit keys.
+- A short target such as `claudeAgent` becomes `team:<teamId>:claudeAgent`. Explicit IDs and templates such as `team:{{teamId}}:company-claude` also work. Use the source IDs you will configure under Team Providers. Tasks always use the map. Attributed threads use it only when `remapThreadProviders` is true. Already qualified IDs stay unchanged.
+- `member-codex` is reserved. Interactive turns use the acting member's login. Imported scheduled tasks and their bound threads use the separate Team scheduled threads account. Neither login can substitute for the other. The migration copies no credentials and creates no providers.
+
+Preview the plan without writing. Use `--json` to inspect individual owners and provider targets. A newly generated team ID is provisional until apply. For a stable preview you can specify `team.id`.
+
+```sh
+node apps/server/scripts/migrate-upstream-to-team.ts --db /path/to/statev2.sqlite --config migration.json --dry-run --json
+```
+
+Review matches by title prefix, alias and parent thread. Resolve unmatched threads with `threadOverrides` (member pseudo or `scheduled`) or an intentional `fallbackMemberPseudo`. Check the enabled schedules and their target providers before restarting. Apply with the server stopped, then repeat the preview to verify zero outstanding remaps.
+
+```sh
+node apps/server/scripts/migrate-upstream-to-team.ts --db /path/to/statev2.sqlite --config migration.json --apply
+node apps/server/scripts/migrate-upstream-to-team.ts --db /path/to/statev2.sqlite --config migration.json --dry-run
+```
+
+On the Team server, configure the matching Claude gateway and Gemini proxy as described above. Connect the dedicated Codex automation account in **Settings → Teams → Providers & GitHub** and have members sign in individually. Issue one-time **Sign-in links** from **Settings → Teams → Members**. Keep the backup until you have verified access and scheduled runs.
 
 ---
 

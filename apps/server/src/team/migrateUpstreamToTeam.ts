@@ -1,13 +1,23 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses synchronous UUID generation for deterministic atomic DB migration writes.
 import * as NodeCrypto from "node:crypto";
 
-import { TeamPseudo, TeamRole, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  parseTeamProviderInstanceId,
+  TeamPseudo,
+  TeamRole,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import * as ProcessRunner from "../processRunner.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { runTeamMigrations } from "./migrations.ts";
 
 export const UpstreamToTeamMemberSpec = Schema.Struct({
@@ -34,6 +44,9 @@ export const UpstreamToTeamMigrationConfig = Schema.Struct({
   threadOverrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   fallbackMemberPseudo: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   projectIds: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  projectRepoIdentityKeys: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  ),
   assignedByPseudo: Schema.optionalKey(TrimmedNonEmptyString),
   providerInstanceMap: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   remapThreadProviders: Schema.optionalKey(Schema.Boolean),
@@ -101,6 +114,8 @@ export interface UpstreamToTeamMigrationReport {
   readonly projectsAssigned: ReadonlyArray<{
     readonly projectId: string;
     readonly alreadyAssigned: boolean;
+    readonly repoIdentityKey: string | null;
+    readonly identitySource: "existing" | "config" | "origin" | "none";
   }>;
   readonly threads: {
     readonly totalLive: number;
@@ -138,6 +153,7 @@ interface LiveThreadRow {
   readonly project_id: string;
   readonly title: string;
   readonly default_provider: string;
+  readonly provider_instance_id: string | null;
   readonly created_at: string;
   readonly payload_json: string;
 }
@@ -217,23 +233,28 @@ function extractParentThreadIdsFromPayload(payloadJson: string): ReadonlyArray<s
   return candidates;
 }
 
-function extractModelSelectionInstanceId(jsonRaw: string): string | null {
-  const parsed = parseJsonObject(jsonRaw);
-  if (parsed === null) return null;
-  const instanceId = parsed.instanceId;
-  return typeof instanceId === "string" && instanceId.trim().length > 0 ? instanceId.trim() : null;
+function instanceId(value: unknown): string | null {
+  return typeof value === "string" ? value.trim() || null : null;
 }
 
-function resolveMappedProviderId(
-  currentInstanceId: string | null,
-  providerMap: Readonly<Record<string, string>> | undefined,
-  teamId: string,
-): string | null {
-  if (!currentInstanceId || !providerMap) return null;
-  const rawMapped = providerMap[currentInstanceId];
-  if (!rawMapped) return null;
-  return rawMapped.replaceAll("{{teamId}}", teamId);
-}
+const resolveOriginKey = Effect.fn("Team.resolveOriginKey")(function* (workspaceRoot: string) {
+  if (!workspaceRoot?.trim()) return null;
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const result = yield* runner
+    .run({
+      command: "git",
+      args: ["remote", "get-url", "origin"],
+      cwd: workspaceRoot,
+      env: unsetInheritedRepositoryEnv(yield* HostProcess.Environment, yield* HostProcess.Platform),
+      timeout: "5 seconds",
+      maxOutputBytes: 16_384,
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  if (result?.code !== 0 || result.stdoutInvalidUtf8) return null;
+  const remote = result.stdout.trim();
+  if (!parseGitRemoteRepository(remote)) return null;
+  return sourceControlDefinitions.repositoryKeyFromRemote(remote);
+});
 
 function matchLeadingTitlePrefix(
   title: string,
@@ -286,7 +307,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
 }): Effect.fn.Return<
   UpstreamToTeamMigrationReport,
   UpstreamToTeamMigrationError,
-  SqlClient.SqlClient
+  SqlClient.SqlClient | ProcessRunner.ProcessRunner
 > {
   const sql = yield* SqlClient.SqlClient;
   const nowIso = input.now ?? DateTime.formatIso(yield* DateTime.now);
@@ -497,26 +518,79 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
   }
   const creatorOwnerId = existingOwner?.id ?? memberIdByPseudo.get(ownerSpec!.pseudo)!;
 
-  // Read existing project assignments, live threads, subagents, thread meta, scheduled tasks, auth tables.
-  const existingAssignedProjectIds = existingTables.has("team_project_meta")
-    ? new Set(
-        (yield* sql<{ readonly project_id: string }>`
-          SELECT project_id FROM team_project_meta WHERE team_id = ${teamId}
-        `.pipe(Effect.mapError(mapSqlError("readProjectMeta")))).map((row) => row.project_id),
-      )
-    : new Set<string>();
+  const providerMap = new Map<string, string>();
+  for (const [source, target] of Object.entries(config.providerInstanceMap ?? {})) {
+    const expanded = target.trim().replaceAll("{{teamId}}", teamId);
+    if (!expanded) continue;
+    const qualified = expanded.startsWith("team:") ? expanded : `team:${teamId}:${expanded}`;
+    if (!parseTeamProviderInstanceId(qualified)) {
+      return yield* new UpstreamToTeamMigrationError({
+        code: "invalid_config",
+        detail: `Invalid Team provider target for "${source}".`,
+      });
+    }
+    providerMap.set(source, qualified);
+  }
+  const mappedProvider = (current: string | null) =>
+    current && !current.startsWith("team:") ? (providerMap.get(current) ?? null) : null;
 
-  const projectsToAssign = [
-    ...new Set((config.projectIds ?? []).map((id) => id.trim()).filter(Boolean)),
-  ];
-  const projectsAssigned = projectsToAssign.map((projectId) => ({
-    projectId,
-    alreadyAssigned: existingAssignedProjectIds.has(projectId),
-  }));
+  const assignedProjects = existingTables.has("team_project_meta")
+    ? yield* sql<{ readonly project_id: string; readonly repo_identity_key: string | null }>`
+        SELECT project_id, repo_identity_key FROM team_project_meta WHERE team_id = ${teamId}
+      `.pipe(Effect.mapError(mapSqlError("readProjectMeta")))
+    : [];
+  const existingKeys = new Map(
+    assignedProjects.map((row) => [row.project_id, row.repo_identity_key]),
+  );
+  const projects = existingTables.has("projection_projects")
+    ? yield* sql<{ readonly project_id: string; readonly workspace_root: string }>`
+        SELECT project_id, workspace_root FROM projection_projects
+        WHERE deleted_at IS NULL ORDER BY project_id
+      `.pipe(Effect.mapError(mapSqlError("readProjects")))
+    : [];
+  const selectedIds = config.projectIds && new Set(config.projectIds);
+  const projectsAssigned: Array<UpstreamToTeamMigrationReport["projectsAssigned"][number]> = [];
+  for (const { project_id: projectId, workspace_root: root } of projects) {
+    if (selectedIds && !selectedIds.has(projectId)) continue;
+    const existing = existingKeys.get(projectId);
+    const assignment = { projectId, alreadyAssigned: existingKeys.has(projectId) };
+    const overrides = config.projectRepoIdentityKeys;
+    if (existing?.trim()) {
+      projectsAssigned.push({
+        ...assignment,
+        repoIdentityKey: existing,
+        identitySource: "existing",
+      });
+    } else if (overrides && Object.hasOwn(overrides, projectId)) {
+      const repoIdentityKey = overrides[projectId]?.trim().toLowerCase() || null;
+      if (repoIdentityKey && /:\/\/|[@?#]/.test(repoIdentityKey)) {
+        return yield* new UpstreamToTeamMigrationError({
+          code: "invalid_config",
+          detail: `Use a canonical repository key such as github.com/org/repo for project "${projectId}".`,
+        });
+      }
+      projectsAssigned.push({ ...assignment, repoIdentityKey, identitySource: "config" });
+    } else {
+      const repoIdentityKey = yield* resolveOriginKey(root);
+      projectsAssigned.push({
+        ...assignment,
+        repoIdentityKey,
+        identitySource: repoIdentityKey ? "origin" : "none",
+      });
+    }
+  }
 
+  const hasThreadProviderInstanceCol =
+    existingTables.has("orchestration_v2_projection_threads") &&
+    (yield* sql<{
+      readonly name: string;
+    }>`PRAGMA table_info(orchestration_v2_projection_threads)`.pipe(
+      Effect.mapError(mapSqlError("inspectThreads")),
+    )).some((col) => col.name === "provider_instance_id");
   const liveThreads = existingTables.has("orchestration_v2_projection_threads")
     ? yield* sql<LiveThreadRow>`
-        SELECT thread_id, project_id, title, default_provider, created_at, payload_json
+        SELECT thread_id, project_id, title, default_provider, created_at, payload_json,
+          ${hasThreadProviderInstanceCol ? sql`provider_instance_id` : sql`NULL`} AS provider_instance_id
         FROM orchestration_v2_projection_threads
         WHERE deleted_at IS NULL
         ORDER BY created_at ASC, thread_id ASC
@@ -784,13 +858,13 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
           ? (payload.modelSelection as Record<string, unknown>)
           : null;
       const currentInstanceId =
-        typeof modelSel?.instanceId === "string"
-          ? modelSel.instanceId
-          : typeof payload?.providerInstanceId === "string"
-            ? payload.providerInstanceId
-            : null;
-      const mapped = resolveMappedProviderId(currentInstanceId, config.providerInstanceMap, teamId);
-      if (currentInstanceId !== null && mapped !== null && mapped !== currentInstanceId) {
+        instanceId(modelSel?.instanceId) ??
+        instanceId(thread.provider_instance_id) ??
+        instanceId(payload?.providerInstanceId) ??
+        instanceId(modelSel?.provider) ??
+        instanceId(thread.default_provider);
+      const mapped = mappedProvider(currentInstanceId);
+      if (mapped !== null) {
         remappedProviderFrom = currentInstanceId;
         remappedProviderTo = mapped;
         threadProvidersRemapped += 1;
@@ -833,20 +907,15 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
     if (alreadyMigrated) scheduledTasksAlreadyMigrated += 1;
     else scheduledTasksMigrated += 1;
 
-    const { nextTitle, stripped } = stripScheduledPrefix(task.title);
+    const { nextTitle, stripped } = alreadyMigrated
+      ? { nextTitle: task.title, stripped: false }
+      : stripScheduledPrefix(task.title);
     if (stripped) scheduledTaskPrefixesStripped += 1;
 
-    const currentInstanceId = extractModelSelectionInstanceId(task.model_selection_json);
-    const mappedInstanceId = resolveMappedProviderId(
-      currentInstanceId,
-      config.providerInstanceMap,
-      teamId,
-    );
-    const remapped =
-      currentInstanceId !== null &&
-      mappedInstanceId !== null &&
-      mappedInstanceId !== currentInstanceId;
-    if (remapped) scheduledTaskProvidersRemapped += 1;
+    const selection = parseJsonObject(task.model_selection_json);
+    const currentInstanceId = instanceId(selection?.instanceId) ?? instanceId(selection?.provider);
+    const mappedInstanceId = mappedProvider(currentInstanceId);
+    if (mappedInstanceId !== null) scheduledTaskProvidersRemapped += 1;
 
     scheduledTaskPlanItems.push({
       taskId: task.task_id,
@@ -854,8 +923,8 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
       nextTitle,
       strippedPrefix: stripped,
       alreadyMigrated,
-      remappedProviderFrom: remapped ? currentInstanceId : null,
-      remappedProviderTo: remapped ? mappedInstanceId : null,
+      remappedProviderFrom: mappedInstanceId !== null ? currentInstanceId : null,
+      remappedProviderTo: mappedInstanceId,
     });
   }
 
@@ -1008,7 +1077,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
             UPDATE team_workspaces
             SET allow_member_codex_login = ${config.team.allowMemberCodexLogin ? 1 : 0},
                 updated_at = ${nowIso}
-            WHERE id = ${teamId}
+            WHERE id = ${teamId} AND allow_member_codex_login <> ${config.team.allowMemberCodexLogin ? 1 : 0}
           `;
         }
 
@@ -1043,7 +1112,11 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
                   github_name = COALESCE(github_name, ${spec.githubName ?? null}),
                   github_email = COALESCE(github_email, ${spec.githubEmail ?? null}),
                   updated_at = ${nowIso}
-              WHERE id = ${existing.id}
+              WHERE id = ${existing.id} AND (
+                (github_login IS NULL AND ${spec.githubLogin ?? null} IS NOT NULL) OR
+                (github_name IS NULL AND ${spec.githubName ?? null} IS NOT NULL) OR
+                (github_email IS NULL AND ${spec.githubEmail ?? null} IS NOT NULL)
+              )
             `;
           }
         }
@@ -1051,7 +1124,17 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         // 3. Assign configured projects in team_project_meta.
         const assignerId = memberIdByPseudo.get(assignedByPseudo)!;
         for (const item of projectsAssigned) {
-          if (item.alreadyAssigned) continue;
+          if (item.alreadyAssigned) {
+            if (item.identitySource !== "existing" && item.repoIdentityKey !== null) {
+              yield* sql`
+                UPDATE team_project_meta
+                SET repo_identity_key = ${item.repoIdentityKey}, updated_at = ${nowIso}
+                WHERE project_id = ${item.projectId} AND team_id = ${teamId}
+                  AND repo_identity_key IS ${existingKeys.get(item.projectId) ?? null}
+              `;
+            }
+            continue;
+          }
           yield* sql`
             INSERT OR IGNORE INTO team_project_meta (
               project_id, team_id, default_view_id, repo_identity_key,
@@ -1061,7 +1144,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
               ${item.projectId},
               ${teamId},
               NULL,
-              NULL,
+              ${item.repoIdentityKey},
               ${assignerId},
               ${nowIso},
               ${nowIso}
@@ -1070,14 +1153,6 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         }
 
         // 4. Attribute live threads & strip matched leading prefixes (+ optional provider remap).
-        const threadColumns = existingTables.has("orchestration_v2_projection_threads")
-          ? new Set(
-              (yield* sql<{ readonly name: string }>`
-                PRAGMA table_info(orchestration_v2_projection_threads)
-              `).map((col) => col.name),
-            )
-          : new Set<string>();
-        const hasThreadProviderInstanceCol = threadColumns.has("provider_instance_id");
         const threadCreatedAtById = new Map(
           liveThreads.map((row) => [row.thread_id, row.created_at] as const),
         );
@@ -1120,30 +1195,17 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
             }
           }
           if (item.remappedProviderTo !== null) {
-            if (hasThreadProviderInstanceCol) {
-              yield* sql`
-                UPDATE orchestration_v2_projection_threads
-                SET default_provider = ${item.remappedProviderTo},
-                    provider_instance_id = ${item.remappedProviderTo},
-                    payload_json = json_set(
-                      payload_json,
-                      '$.providerInstanceId', ${item.remappedProviderTo},
-                      '$.modelSelection.instanceId', ${item.remappedProviderTo}
-                    )
-                WHERE thread_id = ${item.threadId}
-              `;
-            } else {
-              yield* sql`
-                UPDATE orchestration_v2_projection_threads
-                SET default_provider = ${item.remappedProviderTo},
-                    payload_json = json_set(
-                      payload_json,
-                      '$.providerInstanceId', ${item.remappedProviderTo},
-                      '$.modelSelection.instanceId', ${item.remappedProviderTo}
-                    )
-                WHERE thread_id = ${item.threadId}
-              `;
-            }
+            yield* sql`
+              UPDATE orchestration_v2_projection_threads
+              SET default_provider = ${item.remappedProviderTo},
+                  ${hasThreadProviderInstanceCol ? sql`provider_instance_id = ${item.remappedProviderTo},` : sql``}
+                  payload_json = json_set(
+                    payload_json,
+                    '$.providerInstanceId', ${item.remappedProviderTo},
+                    '$.modelSelection.instanceId', ${item.remappedProviderTo}
+                  )
+              WHERE thread_id = ${item.threadId}
+            `;
           }
         }
 
