@@ -89,24 +89,6 @@ if (!primaryPasteEnabled) {
   );
 }
 
-function unwrapEnsureSshEnvironmentResult(result: unknown) {
-  if (
-    typeof result === "object" &&
-    result !== null &&
-    "type" in result &&
-    result.type === IpcChannels.SSH_PASSWORD_PROMPT_CANCELLED_RESULT
-  ) {
-    const message =
-      "message" in result && typeof result.message === "string"
-        ? result.message
-        : "SSH authentication cancelled.";
-    const error = new Error(message);
-    error.name = IpcChannels.SSH_PASSWORD_PROMPT_CANCELLED_RESULT;
-    throw error;
-  }
-  return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
-}
-
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
 
@@ -214,13 +196,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.ENABLE_CLERK_TOKEN_PERSISTENCE_CHANNEL),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),
   resolveSshHost: (alias) => ipcRenderer.invoke(IpcChannels.RESOLVE_SSH_HOST_CHANNEL, alias),
-  ensureSshEnvironment: async (target, options) =>
-    unwrapEnsureSshEnvironmentResult(
-      await ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, {
-        target,
-        ...(options === undefined ? {} : { options }),
-      }),
-    ),
+  ensureSshEnvironment: (target, options) =>
+    ipcRenderer.invoke(IpcChannels.ENSURE_SSH_ENVIRONMENT_CHANNEL, {
+      target,
+      ...(options === undefined ? {} : { options }),
+    }),
   releaseSshTunnelClaim: (claim) =>
     ipcRenderer.invoke(IpcChannels.RELEASE_SSH_TUNNEL_CLAIM_CHANNEL, claim),
   disconnectSshEnvironment: (target) =>

@@ -1722,6 +1722,7 @@ describe("SSH host verification", () => {
     "strict",
     "accept-new",
     "proxyjump",
+    "proxycommand",
     "malformed",
     "swapped",
     "win32",
@@ -1758,13 +1759,23 @@ describe("SSH host verification", () => {
               scenario === "strict" ? "true" : scenario === "accept-new" ? "accept-new" : "ask";
             const jump =
               scenario === "proxyjump" ? "proxyjump bastion.example.test\n" : "proxyjump none\n";
-            return makeSuccessfulProcess(`stricthostkeychecking ${policy}\n${jump}`);
+            const proxyCmd =
+              scenario === "proxycommand"
+                ? "proxycommand ssh -W %h:%p bastion.example.test\n"
+                : "proxycommand none\n";
+            return makeSuccessfulProcess(`stricthostkeychecking ${policy}\n${jump}${proxyCmd}`);
           }
           if (args.includes("PreferredAuthentications=none")) {
             probes++;
             assert.includeMembers(
               [...args],
-              ["BatchMode=no", "StrictHostKeyChecking=ask", "ControlPath=none", "-N"],
+              [
+                "BatchMode=no",
+                "StrictHostKeyChecking=ask",
+                "ControlPath=none",
+                probes === 1 ? "LogLevel=ERROR" : "LogLevel=INFO",
+                "-N",
+              ],
             );
             assert(ChildProcess.isStandardCommand(command));
             const env = command.options.env;
@@ -1807,7 +1818,7 @@ describe("SSH host verification", () => {
                 ? writeFailed
                 : scenario === "denied"
                   ? "Connection closed"
-                  : "alice@devbox: Permission denied (publickey).\r\n",
+                  : "Warning: Permanently added 'devbox' (ED25519) to the list of known hosts.\r\nalice@devbox: Permission denied (publickey).\r\n",
             );
           }
           assert.include(args, "StrictHostKeyChecking=yes");
@@ -1874,12 +1885,16 @@ describe("SSH host verification", () => {
   );
 
   it.live(
-    "enforces strict host keys on disconnect and drops cached secrets after host-key verification",
+    "enforces strict host keys on disconnect and evicts cached secrets across accounts on the same host",
     () =>
       Effect.gen(function* () {
         const disconnectCommands: Array<ReadonlyArray<string>> = [];
-        const seenAuthSecrets: Array<string | undefined> = [];
-        let launchAttempt = 0;
+        const seenSecretsByUser: Array<{
+          readonly user: string;
+          readonly secret: string | undefined;
+        }> = [];
+        let bobAttempts = 0;
+        let aliceAttempts = 0;
         const failed = (stderr: string) => ({
           ...makeSuccessfulProcess(""),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
@@ -1889,21 +1904,26 @@ describe("SSH host verification", () => {
           Effect.sync(() => {
             const args = commandArgs(command);
             if (args.includes("-G"))
-              return makeSuccessfulProcess("stricthostkeychecking ask\nproxyjump none\n");
+              return makeSuccessfulProcess(
+                "stricthostkeychecking ask\nproxyjump none\nproxycommand none\n",
+              );
             if (args.includes("PreferredAuthentications=none")) {
               assert(ChildProcess.isStandardCommand(command));
               const env = command.options.env;
               const helper = String(env?.SSH_ASKPASS);
+              const windows = /^"[^"]+" "([^"]+\.cjs)"$/u.exec(helper);
               const result = NodeChildProcess.spawnSync(
-                "sh",
-                [helper, prompt("devbox (203.0.113.42)", "ED25519", fingerprint)],
+                windows ? process.execPath : "sh",
+                [windows?.[1] ?? helper, prompt("devbox (203.0.113.42)", "ED25519", fingerprint)],
                 {
                   encoding: "utf8",
                   env: { ...process.env, ...(env as NodeJS.ProcessEnv) },
                 },
               );
               return result.status === 0
-                ? failed("alice@devbox: Permission denied (publickey).\r\n")
+                ? failed(
+                    "Warning: Permanently added 'devbox' (ED25519) to the list of known hosts.\r\nalice@devbox: Permission denied (publickey).\r\n",
+                  )
                 : failed("Host key verification failed.\r\n");
             }
             if (args.includes("sh") && args.includes("-s")) {
@@ -1912,15 +1932,25 @@ describe("SSH host verification", () => {
             }
             assert(ChildProcess.isStandardCommand(command));
             const authSecret = command.options.env?.T3_SSH_AUTH_SECRET;
-            seenAuthSecrets.push(typeof authSecret === "string" ? authSecret : undefined);
-            launchAttempt++;
-            if (launchAttempt === 1)
+            const secret = typeof authSecret === "string" ? authSecret : undefined;
+            const hostSpec = args[args.indexOf("--") + 1] ?? "";
+            const user = hostSpec.split("@")[0] ?? "";
+            seenSecretsByUser.push({ user, secret });
+            if (user === "bob") {
+              bobAttempts++;
+              if (bobAttempts === 1)
+                return failed("bob@devbox: Permission denied (publickey,password).\r\n");
+              if (bobAttempts === 2) return failed("Connection closed by remote host.\r\n");
+              return failed("bob@devbox: Permission denied (publickey).\r\n");
+            }
+            aliceAttempts++;
+            if (aliceAttempts === 1)
               return failed("alice@devbox: Permission denied (publickey,password).\r\n");
-            if (launchAttempt === 2) return failed("Host key verification failed.\r\n");
+            if (aliceAttempts === 2) return failed("Host key verification failed.\r\n");
             return failed("alice@devbox: Permission denied (publickey).\r\n");
           }),
         );
-        const passwordRequests: number[] = [];
+        const promptedUsers: string[] = [];
         const layer = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1933,8 +1963,12 @@ describe("SSH host verification", () => {
               isAvailable: true,
               request: (request) =>
                 Effect.sync(() => {
-                  passwordRequests.push(request.attempt);
-                  return passwordRequests.length === 1 ? "cached-old-secret" : null;
+                  const user = request.username ?? "";
+                  promptedUsers.push(user);
+                  if (promptedUsers.filter((entry) => entry === user).length === 1) {
+                    return `${user}-old-secret`;
+                  }
+                  return null;
                 }),
             }),
           ),
@@ -1959,6 +1993,23 @@ describe("SSH host verification", () => {
           assert.equal(disconnectCommands.length, 1);
           assert.include(disconnectCommands[0] ?? [], "StrictHostKeyChecking=yes");
 
+          // Bob caches a secret for devbox:2222 (non-auth failure leaves it cached).
+          yield* Effect.flip(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "bob",
+              port: 2222,
+            }),
+          ).pipe(
+            Effect.provideService(SshAuth.SshHostKeyPrompt, {
+              isAvailable: true,
+              requireKnownHost: true,
+              request: () => Effect.succeed(true),
+            }),
+          );
+
+          // Alice caches a secret then encounters unknown host key and approves the new key.
           yield* Effect.flip(
             manager.ensureEnvironment({
               alias: "devbox",
@@ -1973,10 +2024,36 @@ describe("SSH host verification", () => {
               request: () => Effect.succeed(true),
             }),
           );
-          // Attempt 1: batch (no secret), attempt 2: cached-old-secret hits unknown host,
-          // attempt 3 after host key approval must NOT replay cached-old-secret.
-          assert.deepEqual(seenAuthSecrets, [undefined, "cached-old-secret", undefined]);
-        }).pipe(Effect.provide(layer), Effect.scoped);
+
+          // Bob reconnects after Alice trusted the new host key; Bob's old cached secret must be gone.
+          yield* Effect.flip(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "bob",
+              port: 2222,
+            }),
+          ).pipe(
+            Effect.provideService(SshAuth.SshHostKeyPrompt, {
+              isAvailable: true,
+              requireKnownHost: true,
+              request: () => Effect.succeed(true),
+            }),
+          );
+
+          assert.deepEqual(seenSecretsByUser, [
+            { user: "bob", secret: undefined },
+            { user: "bob", secret: "bob-old-secret" },
+            { user: "alice", secret: undefined },
+            { user: "alice", secret: "alice-old-secret" },
+            { user: "alice", secret: undefined },
+            { user: "bob", secret: undefined },
+          ]);
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(layer),
+          Effect.scoped,
+        );
       }),
   );
 });

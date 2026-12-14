@@ -495,6 +495,8 @@ export const DesktopSshEnvironmentEnsureResultSchema = Schema.Union([
   DesktopSshPasswordPromptCancelledResultSchema,
 ]);
 
+export type DesktopSshEnvironmentEnsureResult = typeof DesktopSshEnvironmentEnsureResultSchema.Type;
+
 export const DesktopSshHttpBaseUrlInputSchema = Schema.Struct({
   httpBaseUrl: Schema.String,
 });
@@ -1251,7 +1253,7 @@ export interface DesktopBridge {
   ensureSshEnvironment: (
     target: DesktopSshEnvironmentTarget,
     options?: DesktopSshEnvironmentEnsureOptions,
-  ) => Promise<DesktopSshEnvironmentBootstrap>;
+  ) => Promise<DesktopSshEnvironmentEnsureResult>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
   disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;

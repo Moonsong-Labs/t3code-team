@@ -67,6 +67,8 @@ const handshake = Effect.fn("ssh/hostKey.handshake")(
     if (!INTERACTIVE_HOST_KEY_POLICIES.has(strictPolicy)) return null;
     const proxyJump = sshConfig.get("proxyjump")?.trim().toLowerCase();
     if (proxyJump && proxyJump !== "none") return null;
+    const proxyCommand = sshConfig.get("proxycommand")?.trim().toLowerCase();
+    if (proxyCommand && proxyCommand !== "none") return null;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-host-" });
@@ -96,7 +98,7 @@ const handshake = Effect.fn("ssh/hostKey.handshake")(
       "-o",
       "UpdateHostKeys=no",
       "-o",
-      "LogLevel=ERROR",
+      approval ? "LogLevel=INFO" : "LogLevel=ERROR",
       "-N",
       "--",
       yield* buildSshHostSpecEffect(target),

@@ -303,7 +303,7 @@ Open **Settings → Teams → Overview & Members → Invites**:
 
 For direct SSH invites, share the server’s host key fingerprint over a trusted channel. For ED25519, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the server. On a first connection, T3 Code Team shows the fingerprint in the desktop app. Compare the key type and the entire fingerprint with the owner’s copy before choosing **Trust host & continue**. OpenSSH saves the key in your local `known_hosts`.
 
-If `StrictHostKeyChecking yes` or `ProxyJump` is set, preverify the server (and any jump hosts) in a terminal according to your SSH policy. If the key changed, stop and confirm the rotation with the owner before following the terminal recovery instructions. The app never offers to replace a changed key.
+If `StrictHostKeyChecking yes`, `ProxyJump`, or `ProxyCommand` is set, preverify the server (and any jump hosts) in a terminal according to your SSH policy. If the key changed, stop and confirm the rotation with the owner before following the terminal recovery instructions. The app never offers to replace a changed key.
 
 These execution and infrastructure permissions apply to Professional Teams. In a Personal Team, only the immutable creator can execute their own host threads, and shared skills, pre-prompts, providers, runners, and schedules remain unavailable. Personal Teams do not allow role changes or transfer of host ownership.
 

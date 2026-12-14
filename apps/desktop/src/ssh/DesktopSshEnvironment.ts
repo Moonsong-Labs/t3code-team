@@ -163,7 +163,7 @@ function toSshPasswordPromptError(
       message = "SSH authentication was cancelled because the app window closed.";
       break;
     case "DesktopSshPromptServiceStoppedError":
-      message = "SSH password prompt service stopped.";
+      message = "SSH verification prompt service stopped.";
       break;
     default:
       return unexpectedPasswordPromptError(cause);

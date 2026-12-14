@@ -590,14 +590,13 @@ describe("desktop-local bearer cache across token changes", () => {
 });
 
 describe("desktop SSH preparation error classification", () => {
-  it.effect("treats timed-out SSH prompts with the cancellation discriminator as blocked", () =>
+  it.effect("treats structured prompt timeout/cancellation results as blocked", () =>
     Effect.gen(function* () {
       const bridge = makeBridge([]);
-      bridge.ensureSshEnvironment = async () => {
-        const error = new Error("SSH authentication timed out for devbox.");
-        error.name = DesktopSshPasswordPromptCancelledType;
-        throw error;
-      };
+      bridge.ensureSshEnvironment = async () => ({
+        type: DesktopSshPasswordPromptCancelledType,
+        message: "SSH authentication timed out for devbox.",
+      });
 
       const failure = yield* Effect.flip(provisionDesktopSshEnvironment(bridge, TARGET));
       expect(failure).toBeInstanceOf(ConnectionBlockedError);
