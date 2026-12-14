@@ -523,14 +523,15 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
     const expanded = target.trim().replaceAll("{{teamId}}", teamId);
     if (!expanded) continue;
     const qualified = expanded.startsWith("team:") ? expanded : `team:${teamId}:${expanded}`;
-    if (!parseTeamProviderInstanceId(qualified)) {
+    if (parseTeamProviderInstanceId(qualified)?.teamId !== teamId) {
       return yield* new UpstreamToTeamMigrationError({
         code: "invalid_config",
-        detail: `Invalid Team provider target for "${source}".`,
+        detail: `Provider target for "${source}" must identify a provider in team "${teamId}".`,
       });
     }
     providerMap.set(source, qualified);
   }
+  const providerTargets = new Set(providerMap.values());
   const mappedProvider = (current: string | null) =>
     current && !current.startsWith("team:") ? (providerMap.get(current) ?? null) : null;
 
@@ -863,12 +864,24 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
         instanceId(payload?.providerInstanceId) ??
         instanceId(modelSel?.provider) ??
         instanceId(thread.default_provider);
-      const mapped = mappedProvider(currentInstanceId);
-      if (mapped !== null) {
+      remappedProviderTo = mappedProvider(currentInstanceId);
+      if (remappedProviderTo !== null) {
         remappedProviderFrom = currentInstanceId;
-        remappedProviderTo = mapped;
-        threadProvidersRemapped += 1;
+      } else if (currentInstanceId !== null && providerTargets.has(currentInstanceId)) {
+        // Earlier imports could qualify the selection but leave a stale default_provider.
+        const mirrors = [
+          thread.default_provider,
+          ...(hasThreadProviderInstanceCol ? [thread.provider_instance_id] : []),
+          payload?.providerInstanceId,
+          modelSel?.instanceId,
+        ];
+        const stale = mirrors.findIndex((value) => value !== currentInstanceId);
+        if (stale !== -1) {
+          remappedProviderFrom = instanceId(mirrors[stale]);
+          remappedProviderTo = currentInstanceId;
+        }
       }
+      if (remappedProviderTo !== null) threadProvidersRemapped += 1;
     }
 
     threadPlanItems.push({

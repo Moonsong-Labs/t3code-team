@@ -8034,7 +8034,7 @@ const make = Effect.gen(function* () {
           : false;
         if (!automationConnected) {
           return yield* teamPostAuthError(
-            "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before using Codex for team scheduled tasks, or select an API-based Team Provider.",
+            "Connect a Team Codex account with an organization plan in Team Settings → Providers before using Codex for team scheduled tasks, or select an API-based Team Provider.",
           );
         }
       }
@@ -10704,7 +10704,7 @@ const make = Effect.gen(function* () {
               : false;
           if (!automationConnected) {
             return yield* teamPostAuthError(
-              "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before running team scheduled tasks on Codex, or select an API-based Team Provider.",
+              "Connect a Team Codex account with an organization plan in Team Settings → Providers before running team scheduled tasks on Codex, or select an API-based Team Provider.",
             );
           }
         }
@@ -14141,7 +14141,7 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new TeamOperationError({
         code: "forbidden",
-        message: "Per-member Codex ChatGPT Enterprise login is not enabled for this team.",
+        message: "Per-member Codex login is not enabled for this team.",
       });
     }
     const actor = yield* requireActiveMember(input.sessionId);
@@ -14283,7 +14283,7 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new TeamOperationError({
           code: "forbidden",
-          message: "Per-member Codex ChatGPT Enterprise login is not enabled for this team.",
+          message: "Per-member Codex login is not enabled for this team.",
         });
       }
       const actor = yield* requireActiveMember(input.sessionId);

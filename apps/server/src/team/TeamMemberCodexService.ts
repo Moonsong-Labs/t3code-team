@@ -1806,7 +1806,7 @@ const make = Effect.gen(function* () {
       return yield* new TeamMemberCodexError({
         operation: "prepareAutomationTurn",
         detail:
-          "Connect a Team Codex (organization ChatGPT) account in Team Settings → Providers before running team scheduled tasks on Codex.",
+          "Connect a Team Codex account with an organization plan in Team Settings → Providers before running team scheduled tasks on Codex.",
       });
     }
     yield* materializeAssetsIntoCodexHome(input.teamId, codexHome);

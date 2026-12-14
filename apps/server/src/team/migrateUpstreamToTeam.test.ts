@@ -485,6 +485,16 @@ describe("migrateUpstreamToTeam", () => {
             "team:team-msl:member-codex": "wrong",
           },
         };
+        const foreignTarget = yield* Effect.result(
+          migrateUpstreamToTeam({
+            config: { ...config, providerInstanceMap: { codex: "team:other:member-codex" } },
+            mode: "apply",
+          }),
+        );
+        expect(foreignTarget).toMatchObject({
+          _tag: "Failure",
+          failure: { code: "invalid_config" },
+        });
         const preview = yield* migrateUpstreamToTeam({ config, mode: "dry-run" });
         const codex = "team:team-msl:member-codex";
         expect(preview.threads.providersRemapped).toBe(5);
@@ -519,6 +529,24 @@ describe("migrateUpstreamToTeam", () => {
             pseudo,
           })),
         );
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads SET default_provider = 'codex'
+          WHERE thread_id = 't-child-fork'
+        `;
+        const repair = yield* migrateUpstreamToTeam({ config, mode: "dry-run" });
+        expect(repair.threads.providersRemapped).toBe(1);
+        expect(repair.threads.items.find((item) => item.threadId === "t-child-fork")).toMatchObject(
+          {
+            remappedProviderFrom: "codex",
+            remappedProviderTo: codex,
+          },
+        );
+        yield* migrateUpstreamToTeam({ config, mode: "apply" });
+        expect(
+          yield* sql`
+          SELECT default_provider FROM orchestration_v2_projection_threads WHERE thread_id = 't-child-fork'
+        `,
+        ).toEqual([{ default_provider: codex }]);
         const again = yield* migrateUpstreamToTeam({ config, mode: "apply" });
         expect(again.threads.providersRemapped).toBe(0);
         expect(again.scheduledTasks.providersRemapped).toBe(0);
