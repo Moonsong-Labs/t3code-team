@@ -812,7 +812,7 @@ describe("TeamProviderManager compliance", () => {
         const makeFakeJwt = (claims: Record<string, unknown>) =>
           `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify(claims), "utf8").toString("base64url")}.sig`;
 
-        // Write valid isolated ChatGPT Enterprise auth.json ONLY for Alice (not Bob).
+        // Write valid isolated ChatGPT Business Premium auth.json only for Alice.
         const aliceCodexHome = memberCodex.resolveMemberCodexHome(teamId, aliceId);
         const bobCodexHome = memberCodex.resolveMemberCodexHome(teamId, bobId);
         expect(aliceCodexHome).not.toBe(bobCodexHome);
@@ -825,7 +825,7 @@ describe("TeamProviderManager compliance", () => {
               access_token: "alice-chatgpt-access-token",
               id_token: makeFakeJwt({
                 email: "alice@acme.com",
-                "https://api.openai.com/auth": { chatgpt_plan_type: "enterprise" },
+                "https://api.openai.com/auth": { chatgpt_plan_type: "self_serve_business_prolite" },
               }),
             },
           }),
@@ -910,11 +910,15 @@ describe("TeamProviderManager compliance", () => {
               access_token: "team-automation-chatgpt-access-token",
               id_token: makeFakeJwt({
                 email: "codex-bot@acme.com",
-                "https://api.openai.com/auth": { chatgpt_plan_type: "enterprise" },
+                "https://api.openai.com/auth": { chatgpt_plan_type: "self_serve_business_prolite" },
               }),
             },
           }),
         );
+        expect(yield* memberCodex.getAutomationCodexStatus(teamId)).toMatchObject({
+          connected: true,
+          planType: "self_serve_business_prolite",
+        });
         const automationEnv = yield* manager.resolveMemberCodexSessionEnvironment({
           virtualInstanceId: memberCodexId,
           actingMemberId: null,
@@ -935,6 +939,25 @@ describe("TeamProviderManager compliance", () => {
           }),
         );
         expect(bobStillBlocked._tag).toBe("Failure");
+
+        for (const [mode, plan] of [
+          ["chatgpt", "prolite"],
+          ["chatgpt", "self_serve_business_unknown"],
+          ["api_key", "self_serve_business_prolite"],
+        ]) {
+          yield* fs.writeFileString(
+            path.join(bobCodexHome, "auth.json"),
+            JSON.stringify({
+              auth_mode: mode,
+              tokens: {
+                id_token: makeFakeJwt({
+                  "https://api.openai.com/auth": { chatgpt_plan_type: plan },
+                }),
+              },
+            }),
+          );
+          expect(yield* memberCodex.getMemberCodexStatus(teamId, bobId)).toBeNull();
+        }
 
         // Disconnecting team automation Codex bumps auth generation, purges its isolated profile, and blocks scheduled tasks.
         const autoGenBefore = yield* manager.getMemberCodexAuthGeneration({

@@ -223,23 +223,32 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
       return "ChatGPT Pro 100 Subscription";
     case "promax":
       return "ChatGPT Pro 500 Subscription";
+    case "unknown":
+      return "ChatGPT Subscription";
+    default: {
+      const plan = codexOrganizationPlan(planType);
+      return plan === undefined ? undefined : `ChatGPT ${plan} Subscription`;
+    }
+  }
+}
+
+export function codexOrganizationPlan(planType: string | null | undefined) {
+  switch (planType?.trim().toLowerCase()) {
     case "self_serve_business_prolite":
-      return "ChatGPT Business Premium Subscription";
+      return "Business Premium";
     case "team":
     case "self_serve_business_usage_based":
     case "business":
-      return "ChatGPT Business Subscription";
+      return "Business";
     case "ent26":
     case "enterprise_cbp_automation":
     case "enterprise_cbp_usage_based":
     case "enterprise":
-      return "ChatGPT Enterprise Subscription";
+      return "Enterprise";
     case "edu":
     case "edu_plus":
     case "edu_pro":
-      return "ChatGPT Edu Subscription";
-    case "unknown":
-      return "ChatGPT Subscription";
+      return "Edu";
     default:
       return undefined;
   }

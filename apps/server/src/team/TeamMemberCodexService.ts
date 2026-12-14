@@ -41,7 +41,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
 import * as ServerConfig from "../config.ts";
-import { withCodexAppServerClient } from "../provider/CodexProvider.ts";
+import { codexOrganizationPlan, withCodexAppServerClient } from "../provider/CodexProvider.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import { materializeTeamProfileAssetsAtDir } from "./TeamProfileMaterializer.ts";
 import { runTeamMigrations } from "./migrations.ts";
@@ -57,16 +57,8 @@ const DEVICE_CODE_DISABLED =
 const DEVICE_CODE_DISABLED_DETAIL =
   "ChatGPT refused device code sign-in. Turn on device code sign-in for Codex in ChatGPT security settings, or contact your workspace admin.";
 const LOGIN_FLOW_TIMEOUT = "10 minutes";
-const ALLOWED_ORGANIZATION_CHATGPT_PLANS = new Set(["enterprise", "business", "team", "edu"]);
 const ORGANIZATION_PLAN_REQUIRED_DETAIL =
   "Only organization ChatGPT plans (Enterprise, Business, Team, or Edu) are supported. Personal consumer plans are not permitted.";
-
-function isAllowedOrganizationChatGptPlan(planType: string | null | undefined): boolean {
-  return (
-    typeof planType === "string" &&
-    ALLOWED_ORGANIZATION_CHATGPT_PLANS.has(planType.trim().toLowerCase())
-  );
-}
 
 export interface TeamMemberCodexInvalidationEvent {
   readonly teamId: TeamId;
@@ -233,7 +225,7 @@ function extractChatGptAccountFromAuthJson(parsed: unknown): InspectedCodexAuthF
     authClaims.chatgpt_plan_type.trim().length > 0
       ? authClaims.chatgpt_plan_type.trim()
       : null;
-  if (!isAllowedOrganizationChatGptPlan(planType)) {
+  if (codexOrganizationPlan(planType) === undefined) {
     return { connected: false, accountLabel: null, planType: null };
   }
   return {
@@ -1231,7 +1223,7 @@ const make = Effect.gen(function* () {
               );
               const accountLabel = account.email?.trim() || inspected.accountLabel;
               const planType = account.planType?.trim() || inspected.planType;
-              if (!isAllowedOrganizationChatGptPlan(planType)) {
+              if (codexOrganizationPlan(planType) === undefined) {
                 yield* clearRejectedLogin(ORGANIZATION_PLAN_REQUIRED_DETAIL);
                 return;
               }
@@ -1793,7 +1785,7 @@ const make = Effect.gen(function* () {
       return yield* new TeamMemberCodexError({
         operation: "prepareTurn",
         detail:
-          "Connect your own ChatGPT Enterprise account in Team Settings → Providers before using Codex.",
+          "Connect your own organization ChatGPT account in Team Settings → Providers before using Codex.",
       });
     }
     yield* materializeAssetsIntoCodexHome(input.teamId, codexHome);
@@ -1814,7 +1806,7 @@ const make = Effect.gen(function* () {
       return yield* new TeamMemberCodexError({
         operation: "prepareAutomationTurn",
         detail:
-          "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before running team scheduled tasks on Codex.",
+          "Connect a Team Codex account with an organization plan in Team Settings → Providers before running team scheduled tasks on Codex.",
       });
     }
     yield* materializeAssetsIntoCodexHome(input.teamId, codexHome);

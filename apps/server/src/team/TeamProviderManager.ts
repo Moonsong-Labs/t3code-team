@@ -970,8 +970,7 @@ const make = Effect.gen(function* () {
           return yield* new TeamProviderIsolationError({
             teamId: input.teamId,
             instanceId: input.instanceId,
-            detail:
-              "Per-member Codex ChatGPT Enterprise accounts are not enabled for this Professional Team.",
+            detail: "Per-member Codex accounts are not enabled for this Professional Team.",
           });
         }
         if (Option.isNone(memberCodexServiceOption)) {
@@ -1003,8 +1002,7 @@ const make = Effect.gen(function* () {
         return yield* new TeamProviderIsolationError({
           teamId: input.teamId,
           instanceId: input.instanceId,
-          detail:
-            "Per-member Codex ChatGPT Enterprise accounts are not enabled on this Professional Team server.",
+          detail: "Per-member Codex accounts are not enabled on this Professional Team server.",
         });
       }
       if (input.isTeamAutomation === true) {
@@ -1022,7 +1020,7 @@ const make = Effect.gen(function* () {
             teamId: input.teamId,
             instanceId: input.instanceId,
             detail:
-              "Connect a Team Codex (ChatGPT Enterprise) account in Team Settings → Providers before running team scheduled tasks on Codex, or configure an API-based Team Provider.",
+              "Connect a Team Codex account with an organization plan in Team Settings → Providers before running team scheduled tasks on Codex, or configure an API-based Team Provider.",
           });
         }
         return;
@@ -1062,7 +1060,7 @@ const make = Effect.gen(function* () {
           teamId: input.teamId,
           instanceId: input.instanceId,
           detail:
-            "Connect your own ChatGPT Enterprise account in Team Settings → Providers before using Codex, or choose another Team Provider.",
+            "Connect your own organization ChatGPT account in Team Settings → Providers before using Codex, or choose another Team Provider.",
         });
       }
     },
@@ -1646,8 +1644,7 @@ const make = Effect.gen(function* () {
       ) {
         return yield* new TeamOperationError({
           code: "forbidden",
-          message:
-            "Per-member Codex ChatGPT Enterprise login is not enabled for this team on this device.",
+          message: "Per-member Codex login is not enabled for this team on this device.",
         });
       }
       if (Option.isNone(memberCodexServiceOption)) {
