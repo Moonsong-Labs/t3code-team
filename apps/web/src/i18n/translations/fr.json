@@ -12425,6 +12425,19 @@
   "d1873219f29d35d7": "Relancez la capture.",
   "be40f211fbbc30c2": "Échec de la demande de vérification SSH.",
   "525b4957642458df": "Cette demande de vérification SSH a expiré. Essayez de vous reconnecter.",
+  "b35e5e4fd56aaa31": "Copier l’empreinte",
+  "27522b2652beb9f6": "Vérifier la clé d’hôte SSH",
+  "47db9871025c66a3": "Avant de faire confiance à cet hôte, vérifiez l’intégralité de l’empreinte auprès de l’administrateur du serveur.",
+  "851462fbedb96620": [
+    "Si vous faites confiance à cet hôte, SSH enregistre sa clé dans votre fichier ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " local."
+  ],
+  "b7252830deff9a36": "Faire confiance et continuer",
   "f76ea65218a25f9f": "Vérification SSH requise",
   "cfbb06329c48922a": [
     "Saisissez le mot de passe ou le code de vérification demandé par",
@@ -23235,8 +23248,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Saisissez le mot de passe d’invitation pour rejoindre cette équipe.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Équipe personnelle",
   "3805c0e527339847": "user@host ou alias de configuration SSH",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

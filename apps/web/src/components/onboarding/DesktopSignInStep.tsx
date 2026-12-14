@@ -14,6 +14,7 @@ import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
+import { useDeferredElectronClerk } from "../clerk/deferredElectronClerk";
 import { GitHubIcon, GoogleIcon } from "../Icons";
 import { Button, InlineButton } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -85,6 +86,7 @@ export function DesktopSignInStep({
   readonly enabled: boolean;
   readonly children: ReactNode;
 }) {
+  const { deferred: clerkDeferred } = useDeferredElectronClerk();
   const hydrated = useClientSettingsHydrationStatus() === "ready";
   const onboardingDone = useClientSettings((settings) => settings.onboardingCompletedAt) !== null;
   const connectDenied = managedCapabilityDenial(usePrimaryManagedPolicy(), "connect") !== undefined;
@@ -95,6 +97,7 @@ export function DesktopSignInStep({
     !enabled ||
     !isElectron ||
     !hasCloudPublicConfig() ||
+    clerkDeferred ||
     !hydrated ||
     onboardingDone ||
     connectDenied ||
@@ -115,7 +118,7 @@ export function DesktopSignInStep({
   );
 }
 
-// Clerk hooks need the provider, which exists only when Connect is configured.
+// On fresh desktop installs the deferred Clerk provider mounts as a sibling, outside this tree.
 function SignedOutGate({
   onSkip,
   children,

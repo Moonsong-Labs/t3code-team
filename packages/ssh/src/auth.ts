@@ -1,3 +1,4 @@
+import type { DesktopSshHostKeyPromptRequest } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -12,6 +13,15 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { SshPasswordPromptError } from "./errors.ts";
+
+export type SshHostKeyRequest = Omit<DesktopSshHostKeyPromptRequest, "requestId" | "expiresAt">;
+
+export const SshHostKeyPrompt = Context.Reference<{
+  readonly isAvailable: boolean;
+  readonly request: (request: SshHostKeyRequest) => Effect.Effect<boolean, SshPasswordPromptError>;
+}>("@t3tools/ssh/auth/SshHostKeyPrompt", {
+  defaultValue: () => ({ isAvailable: false, request: () => Effect.succeed(false) }),
+});
 
 export interface SshPasswordRequest {
   readonly destination: string;
@@ -224,14 +234,6 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     return baseEnv;
   }
 
-  const platform = yield* HostProcess.Platform;
-  const hostDisplay = input.baseEnv
-    ? input.baseEnv.DISPLAY
-    : yield* Config.String("DISPLAY").pipe(
-        Config.option,
-        Effect.orElseSucceed(() => Option.none<string>()),
-        Effect.map(Option.getOrUndefined),
-      );
   const helperPath =
     input.askpassDirectory === undefined
       ? yield* ensureDefaultSshAskpassHelpers()
@@ -240,13 +242,28 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   const authSecretEnv =
     input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" };
 
+  return { ...(yield* askpassEnvironment(helperPath, input.baseEnv)), ...authSecretEnv };
+});
+
+export const askpassEnvironment = Effect.fn("ssh/auth.askpassEnvironment")(function* (
+  helperPath: string,
+  env?: NodeJS.ProcessEnv,
+) {
+  const baseEnv = { ...env };
+  const platform = yield* HostProcess.Platform;
+  const hostDisplay = env
+    ? env.DISPLAY
+    : yield* Config.String("DISPLAY").pipe(
+        Config.option,
+        Effect.orElseSucceed(() => Option.none<string>()),
+        Effect.map(Option.getOrUndefined),
+      );
   if (platform === "win32") {
     if (!(yield* isWin32OpenSsh())) {
       return {
         ...baseEnv,
         SSH_ASKPASS: helperPath.replace(/\.cjs$/u, ".sh"),
         SSH_ASKPASS_REQUIRE: "force",
-        ...authSecretEnv,
       };
     }
     // Win32-OpenSSH uses a value that starts with a quote as the command line as written; an
@@ -262,7 +279,6 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
       SSH_ASKPASS_REQUIRE: "force",
       ELECTRON_RUN_AS_NODE: "1",
       ...preload,
-      ...authSecretEnv,
     };
   }
 
@@ -270,7 +286,6 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
     ...baseEnv,
     SSH_ASKPASS: helperPath,
     SSH_ASKPASS_REQUIRE: "force",
-    ...authSecretEnv,
     ...(baseEnv.DISPLAY || hostDisplay ? {} : { DISPLAY: "t3code" }),
   };
 });

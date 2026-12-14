@@ -12152,6 +12152,19 @@
   "d1873219f29d35d7": "Try the capture again.",
   "be40f211fbbc30c2": "SSH verification prompt failed.",
   "525b4957642458df": "This SSH verification prompt expired. Try connecting again.",
+  "b35e5e4fd56aaa31": "Copy fingerprint",
+  "27522b2652beb9f6": "Verify SSH host key",
+  "47db9871025c66a3": "Before trusting this host, check the entire fingerprint with your server administrator.",
+  "851462fbedb96620": [
+    "Trusting this host saves its key in your local SSH ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " file."
+  ],
+  "b7252830deff9a36": "Trust host & continue",
   "f76ea65218a25f9f": "SSH verification required",
   "cfbb06329c48922a": [
     "Enter the password or verification code required by",
@@ -22847,8 +22860,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Enter the invite password to join this team.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Personal Team",
   "3805c0e527339847": "user@host or SSH config alias",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

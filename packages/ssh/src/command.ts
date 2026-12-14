@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { SshHostKeyPrompt, buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -43,7 +43,7 @@ export interface RunSshCommandOptions extends SshAuthOptions {
   readonly keepErrorOutputTail?: boolean;
 }
 
-function parseSshConfigOutput(stdout: string): Map<string, string> {
+export function parseSshConfigOutput(stdout: string): Map<string, string> {
   const values = new Map<string, string>();
   for (const line of stdout.split(/\r?\n/u)) {
     const trimmed = line.trim();
@@ -187,9 +187,7 @@ function terminalArg(value: string, platform: NodeJS.Platform): string {
   return platform === "win32" ? `"${value}"` : shellSingleQuote(value);
 }
 
-// ssh prints this for unknown and changed host keys when it cannot ask. The app
-// never answers host key prompts, so the user checks the fingerprint in a terminal.
-function hostKeyVerificationMessage(input: {
+export function hostKeyVerificationMessage(input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly hostSpec: string;
   readonly stderr: string;
@@ -264,7 +262,10 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
         }),
     ),
   );
+  const requireKnownHost =
+    (yield* SshHostKeyPrompt).isAvailable && !input.preHostArgs?.includes("-G");
   const args = [
+    ...(requireKnownHost ? ["-o", "StrictHostKeyChecking=yes"] : []),
     ...baseSshArgs(target, {
       batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
     }),

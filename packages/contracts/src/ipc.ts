@@ -446,6 +446,22 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   remoteServerKind: Schema.optionalKey(Schema.Literals(["external", "managed"])),
 });
 
+export interface DesktopSshHostKeyPromptRequest {
+  readonly requestId: string;
+  readonly destination: string;
+  readonly username: string | null;
+  readonly port: number | null;
+  readonly host: string;
+  readonly algorithm: string;
+  readonly fingerprint: string;
+  readonly expiresAt: string;
+}
+
+export const DesktopSshHostKeyPromptResolutionInputSchema = Schema.Struct({
+  requestId: Schema.String,
+  approved: Schema.Boolean,
+});
+
 export interface DesktopSshPasswordPromptRequest {
   requestId: string;
   destination: string;
@@ -1244,6 +1260,8 @@ export interface DesktopBridge {
     credential: string,
   ) => Promise<AuthAccessTokenResult>;
   fetchSshSessionState: (httpBaseUrl: string, bearerToken: string) => Promise<AuthSessionState>;
+  onSshHostKeyPrompt: (listener: (request: DesktopSshHostKeyPromptRequest) => void) => () => void;
+  resolveSshHostKeyPrompt: (requestId: string, approved: boolean) => Promise<void>;
   onSshPasswordPrompt: (listener: (request: DesktopSshPasswordPromptRequest) => void) => () => void;
   /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;

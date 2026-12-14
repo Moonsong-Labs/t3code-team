@@ -183,6 +183,7 @@ const makePasswordPrompt = (
 export const make = Effect.gen(function* () {
   const manager = yield* SshTunnel.SshEnvironmentManager;
   const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
+  const hostKeys = yield* DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts;
   const runtimeContext = yield* Effect.context<DesktopSshEnvironmentRuntimeServices>();
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
@@ -202,6 +203,11 @@ export const make = Effect.gen(function* () {
       function* (target, ensureOptions) {
         return yield* manager.ensureEnvironment(target, ensureOptions);
       },
+      Effect.provideService(SshAuth.SshHostKeyPrompt, {
+        isAvailable: true,
+        request: (request) =>
+          hostKeys.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
+      }),
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),
     ),

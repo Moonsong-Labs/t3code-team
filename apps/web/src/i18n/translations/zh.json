@@ -11407,6 +11407,19 @@
   "d1873219f29d35d7": "请重试截图。",
   "be40f211fbbc30c2": "SSH 验证提示失败。",
   "525b4957642458df": "此 SSH 验证提示已过期，请重新连接。",
+  "b35e5e4fd56aaa31": "复制指纹",
+  "27522b2652beb9f6": "验证 SSH 主机密钥",
+  "47db9871025c66a3": "信任此主机前，请与服务器管理员核对完整的密钥指纹。",
+  "851462fbedb96620": [
+    "信任此主机后，其密钥将保存到本地 SSH 的 ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " 文件中。"
+  ],
+  "b7252830deff9a36": "信任主机并继续",
   "f76ea65218a25f9f": "需要 SSH 验证",
   "cfbb06329c48922a": [
     "请输入",
@@ -21626,8 +21639,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "请输入邀请密码以加入此团队。",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "个人团队",
   "3805c0e527339847": "user@host 或 SSH 配置别名",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

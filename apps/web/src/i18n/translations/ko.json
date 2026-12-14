@@ -11649,6 +11649,19 @@
   "d1873219f29d35d7": "다시 캡처해 보세요.",
   "be40f211fbbc30c2": "SSH 확인 메시지에 실패했습니다.",
   "525b4957642458df": "이 SSH 확인 요청이 만료되었습니다. 다시 연결해 보세요.",
+  "b35e5e4fd56aaa31": "지문 복사",
+  "27522b2652beb9f6": "SSH 호스트 키 확인",
+  "47db9871025c66a3": "이 호스트를 신뢰하기 전에 서버 관리자와 지문 전체가 일치하는지 확인하세요.",
+  "851462fbedb96620": [
+    "이 호스트를 신뢰하면 호스트 키가 로컬 SSH ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " 파일에 저장됩니다."
+  ],
+  "b7252830deff9a36": "호스트 신뢰 및 계속",
   "f76ea65218a25f9f": "SSH 확인 필요",
   "cfbb06329c48922a": [
     {
@@ -21991,8 +22004,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "이 팀에 참여하려면 초대 비밀번호를 입력하세요.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "개인 팀",
   "3805c0e527339847": "user@host 또는 SSH 설정 별칭",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",

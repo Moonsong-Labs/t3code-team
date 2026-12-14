@@ -12343,6 +12343,19 @@
   "d1873219f29d35d7": "Vuelve a intentar la captura.",
   "be40f211fbbc30c2": "Falló la solicitud de verificación SSH.",
   "525b4957642458df": "Esta solicitud de verificación SSH caducó. Vuelve a intentar conectarte.",
+  "b35e5e4fd56aaa31": "Copiar huella digital",
+  "27522b2652beb9f6": "Verificar la clave del servidor SSH",
+  "47db9871025c66a3": "Antes de confiar en este servidor, verifica la huella digital completa con el administrador del servidor.",
+  "851462fbedb96620": [
+    "Al confiar en este servidor, se guarda su clave en el archivo ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "known_hosts"
+    },
+    " local de SSH."
+  ],
+  "b7252830deff9a36": "Confiar y continuar",
   "f76ea65218a25f9f": "Verificación SSH necesaria",
   "cfbb06329c48922a": [
     "Introduce la contraseña o el código de verificación que pide",
@@ -23123,8 +23136,8 @@
   "1909c082e867eef8": "Enter a team invite token.",
   "e43df7dbc674f54b": "Choose a pseudo with at least 2 characters.",
   "a351e9451f40e30b": "Introduce la contraseña de la invitación para unirte a este equipo.",
-  "313fd0d353dfb925": "Could not join the team.",
   "68a888a53ad73ab4": "Enter a team server URL.",
+  "313fd0d353dfb925": "Could not join the team.",
   "f607a294b664d774": "Equipo personal",
   "3805c0e527339847": "user@host o alias de configuración SSH",
   "ad1be44f01996a9a": "Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...).",
