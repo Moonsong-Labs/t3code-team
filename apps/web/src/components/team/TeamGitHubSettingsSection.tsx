@@ -150,6 +150,7 @@ export function TeamGitHubSettingsSection({
   const [rememberOnDevice, setRememberOnDevice] = useState(() =>
     teamId ? isTeamGitHubShareEnabled(teamId) : true,
   );
+  const [clearingShare, setClearingShare] = useState(false);
   const saveShare = useAtomCommand(teamEnvironment.saveLocalGitHubShare, { reportFailure: false });
   const clearShare = useAtomCommand(teamEnvironment.clearLocalGitHubShare, {
     reportFailure: false,
@@ -183,10 +184,7 @@ export function TeamGitHubSettingsSection({
   );
 
   const isActiveMember = currentMember !== null && currentMember.status === "active";
-  const canConnectMine = canConnectMineScope && isActiveMember;
-  const canDisconnectMine = canDisconnectMineScope && isActiveMember;
-  const canStartOAuth = canStartOAuthScope && isActiveMember;
-  const canStartDeviceFlow = canStartDeviceFlowScope && isActiveMember;
+
   const canManageAutomation =
     canManageAutomationScope && isActiveMember && canManageTeamAutomationGitHub(currentMember.role);
   const canClearAutomation =
@@ -320,6 +318,13 @@ export function TeamGitHubSettingsSection({
   const [activeDeviceFlow, setActiveDeviceFlow] = useState<TeamStartGitHubDeviceFlowResult | null>(
     null,
   );
+  const changingPat =
+    canRemember &&
+    (savingMine || disconnectingMine || startingOAuth || startingDeviceFlow || clearingShare);
+  const canConnectMine = canConnectMineScope && isActiveMember && !changingPat;
+  const canDisconnectMine = canDisconnectMineScope && isActiveMember && !changingPat;
+  const canStartOAuth = canStartOAuthScope && isActiveMember && !changingPat;
+  const canStartDeviceFlow = canStartDeviceFlowScope && isActiveMember && !changingPat;
   const devicePollAbortRef = useRef<AbortController | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts any active RFC 8628 device-flow poll timer when the settings section unmounts.
@@ -507,12 +512,22 @@ export function TeamGitHubSettingsSection({
     }
   };
 
-  const disableRememberedShare = async () => {
-    if (!canRemember || !teamId) return;
+  const clearRememberedPat = async () => {
+    if (!teamId) return;
+    // Block reconnects until the old secret is gone. Clearing a PAT isn't an opt-out for the next one.
+    const rememberNextPat = isTeamGitHubShareEnabled(teamId);
     cancelPendingTeamGitHubShare(teamId);
-    setRememberOnDevice(false);
-    if (canSaveShare && localEnvironmentId) {
-      const cleared = await clearShare({ environmentId: localEnvironmentId, input: { teamId } });
+    if (!canRemember || !canSaveShare || !localEnvironmentId) {
+      setRememberOnDevice(false);
+      return;
+    }
+    setClearingShare(true);
+    const cleared = await clearShare({ environmentId: localEnvironmentId, input: { teamId } });
+    setClearingShare(false);
+    if (cleared._tag === "Success" && rememberNextPat) {
+      setTeamGitHubShareEnabled(teamId, true);
+    } else {
+      setRememberOnDevice(false);
       if (cleared._tag === "Failure")
         reportError(
           gt`Could not disable GitHub auto-share on this device`,
@@ -539,7 +554,7 @@ export function TeamGitHubSettingsSection({
     });
     setStartingOAuth(false);
     if (result._tag === "Success") {
-      await disableRememberedShare();
+      if (canRemember) await clearRememberedPat();
       const authorizeUrl = result.value.authorizeUrl;
       setOAuthConfirmationCode("");
       setPendingOAuth({
@@ -633,7 +648,7 @@ export function TeamGitHubSettingsSection({
     const flow = result.value;
     setActiveDeviceFlow(flow);
     const abortController = new AbortController();
-    await disableRememberedShare();
+    if (canRemember) await clearRememberedPat();
     devicePollAbortRef.current = abortController;
 
     void (async () => {
@@ -713,6 +728,7 @@ export function TeamGitHubSettingsSection({
 
   const handleConnectMyGitHub = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!canConnectMine) return;
     const token = myTokenInput.trim();
     if (token.length === 0) {
       reportError(
@@ -732,7 +748,6 @@ export function TeamGitHubSettingsSection({
         ...(myGitEmailInput.trim().length > 0 ? { githubEmail: myGitEmailInput.trim() } : {}),
       },
     });
-    setSavingMine(false);
     if (result._tag === "Success") {
       if (canRemember && canSaveShare && rememberOnDevice && localEnvironmentId && teamId) {
         const saved = await saveShare({
@@ -754,6 +769,7 @@ export function TeamGitHubSettingsSection({
             squashAtomCommandFailure(saved),
           );
       }
+      setSavingMine(false);
       setMyTokenInput("");
       setPendingOAuth(null);
       stopDevicePolling();
@@ -765,6 +781,7 @@ export function TeamGitHubSettingsSection({
       });
       return;
     }
+    setSavingMine(false);
     if (!isAtomCommandInterrupted(result)) {
       reportError(gt`Could not connect GitHub`, squashAtomCommandFailure(result));
     }
@@ -779,10 +796,8 @@ export function TeamGitHubSettingsSection({
     );
     if (!confirmed) return;
 
-    if (teamId) cancelPendingTeamGitHubShare(teamId);
-    setRememberOnDevice(false);
     // Local storage cleanup must never delay revoking the credential on the shared server.
-    void disableRememberedShare();
+    void clearRememberedPat();
     setDisconnectingMine(true);
     stopDevicePolling();
     setActiveDeviceFlow(null);
@@ -942,20 +957,11 @@ export function TeamGitHubSettingsSection({
             <label className="flex items-center gap-2 text-sm">
               <Switch
                 checked={rememberOnDevice}
+                disabled={changingPat}
                 onCheckedChange={(checked) => {
                   setRememberOnDevice(checked);
                   if (teamId) setTeamGitHubShareEnabled(teamId, checked);
-                  if (!checked && localEnvironmentId && teamId)
-                    void clearShare({ environmentId: localEnvironmentId, input: { teamId } }).then(
-                      (result) => {
-                        if (result._tag === "Success") cancelPendingTeamGitHubShare(teamId);
-                        if (result._tag === "Failure")
-                          reportError(
-                            gt`Could not disable GitHub auto-share on this device`,
-                            squashAtomCommandFailure(result),
-                          );
-                      },
-                    );
+                  if (!checked) void clearRememberedPat();
                 }}
               />
               <span>

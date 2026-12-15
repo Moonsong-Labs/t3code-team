@@ -57,62 +57,76 @@ vi.mock(import("~/state/use-atom-command"), () => ({
 }));
 
 describe("desktop GitHub disconnect", () => {
-  it("revokes the live share even when local cleanup fails and keeps auto-share disabled", async () => {
-    mocks.clear.mockReset().mockResolvedValue({
-      _tag: "Failure",
-      cause: Cause.fail(new Error("Local backend unavailable")),
-    });
-    mocks.disconnect.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
-    mocks.listGitHubRepositories
-      .mockReset()
-      .mockResolvedValue({ _tag: "Success", value: { repositories: [] } });
-    setTeamGitHubShareEnabled("team", true);
-    const member = {
-      id: TeamMemberId.make("alice"),
-      teamId: TeamId.make("team"),
-      pseudo: TeamPseudo.make("alice"),
-      role: "regular" as const,
-      status: "active" as const,
-      createdAt: "2026-12-03T00:00:00.000Z",
-      updatedAt: "2026-12-03T00:00:00.000Z",
-    };
-    await using screen = await render(
-      <TeamGitHubSettingsSection
-        memberOnly
-        singleAccountMode
-        teamId="team"
-        environmentId={EnvironmentId.make("shared")}
-        serverBaseUrl="https://team.example"
-        currentMember={member}
-        memberById={new Map([[member.id, member]])}
-        automationGitHubIdentity={null}
-        githubAppConfig={null}
-        myGitHubIdentity={{
-          authMethod: "pat",
-          githubLogin: "alice",
-          githubName: null,
-          githubEmail: null,
-          apiBaseUrl: "https://api.github.com",
-          connectedAt: member.createdAt,
-          updatedAt: member.updatedAt,
-          ephemeral: true,
-        }}
-      />,
-    );
-    await screen.getByTestId("team-my-github-disconnect").click();
-    await vi.waitFor(() =>
-      expect(mocks.disconnect).toHaveBeenCalledExactlyOnceWith({
-        environmentId: "shared",
-        input: {},
-      }),
-    );
-    expect(mocks.clear).toHaveBeenCalledExactlyOnceWith({
-      environmentId: "local",
-      input: { teamId: "team" },
-    });
-    expect(isTeamGitHubShareEnabled("team")).toBe(false);
-    setTeamGitHubShareEnabled("team", true);
-  });
+  it.each(["default", "opted out", "failed cleanup"] as const)(
+    "revokes the live PAT immediately and preserves the preference on successful cleanup (%s)",
+    async (scenario) => {
+      const cleanup = Promise.withResolvers<unknown>();
+      mocks.clear.mockReset().mockReturnValue(cleanup.promise);
+      mocks.disconnect.mockReset().mockResolvedValue({ _tag: "Success", value: {} });
+      mocks.listGitHubRepositories
+        .mockReset()
+        .mockResolvedValue({ _tag: "Success", value: { repositories: [] } });
+      const teamId = `pro-${scenario}`;
+      if (scenario === "opted out") setTeamGitHubShareEnabled(teamId, false);
+      const member = {
+        id: TeamMemberId.make("alice"),
+        teamId: TeamId.make(teamId),
+        pseudo: TeamPseudo.make("alice"),
+        role: "regular" as const,
+        status: "active" as const,
+        createdAt: "2026-12-03T00:00:00.000Z",
+        updatedAt: "2026-12-03T00:00:00.000Z",
+      };
+      await using screen = await render(
+        <TeamGitHubSettingsSection
+          singleAccountMode
+          teamId={teamId}
+          environmentId={EnvironmentId.make("shared")}
+          serverBaseUrl="https://team.example"
+          currentMember={member}
+          memberById={new Map([[member.id, member]])}
+          automationGitHubIdentity={null}
+          githubAppConfig={null}
+          myGitHubIdentity={{
+            authMethod: "pat",
+            githubLogin: "alice",
+            githubName: null,
+            githubEmail: null,
+            apiBaseUrl: "https://api.github.com",
+            connectedAt: member.createdAt,
+            updatedAt: member.updatedAt,
+            ephemeral: true,
+          }}
+        />,
+      );
+      const remember = screen.getByRole("switch", { name: /Remember my PAT/ });
+      if (scenario === "opted out") await expect.element(remember).not.toBeChecked();
+      else await expect.element(remember).toBeChecked();
+      await screen.getByTestId("team-my-github-disconnect").click();
+      await vi.waitFor(() =>
+        expect(mocks.disconnect).toHaveBeenCalledExactlyOnceWith({
+          environmentId: "shared",
+          input: {},
+        }),
+      );
+      expect(mocks.clear).toHaveBeenCalledExactlyOnceWith({
+        environmentId: "local",
+        input: { teamId },
+      });
+      await expect.element(remember).toBeDisabled();
+      expect(isTeamGitHubShareEnabled(teamId)).toBe(false);
+      cleanup.resolve(
+        scenario === "failed cleanup"
+          ? { _tag: "Failure", cause: Cause.fail(new Error("Local backend unavailable")) }
+          : { _tag: "Success" },
+      );
+      await expect.element(remember).toBeEnabled();
+      expect(isTeamGitHubShareEnabled(teamId)).toBe(scenario === "default");
+      if (scenario === "default") await expect.element(remember).toBeChecked();
+      else await expect.element(remember).not.toBeChecked();
+      setTeamGitHubShareEnabled(teamId, true);
+    },
+  );
 
   it("shows inferred multi-org repositories in the token setup guide, supports classic PAT detection, and warns when classic repo scope is missing", async () => {
     mocks.listGitHubRepositories.mockReset().mockResolvedValue({
