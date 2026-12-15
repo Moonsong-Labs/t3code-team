@@ -1,4 +1,8 @@
-import { overlayTeamThreadSnooze, resolveTeamThreadSnoozeEligibility } from "../team/threadSnooze";
+import {
+  applyTeamThreadOverlay,
+  resolveTeamThreadOverlay,
+  resolveTeamThreadSnoozeEligibility,
+} from "../team/threadSnooze";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import {
@@ -593,18 +597,31 @@ export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 // Only this row follows the streaming shell. Member visits, pins and snoozes
 // arrive on the team stream independently of shell updates.
 function useLiveSidebarThread(arranged: SidebarThreadSummary) {
-  const live = useThreadShell(scopeThreadRef(arranged.environmentId, arranged.id));
   const teamLocation = useTeamThreadLocation(arranged.environmentId, arranged.id);
   // Private threads on a personal team have member visits but no team attribution.
   const direct = useTeamEnvironmentState(teamLocation === null ? arranged.environmentId : null);
-  const thread =
-    live === null
-      ? arranged
-      : overlayTeamThreadSnooze(live, teamLocation?.teamState ?? direct, {
-          overlayVisit:
-            teamLocation === null || teamLocation.teamEnvironmentId === live.environmentId,
-        });
+  const overlay = resolveTeamThreadOverlay(arranged, teamLocation?.teamState ?? direct, {
+    overlayVisit:
+      teamLocation === null || teamLocation.teamEnvironmentId === arranged.environmentId,
+  });
+  const thread = useLiveThreadWithOverlay(arranged, overlay) ?? arranged;
   return { thread, teamLocation };
+}
+
+// Keep the compiler's cache keyed by this row's values. A fresh shell resets
+// the snooze clock and renders the row twice, even on another member's update.
+function useLiveThreadWithOverlay(
+  arranged: SidebarThreadSummary,
+  overlay: ReturnType<typeof resolveTeamThreadOverlay>,
+) {
+  const pin = overlay?.pin;
+  const snooze = overlay?.snooze;
+  const visitedAt = overlay?.visitedAt;
+  const hasTeam = overlay !== null;
+  const live = useThreadShell(scopeThreadRef(arranged.environmentId, arranged.id));
+  return live === null || !hasTeam
+    ? live
+    : applyTeamThreadOverlay(live, { pin, snooze, visitedAt });
 }
 
 // Takes the row's props rather than a render function: a closure from the

@@ -199,6 +199,10 @@ describe("sidebar numbered jumps", () => {
       routeDraftId: null,
       routeThreadRef: threadRef,
     });
+    stack.defer(() => {
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
     const draftId = DraftId.make("unsent-draft");
     initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
       threadId: ThreadId.make("unsent-draft-thread"),
