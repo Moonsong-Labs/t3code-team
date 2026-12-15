@@ -22,12 +22,23 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  TeamId,
+  TeamMemberId,
+  TeamPseudo,
+  TeamViewId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  applyTeamStreamEvent,
+  EMPTY_TEAM_ENVIRONMENT_STATE,
+  type TeamEnvironmentState,
+} from "@t3tools/client-runtime/team";
+import { teamEnvironment } from "../state/team";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -46,6 +57,7 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShells,
+  useThreadShell,
   useServerConfigs,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
@@ -187,6 +199,10 @@ describe("sidebar numbered jumps", () => {
       routeDraftId: null,
       routeThreadRef: threadRef,
     });
+    stack.defer(() => {
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useHandleNewThread).mockReset();
+    });
     const draftId = DraftId.make("unsent-draft");
     initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
       threadId: ThreadId.make("unsent-draft-thread"),
@@ -232,6 +248,79 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it.each(["professional", "personal"] as const)(
+  "clears Done on a %s team member visit without a shell update",
+  async (teamType) => {
+    using stack = new DisposableStack();
+    const proj = project("web");
+    const startedAt = "2026-12-15T18:00:00.000Z";
+    const completedAt = "2026-12-15T18:01:00.000Z";
+    const thread: EnvironmentThreadShell = {
+      ...threadShell(proj.id, 0),
+      lastVisitedAt: startedAt,
+      latestRun: {
+        runId: RunId.make("run-0"),
+        status: "completed",
+        requestedAt: startedAt,
+        startedAt,
+        completedAt,
+        assistantMessageId: null,
+      },
+    };
+    const teamId = TeamId.make("team");
+    const memberId = TeamMemberId.make("member");
+    const teamState: TeamEnvironmentState = {
+      ...EMPTY_TEAM_ENVIRONMENT_STATE,
+      team: {
+        id: teamId,
+        name: "Team",
+        teamType,
+        creatorMemberId: memberId,
+        defaultViewId: TeamViewId.make("view"),
+        createdAt: startedAt,
+        updatedAt: startedAt,
+      },
+      currentMember: {
+        id: memberId,
+        teamId,
+        pseudo: TeamPseudo.make("alice"),
+        role: "owner",
+        status: "active",
+        createdAt: startedAt,
+        updatedAt: startedAt,
+      },
+    };
+    const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
+    const state = Atom.make(AsyncResult.success(teamState));
+    using _team = vi.spyOn(teamEnvironment, "state").mockReturnValue(state);
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadShell).mockReturnValue(thread);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadShell).mockReset();
+    });
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      </RegistryContext>,
+    );
+    const done = screen.getByText("Done", { exact: true });
+    await expect.element(done).toBeVisible();
+    const visited = applyTeamStreamEvent(teamState, {
+      version: 1,
+      type: "threadVisitUpdated",
+      payload: { memberId, threadId: thread.id, lastVisitedAt: completedAt },
+    });
+    await act(() => registry.set(state, AsyncResult.success(visited)));
+    await expect.element(screen.getByText(thread.title).first()).toBeVisible();
+    await expect.element(done).not.toBeInTheDocument();
+  },
+);
 
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads

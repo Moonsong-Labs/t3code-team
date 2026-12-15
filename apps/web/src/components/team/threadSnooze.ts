@@ -54,8 +54,16 @@ export function overlayTeamThreadSnooze<T extends { readonly id: ThreadId }>(
   teamState: TeamEnvironmentState | null | undefined,
   options?: { readonly overlayVisit?: boolean },
 ): T {
-  if (teamState?.team == null) return thread;
-  const snooze = teamState.snoozedByThreadId.get(thread.id);
+  const overlay = resolveTeamThreadOverlay(thread, teamState, options);
+  return overlay === null ? thread : applyTeamThreadOverlay(thread, overlay);
+}
+
+export function resolveTeamThreadOverlay(
+  thread: { readonly id: ThreadId },
+  teamState: TeamEnvironmentState | null | undefined,
+  options?: { readonly overlayVisit?: boolean },
+) {
+  if (teamState?.team == null) return null;
   const attribution = teamState.attributionByThreadId.get(thread.id);
   const isCorrelatedLocalThread =
     "environmentId" in thread &&
@@ -66,11 +74,22 @@ export function overlayTeamThreadSnooze<T extends { readonly id: ThreadId }>(
       ? undefined
       : teamState.visitedByThreadId.get(thread.id);
   return {
+    pin: teamState.pinnedByThreadId.get(thread.id),
+    snooze: teamState.snoozedByThreadId.get(thread.id),
+    visitedAt,
+  };
+}
+
+export function applyTeamThreadOverlay<T extends { readonly id: ThreadId }>(
+  thread: T,
+  { pin, snooze, visitedAt }: NonNullable<ReturnType<typeof resolveTeamThreadOverlay>>,
+): T {
+  return {
     ...thread,
-    ...(teamState.pinnedByThreadId.has(thread.id) ? { settledOverride: null } : {}),
+    ...(pin !== undefined ? { settledOverride: null } : {}),
     ...(visitedAt !== undefined ? { lastVisitedAt: visitedAt } : {}),
-    pinnedAt: teamState.pinnedByThreadId.get(thread.id)?.pinnedAt ?? null,
-    pinOrderKey: teamState.pinnedByThreadId.get(thread.id)?.pinOrderKey ?? null,
+    pinnedAt: pin?.pinnedAt ?? null,
+    pinOrderKey: pin?.pinOrderKey ?? null,
     snoozedUntil: snooze?.snoozedUntil ?? null,
     snoozedAt: snooze?.snoozedAt ?? null,
     lastSnoozeWakeAt: snooze?.lastSnoozeWakeAt ?? null,
