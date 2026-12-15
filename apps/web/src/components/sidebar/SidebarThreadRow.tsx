@@ -1,7 +1,12 @@
-import { resolveTeamThreadSnoozeEligibility } from "../team/threadSnooze";
+import { overlayTeamThreadSnooze, resolveTeamThreadSnoozeEligibility } from "../team/threadSnooze";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
-import { readTeamThreadPostPermission, teamEnvironment, useTeamThreadLocation } from "~/state/team";
+import {
+  readTeamThreadPostPermission,
+  teamEnvironment,
+  useTeamEnvironmentState,
+  useTeamThreadLocation,
+} from "~/state/team";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
@@ -585,6 +590,23 @@ export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
+// Only this row follows the streaming shell. Member visits, pins and snoozes
+// arrive on the team stream independently of shell updates.
+function useLiveSidebarThread(arranged: SidebarThreadSummary) {
+  const live = useThreadShell(scopeThreadRef(arranged.environmentId, arranged.id));
+  const teamLocation = useTeamThreadLocation(arranged.environmentId, arranged.id);
+  // Private threads on a personal team have member visits but no team attribution.
+  const direct = useTeamEnvironmentState(teamLocation === null ? arranged.environmentId : null);
+  const thread =
+    live === null
+      ? arranged
+      : overlayTeamThreadSnooze(live, teamLocation?.teamState ?? direct, {
+          overlayVisit:
+            teamLocation === null || teamLocation.teamEnvironmentId === live.environmentId,
+        });
+  return { thread, teamLocation };
+}
+
 // Takes the row's props rather than a render function: a closure from the
 // sidebar body is new on every sidebar render, which rebuilt the bag and
 // re-rendered every memoized row with it.
@@ -600,14 +622,14 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const teamPinLocation = useTeamThreadLocation(rowProps.thread.environmentId, rowProps.thread.id);
+  const { thread: liveThread, teamLocation } = useLiveSidebarThread(rowProps.thread);
   const teamPinPermitted = useAtomValue(
-    teamEnvironment.pinThread.permissionAtom(teamPinLocation?.teamEnvironmentId ?? null),
+    teamEnvironment.pinThread.permissionAtom(teamLocation?.teamEnvironmentId ?? null),
   );
   const canPinThread =
-    teamPinLocation === null
+    teamLocation === null
       ? canOperateThread
-      : teamPinLocation.teamState.currentMember?.status === "active" && teamPinPermitted;
+      : teamLocation.teamState.currentMember?.status === "active" && teamPinPermitted;
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
@@ -627,18 +649,8 @@ export function SortableThreadRow(
     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
     isDragging: isDragging && !contextDrag,
   };
-  // The sidebar arranges rows from quiet shells, which hold still while a
-  // thread streams; reading the live shell here re-renders only this row.
-  const liveThread = useThreadShell(
-    scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id),
-  );
   // A runtime on the arranged copy but not the run-less live shell is the list's launch overlay.
-  const thread =
-    liveThread === null
-      ? rowProps.thread
-      : rowProps.thread.runtime !== null
-        ? asLaunchingThread(liveThread)
-        : liveThread;
+  const thread = rowProps.thread.runtime !== null ? asLaunchingThread(liveThread) : liveThread;
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
@@ -2341,10 +2353,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
   const messages = useMessages();
-  const thread =
-    useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const { thread, teamLocation } = useLiveSidebarThread(props.thread);
   const creatorPseudo = useTeamThreadCreatorPseudo(thread.environmentId, thread.id);
-  const teamLocation = useTeamThreadLocation(thread.environmentId, thread.id);
   const allowUnreadIndicators = isTeamThreadUnreadIndicatorEligible({
     teamState: teamLocation?.teamState,
     threadId: thread.id,
