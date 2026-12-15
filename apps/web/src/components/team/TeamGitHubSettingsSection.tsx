@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -71,6 +72,15 @@ import {
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 
 const GITHUB_OAUTH_CALLBACK_PATH = "/api/team/github/oauth/callback";
+
+// Settings and onboarding can remount while the local backend is still saving or clearing a PAT.
+const memberGitHubActionAtom = Atom.family((_key: string) =>
+  Atom.make<"save" | "disconnect" | "oauth" | "device" | null>(null).pipe(Atom.keepAlive),
+);
+const clearingShareAtom = Atom.family((_teamId: string) => Atom.make(false).pipe(Atom.keepAlive));
+const rememberPatAtom = Atom.family((teamId: string) =>
+  Atom.make(teamId ? isTeamGitHubShareEnabled(teamId) : true).pipe(Atom.keepAlive),
+);
 
 function formatAuthMethodBadge(
   method: TeamGitHubAuthMethod,
@@ -147,10 +157,8 @@ export function TeamGitHubSettingsSection({
     localTeamState?.team == null &&
     singleAccountMode &&
     teamId !== undefined;
-  const [rememberOnDevice, setRememberOnDevice] = useState(() =>
-    teamId ? isTeamGitHubShareEnabled(teamId) : true,
-  );
-  const [clearingShare, setClearingShare] = useState(false);
+  const [rememberOnDevice, setRememberOnDevice] = useAtom(rememberPatAtom(teamId ?? ""));
+  const [clearingShare, setClearingShare] = useAtom(clearingShareAtom(teamId ?? ""));
   const saveShare = useAtomCommand(teamEnvironment.saveLocalGitHubShare, { reportFailure: false });
   const clearShare = useAtomCommand(teamEnvironment.clearLocalGitHubShare, {
     reportFailure: false,
@@ -302,11 +310,12 @@ export function TeamGitHubSettingsSection({
   const [showMyAuthorOverrides, setShowMyAuthorOverrides] = useState(false);
   const [showMyPatSection, setShowMyPatSection] = useState(false);
   const [showMyEnterpriseApi, setShowMyEnterpriseApi] = useState(false);
-  const [savingMine, setSavingMine] = useState(false);
-  const [disconnectingMine, setDisconnectingMine] = useState(false);
+  const [action, setAction] = useAtom(memberGitHubActionAtom(teamId ?? environmentId));
+  const savingMine = action === "save";
+  const disconnectingMine = action === "disconnect";
 
   // Member OAuth & Device flow state
-  const [startingOAuth, setStartingOAuth] = useState(false);
+  const startingOAuth = action === "oauth";
   const [completingOAuth, setCompletingOAuth] = useState(false);
   const [oauthConfirmationCode, setOAuthConfirmationCode] = useState("");
   const [pendingOAuth, setPendingOAuth] = useState<{
@@ -314,13 +323,11 @@ export function TeamGitHubSettingsSection({
     readonly state: string;
     readonly connectedUpdatedAtBefore: string | null;
   } | null>(null);
-  const [startingDeviceFlow, setStartingDeviceFlow] = useState(false);
+  const startingDeviceFlow = action === "device";
   const [activeDeviceFlow, setActiveDeviceFlow] = useState<TeamStartGitHubDeviceFlowResult | null>(
     null,
   );
-  const changingPat =
-    canRemember &&
-    (savingMine || disconnectingMine || startingOAuth || startingDeviceFlow || clearingShare);
+  const changingPat = action !== null || clearingShare;
   const canConnectMine = canConnectMineScope && isActiveMember && !changingPat;
   const canDisconnectMine = canDisconnectMineScope && isActiveMember && !changingPat;
   const canStartOAuth = canStartOAuthScope && isActiveMember && !changingPat;
@@ -513,7 +520,7 @@ export function TeamGitHubSettingsSection({
   };
 
   const clearRememberedPat = async () => {
-    if (!teamId) return;
+    if (!isElectron || !singleAccountMode || !teamId) return;
     // Block reconnects until the old secret is gone. Clearing a PAT isn't an opt-out for the next one.
     const rememberNextPat = isTeamGitHubShareEnabled(teamId);
     cancelPendingTeamGitHubShare(teamId);
@@ -523,21 +530,19 @@ export function TeamGitHubSettingsSection({
     }
     setClearingShare(true);
     const cleared = await clearShare({ environmentId: localEnvironmentId, input: { teamId } });
+    const enabled = cleared._tag === "Success" && rememberNextPat;
+    if (enabled) setTeamGitHubShareEnabled(teamId, true);
+    setRememberOnDevice(enabled);
     setClearingShare(false);
-    if (cleared._tag === "Success" && rememberNextPat) {
-      setTeamGitHubShareEnabled(teamId, true);
-    } else {
-      setRememberOnDevice(false);
-      if (cleared._tag === "Failure")
-        reportError(
-          gt`Could not disable GitHub auto-share on this device`,
-          squashAtomCommandFailure(cleared),
-        );
-    }
+    if (cleared._tag === "Failure")
+      reportError(
+        gt`Could not disable GitHub auto-share on this device`,
+        squashAtomCommandFailure(cleared),
+      );
   };
 
   const handleStartBrowserOAuth = async () => {
-    setStartingOAuth(true);
+    setAction("oauth");
     // Reserve a browser tab synchronously before awaiting the RPC so browsers do not block the popup.
     const pendingWindow =
       typeof window !== "undefined" && !window.desktopBridge ? window.open("", "_blank") : null;
@@ -552,9 +557,9 @@ export function TeamGitHubSettingsSection({
         ...(myGitEmailInput.trim().length > 0 ? { githubEmail: myGitEmailInput.trim() } : {}),
       },
     });
-    setStartingOAuth(false);
+    setAction(null);
     if (result._tag === "Success") {
-      if (canRemember) await clearRememberedPat();
+      await clearRememberedPat();
       const authorizeUrl = result.value.authorizeUrl;
       setOAuthConfirmationCode("");
       setPendingOAuth({
@@ -630,7 +635,7 @@ export function TeamGitHubSettingsSection({
 
   const handleStartDeviceFlow = async () => {
     stopDevicePolling();
-    setStartingDeviceFlow(true);
+    setAction("device");
     const result = await runStartGitHubDeviceFlow({
       environmentId,
       input: {
@@ -638,7 +643,7 @@ export function TeamGitHubSettingsSection({
         ...(myGitEmailInput.trim().length > 0 ? { githubEmail: myGitEmailInput.trim() } : {}),
       },
     });
-    setStartingDeviceFlow(false);
+    setAction(null);
     if (result._tag !== "Success") {
       if (!isAtomCommandInterrupted(result)) {
         reportError(gt`Could not start GitHub device sign-in`, squashAtomCommandFailure(result));
@@ -648,7 +653,7 @@ export function TeamGitHubSettingsSection({
     const flow = result.value;
     setActiveDeviceFlow(flow);
     const abortController = new AbortController();
-    if (canRemember) await clearRememberedPat();
+    await clearRememberedPat();
     devicePollAbortRef.current = abortController;
 
     void (async () => {
@@ -737,7 +742,7 @@ export function TeamGitHubSettingsSection({
       );
       return;
     }
-    setSavingMine(true);
+    setAction("save");
     const result = await runConnectMyGitHub({
       environmentId,
       input: {
@@ -769,7 +774,7 @@ export function TeamGitHubSettingsSection({
             squashAtomCommandFailure(saved),
           );
       }
-      setSavingMine(false);
+      setAction(null);
       setMyTokenInput("");
       setPendingOAuth(null);
       stopDevicePolling();
@@ -781,7 +786,7 @@ export function TeamGitHubSettingsSection({
       });
       return;
     }
-    setSavingMine(false);
+    setAction(null);
     if (!isAtomCommandInterrupted(result)) {
       reportError(gt`Could not connect GitHub`, squashAtomCommandFailure(result));
     }
@@ -798,7 +803,7 @@ export function TeamGitHubSettingsSection({
 
     // Local storage cleanup must never delay revoking the credential on the shared server.
     void clearRememberedPat();
-    setDisconnectingMine(true);
+    setAction("disconnect");
     stopDevicePolling();
     setActiveDeviceFlow(null);
     setPendingOAuth(null);
@@ -806,7 +811,7 @@ export function TeamGitHubSettingsSection({
       environmentId,
       input: {},
     });
-    setDisconnectingMine(false);
+    setAction(null);
     if (result._tag === "Success") {
       setMyTokenInput("");
       setMyApiBaseUrlInput("");

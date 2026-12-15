@@ -1,7 +1,7 @@
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { EnvironmentId, TeamId, TeamMemberId, TeamPseudo } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { TeamGitHubSettingsSection } from "./TeamGitHubSettingsSection";
 import { isTeamGitHubShareEnabled, setTeamGitHubShareEnabled } from "./TeamGitHubShareCoordinator";
@@ -67,6 +67,7 @@ describe("desktop GitHub disconnect", () => {
         .mockReset()
         .mockResolvedValue({ _tag: "Success", value: { repositories: [] } });
       const teamId = `pro-${scenario}`;
+      onTestFinished(() => setTeamGitHubShareEnabled(teamId, true));
       if (scenario === "opted out") setTeamGitHubShareEnabled(teamId, false);
       const member = {
         id: TeamMemberId.make("alice"),
@@ -77,7 +78,7 @@ describe("desktop GitHub disconnect", () => {
         createdAt: "2026-12-03T00:00:00.000Z",
         updatedAt: "2026-12-03T00:00:00.000Z",
       };
-      await using screen = await render(
+      const section = (
         <TeamGitHubSettingsSection
           singleAccountMode
           teamId={teamId}
@@ -97,8 +98,9 @@ describe("desktop GitHub disconnect", () => {
             updatedAt: member.updatedAt,
             ephemeral: true,
           }}
-        />,
+        />
       );
+      await using screen = await render(section);
       const remember = screen.getByRole("switch", { name: /Remember my PAT/ });
       if (scenario === "opted out") await expect.element(remember).not.toBeChecked();
       else await expect.element(remember).toBeChecked();
@@ -113,7 +115,10 @@ describe("desktop GitHub disconnect", () => {
         environmentId: "local",
         input: { teamId },
       });
+      await screen.rerender(<div />);
+      await screen.rerender(section);
       await expect.element(remember).toBeDisabled();
+      await expect.element(screen.getByTestId("team-my-github-disconnect")).toBeDisabled();
       expect(isTeamGitHubShareEnabled(teamId)).toBe(false);
       cleanup.resolve(
         scenario === "failed cleanup"
@@ -124,7 +129,6 @@ describe("desktop GitHub disconnect", () => {
       expect(isTeamGitHubShareEnabled(teamId)).toBe(scenario === "default");
       if (scenario === "default") await expect.element(remember).toBeChecked();
       else await expect.element(remember).not.toBeChecked();
-      setTeamGitHubShareEnabled(teamId, true);
     },
   );
 
