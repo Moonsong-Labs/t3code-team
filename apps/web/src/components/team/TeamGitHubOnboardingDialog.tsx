@@ -30,7 +30,8 @@ export function TeamGitHubOnboardingDialog() {
   const usage = useClientSettings();
   const workspaces = useWorkspaceTeams();
   const pendingJoin = useAtomValue(teamJoinDialogRequestAtom);
-  const needsGitHub = state.myGitHubIdentity === null;
+  const needsGitHub =
+    state.myGitHubIdentity === null || state.myGitHubIdentity.needsReconnect === true;
   const codexOnboardingOptional =
     state.singleAccountMode === true &&
     state.team?.allowMemberCodexLogin === true &&

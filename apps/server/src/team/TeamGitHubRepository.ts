@@ -1444,6 +1444,16 @@ const make = Effect.gen(function* () {
             : {}),
         };
         shares.set(sessionId, next);
+        const existingSecret = ephemeralSecrets.get(input.expectedSecretKey);
+        if (existingSecret !== undefined) {
+          ephemeralSecrets.set(input.expectedSecretKey, {
+            ...existingSecret,
+            apiBaseUrl: input.apiBaseUrl,
+            githubLogin: input.githubLogin,
+            githubName: input.githubName,
+            githubEmail: input.githubEmail,
+          });
+        }
         return Option.some({
           record: next,
           isCurrentShare: currentShare(input.memberId)?.secretKey === input.expectedSecretKey,

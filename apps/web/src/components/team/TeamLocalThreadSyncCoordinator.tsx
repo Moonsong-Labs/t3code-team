@@ -841,9 +841,10 @@ export function TeamLocalThreadSyncCoordinator() {
           return;
         }
       }
+      const inFlightKey = `${fingerprint}\0${canPersistSettledDetail ? "1" : "0"}`;
       const inFlightFingerprint = syncInFlightFingerprintByKeyRef.current.get(syncKey);
       if (inFlightFingerprint !== undefined) {
-        if (inFlightFingerprint !== fingerprint) {
+        if (inFlightFingerprint !== inFlightKey) {
           pendingRetryByKeyRef.current.set(syncKey, entry);
         }
         return;
@@ -853,7 +854,7 @@ export function TeamLocalThreadSyncCoordinator() {
         clearTimeout(existingTimer);
         retryTimerByKeyRef.current.delete(syncKey);
       }
-      syncInFlightFingerprintByKeyRef.current.set(syncKey, fingerprint);
+      syncInFlightFingerprintByKeyRef.current.set(syncKey, inFlightKey);
       pendingRetryByKeyRef.current.delete(syncKey);
       let shouldRelease = false;
       void syncLocalThread({

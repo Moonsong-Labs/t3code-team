@@ -15540,8 +15540,14 @@ const make = Effect.gen(function* () {
         const existingSecret = yield* githubRepo.readEphemeralSecret(
           existingCurrent.value.secretKey,
         );
+        const requestedApiBaseUrl = yield* TeamGitHubRepository.normalizeGitHubApiBaseUrl(
+          input.payload.apiBaseUrl ?? null,
+        ).pipe(Effect.orElseSucceed(() => null));
         existingHealthyHasDifferentCredential =
-          existingSecret === null || existingSecret.accessToken !== trimmedToken;
+          existingSecret === null ||
+          existingSecret.accessToken !== trimmedToken ||
+          existingSecret.authMethod !== authMethod ||
+          (requestedApiBaseUrl !== null && existingSecret.apiBaseUrl !== requestedApiBaseUrl);
       }
     }
     const optimisticVerify =
@@ -15747,20 +15753,6 @@ const make = Effect.gen(function* () {
                   return;
                 }
                 const { record: updated, isCurrentShare } = updatedOpt.value;
-                yield* TeamGitHubRepository.writeTeamGitHubSecret(
-                  secrets,
-                  secretKey,
-                  {
-                    authMethod,
-                    accessToken: trimmedToken,
-                    apiBaseUrl: verifiedLive.apiBaseUrl,
-                    githubLogin: verifiedLive.githubLogin,
-                    githubName: verifiedLive.githubName,
-                    githubEmail: verifiedLive.githubEmail,
-                  },
-                  Option.getOrUndefined(githubRepositoryOption),
-                  input.sessionId,
-                ).pipe(Effect.ignore);
                 const authorChanged =
                   verifiedLive.githubLogin !== provisionalLogin ||
                   verifiedLive.githubName !== provisionalName ||
