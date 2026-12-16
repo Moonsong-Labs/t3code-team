@@ -1314,6 +1314,7 @@ type LocalTurnLeaseSource =
     };
 
 interface ActiveTurnLease {
+  readonly shareSessionId?: AuthSessionId;
   readonly shareFingerprint?: Redacted.Redacted<string>;
   readonly reconnect?: {
     readonly deadline: number;
@@ -2012,20 +2013,109 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const awaitShare = Effect.fnUntraced(function* (lease: ActiveTurnLease) {
-    if (!lease.reconnect) return lease;
-    const remaining =
-      Math.min(lease.reconnect.deadline, lease.expiresAtMs) - (yield* Clock.currentTimeMillis);
-    if (remaining <= 0) return null;
-    const resumed = yield* Deferred.await(lease.reconnect.ready).pipe(
-      Effect.timeout(remaining),
-      Effect.orElseSucceed(() => null),
-    );
-    if (!resumed || resumed.expiresAtMs <= (yield* Clock.currentTimeMillis)) return null;
+  const sameShareFingerprint = (
+    a: Redacted.Redacted<string> | undefined,
+    b: Redacted.Redacted<string> | undefined,
+  ): boolean =>
+    a !== undefined &&
+    b !== undefined &&
+    timingSafeStringEqual(Redacted.value(a), Redacted.value(b));
+
+  const settleReconnects = (leases: Iterable<ActiveTurnLease>) => {
+    const effects: Array<Effect.Effect<boolean>> = [];
+    for (const lease of leases) {
+      if (lease.reconnect) {
+        effects.push(Deferred.succeed(lease.reconnect.ready, null));
+      }
+    }
+    return effects.length > 0 ? Effect.all(effects, { discard: true }) : Effect.void;
+  };
+
+  const awaitShare = Effect.fnUntraced(function* (
+    initialLease: ActiveTurnLease,
+    deadlineOverride?: number,
+  ): Effect.fn.Return<ActiveTurnLease | null> {
+    let lease: ActiveTurnLease = initialLease;
+    let deadline = deadlineOverride;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (!lease.reconnect) return lease;
+      deadline =
+        deadline === undefined
+          ? Math.min(lease.reconnect.deadline, lease.expiresAtMs)
+          : Math.min(deadline, lease.reconnect.deadline, lease.expiresAtMs);
+      const remaining = deadline - (yield* Clock.currentTimeMillis);
+      if (remaining <= 0) return null;
+      const resumed = yield* Deferred.await(lease.reconnect.ready).pipe(
+        Effect.timeout(remaining),
+        Effect.orElseSucceed(() => null),
+      );
+      const now = yield* Clock.currentTimeMillis;
+      if (!resumed || resumed.expiresAtMs <= now) return null;
+      const current = (yield* Ref.get(activeTurnLeasesRef)).get(
+        turnLeaseKey(lease.threadId, lease.turnId),
+      );
+      if (
+        current === undefined ||
+        current.revoked ||
+        current.expiresAtMs <= now ||
+        current.source.kind !== "local" ||
+        !sameShareFingerprint(current.shareFingerprint, lease.shareFingerprint)
+      ) {
+        return null;
+      }
+      if (!current.reconnect) return current;
+      lease = current;
+    }
+    return null;
+  });
+
+  const findRetryableLocalLease = Effect.fnUntraced(function* (previous: ActiveTurnLease) {
+    if (previous.source.kind !== "local" || !previous.shareFingerprint) return null;
+    const now = yield* Clock.currentTimeMillis;
     const current = (yield* Ref.get(activeTurnLeasesRef)).get(
-      turnLeaseKey(lease.threadId, lease.turnId),
+      turnLeaseKey(previous.threadId, previous.turnId),
     );
-    return current?.source === resumed.source && !current.reconnect ? current : null;
+    if (
+      current === undefined ||
+      current === previous ||
+      current.revoked ||
+      current.expiresAtMs <= now ||
+      current.source.kind !== "local" ||
+      !sameShareFingerprint(current.shareFingerprint, previous.shareFingerprint)
+    ) {
+      return null;
+    }
+    return current;
+  });
+
+  const isChannelStillAuthorized = Effect.fnUntraced(function* (
+    channel: SessionBrokerChannel,
+    threadId: ThreadId,
+  ) {
+    const live = (yield* Ref.get(channelsRef)).get(channel.token);
+    if (
+      live === undefined ||
+      live.providerSessionId !== channel.providerSessionId ||
+      live.authorKind !== channel.authorKind ||
+      live.authorMemberId !== channel.authorMemberId ||
+      live.mcpTurnId !== channel.mcpTurnId ||
+      !live.attachedThreadIds.has(threadId)
+    ) {
+      return false;
+    }
+    if (live.mcpTurnId !== undefined) {
+      const active = [...(yield* Ref.get(activeTurnLeasesRef)).values()].find(
+        (lease) => lease.threadId === threadId,
+      );
+      const shell =
+        active === undefined && Option.isSome(projectionStoreOption)
+          ? yield* projectionStoreOption.value
+              .getThreadShell(threadId)
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
+      if ((active?.turnId ?? shell?.activeRunId) !== live.mcpTurnId) return false;
+    }
+    return true;
   });
 
   const resolveMcpCredential = Effect.fn("TeamGitHubBroker.resolveMcpCredential")(
@@ -2046,17 +2136,33 @@ const make = Effect.gen(function* () {
           candidate.expiresAtMs <= now
         )
           return null;
-        const lease = yield* awaitShare(candidate);
-        if (!lease || !(yield* canUseScheduledMemberLease(lease))) return null;
-        return lease.source.kind === "remote"
-          ? yield* resolveRemoteLeaseFromServer(lease)
-          : yield* resolveLocalCredential({
-              teamId: lease.source.teamId,
-              authorKind: lease.authorKind,
-              authorMemberId: lease.authorMemberId,
-              expectedUpdatedAt: lease.source.credentialUpdatedAt,
-              enforceDefaultEnvironmentAcl: true,
-            });
+        let currentCandidate: ActiveTurnLease | null = candidate;
+        let reconnectDeadline = candidate.reconnect?.deadline;
+        for (let attempt = 0; attempt < 3 && currentCandidate !== null; attempt++) {
+          const lease: ActiveTurnLease | null = yield* awaitShare(
+            currentCandidate,
+            reconnectDeadline,
+          );
+          if (!lease || !(yield* canUseScheduledMemberLease(lease))) return null;
+          if (lease.source.kind === "remote") {
+            return yield* resolveRemoteLeaseFromServer(lease);
+          }
+          const resolved = yield* resolveLocalCredential({
+            teamId: lease.source.teamId,
+            authorKind: lease.authorKind,
+            authorMemberId: lease.authorMemberId,
+            expectedUpdatedAt: lease.source.credentialUpdatedAt,
+            enforceDefaultEnvironmentAcl: true,
+          });
+          if (resolved !== null) return resolved;
+          const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(lease);
+          if (nextCandidate === null) return null;
+          if (reconnectDeadline === undefined && nextCandidate.reconnect) {
+            reconnectDeadline = nextCandidate.reconnect.deadline;
+          }
+          currentCandidate = nextCandidate;
+        }
+        return null;
       }
       if (Option.isNone(teamRepoOption)) return null;
       if (input.threadId !== undefined) {
@@ -2120,7 +2226,8 @@ const make = Effect.gen(function* () {
         authorKind: channel.authorKind,
         authorMemberId: channel.authorMemberId,
       });
-      return credential === null ? null : { ...credential, threadId };
+      if (credential === null || !(yield* isChannelStillAuthorized(channel, threadId))) return null;
+      return { ...credential, threadId };
     }
     const hasExplicitThreadId = requestedThreadId !== undefined && requestedThreadId.length > 0;
     const isMultiThreadChannel = channel.attachedThreadIds.size > 1;
@@ -2138,7 +2245,7 @@ const make = Effect.gen(function* () {
         : null;
     const nowMs = yield* Clock.currentTimeMillis;
     const leases = yield* Ref.get(activeTurnLeasesRef);
-    let matchedLease: ActiveTurnLease | null = null;
+    let initialCandidate: ActiveTurnLease | null = null;
     for (const candidate of leases.values()) {
       if (!channel.attachedThreadIds.has(candidate.threadId)) continue;
       if (filterThreadId !== null && candidate.threadId !== filterThreadId) {
@@ -2157,22 +2264,53 @@ const make = Effect.gen(function* () {
       ) {
         continue;
       }
-      matchedLease = yield* awaitShare(candidate);
+      initialCandidate = candidate;
       break;
     }
-    if (matchedLease === null || !(yield* canUseScheduledMemberLease(matchedLease))) return null;
-    const resolved =
-      matchedLease.source.kind === "remote"
-        ? yield* resolveRemoteLeaseFromServer(matchedLease)
-        : yield* resolveLocalCredential({
-            teamId: matchedLease.source.teamId,
-            authorKind: matchedLease.authorKind,
-            authorMemberId: matchedLease.authorMemberId,
-            expectedUpdatedAt: matchedLease.source.credentialUpdatedAt,
-            enforceDefaultEnvironmentAcl: true,
-          });
-    if (resolved === null || !(yield* canUseScheduledMemberLease(matchedLease))) return null;
-    return { ...resolved, threadId: matchedLease.threadId };
+    if (initialCandidate === null) return null;
+    let currentCandidate: ActiveTurnLease | null = initialCandidate;
+    let reconnectDeadline = initialCandidate.reconnect?.deadline;
+    for (let attempt = 0; attempt < 3 && currentCandidate !== null; attempt++) {
+      const matchedLease: ActiveTurnLease | null = yield* awaitShare(
+        currentCandidate,
+        reconnectDeadline,
+      );
+      if (matchedLease === null || !(yield* canUseScheduledMemberLease(matchedLease))) return null;
+      if (matchedLease.source.kind === "remote") {
+        const resolved = yield* resolveRemoteLeaseFromServer(matchedLease);
+        if (
+          resolved === null ||
+          !(yield* canUseScheduledMemberLease(matchedLease)) ||
+          !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
+        ) {
+          return null;
+        }
+        return { ...resolved, threadId: matchedLease.threadId };
+      }
+      const resolved = yield* resolveLocalCredential({
+        teamId: matchedLease.source.teamId,
+        authorKind: matchedLease.authorKind,
+        authorMemberId: matchedLease.authorMemberId,
+        expectedUpdatedAt: matchedLease.source.credentialUpdatedAt,
+        enforceDefaultEnvironmentAcl: true,
+      });
+      if (resolved !== null) {
+        if (
+          !(yield* canUseScheduledMemberLease(matchedLease)) ||
+          !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
+        ) {
+          return null;
+        }
+        return { ...resolved, threadId: matchedLease.threadId };
+      }
+      const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(matchedLease);
+      if (nextCandidate === null) return null;
+      if (reconnectDeadline === undefined && nextCandidate.reconnect) {
+        reconnectDeadline = nextCandidate.reconnect.deadline;
+      }
+      currentCandidate = nextCandidate;
+    }
+    return null;
   });
 
   const findChannelByToken = Effect.fn("TeamGitHubBroker.findChannelByToken")(function* (
@@ -2371,6 +2509,7 @@ const make = Effect.gen(function* () {
     const brokerContext = yield* Effect.context<never>();
     const runBrokerEffect = Effect.runPromiseWith(brokerContext);
     const activeSockets = new Set<NodeNet.Socket>();
+    const activeRequestControllers = new Set<AbortController>();
     const server = NodeHttp.createServer((req, res) => {
       if (!isLocalBrokerHttpRequest(req, isUnixSocket)) {
         writeJson(res, 403, { error: "forbidden_non_local_request" });
@@ -2390,64 +2529,81 @@ const make = Effect.gen(function* () {
         writeJson(res, 404, { error: "not_found" });
         return;
       }
+      const abortController = new AbortController();
+      activeRequestControllers.add(abortController);
+      const onResponseClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+      res.once("close", onResponseClose);
       void (async () => {
-        const rawBody = await readHttpBody(req);
-        if (rawBody === null) {
-          writeJson(res, 413, { error: "request_body_too_large" });
-          return;
-        }
-        const channel = await runBrokerEffect(findChannelByToken(presentedToken));
-        if (channel === null) {
-          writeJson(res, 401, { error: "invalid_broker_token" });
-          return;
-        }
-        if (pathname === "/v1/git-askpass") {
-          const parsed = rawBody.trim().length > 0 ? decodeAskpassRequest(rawBody) : Option.none();
-          const prompt = Option.isSome(parsed) ? (parsed.value.prompt ?? "") : "";
-          const requestedThreadId = Option.isSome(parsed) ? parsed.value.threadId : undefined;
-          const parsedPrompt = parseGitAskpassPrompt(prompt);
-          if (parsedPrompt === null) {
-            writeJson(res, 403, { error: "askpass_prompt_rejected" });
+        try {
+          const rawBody = await readHttpBody(req);
+          if (rawBody === null) {
+            writeJson(res, 413, { error: "request_body_too_large" });
             return;
           }
+          const channel = await runBrokerEffect(findChannelByToken(presentedToken), {
+            signal: abortController.signal,
+          });
+          if (channel === null) {
+            writeJson(res, 401, { error: "invalid_broker_token" });
+            return;
+          }
+          if (pathname === "/v1/git-askpass") {
+            const parsed =
+              rawBody.trim().length > 0 ? decodeAskpassRequest(rawBody) : Option.none();
+            const prompt = Option.isSome(parsed) ? (parsed.value.prompt ?? "") : "";
+            const requestedThreadId = Option.isSome(parsed) ? parsed.value.threadId : undefined;
+            const parsedPrompt = parseGitAskpassPrompt(prompt);
+            if (parsedPrompt === null) {
+              writeJson(res, 403, { error: "askpass_prompt_rejected" });
+              return;
+            }
+            const resolved = await runBrokerEffect(
+              resolveActiveCredentialForChannel(channel, requestedThreadId),
+              { signal: abortController.signal },
+            );
+            if (resolved === null) {
+              writeJson(res, 403, { error: "no_active_turn_credential" });
+              return;
+            }
+            if (!isGitAskpassTargetAllowed(parsedPrompt.targetUrl, resolved.apiBaseUrl)) {
+              writeJson(res, 403, { error: "askpass_host_mismatch" });
+              return;
+            }
+            const value =
+              parsedPrompt.kind === "username"
+                ? resolved.githubLogin || "x-access-token"
+                : resolved.token;
+            writeJson(res, 200, { value });
+            return;
+          }
+          const parsedGh =
+            rawBody.trim().length > 0 ? decodeGhTokenRequest(rawBody) : Option.none();
+          const requestedThreadId = Option.isSome(parsedGh) ? parsedGh.value.threadId : undefined;
           const resolved = await runBrokerEffect(
             resolveActiveCredentialForChannel(channel, requestedThreadId),
+            { signal: abortController.signal },
           );
           if (resolved === null) {
             writeJson(res, 403, { error: "no_active_turn_credential" });
             return;
           }
-          if (!isGitAskpassTargetAllowed(parsedPrompt.targetUrl, resolved.apiBaseUrl)) {
-            writeJson(res, 403, { error: "askpass_host_mismatch" });
-            return;
-          }
-          const value =
-            parsedPrompt.kind === "username"
-              ? resolved.githubLogin || "x-access-token"
-              : resolved.token;
-          writeJson(res, 200, { value });
-          return;
+          writeJson(res, 200, {
+            token: resolved.token,
+            authMethod: resolved.authMethod,
+            githubLogin: resolved.githubLogin,
+            githubName: resolved.githubName,
+            githubEmail: resolved.githubEmail,
+            apiBaseUrl: resolved.apiBaseUrl,
+            ...(resolved.threadId !== undefined ? { threadId: resolved.threadId } : {}),
+          });
+        } finally {
+          res.off("close", onResponseClose);
+          activeRequestControllers.delete(abortController);
         }
-        const parsedGh = rawBody.trim().length > 0 ? decodeGhTokenRequest(rawBody) : Option.none();
-        const requestedThreadId = Option.isSome(parsedGh) ? parsedGh.value.threadId : undefined;
-        const resolved = await runBrokerEffect(
-          resolveActiveCredentialForChannel(channel, requestedThreadId),
-        );
-        if (resolved === null) {
-          writeJson(res, 403, { error: "no_active_turn_credential" });
-          return;
-        }
-        writeJson(res, 200, {
-          token: resolved.token,
-          authMethod: resolved.authMethod,
-          githubLogin: resolved.githubLogin,
-          githubName: resolved.githubName,
-          githubEmail: resolved.githubEmail,
-          apiBaseUrl: resolved.apiBaseUrl,
-          ...(resolved.threadId !== undefined ? { threadId: resolved.threadId } : {}),
-        });
       })().catch(() => {
-        if (!res.headersSent) {
+        if (!abortController.signal.aborted && !res.headersSent) {
           writeJson(res, 500, { error: "broker_internal_error" });
         }
       });
@@ -2460,11 +2616,17 @@ const make = Effect.gen(function* () {
     server.on("error", () => {});
 
     yield* Effect.addFinalizer(() =>
-      Effect.promise(async () => {
-        for (const socket of activeSockets) socket.destroy();
-        activeSockets.clear();
-        server.closeAllConnections?.();
-        await new Promise<void>((resolve) => server.close(() => resolve()));
+      Effect.gen(function* () {
+        const leases = yield* Ref.get(activeTurnLeasesRef);
+        yield* settleReconnects(leases.values());
+        yield* Effect.promise(async () => {
+          for (const controller of activeRequestControllers) controller.abort();
+          activeRequestControllers.clear();
+          for (const socket of activeSockets) socket.destroy();
+          activeSockets.clear();
+          server.closeAllConnections?.();
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        });
       }),
     );
 
@@ -2596,9 +2758,7 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
-    for (const lease of removedLeases) {
-      if (lease.reconnect) yield* Deferred.succeed(lease.reconnect.ready, null);
-    }
+    yield* settleReconnects(removedLeases);
     yield* Ref.update(remoteLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
@@ -2637,6 +2797,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const wake: Array<Effect.Effect<boolean>> = [];
     const removedLeases: Array<ActiveTurnLease> = [];
+    const suspendedLeases: Array<ActiveTurnLease> = [];
     yield* Ref.update(activeTurnLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
@@ -2644,41 +2805,54 @@ const make = Effect.gen(function* () {
         if (lease.authorKind === "member" && lease.authorMemberId === memberId) {
           // A socket loss erases the secret immediately. Only the same verified desktop
           // share can resume the original, still-live turn, without extending its TTL.
-          if (
-            share &&
-            lease.source.kind === "local" &&
-            lease.shareFingerprint &&
-            Redacted.value(lease.shareFingerprint) === Redacted.value(share.fingerprint) &&
-            lease.expiresAtMs > now &&
-            !lease.revoked &&
-            !lease.scheduledMemberTask
-          ) {
+          if (share?.state === "disconnected") {
             if (
-              share.state === "disconnected" &&
+              lease.source.kind === "local" &&
+              lease.shareSessionId !== undefined &&
+              (lease.shareSessionId !== share.sessionId ||
+                lease.source.credentialUpdatedAt !== share.updatedAt)
+            ) {
+              continue;
+            }
+            if (
+              lease.source.kind === "local" &&
+              sameShareFingerprint(lease.shareFingerprint, share.fingerprint) &&
+              lease.expiresAtMs > now &&
+              !lease.revoked &&
+              !lease.scheduledMemberTask &&
               lease.source.credentialUpdatedAt === share.updatedAt &&
               !lease.reconnect
             ) {
-              next.set(key, {
+              const suspended: ActiveTurnLease = {
                 ...lease,
-                reconnect: { deadline: now + SHARE_RECONNECT_MS, ready: Deferred.makeUnsafe() },
-              });
-              changed = true;
-              continue;
-            }
-            if (
-              share.state === "connected" &&
-              (!lease.reconnect || lease.reconnect.deadline > now)
-            ) {
-              const { reconnect, ...rest } = lease;
-              const resumed = {
-                ...rest,
-                source: { ...lease.source, credentialUpdatedAt: share.updatedAt },
+                reconnect: {
+                  deadline: now + SHARE_RECONNECT_MS,
+                  ready: Deferred.makeUnsafe<ActiveTurnLease | null>(),
+                },
               };
-              next.set(key, resumed);
-              if (reconnect) wake.push(Deferred.succeed(reconnect.ready, resumed));
+              next.set(key, suspended);
+              suspendedLeases.push(suspended);
               changed = true;
               continue;
             }
+          } else if (
+            share?.state === "connected" &&
+            lease.source.kind === "local" &&
+            sameShareFingerprint(lease.shareFingerprint, share.fingerprint) &&
+            lease.expiresAtMs > now &&
+            !lease.revoked &&
+            !lease.scheduledMemberTask &&
+            (!lease.reconnect || lease.reconnect.deadline > now)
+          ) {
+            const { reconnect, ...rest } = lease;
+            const resumed = {
+              ...rest,
+              source: { ...lease.source, credentialUpdatedAt: share.updatedAt },
+            };
+            next.set(key, resumed);
+            if (reconnect) wake.push(Deferred.succeed(reconnect.ready, resumed));
+            changed = true;
+            continue;
           }
           if (lease.reconnect) wake.push(Deferred.succeed(lease.reconnect.ready, null));
           next.delete(key);
@@ -2688,22 +2862,39 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
-    yield* Effect.all(wake, { discard: true });
-    yield* Ref.update(remoteLeasesRef, (current) => {
-      let changed = false;
-      const next = new Map(current);
-      for (const [leaseId, lease] of next) {
-        if (lease.authorKind === "member" && lease.authorMemberId === memberId) {
-          next.delete(leaseId);
-          changed = true;
-        }
+    if (share === undefined || removedLeases.length > 0 || suspendedLeases.length > 0) {
+      if (share === undefined || share.state !== "connected") {
+        yield* Ref.update(remoteLeasesRef, (current) => {
+          let changed = false;
+          const next = new Map(current);
+          for (const [leaseId, lease] of next) {
+            if (lease.authorKind === "member" && lease.authorMemberId === memberId) {
+              next.delete(leaseId);
+              changed = true;
+            }
+          }
+          return changed ? next : current;
+        });
       }
-      return changed ? next : current;
-    });
-    const channelHashes = yield* collectChannelHashes(
-      (channel) => channel.authorKind === "member" && channel.authorMemberId === memberId,
-    );
-    yield* sweepGhRunDirs({ channelHashes });
+      const affectedLeases = [...removedLeases, ...suspendedLeases];
+      const affectedThreadIds = new Set(affectedLeases.map((lease) => lease.threadId));
+      const affectedSessionIds = new Set(
+        affectedLeases
+          .map((lease) => lease.providerSessionId)
+          .filter((id): id is ProviderSessionId => id !== null),
+      );
+      const channelHashes = yield* collectChannelHashes(
+        share === undefined
+          ? (channel) => channel.authorKind === "member" && channel.authorMemberId === memberId
+          : (channel) =>
+              channel.authorKind === "member" &&
+              channel.authorMemberId === memberId &&
+              (affectedSessionIds.has(channel.providerSessionId) ||
+                [...channel.attachedThreadIds].some((id) => affectedThreadIds.has(id))),
+      );
+      yield* sweepGhRunDirs({ channelHashes });
+    }
+    yield* Effect.all(wake, { discard: true });
     if (removedLeases.length > 0) {
       yield* Effect.forEach(removedLeases, revokeRemoteLeaseBestEffort, { discard: true });
     }
@@ -2729,6 +2920,7 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
+    yield* settleReconnects(removedLeases);
     yield* Ref.update(remoteLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
@@ -2808,6 +3000,7 @@ const make = Effect.gen(function* () {
           return changed ? next : current;
         });
         if (removedLocal.length > 0) {
+          yield* settleReconnects(removedLocal);
           const affectedMembers = new Set(
             removedLocal
               .map((lease) => lease.authorMemberId)
@@ -3211,6 +3404,7 @@ const make = Effect.gen(function* () {
           }
           return changed ? next : current;
         });
+        yield* settleReconnects(removedLeases);
         yield* sweepGhRunDirs({ channelHashes: revokedHashes });
         if (removedLeases.length > 0) {
           yield* Effect.forEach(removedLeases, revokeRemoteLeaseBestEffort, { discard: true });
@@ -3231,6 +3425,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(workspaceOpt)) return;
       const teamId = workspaceOpt.value.id;
 
+      let shareSessionId: AuthSessionId | undefined;
       let shareFingerprint: Redacted.Redacted<string> | undefined;
       let credentialUpdatedAt: string | null = null;
       if (Option.isSome(githubRepoOption)) {
@@ -3267,8 +3462,10 @@ const make = Effect.gen(function* () {
             memberCredOpt.value.needsReconnect !== true
               ? memberCredOpt.value.updatedAt
               : null;
-          if (credentialUpdatedAt && Option.isSome(memberCredOpt))
+          if (credentialUpdatedAt && Option.isSome(memberCredOpt)) {
+            shareSessionId = memberCredOpt.value.shareSessionId;
             shareFingerprint = memberCredOpt.value.shareFingerprint;
+          }
         }
       }
 
@@ -3283,6 +3480,7 @@ const make = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       const ttlMs = Math.max(1_000, input.ttlMs ?? DEFAULT_TURN_LEASE_TTL_MS);
       const lease: ActiveTurnLease = {
+        ...(shareSessionId ? { shareSessionId } : {}),
         ...(shareFingerprint ? { shareFingerprint } : {}),
         ...(input.scheduledTaskId !== undefined && leaseVersion !== null
           ? { scheduledMemberTask: { id: input.scheduledTaskId, leaseVersion } }
@@ -3301,16 +3499,19 @@ const make = Effect.gen(function* () {
         },
       };
 
+      const evictedLeases: Array<ActiveTurnLease> = [];
       yield* Ref.update(activeTurnLeasesRef, (current) => {
         const next = new Map(current);
         for (const [key, existing] of next) {
           if (existing.expiresAtMs <= nowMs || existing.threadId === input.threadId) {
+            evictedLeases.push(existing);
             next.delete(key);
           }
         }
         next.set(turnLeaseKey(input.threadId, input.turnId), lease);
         return next;
       });
+      yield* settleReconnects(evictedLeases);
     }),
 
     activateRemoteTurnLease: Effect.fn("TeamGitHubBroker.activateRemoteTurnLease")(
@@ -3341,16 +3542,19 @@ const make = Effect.gen(function* () {
             ...(input.leaseTurnId === undefined ? {} : { leaseTurnId: input.leaseTurnId }),
           },
         };
+        const evictedLeases: Array<ActiveTurnLease> = [];
         yield* Ref.update(activeTurnLeasesRef, (current) => {
           const next = new Map(current);
           for (const [key, existing] of next) {
             if (existing.expiresAtMs <= nowMs || existing.threadId === input.threadId) {
+              evictedLeases.push(existing);
               next.delete(key);
             }
           }
           next.set(turnLeaseKey(input.threadId, input.turnId), lease);
           return next;
         });
+        yield* settleReconnects(evictedLeases);
       },
     ),
 
@@ -3416,88 +3620,112 @@ const make = Effect.gen(function* () {
 
     revokeTurnLease,
     renewTurnLease: Effect.fn("TeamGitHubBroker.renewTurnLease")(function* (input) {
-      const nowMs = yield* Clock.currentTimeMillis;
       const key = turnLeaseKey(input.threadId, input.turnId);
-      const candidate = (yield* Ref.get(activeTurnLeasesRef)).get(key);
-      const lease = candidate ? yield* awaitShare(candidate) : null;
-      if (!lease || lease.revoked || lease.expiresAtMs <= nowMs) {
-        return false;
-      }
-      if (lease.source.kind === "remote") {
-        const client = Option.isSome(httpClientOption)
-          ? httpClientOption.value
-          : yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-        const req = HttpClientRequest.post(
-          `${lease.source.teamServerUrl.replace(/\/+$/, "")}/api/team/github-lease/renew`,
-        ).pipe(
-          HttpClientRequest.bodyText(
-            encodeJsonUnknown({
-              leaseId: lease.source.leaseId,
-              leaseToken: lease.source.leaseToken,
-              environmentId: lease.source.environmentId,
-              threadId: lease.threadId,
-              turnId: lease.source.leaseTurnId ?? lease.turnId,
-            }),
-            "application/json",
-          ),
+      const initialCandidate = (yield* Ref.get(activeTurnLeasesRef)).get(key);
+      if (initialCandidate === undefined) return false;
+      let currentCandidate: ActiveTurnLease | null = initialCandidate;
+      let reconnectDeadline = initialCandidate.reconnect?.deadline;
+      for (let attempt = 0; attempt < 3 && currentCandidate !== null; attempt++) {
+        const lease: ActiveTurnLease | null = yield* awaitShare(
+          currentCandidate,
+          reconnectDeadline,
         );
-        const res = yield* client
-          .execute(req)
-          .pipe(
-            Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
-            Effect.timeout("10 seconds"),
-            Effect.option,
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (!lease || lease.revoked || lease.expiresAtMs <= nowMs) {
+          return false;
+        }
+        if (lease.source.kind === "remote") {
+          const client = Option.isSome(httpClientOption)
+            ? httpClientOption.value
+            : yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+          const req = HttpClientRequest.post(
+            `${lease.source.teamServerUrl.replace(/\/+$/, "")}/api/team/github-lease/renew`,
+          ).pipe(
+            HttpClientRequest.bodyText(
+              encodeJsonUnknown({
+                leaseId: lease.source.leaseId,
+                leaseToken: lease.source.leaseToken,
+                environmentId: lease.source.environmentId,
+                threadId: lease.threadId,
+                turnId: lease.source.leaseTurnId ?? lease.turnId,
+              }),
+              "application/json",
+            ),
           );
-        if (Option.isNone(res)) return false;
-        if (res.value.status === 401 || res.value.status === 403 || res.value.status === 404) {
+          const res = yield* client
+            .execute(req)
+            .pipe(
+              Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+              Effect.timeout("10 seconds"),
+              Effect.option,
+            );
+          if (Option.isNone(res)) return false;
+          if (res.value.status === 401 || res.value.status === 403 || res.value.status === 404) {
+            yield* Ref.update(activeTurnLeasesRef, (current) => {
+              if (!current.has(key)) return current;
+              const next = new Map(current);
+              next.delete(key);
+              return next;
+            });
+            return false;
+          }
+          if (res.value.status < 200 || res.value.status >= 300) return false;
+          const text = yield* res.value.text.pipe(Effect.orElseSucceed(() => ""));
+          const parsed = decodeRemoteRenewResponse(text);
+          if (Option.isNone(parsed)) return false;
+          const nextExpiresAtMs = Date.parse(parsed.value.expiresAt);
+          if (!Number.isFinite(nextExpiresAtMs)) return false;
+          return yield* Ref.modify(activeTurnLeasesRef, (current) => {
+            const existing = current.get(key);
+            if (existing === undefined || existing !== lease) return [false, current] as const;
+            const next = new Map(current);
+            next.set(key, { ...existing, expiresAtMs: nextExpiresAtMs });
+            return [true, next] as const;
+          });
+        }
+        // Local lease: re-verify active membership, default-environment ACL, and matching credential generation before extending.
+        const resolved = yield* resolveLocalCredential({
+          teamId: lease.source.teamId,
+          authorKind: lease.authorKind,
+          authorMemberId: lease.authorMemberId,
+          expectedUpdatedAt: lease.source.credentialUpdatedAt,
+          enforceDefaultEnvironmentAcl: true,
+        });
+        if (resolved === null) {
+          const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(lease);
+          if (nextCandidate !== null) {
+            if (reconnectDeadline === undefined && nextCandidate.reconnect) {
+              reconnectDeadline = nextCandidate.reconnect.deadline;
+            }
+            currentCandidate = nextCandidate;
+            continue;
+          }
           yield* Ref.update(activeTurnLeasesRef, (current) => {
-            if (!current.has(key)) return current;
+            if (current.get(key) !== lease) return current;
             const next = new Map(current);
             next.delete(key);
             return next;
           });
           return false;
         }
-        if (res.value.status < 200 || res.value.status >= 300) return false;
-        const text = yield* res.value.text.pipe(Effect.orElseSucceed(() => ""));
-        const parsed = decodeRemoteRenewResponse(text);
-        if (Option.isNone(parsed)) return false;
-        const nextExpiresAtMs = Date.parse(parsed.value.expiresAt);
-        if (!Number.isFinite(nextExpiresAtMs)) return false;
-        return yield* Ref.modify(activeTurnLeasesRef, (current) => {
+        const ttlMs = Math.max(1_000, input.ttlMs ?? DEFAULT_TURN_LEASE_TTL_MS);
+        const nextExpiresAtMs = (yield* Clock.currentTimeMillis) + ttlMs;
+        const extended = yield* Ref.modify(activeTurnLeasesRef, (current) => {
           const existing = current.get(key);
-          if (existing !== lease) return [false, current] as const;
+          if (existing === undefined || existing !== lease) return [false, current] as const;
           const next = new Map(current);
           next.set(key, { ...existing, expiresAtMs: nextExpiresAtMs });
           return [true, next] as const;
         });
+        if (extended) return true;
+        const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(lease);
+        if (nextCandidate === null) return false;
+        if (reconnectDeadline === undefined && nextCandidate.reconnect) {
+          reconnectDeadline = nextCandidate.reconnect.deadline;
+        }
+        currentCandidate = nextCandidate;
       }
-      // Local lease: re-verify active membership, default-environment ACL, and matching credential generation before extending.
-      const resolved = yield* resolveLocalCredential({
-        teamId: lease.source.teamId,
-        authorKind: lease.authorKind,
-        authorMemberId: lease.authorMemberId,
-        expectedUpdatedAt: lease.source.credentialUpdatedAt,
-        enforceDefaultEnvironmentAcl: true,
-      });
-      if (resolved === null) {
-        yield* Ref.update(activeTurnLeasesRef, (current) => {
-          if (current.get(key) !== lease) return current;
-          const next = new Map(current);
-          next.delete(key);
-          return next;
-        });
-        return false;
-      }
-      const ttlMs = Math.max(1_000, input.ttlMs ?? DEFAULT_TURN_LEASE_TTL_MS);
-      const nextExpiresAtMs = (yield* Clock.currentTimeMillis) + ttlMs;
-      return yield* Ref.modify(activeTurnLeasesRef, (current) => {
-        const existing = current.get(key);
-        if (existing !== lease) return [false, current] as const;
-        const next = new Map(current);
-        next.set(key, { ...existing, expiresAtMs: nextExpiresAtMs });
-        return [true, next] as const;
-      });
+      return false;
     }),
     revokeMemberLeases,
     revokeAutomationLeases,

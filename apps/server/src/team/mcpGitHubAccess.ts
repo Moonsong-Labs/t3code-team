@@ -297,11 +297,29 @@ const PINNED_TOOLS = new Set([
   "read_pull_request_guide",
 ]);
 const DETACHED_GITHUB_TOOLS = new Set(["watch_pull_request", "write_pull_request_guides"]);
+const isTeamMcpGitHubContext = Effect.fn("TeamMcpGitHubAccess.isTeamContext")(function* () {
+  const context = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+  const scope = Option.getOrUndefined(context);
+  const team = yield* Effect.serviceOption(TeamService.TeamService);
+  const configured = Option.isSome(team) && (yield* team.value.isTeamConfigured());
+  const broker = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
+  const marker =
+    scope?.thread !== undefined && Option.isSome(broker)
+      ? yield* broker.value.resolveMcpContext(scope.thread.threadId)
+      : null;
+  return (
+    configured ||
+    scope?.thread?.actingMemberId !== undefined ||
+    scope?.thread?.teamAutomation !== undefined ||
+    marker !== null
+  );
+});
+
 export const pinTeamGitHubTool = Effect.fn("TeamMcpGitHubAccess.pinTool")(function* <A, E, R>(
   name: string,
   effect: Effect.Effect<A, E, R>,
 ) {
-  if (DETACHED_GITHUB_TOOLS.has(name) && (yield* resolveTeamTurnGitHubCredential()) !== null) {
+  if (DETACHED_GITHUB_TOOLS.has(name) && (yield* isTeamMcpGitHubContext())) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message:
@@ -318,7 +336,7 @@ export const assertTeamGitHubForwardingAllowed = Effect.fn(
 )(function* (name: string) {
   if (
     (PINNED_TOOLS.has(name) || DETACHED_GITHUB_TOOLS.has(name)) &&
-    (yield* resolveTeamTurnGitHubCredential()) !== null
+    (yield* isTeamMcpGitHubContext())
   )
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",

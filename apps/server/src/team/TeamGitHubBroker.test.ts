@@ -544,12 +544,24 @@ describe("TeamGitHubBroker", () => {
           });
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
+        const brokerSessionId = ProviderSessionId.make(`ps-reconnect-${teamType}`);
+        const brokerOverride = yield* broker.prepareSessionEnvironment({
+          providerSessionId: brokerSessionId,
+          threadId,
+          authorKind: "member",
+          authorMemberId: owner.id,
+        });
+        expect(brokerOverride).not.toBeNull();
+        const brokerEnv = applyProviderSessionEnvironmentOverride(
+          { ...process.env },
+          brokerOverride,
+        );
         const turns = [input, { ...input, threadId: ThreadId.make("parallel-thread") }];
         for (const turn of turns) {
           yield* broker.activateLocalTurnLease({
             ...turn,
             turnId: activeRunId,
-            providerSessionId: null,
+            providerSessionId: turn.threadId === threadId ? brokerSessionId : null,
           });
         }
         yield* teams.memberSocketDisconnected(session.sessionId);
@@ -560,26 +572,110 @@ describe("TeamGitHubBroker", () => {
         const renewing = yield* broker
           .renewTurnLease({ threadId, turnId: activeRunId })
           .pipe(Effect.forkChild({ startImmediately: true }));
+        const pendingAskpass = yield* runHelper(
+          brokerEnv.GIT_ASKPASS!,
+          [`Password for '${fake.baseUrl}':`],
+          brokerEnv,
+        ).pipe(Effect.forkChild({ startImmediately: true }));
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
         expect(yield* Fiber.join(renewing)).toBe(true);
         expect((yield* Fiber.join(pending))?.token).toBe("PAT_ALICE");
+        const resumedAskpass = yield* Fiber.join(pendingAskpass);
+        expect(resumedAskpass.status).toBe(0);
+        expect(resumedAskpass.stdout.trim()).toBe("PAT_ALICE");
         for (const turn of turns) {
           expect((yield* broker.resolveMcpCredential(turn))?.token).toBe("PAT_ALICE");
           expect(
             yield* broker.renewTurnLease({ threadId: turn.threadId, turnId: activeRunId }),
           ).toBe(true);
         }
+        // Revoking the broker channel while an HTTP request is waiting denies it immediately.
         yield* teams.memberSocketDisconnected(session.sessionId);
-        yield* broker.revokeTurnLease({ threadId, turnId: activeRunId });
+        const pendingRevokedChannel = yield* runHelper(
+          brokerEnv.GIT_ASKPASS!,
+          [`Password for '${fake.baseUrl}':`],
+          brokerEnv,
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* broker.revokeSessionChannel(brokerSessionId);
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
+        const revokedAskpass = yield* Fiber.join(pendingRevokedChannel);
+        expect(revokedAskpass.status).not.toBe(0);
+        expect(revokedAskpass.stdout).toBe("");
         expect(yield* broker.resolveMcpCredential(input)).toBeNull();
         expect((yield* broker.resolveMcpCredential(turns[1]!))?.token).toBe("PAT_ALICE");
+        // Explicit disconnectMyGitHub wakes pending callers immediately with null.
+        yield* broker.activateLocalTurnLease({
+          ...input,
+          turnId: activeRunId,
+          providerSessionId: null,
+        });
         yield* teams.memberSocketDisconnected(session.sessionId);
+        const pendingExplicitDisconnect = yield* broker
+          .resolveMcpCredential(input)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* teams.disconnectMyGitHub({ sessionId: session.sessionId });
+        expect(yield* Fiber.join(pendingExplicitDisconnect)).toBeNull();
+        expect(yield* broker.resolveMcpCredential(turns[1]!)).toBeNull();
+        // Multi-session isolation: a different session sharing the same PAT cannot resume another
+        // session's turn, and disconnecting an unrelated device that also holds a share preserves
+        // another device's active lease.
+        const repo = yield* TeamRepository.TeamRepository;
+        const otherSession = yield* sessions.issue({ subject: "alice-second-device" });
+        yield* repo.bindSession({
+          sessionId: otherSession.sessionId,
+          teamId: team.id,
+          memberId: owner.id,
+          boundAt: team.createdAt,
+        });
         yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
+        yield* broker.activateLocalTurnLease({
+          ...input,
+          turnId: activeRunId,
+          providerSessionId: null,
+        });
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        yield* teams.memberSocketConnected(otherSession.sessionId);
         yield* teams.connectMyGitHub({
-          sessionId: session.sessionId,
+          sessionId: otherSession.sessionId,
+          payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+        });
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        // Both sessions hold shares; disconnecting session must not revoke otherSession's lease.
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
+        yield* teams.connectMyGitHub({
+          sessionId: otherSession.sessionId,
+          payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+        });
+        yield* broker.activateLocalTurnLease({
+          ...turns[1]!,
+          turnId: activeRunId,
+          providerSessionId: null,
+        });
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        expect((yield* broker.resolveMcpCredential(turns[1]!))?.token).toBe("PAT_ALICE");
+        // Revoking a turn lease while disconnected prevents it from resuming on reconnect.
+        yield* teams.memberSocketDisconnected(otherSession.sessionId);
+        yield* broker.revokeTurnLease({ threadId: turns[1]!.threadId, turnId: activeRunId });
+        yield* teams.memberSocketConnected(otherSession.sessionId);
+        yield* teams.connectMyGitHub({
+          sessionId: otherSession.sessionId,
+          payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+        });
+        expect(yield* broker.resolveMcpCredential(turns[1]!)).toBeNull();
+        // PAT rotation on the active session revokes prior active-turn leases.
+        yield* broker.activateLocalTurnLease({
+          ...turns[1]!,
+          turnId: activeRunId,
+          providerSessionId: null,
+        });
+        yield* teams.memberSocketDisconnected(otherSession.sessionId);
+        yield* teams.memberSocketConnected(otherSession.sessionId);
+        yield* teams.connectMyGitHub({
+          sessionId: otherSession.sessionId,
           payload: { token: "PAT_BOB", apiBaseUrl: fake.baseUrl },
         });
         expect(yield* broker.resolveMcpCredential(turns[1]!)).toBeNull();

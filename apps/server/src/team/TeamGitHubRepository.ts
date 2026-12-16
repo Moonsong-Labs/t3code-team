@@ -874,6 +874,7 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
 });
 
 export interface StoredMemberGitHubRecord extends TeamGitHubIdentity {
+  readonly shareSessionId?: AuthSessionId;
   readonly shareFingerprint?: Redacted.Redacted<string>;
   readonly memberId: TeamMemberId;
   readonly teamId: TeamId;
@@ -1219,16 +1220,22 @@ const make = Effect.gen(function* () {
             secretSessions.delete(previous.secretKey);
           }
           const secret = ephemeralSecrets.get(record.secretKey);
+          const normalizedApiBaseUrl = secret?.apiBaseUrl.trim().replace(/\/+$/, "").toLowerCase();
           const next = {
             ...record,
             ephemeral: true,
+            shareSessionId: sessionId,
             ...(secret?.authMethod === "pat"
               ? {
                   shareFingerprint: Redacted.make(
                     NodeCrypto.createHash("sha256")
                       .update(sessionId)
                       .update("\0")
-                      .update(encodeStoredGitHubSecret(secret))
+                      .update(secret.authMethod)
+                      .update("\0")
+                      .update(normalizedApiBaseUrl ?? "")
+                      .update("\0")
+                      .update(secret.accessToken)
                       .digest("hex"),
                   ),
                 }

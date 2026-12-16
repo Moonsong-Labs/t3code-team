@@ -421,7 +421,8 @@ export type TeamTurnInterruptHook = (event: TeamTurnInterruptEvent) => Effect.Ef
 
 export interface TeamGitHubShareChange {
   readonly state: "disconnected" | "connected";
-  readonly fingerprint: NonNullable<
+  readonly sessionId: AuthSessionId;
+  readonly fingerprint?: NonNullable<
     TeamGitHubRepository.StoredMemberGitHubRecord["shareFingerprint"]
   >;
   readonly updatedAt: string;
@@ -435,8 +436,15 @@ function memberGitHubChange(
     kind: "member",
     teamId: record.teamId,
     memberId: record.memberId,
-    ...(record.shareFingerprint
-      ? { share: { state, fingerprint: record.shareFingerprint, updatedAt: record.updatedAt } }
+    ...(record.shareSessionId
+      ? {
+          share: {
+            state,
+            sessionId: record.shareSessionId,
+            ...(record.shareFingerprint ? { fingerprint: record.shareFingerprint } : {}),
+            updatedAt: record.updatedAt,
+          },
+        }
       : {}),
   };
 }
@@ -16581,7 +16589,6 @@ const make = Effect.gen(function* () {
     if (Option.isNone(githubRepositoryOption)) return;
     const records = yield* githubRepositoryOption.value.sessionDisconnected(sessionId);
     for (const record of records) {
-      yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         record.teamId,
         record.memberId,
@@ -16589,6 +16596,12 @@ const make = Effect.gen(function* () {
           const remaining = yield* githubRepositoryOption.value
             .getMemberCredential(record.memberId)
             .pipe(Effect.orElseSucceed(() => Option.none()));
+          // Skip stale disconnect notifications if this same session already reconnected and shared a newer credential.
+          const supersededBySameSession =
+            Option.isSome(remaining) && remaining.value.shareSessionId === sessionId;
+          if (!supersededBySameSession) {
+            yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
+          }
           yield* publishMemberGitHubIdentityUpdate({
             memberId: record.memberId,
             identity: Option.isSome(remaining)
