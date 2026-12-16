@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/team";
 import {
   NonNegativeInt,
+  resolveTeamCodexSeatMode,
   type EnvironmentId,
   type TeamId,
   type TeamSyncLocalBindingInput,
@@ -379,6 +380,11 @@ interface DesiredLocalBinding {
   readonly projects: TeamSyncLocalBindingInput["projects"];
   readonly assetsRevision: number;
   readonly allowMemberCodexLogin: boolean;
+  readonly codexSeatMode: TeamSyncLocalBindingInput["codexSeatMode"];
+  readonly antigravitySeatMode: TeamSyncLocalBindingInput["antigravitySeatMode"];
+  readonly antigravityAuthMethod: TeamSyncLocalBindingInput["antigravityAuthMethod"];
+  readonly antigravityGcpProject: string | null;
+  readonly antigravityGcpLocation: string | null;
   readonly fingerprint: string;
 }
 
@@ -1207,6 +1213,17 @@ export function TeamLocalThreadSyncCoordinator() {
             projects: desired.projects,
             assetsRevision: NonNegativeInt.make(Math.max(0, desired.assetsRevision)),
             allowMemberCodexLogin: desired.allowMemberCodexLogin,
+            ...(desired.codexSeatMode !== undefined
+              ? { codexSeatMode: desired.codexSeatMode }
+              : {}),
+            ...(desired.antigravitySeatMode !== undefined
+              ? { antigravitySeatMode: desired.antigravitySeatMode }
+              : {}),
+            ...(desired.antigravityAuthMethod !== undefined
+              ? { antigravityAuthMethod: desired.antigravityAuthMethod }
+              : {}),
+            antigravityGcpProject: desired.antigravityGcpProject,
+            antigravityGcpLocation: desired.antigravityGcpLocation,
           },
         });
         if (unmountedRef.current) break;
@@ -1386,6 +1403,11 @@ export function TeamLocalThreadSyncCoordinator() {
         teamServerUrl,
         sessionRotationGen,
         allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
+        codexSeatMode: resolveTeamCodexSeatMode(state.team),
+        antigravitySeatMode: state.team.antigravitySeatMode ?? "disabled",
+        antigravityAuthMethod: state.team.antigravityAuthMethod ?? "oauth-personal",
+        antigravityGcpProject: state.team.antigravityGcpProject ?? null,
+        antigravityGcpLocation: state.team.antigravityGcpLocation ?? null,
         providers: state.providers,
         projects: projectsPayload,
       });
@@ -1408,6 +1430,11 @@ export function TeamLocalThreadSyncCoordinator() {
         projects: projectsPayload,
         assetsRevision: state.assetsRevision,
         allowMemberCodexLogin: state.team.allowMemberCodexLogin === true,
+        codexSeatMode: resolveTeamCodexSeatMode(state.team),
+        antigravitySeatMode: state.team.antigravitySeatMode ?? "disabled",
+        antigravityAuthMethod: state.team.antigravityAuthMethod ?? "oauth-personal",
+        antigravityGcpProject: state.team.antigravityGcpProject ?? null,
+        antigravityGcpLocation: state.team.antigravityGcpLocation ?? null,
         fingerprint: bindingFingerprint,
       });
 

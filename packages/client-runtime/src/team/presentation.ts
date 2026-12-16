@@ -20,11 +20,13 @@ import {
   isTeamAdminRole,
   isTeamOwnedThreadAttribution,
   TEAM_SCHEDULED_THREAD_PREFIX,
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   parseTeamProviderInstanceId,
   repositoryCanonicalKeysOf,
+  resolveTeamCodexSeatMode,
   resolveTeamThreadEnvironmentAccess,
   resolveTeamThreadPostBlockReason,
   shouldNotifyTeamMemberForThread,
@@ -1342,12 +1344,26 @@ export function resolveTeamForkModelSelection(input: {
     const parsed = parseTeamProviderInstanceId(entry.instanceId);
     if (parsed?.teamId !== teamId) return false;
     if (isTeamMemberCodexInstanceId(entry.instanceId, teamId)) {
+      const codexSeatMode = resolveTeamCodexSeatMode(teamState.team!);
+      if (codexSeatMode === "disabled") return false;
       if (isLocalTarget) {
-        return teamState.team!.allowMemberCodexLogin === true;
+        return codexSeatMode === "per_member";
       }
-      return (
-        teamState.team!.allowMemberCodexLogin === true && teamState.myCodexAuth?.connected === true
-      );
+      if (codexSeatMode === "shared") {
+        return teamState.automationCodexAuth?.connected === true;
+      }
+      return teamState.myCodexAuth?.connected === true;
+    }
+    if (isTeamAntigravitySeatInstanceId(entry.instanceId, teamId)) {
+      const seatMode = teamState.team!.antigravitySeatMode ?? "disabled";
+      if (seatMode === "disabled") return false;
+      if (isLocalTarget) {
+        return seatMode === "per_member";
+      }
+      if (seatMode === "shared") {
+        return teamState.sharedAntigravityAuth?.connected === true;
+      }
+      return teamState.myAntigravityAuth?.connected === true;
     }
     const meta = providerMetaBySourceId.get(parsed.sourceInstanceId);
     if (isLocalTarget) return meta?.enabled === true && meta.deliveryStrategy !== "remote-only";
@@ -1531,12 +1547,26 @@ export function filterProviderEntriesForTeamProject<
 }): ReadonlyArray<T> {
   if (input.teamAssignment != null && input.teamAssignment.team.teamType === "professional") {
     const teamId = input.teamAssignment.team.id;
+    const codexSeatMode = resolveTeamCodexSeatMode(input.teamAssignment.team);
     const memberCodexConnected = input.teamAssignment.teamState.myCodexAuth?.connected === true;
+    const sharedCodexConnected =
+      input.teamAssignment.teamState.automationCodexAuth?.connected === true;
+    const antigravitySeatMode = input.teamAssignment.team.antigravitySeatMode ?? "disabled";
+    const memberAntigravityConnected =
+      input.teamAssignment.teamState.myAntigravityAuth?.connected === true;
+    const sharedAntigravityConnected =
+      input.teamAssignment.teamState.sharedAntigravityAuth?.connected === true;
     return input.entries.filter((entry) => {
       if (!isTeamProviderInstanceIdForTeam(entry.instanceId, teamId)) return false;
       if (isTeamMemberCodexInstanceId(entry.instanceId, teamId)) {
-        if (input.teamAssignment?.team.allowMemberCodexLogin !== true) {
+        if (codexSeatMode === "disabled") {
           return false;
+        }
+        if (codexSeatMode === "shared") {
+          if (input.isLocalExecution === true) {
+            return false;
+          }
+          return sharedCodexConnected;
         }
         // On a local machine, the local server only exposes team:<teamId>:member-codex when
         // this device has an authenticated isolated organization ChatGPT account for the team.
@@ -1546,6 +1576,17 @@ export function filterProviderEntriesForTeamProject<
         if (!input.includeDisconnectedMemberCodex && !memberCodexConnected) {
           return false;
         }
+      }
+      if (isTeamAntigravitySeatInstanceId(entry.instanceId, teamId)) {
+        if (antigravitySeatMode === "disabled") return false;
+        if (antigravitySeatMode === "shared") {
+          if (input.isLocalExecution === true) return false;
+          return sharedAntigravityConnected;
+        }
+        if (input.isLocalExecution === true) {
+          return true;
+        }
+        return memberAntigravityConnected;
       }
       return true;
     });
@@ -1561,16 +1602,31 @@ export function isMemberCodexConnectAvailable(
   },
 ): boolean {
   if (teamAssignment == null || teamAssignment.team.teamType !== "professional") return false;
+  if (resolveTeamCodexSeatMode(teamAssignment.team) !== "per_member") return false;
   if (options?.isLocalExecution === true) {
-    return (
-      teamAssignment.team.allowMemberCodexLogin === true &&
-      options.localMemberCodexConnected !== true
-    );
+    return options.localMemberCodexConnected !== true;
   }
   return (
-    teamAssignment.team.allowMemberCodexLogin === true &&
     teamAssignment.teamState.singleAccountMode === true &&
     teamAssignment.teamState.myCodexAuth?.connected !== true
+  );
+}
+
+export function isAntigravitySeatConnectAvailable(
+  teamAssignment: ResolvedProjectTeamAssignment | null | undefined,
+  options?: {
+    readonly isLocalExecution?: boolean;
+    readonly localAntigravityConnected?: boolean;
+  },
+): boolean {
+  if (teamAssignment == null || teamAssignment.team.teamType !== "professional") return false;
+  if (teamAssignment.team.antigravitySeatMode !== "per_member") return false;
+  if (options?.isLocalExecution === true) {
+    return options.localAntigravityConnected !== true;
+  }
+  return (
+    teamAssignment.teamState.singleAccountMode === true &&
+    teamAssignment.teamState.myAntigravityAuth?.connected !== true
   );
 }
 

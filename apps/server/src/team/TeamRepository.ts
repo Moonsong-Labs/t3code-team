@@ -244,6 +244,11 @@ const mapThreadSnoozeRow = (row: ThreadSnoozeRow): TeamThreadSnoozeState => ({
 interface WorkspaceRow {
   readonly public_server_url: string | null;
   readonly allow_member_codex_login: number;
+  readonly codex_seat_mode?: TeamWorkspace["codexSeatMode"];
+  readonly antigravity_seat_mode: TeamWorkspace["antigravitySeatMode"];
+  readonly antigravity_auth_method: TeamWorkspace["antigravityAuthMethod"];
+  readonly antigravity_gcp_project: string | null;
+  readonly antigravity_gcp_location: string | null;
   readonly team_type: TeamWorkspace["teamType"];
   readonly creator_member_id: string | null;
   readonly icon_json: string | null;
@@ -403,18 +408,28 @@ const WorkspaceIconJson = Schema.fromJsonString(WorkspaceIcon);
 const decodeWorkspaceIcon = Schema.decodeUnknownOption(WorkspaceIconJson);
 const encodeWorkspaceIcon = Schema.encodeSync(WorkspaceIconJson);
 
-const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => ({
-  publicServerUrl: row.public_server_url,
-  allowMemberCodexLogin: row.allow_member_codex_login === 1,
-  teamType: row.team_type,
-  creatorMemberId: row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
-  id: TeamId.make(row.id),
-  name: row.name,
-  icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
-  defaultViewId: TeamViewId.make(row.default_view_id),
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
+const mapWorkspaceRow = (row: WorkspaceRow): TeamWorkspace => {
+  const codexSeatMode =
+    row.codex_seat_mode ?? (row.allow_member_codex_login === 1 ? "per_member" : "disabled");
+  return {
+    publicServerUrl: row.public_server_url,
+    allowMemberCodexLogin: codexSeatMode === "per_member",
+    codexSeatMode,
+    antigravitySeatMode: row.antigravity_seat_mode ?? "disabled",
+    antigravityAuthMethod: row.antigravity_auth_method ?? "oauth-personal",
+    antigravityGcpProject: row.antigravity_gcp_project,
+    antigravityGcpLocation: row.antigravity_gcp_location,
+    teamType: row.team_type,
+    creatorMemberId:
+      row.creator_member_id === null ? null : TeamMemberId.make(row.creator_member_id),
+    id: TeamId.make(row.id),
+    name: row.name,
+    icon: row.icon_json === null ? null : Option.getOrNull(decodeWorkspaceIcon(row.icon_json)),
+    defaultViewId: TeamViewId.make(row.default_view_id),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+};
 
 const mapMemberRow = (row: MemberRow): TeamMember => ({
   hasPassword: row.password_hash != null,
@@ -672,7 +687,16 @@ export class TeamRepository extends Context.Service<
     ) => Effect.Effect<void, TeamRepositoryError>;
     readonly setAllowMemberCodexLogin: (input: {
       readonly teamId: TeamId;
-      readonly allowMemberCodexLogin: boolean;
+      readonly allowMemberCodexLogin?: boolean;
+      readonly codexSeatMode?: NonNullable<TeamWorkspace["codexSeatMode"]>;
+      readonly updatedAt: string;
+    }) => Effect.Effect<void, TeamRepositoryError>;
+    readonly setAntigravitySeatConfig: (input: {
+      readonly teamId: TeamId;
+      readonly seatMode: NonNullable<TeamWorkspace["antigravitySeatMode"]>;
+      readonly authMethod: NonNullable<TeamWorkspace["antigravityAuthMethod"]>;
+      readonly gcpProject: string | null;
+      readonly gcpLocation: string | null;
       readonly updatedAt: string;
     }) => Effect.Effect<void, TeamRepositoryError>;
     readonly getWorkspace: () => Effect.Effect<Option.Option<TeamWorkspace>, TeamRepositoryError>;
@@ -1380,11 +1404,30 @@ const make = Effect.gen(function* () {
     }),
     setAllowMemberCodexLogin: Effect.fn("TeamRepository.setAllowMemberCodexLogin")(
       function* (input) {
+        const nextSeatMode =
+          input.codexSeatMode ?? (input.allowMemberCodexLogin === true ? "per_member" : "disabled");
         yield* runSql(
           "setAllowMemberCodexLogin",
           sql`
             UPDATE team_workspaces
-            SET allow_member_codex_login = ${input.allowMemberCodexLogin ? 1 : 0},
+            SET allow_member_codex_login = ${nextSeatMode === "per_member" ? 1 : 0},
+                codex_seat_mode = ${nextSeatMode},
+                updated_at = ${input.updatedAt}
+            WHERE id = ${input.teamId}
+          `,
+        );
+      },
+    ),
+    setAntigravitySeatConfig: Effect.fn("TeamRepository.setAntigravitySeatConfig")(
+      function* (input) {
+        yield* runSql(
+          "setAntigravitySeatConfig",
+          sql`
+            UPDATE team_workspaces
+            SET antigravity_seat_mode = ${input.seatMode},
+                antigravity_auth_method = ${input.authMethod},
+                antigravity_gcp_project = ${input.gcpProject},
+                antigravity_gcp_location = ${input.gcpLocation},
                 updated_at = ${input.updatedAt}
             WHERE id = ${input.teamId}
           `,
@@ -1395,7 +1438,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getWorkspace",
         sql<WorkspaceRow>`
-          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json, public_server_url, allow_member_codex_login
+          SELECT id, name, team_type, creator_member_id, default_view_id, created_at, updated_at, icon_json, public_server_url, allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method, antigravity_gcp_project, antigravity_gcp_location
           FROM team_workspaces
           ORDER BY created_at ASC
           LIMIT 1

@@ -14,6 +14,7 @@ import {
   TeamPrepromptId,
   TeamSkillId,
   TeamSkillSlug,
+  makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   type TeamProvider,
@@ -37,6 +38,7 @@ import {
   antigravityAuthConfigIssue,
   buildAntigravityAcpSpawnInput,
 } from "../provider/antigravityAuthSupport.ts";
+import * as TeamAntigravitySeatService from "./TeamAntigravitySeatService.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
@@ -56,14 +58,29 @@ const makeTestLayer = () => {
     Layer.provideMerge(persistence),
     Layer.provideMerge(config),
   );
+  const antigravitySeat = TeamAntigravitySeatService.TeamAntigravitySeatServiceLive.pipe(
+    Layer.provideMerge(assetsRepo),
+    Layer.provideMerge(persistence),
+    Layer.provideMerge(config),
+  );
   const manager = TeamProviderManager.layer.pipe(
+    Layer.provideMerge(antigravitySeat),
     Layer.provideMerge(memberCodex),
     Layer.provideMerge(assetsRepo),
     Layer.provideMerge(teamRepo),
     Layer.provideMerge(secrets),
     Layer.provideMerge(config),
   );
-  return Layer.mergeAll(manager, memberCodex, assetsRepo, teamRepo, secrets, config, persistence);
+  return Layer.mergeAll(
+    manager,
+    antigravitySeat,
+    memberCodex,
+    assetsRepo,
+    teamRepo,
+    secrets,
+    config,
+    persistence,
+  );
 };
 
 const makeTeamProvider = (
@@ -1171,6 +1188,310 @@ describe("TeamProviderManager compliance", () => {
         expect(yield* fs.exists(path.join(localCodexHome, "auth.json"))).toBe(false);
         expect((yield* manager.getVirtualProviderConfigs)[memberCodexId]).toBeUndefined();
         expect(now).toBeDefined();
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "supports Antigravity Team/Enterprise seats in both shared (remote-only) and per_member (isolated + local) modes",
+    () =>
+      Effect.gen(function* () {
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const antigravitySeat = yield* TeamAntigravitySeatService.TeamAntigravitySeatService;
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sql = yield* SqlClient.SqlClient;
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+
+        const teamId = TeamId.make("team-antigravity-seats");
+        const aliceId = TeamMemberId.make("member-alice");
+        const bobId = TeamMemberId.make("member-bob");
+        const seatInstanceId = makeTeamAntigravitySeatInstanceId(teamId);
+
+        yield* teamRepo.initializeWorkspace({
+          team: {
+            id: teamId,
+            name: "Acme Antigravity",
+            teamType: "professional",
+            creatorMemberId: aliceId,
+            defaultViewId: TeamViewId.make("view-default"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          owner: {
+            id: aliceId,
+            teamId,
+            pseudo: "alice",
+            role: "owner",
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
+          ownerSessionId: "sess-alice-agy" as never,
+        });
+        yield* sql`
+          INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at)
+          VALUES (${bobId}, ${teamId}, 'bob', 'regular', 'active', ${now}, ${now})
+        `;
+
+        const writeOAuthToken = (geminiHome: string, email: string) =>
+          Effect.gen(function* () {
+            const tokenDir = path.join(geminiHome, "antigravity-acp");
+            yield* fs.makeDirectory(tokenDir, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(tokenDir, "antigravity-oauth-token"),
+              JSON.stringify({
+                token: { access_token: "test-access", refresh_token: "test-refresh" },
+                id_token_email: email,
+              }),
+            );
+          });
+
+        // 1. Shared mode: both Alice and Bob share the single team GEMINI_HOME on Team Server.
+        yield* teamRepo.setAntigravitySeatConfig({
+          teamId,
+          seatMode: "shared",
+          authMethod: "oauth-personal",
+          gcpProject: null,
+          gcpLocation: null,
+          updatedAt: now,
+        });
+        const sharedHome = antigravitySeat.resolveSharedAntigravityHome(teamId);
+        yield* writeOAuthToken(sharedHome, "shared@acme.example");
+        yield* sql`
+          INSERT INTO team_shared_antigravity_auth (team_id, account_email, updated_by_member_id, connected_at, updated_at)
+          VALUES (${teamId}, 'shared@acme.example', ${aliceId}, ${now}, ${now})
+        `;
+
+        const sharedConfigs = yield* manager.getVirtualProviderConfigs;
+        expect(sharedConfigs[seatInstanceId]?.driver).toBe("antigravity");
+        const aliceSharedEnv = yield* manager.resolveAntigravitySeatSessionEnvironment({
+          virtualInstanceId: seatInstanceId,
+          actingMemberId: aliceId,
+        });
+        const bobSharedEnv = yield* manager.resolveAntigravitySeatSessionEnvironment({
+          virtualInstanceId: seatInstanceId,
+          actingMemberId: bobId,
+        });
+        expect(aliceSharedEnv?.GEMINI_HOME).toBe(sharedHome);
+        expect(bobSharedEnv?.GEMINI_HOME).toBe(sharedHome);
+
+        // 2. Per-member mode: Alice gets her own GEMINI_HOME; Bob (unauthenticated) fails closed.
+        yield* teamRepo.setAntigravitySeatConfig({
+          teamId,
+          seatMode: "per_member",
+          authMethod: "oauth-personal",
+          gcpProject: null,
+          gcpLocation: null,
+          updatedAt: now,
+        });
+        const aliceHome = antigravitySeat.resolveMemberAntigravityHome(teamId, aliceId);
+        yield* writeOAuthToken(aliceHome, "alice@acme.example");
+        yield* sql`
+          INSERT INTO team_member_antigravity_auth (member_id, team_id, account_email, connected_at, updated_at)
+          VALUES (${aliceId}, ${teamId}, 'alice@acme.example', ${now}, ${now})
+        `;
+
+        const aliceMemberEnv = yield* manager.resolveAntigravitySeatSessionEnvironment({
+          virtualInstanceId: seatInstanceId,
+          actingMemberId: aliceId,
+        });
+        expect(aliceMemberEnv?.GEMINI_HOME).toBe(aliceHome);
+
+        const bobBlocked = yield* manager
+          .resolveAntigravitySeatSessionEnvironment({
+            virtualInstanceId: seatInstanceId,
+            actingMemberId: bobId,
+          })
+          .pipe(Effect.result);
+        expect(bobBlocked._tag).toBe("Failure");
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "exposes Antigravity seat on local bindings only in per_member mode and purges on switch to shared or disabled",
+    () =>
+      Effect.gen(function* () {
+        const antigravitySeat = yield* TeamAntigravitySeatService.TeamAntigravitySeatService;
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sql = yield* SqlClient.SqlClient;
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+
+        const localTeamId = TeamId.make("team-agy-local");
+        const localSeatId = makeTeamAntigravitySeatInstanceId(localTeamId);
+        const localHome = antigravitySeat.resolveLocalBindingAntigravityHome(localTeamId);
+        const tokenDir = path.join(localHome, "antigravity-acp");
+        yield* fs.makeDirectory(tokenDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(tokenDir, "antigravity-oauth-token"),
+          JSON.stringify({
+            token: { access_token: "test-access", refresh_token: "test-refresh" },
+            id_token_email: "alice@acme.example",
+          }),
+        );
+        yield* sql`
+          INSERT INTO team_local_antigravity_auth (team_id, account_email, connected_at, updated_at)
+          VALUES (${localTeamId}, 'alice@acme.example', ${now}, ${now})
+        `;
+
+        const statusBeforeSync = yield* antigravitySeat.getLocalBindingAuthStatus({
+          teamId: localTeamId,
+        });
+        expect(statusBeforeSync?.connected).toBe(true);
+
+        const syncedPerMember = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId: localTeamId,
+          teamName: "Acme Local Agy",
+          teamServerUrl: "https://team.acme.example",
+          providers: [],
+          projects: [],
+          assetsRevision: NonNegativeInt.make(0),
+          antigravitySeatMode: "per_member",
+          antigravityAuthMethod: "oauth-personal",
+        });
+        expect(syncedPerMember.synced).toBe(true);
+        expect(syncedPerMember.localAntigravityAuth?.connected).toBe(true);
+        expect(syncedPerMember.virtualInstanceIds).toContain(localSeatId);
+
+        // Switching to shared mode (remote-only) purges local credentials and hides the local provider.
+        const syncedShared = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId: localTeamId,
+          teamName: "Acme Local Agy",
+          teamServerUrl: "https://team.acme.example",
+          providers: [],
+          projects: [],
+          assetsRevision: NonNegativeInt.make(0),
+          antigravitySeatMode: "shared",
+          antigravityAuthMethod: "oauth-personal",
+        });
+        expect(syncedShared.virtualInstanceIds).not.toContain(localSeatId);
+        expect(
+          yield* fs.exists(path.join(localHome, "antigravity-acp", "antigravity-oauth-token")),
+        ).toBe(false);
+      }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "provisions Codex shared seat on Team Server for all active members and keeps it remote-only on local bindings",
+    () =>
+      Effect.gen(function* () {
+        const manager = yield* TeamProviderManager.TeamProviderManager;
+        const memberCodex = yield* TeamMemberCodexService.TeamMemberCodexService;
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sql = yield* SqlClient.SqlClient;
+        const teamId = TeamId.make("team-codex-shared");
+        const aliceId = TeamMemberId.make("member-alice-codex");
+        const bobId = TeamMemberId.make("member-bob-codex");
+        const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+
+        yield* teamRepo.initializeWorkspace({
+          team: {
+            id: teamId,
+            name: "Acme Codex",
+            teamType: "professional",
+            creatorMemberId: aliceId,
+            defaultViewId: TeamViewId.make("view-default"),
+            createdAt: now,
+            updatedAt: now,
+          },
+          owner: {
+            id: aliceId,
+            teamId,
+            pseudo: "alice",
+            role: "owner",
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          },
+          ownerSessionId: "sess-alice-codex" as never,
+        });
+        yield* sql`
+          INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at)
+          VALUES (${bobId}, ${teamId}, 'bob', 'regular', 'active', ${now}, ${now})
+        `;
+
+        yield* teamRepo.setAllowMemberCodexLogin({
+          teamId,
+          allowMemberCodexLogin: false,
+          codexSeatMode: "shared",
+          updatedAt: now,
+        });
+
+        const makeFakeJwt = (payload: Record<string, unknown>) =>
+          `header.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.sig`;
+        const codexInstanceId = makeTeamMemberCodexInstanceId(teamId);
+        const sharedHome = memberCodex.resolveAutomationCodexHome(teamId);
+        yield* fs.makeDirectory(sharedHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(sharedHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: {
+              access_token: "test-shared-access",
+              refresh_token: "test-shared-refresh",
+              id_token: makeFakeJwt({
+                email: "shared@acme.example",
+                "https://api.openai.com/auth": { chatgpt_plan_type: "team" },
+              }),
+            },
+          }),
+        );
+        yield* sql`
+          INSERT INTO team_automation_codex_auth (team_id, account_label, plan_type, connected_at, updated_at, updated_by_member_id)
+          VALUES (${teamId}, 'shared@acme.example', 'team', ${now}, ${now}, ${aliceId})
+        `;
+
+        const configs = yield* manager.getVirtualProviderConfigs;
+        const sharedConfig = configs[codexInstanceId];
+        expect(sharedConfig?.displayName).toBe("Acme Codex · Codex (Shared Seat)");
+
+        const aliceEnv = yield* manager.resolveMemberCodexSessionEnvironment({
+          virtualInstanceId: codexInstanceId,
+          actingMemberId: aliceId,
+        });
+        const bobEnv = yield* manager.resolveMemberCodexSessionEnvironment({
+          virtualInstanceId: codexInstanceId,
+          actingMemberId: bobId,
+        });
+        expect(aliceEnv?.CODEX_HOME).toBe(sharedHome);
+        expect(bobEnv?.CODEX_HOME).toBe(sharedHome);
+
+        // Local binding in shared mode never exposes team:<T>:member-codex and purges local credentials.
+        const localTeamId = TeamId.make("team-codex-local-shared");
+        const localCodexId = makeTeamMemberCodexInstanceId(localTeamId);
+        const localHome = memberCodex.resolveLocalBindingCodexHome(localTeamId);
+        yield* fs.makeDirectory(localHome, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(localHome, "auth.json"),
+          JSON.stringify({
+            auth_mode: "chatgpt",
+            tokens: { access_token: "local-access", refresh_token: "local-refresh" },
+          }),
+        );
+        yield* sql`
+          INSERT INTO team_local_codex_auth (team_id, account_label, plan_type, connected_at, updated_at)
+          VALUES (${localTeamId}, 'alice@acme.example', 'team', ${now}, ${now})
+        `;
+
+        const syncedShared = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId: localTeamId,
+          teamName: "Acme Local Codex",
+          teamServerUrl: "https://team.acme.example",
+          providers: [],
+          projects: [],
+          assetsRevision: NonNegativeInt.make(0),
+          allowMemberCodexLogin: false,
+          codexSeatMode: "shared",
+        });
+        expect(syncedShared.virtualInstanceIds).not.toContain(localCodexId);
+        expect(yield* fs.exists(path.join(localHome, "auth.json"))).toBe(false);
       }).pipe(Effect.provide(makeTestLayer())),
   );
 });

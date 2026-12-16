@@ -34,6 +34,7 @@ export {
   hasActiveTeamEnvironment,
   isDuplicateMirroredLocalTeamThread,
   isFollowingTeamThread,
+  isAntigravitySeatConnectAvailable,
   isMemberCodexConnectAvailable,
   isTeamColleagueThread,
   isTeamHubOnlyServerConfig,

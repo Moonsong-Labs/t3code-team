@@ -261,9 +261,37 @@ export type TeamUpdateIconInput = typeof TeamUpdateIconInput.Type;
 export const TeamType = Schema.Literals(["personal", "professional"]);
 export type TeamType = typeof TeamType.Type;
 
+export const TeamCodexSeatMode = Schema.Literals(["disabled", "shared", "per_member"]);
+export type TeamCodexSeatMode = typeof TeamCodexSeatMode.Type;
+
+export const resolveTeamCodexSeatMode = (
+  team:
+    | {
+        readonly codexSeatMode?: TeamCodexSeatMode | undefined;
+        readonly allowMemberCodexLogin?: boolean | undefined;
+      }
+    | null
+    | undefined,
+): TeamCodexSeatMode => {
+  if (!team) return "disabled";
+  if (team.codexSeatMode !== undefined) return team.codexSeatMode;
+  return team.allowMemberCodexLogin === true ? "per_member" : "disabled";
+};
+
+export const TeamAntigravitySeatMode = Schema.Literals(["disabled", "shared", "per_member"]);
+export type TeamAntigravitySeatMode = typeof TeamAntigravitySeatMode.Type;
+
+export const TeamAntigravityAuthMethod = Schema.Literals(["oauth-personal", "oauth-business"]);
+export type TeamAntigravityAuthMethod = typeof TeamAntigravityAuthMethod.Type;
+
 export const TeamWorkspace = Schema.Struct({
   publicServerUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   allowMemberCodexLogin: Schema.optionalKey(Schema.Boolean),
+  codexSeatMode: Schema.optionalKey(TeamCodexSeatMode),
+  antigravitySeatMode: Schema.optionalKey(TeamAntigravitySeatMode),
+  antigravityAuthMethod: Schema.optionalKey(TeamAntigravityAuthMethod),
+  antigravityGcpProject: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  antigravityGcpLocation: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   creatorMemberId: Schema.NullOr(TeamMemberId),
   teamType: TeamType,
   id: TeamId,
@@ -1098,6 +1126,19 @@ export function isTeamMemberCodexInstanceId(instanceId: string, teamId?: TeamId)
   return teamId === undefined || parsed.teamId === teamId;
 }
 
+export const TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID = ProviderInstanceId.make("seat-antigravity");
+
+export function makeTeamAntigravitySeatInstanceId(teamId: TeamId): ProviderInstanceId {
+  return makeTeamProviderInstanceId(teamId, TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID);
+}
+
+export function isTeamAntigravitySeatInstanceId(instanceId: string, teamId?: TeamId): boolean {
+  const parsed = parseTeamProviderInstanceId(instanceId);
+  if (parsed === null) return false;
+  if (parsed.sourceInstanceId !== TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID) return false;
+  return teamId === undefined || parsed.teamId === teamId;
+}
+
 const TEAM_PROXY_PROVIDER_DRIVERS = [
   "antigravity",
   "codex",
@@ -1178,7 +1219,8 @@ export const TeamMemberCodexAuthStatus = Schema.Struct({
 export type TeamMemberCodexAuthStatus = typeof TeamMemberCodexAuthStatus.Type;
 
 export const TeamSetAllowMemberCodexLoginInput = Schema.Struct({
-  allowMemberCodexLogin: Schema.Boolean,
+  allowMemberCodexLogin: Schema.optionalKey(Schema.Boolean),
+  codexSeatMode: Schema.optionalKey(TeamCodexSeatMode),
 });
 export type TeamSetAllowMemberCodexLoginInput = typeof TeamSetAllowMemberCodexLoginInput.Type;
 
@@ -1229,6 +1271,72 @@ export const TeamDisconnectMyCodexResult = Schema.Struct({
   disconnected: Schema.Boolean,
 });
 export type TeamDisconnectMyCodexResult = typeof TeamDisconnectMyCodexResult.Type;
+
+export const TeamSetAntigravitySeatConfigInput = Schema.Struct({
+  seatMode: TeamAntigravitySeatMode,
+  authMethod: Schema.optionalKey(TeamAntigravityAuthMethod),
+  gcpProject: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  gcpLocation: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type TeamSetAntigravitySeatConfigInput = typeof TeamSetAntigravitySeatConfigInput.Type;
+
+export const TeamMemberAntigravityAuthStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  accountEmail: Schema.NullOr(TrimmedNonEmptyString),
+  connectedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type TeamMemberAntigravityAuthStatus = typeof TeamMemberAntigravityAuthStatus.Type;
+
+export const TeamSharedAntigravityAuthStatus = Schema.Struct({
+  connected: Schema.Boolean,
+  accountEmail: Schema.NullOr(TrimmedNonEmptyString),
+  updatedByMemberId: Schema.optionalKey(Schema.NullOr(TeamMemberId)),
+  connectedAt: Schema.NullOr(IsoDateTime),
+  updatedAt: IsoDateTime,
+});
+export type TeamSharedAntigravityAuthStatus = typeof TeamSharedAntigravityAuthStatus.Type;
+
+export const TeamAntigravityLoginFlowState = Schema.Literals([
+  "idle",
+  "starting",
+  "waiting",
+  "verifying",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type TeamAntigravityLoginFlowState = typeof TeamAntigravityLoginFlowState.Type;
+
+export const TeamAntigravityLoginResponseKind = Schema.Literals(["code", "callbackUrl"]);
+export type TeamAntigravityLoginResponseKind = typeof TeamAntigravityLoginResponseKind.Type;
+
+export const TeamAntigravityLoginStatusResult = Schema.Struct({
+  flowId: Schema.NullOr(TrimmedNonEmptyString),
+  status: TeamAntigravityLoginFlowState,
+  authMethod: Schema.NullOr(TeamAntigravityAuthMethod),
+  responseKind: Schema.NullOr(TeamAntigravityLoginResponseKind),
+  authorizationUrl: Schema.NullOr(TrimmedNonEmptyString),
+  error: Schema.NullOr(Schema.String),
+  antigravityAuth: Schema.NullOr(TeamMemberAntigravityAuthStatus),
+});
+export type TeamAntigravityLoginStatusResult = typeof TeamAntigravityLoginStatusResult.Type;
+
+export const TeamSubmitAntigravityLoginInput = Schema.Struct({
+  flowId: TrimmedNonEmptyString,
+  response: TrimmedNonEmptyString,
+});
+export type TeamSubmitAntigravityLoginInput = typeof TeamSubmitAntigravityLoginInput.Type;
+
+export const TeamCancelAntigravityLoginResult = Schema.Struct({
+  cancelled: Schema.Boolean,
+});
+export type TeamCancelAntigravityLoginResult = typeof TeamCancelAntigravityLoginResult.Type;
+
+export const TeamDisconnectAntigravityResult = Schema.Struct({
+  disconnected: Schema.Boolean,
+});
+export type TeamDisconnectAntigravityResult = typeof TeamDisconnectAntigravityResult.Type;
 
 const TEAM_SKILL_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const TeamSkillSlug = TrimmedNonEmptyString.check(Schema.isPattern(TEAM_SKILL_SLUG_PATTERN));
@@ -1720,6 +1828,10 @@ export const TeamStateSnapshot = Schema.Struct({
   myCodexAuth: Schema.optionalKey(Schema.NullOr(TeamMemberCodexAuthStatus)),
   /** Dedicated team automation Codex (ChatGPT Enterprise) account used only for team scheduled tasks. */
   automationCodexAuth: Schema.optionalKey(Schema.NullOr(TeamAutomationCodexAuthStatus)),
+  /** Strictly scoped to `currentMember` — never populated for other members. */
+  myAntigravityAuth: Schema.optionalKey(Schema.NullOr(TeamMemberAntigravityAuthStatus)),
+  /** Shared team Antigravity seat (in `shared` mode) or dedicated automation seat (in `per_member` mode). */
+  sharedAntigravityAuth: Schema.optionalKey(Schema.NullOr(TeamSharedAntigravityAuthStatus)),
   /** Visible only to `owner`/`admin` — null for `modo`/`regular`. */
   automationGitHubIdentity: Schema.optionalKey(Schema.NullOr(TeamAutomationGitHubIdentity)),
   /** Safe team-level GitHub OAuth / GitHub App configuration (never includes `clientSecret`). */
@@ -1923,6 +2035,19 @@ export const TeamStateStreamEvent = Schema.Union([
     version: Schema.Literal(1),
     type: Schema.Literal("automationCodexAuthUpdated"),
     payload: Schema.NullOr(TeamAutomationCodexAuthStatus),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("myAntigravityAuthUpdated"),
+    payload: Schema.Struct({
+      memberId: TeamMemberId,
+      antigravityAuth: Schema.NullOr(TeamMemberAntigravityAuthStatus),
+    }),
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    type: Schema.Literal("sharedAntigravityAuthUpdated"),
+    payload: Schema.NullOr(TeamSharedAntigravityAuthStatus),
   }),
   Schema.Struct({
     version: Schema.Literal(1),
@@ -2439,6 +2564,11 @@ export const TeamSyncLocalBindingInput = Schema.Struct({
   projects: Schema.Array(TeamLocalProjectMapping),
   assetsRevision: NonNegativeInt,
   allowMemberCodexLogin: Schema.optionalKey(Schema.Boolean),
+  codexSeatMode: Schema.optionalKey(TeamCodexSeatMode),
+  antigravitySeatMode: Schema.optionalKey(TeamAntigravitySeatMode),
+  antigravityAuthMethod: Schema.optionalKey(TeamAntigravityAuthMethod),
+  antigravityGcpProject: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  antigravityGcpLocation: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
 });
 export type TeamSyncLocalBindingInput = typeof TeamSyncLocalBindingInput.Type;
 
@@ -2447,6 +2577,7 @@ export const TeamSyncLocalBindingResult = Schema.Struct({
   virtualInstanceIds: Schema.Array(ProviderInstanceId),
   assetsRevision: NonNegativeInt,
   localCodexAuth: Schema.optionalKey(Schema.NullOr(TeamMemberCodexAuthStatus)),
+  localAntigravityAuth: Schema.optionalKey(Schema.NullOr(TeamMemberAntigravityAuthStatus)),
 });
 export type TeamSyncLocalBindingResult = typeof TeamSyncLocalBindingResult.Type;
 
@@ -2460,6 +2591,18 @@ export const TeamStartLocalCodexLoginInput = Schema.Struct({
   mode: Schema.optionalKey(TeamMemberCodexLoginMode),
 });
 export type TeamStartLocalCodexLoginInput = typeof TeamStartLocalCodexLoginInput.Type;
+
+export const TeamLocalAntigravityTeamInput = Schema.Struct({
+  teamId: TeamId,
+});
+export type TeamLocalAntigravityTeamInput = typeof TeamLocalAntigravityTeamInput.Type;
+
+export const TeamSubmitLocalAntigravityLoginInput = Schema.Struct({
+  teamId: TeamId,
+  flowId: TrimmedNonEmptyString,
+  response: TrimmedNonEmptyString,
+});
+export type TeamSubmitLocalAntigravityLoginInput = typeof TeamSubmitLocalAntigravityLoginInput.Type;
 
 export const TeamRemoveLocalBindingInput = Schema.Struct({
   teamId: TeamId,

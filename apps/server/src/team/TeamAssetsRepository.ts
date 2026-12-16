@@ -75,6 +75,11 @@ export interface StoredLocalTeamBinding {
   readonly teamServerUrl: string;
   readonly tokenSecretKey: string | null;
   readonly allowMemberCodexLogin: boolean;
+  readonly codexSeatMode: "disabled" | "shared" | "per_member";
+  readonly antigravitySeatMode: "disabled" | "shared" | "per_member";
+  readonly antigravityAuthMethod: "oauth-personal" | "oauth-business";
+  readonly antigravityGcpProject: string | null;
+  readonly antigravityGcpLocation: string | null;
   readonly providers: ReadonlyArray<TeamProvider>;
   readonly projects: ReadonlyArray<TeamLocalProjectMapping>;
   readonly skills: ReadonlyArray<TeamSkill>;
@@ -161,6 +166,11 @@ interface LocalBindingRow {
   readonly team_server_url: string;
   readonly token_secret_key: string | null;
   readonly allow_member_codex_login: number;
+  readonly codex_seat_mode?: "disabled" | "shared" | "per_member" | null;
+  readonly antigravity_seat_mode: "disabled" | "shared" | "per_member";
+  readonly antigravity_auth_method: "oauth-personal" | "oauth-business";
+  readonly antigravity_gcp_project: string | null;
+  readonly antigravity_gcp_location: string | null;
   readonly providers_json: string;
   readonly projects_json: string;
   readonly skills_json: string;
@@ -251,20 +261,29 @@ const mapPrepromptRow = (row: PrepromptRow): TeamPreprompt => ({
   updatedAt: IsoDateTime.make(row.updated_at),
 });
 
-const mapLocalBindingRow = (row: LocalBindingRow): StoredLocalTeamBinding => ({
-  teamId: TeamId.make(row.team_id),
-  teamName: row.team_name,
-  teamType: row.team_type,
-  teamServerUrl: row.team_server_url,
-  tokenSecretKey: row.token_secret_key,
-  allowMemberCodexLogin: row.allow_member_codex_login === 1,
-  providers: parseJsonArray<TeamProvider>(row.providers_json),
-  projects: parseJsonArray<TeamLocalProjectMapping>(row.projects_json),
-  skills: parseJsonArray<TeamSkill>(row.skills_json),
-  preprompts: parseJsonArray<TeamPreprompt>(row.preprompts_json),
-  assetsRevision: row.assets_revision,
-  updatedAt: row.updated_at,
-});
+const mapLocalBindingRow = (row: LocalBindingRow): StoredLocalTeamBinding => {
+  const codexSeatMode =
+    row.codex_seat_mode ?? (row.allow_member_codex_login === 1 ? "per_member" : "disabled");
+  return {
+    teamId: TeamId.make(row.team_id),
+    teamName: row.team_name,
+    teamType: row.team_type,
+    teamServerUrl: row.team_server_url,
+    tokenSecretKey: row.token_secret_key,
+    allowMemberCodexLogin: codexSeatMode === "per_member",
+    codexSeatMode,
+    antigravitySeatMode: row.antigravity_seat_mode ?? "disabled",
+    antigravityAuthMethod: row.antigravity_auth_method ?? "oauth-personal",
+    antigravityGcpProject: row.antigravity_gcp_project ?? null,
+    antigravityGcpLocation: row.antigravity_gcp_location ?? null,
+    providers: parseJsonArray<TeamProvider>(row.providers_json),
+    projects: parseJsonArray<TeamLocalProjectMapping>(row.projects_json),
+    skills: parseJsonArray<TeamSkill>(row.skills_json),
+    preprompts: parseJsonArray<TeamPreprompt>(row.preprompts_json),
+    assetsRevision: row.assets_revision,
+    updatedAt: row.updated_at,
+  };
+};
 
 const errorChainIncludes = (cause: unknown, needle: string): boolean => {
   const seen = new Set<unknown>();
@@ -450,6 +469,11 @@ export class TeamAssetsRepository extends Context.Service<
       readonly teamServerUrl: string;
       readonly tokenSecretKey: string | null;
       readonly allowMemberCodexLogin?: boolean;
+      readonly codexSeatMode?: "disabled" | "shared" | "per_member";
+      readonly antigravitySeatMode?: "disabled" | "shared" | "per_member";
+      readonly antigravityAuthMethod?: "oauth-personal" | "oauth-business";
+      readonly antigravityGcpProject?: string | null;
+      readonly antigravityGcpLocation?: string | null;
       readonly providers: ReadonlyArray<TeamProvider>;
       readonly projects: ReadonlyArray<TeamLocalProjectMapping>;
       readonly skills?: ReadonlyArray<TeamSkill>;
@@ -1038,7 +1062,9 @@ const make = Effect.gen(function* () {
         "listLocalBindings",
         sql<LocalBindingRow>`
           SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                 allow_member_codex_login, providers_json, projects_json, skills_json,
+                 allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                 antigravity_gcp_project, antigravity_gcp_location,
+                 providers_json, projects_json, skills_json,
                  preprompts_json, assets_revision, updated_at
           FROM team_local_bindings
           ORDER BY team_id ASC
@@ -1052,7 +1078,9 @@ const make = Effect.gen(function* () {
         "getLocalBinding",
         sql<LocalBindingRow>`
           SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                 allow_member_codex_login, providers_json, projects_json, skills_json,
+                 allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                 antigravity_gcp_project, antigravity_gcp_location,
+                 providers_json, projects_json, skills_json,
                  preprompts_json, assets_revision, updated_at
           FROM team_local_bindings
           WHERE team_id = ${teamId}
@@ -1071,7 +1099,9 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const existing = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                     antigravity_gcp_project, antigravity_gcp_location,
+                     providers_json, projects_json, skills_json,
                      preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${input.teamId}
@@ -1088,18 +1118,38 @@ const make = Effect.gen(function* () {
                 : (prev?.preprompts_json ?? "[]");
             const assetsRevision = input.assetsRevision ?? prev?.assets_revision ?? 0;
             const tokenSecretKey = input.tokenSecretKey ?? prev?.token_secret_key ?? null;
-            const allowMemberCodexLogin =
+            const codexSeatMode =
               input.teamType === "personal"
-                ? 0
-                : input.allowMemberCodexLogin !== undefined
-                  ? input.allowMemberCodexLogin
-                    ? 1
-                    : 0
-                  : (prev?.allow_member_codex_login ?? 0);
+                ? "disabled"
+                : input.codexSeatMode !== undefined
+                  ? input.codexSeatMode
+                  : input.allowMemberCodexLogin !== undefined
+                    ? input.allowMemberCodexLogin
+                      ? "per_member"
+                      : "disabled"
+                    : (prev?.codex_seat_mode ??
+                      (prev?.allow_member_codex_login === 1 ? "per_member" : "disabled"));
+            const allowMemberCodexLogin = codexSeatMode === "per_member" ? 1 : 0;
+            const antigravitySeatMode =
+              input.teamType === "personal"
+                ? "disabled"
+                : (input.antigravitySeatMode ?? prev?.antigravity_seat_mode ?? "disabled");
+            const antigravityAuthMethod =
+              input.antigravityAuthMethod ?? prev?.antigravity_auth_method ?? "oauth-personal";
+            const antigravityGcpProject =
+              input.antigravityGcpProject !== undefined
+                ? input.antigravityGcpProject
+                : (prev?.antigravity_gcp_project ?? null);
+            const antigravityGcpLocation =
+              input.antigravityGcpLocation !== undefined
+                ? input.antigravityGcpLocation
+                : (prev?.antigravity_gcp_location ?? null);
             yield* sql`
               INSERT INTO team_local_bindings (
                 team_id, team_name, team_type, team_server_url, token_secret_key,
-                allow_member_codex_login, providers_json, projects_json, skills_json,
+                allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                antigravity_gcp_project, antigravity_gcp_location,
+                providers_json, projects_json, skills_json,
                 preprompts_json, assets_revision, updated_at
               )
               VALUES (
@@ -1109,6 +1159,11 @@ const make = Effect.gen(function* () {
                 ${input.teamServerUrl},
                 ${tokenSecretKey},
                 ${allowMemberCodexLogin},
+                ${codexSeatMode},
+                ${antigravitySeatMode},
+                ${antigravityAuthMethod},
+                ${antigravityGcpProject},
+                ${antigravityGcpLocation},
                 ${providersJson},
                 ${projectsJson},
                 ${skillsJson},
@@ -1122,6 +1177,11 @@ const make = Effect.gen(function* () {
                 team_server_url = excluded.team_server_url,
                 token_secret_key = excluded.token_secret_key,
                 allow_member_codex_login = excluded.allow_member_codex_login,
+                codex_seat_mode = excluded.codex_seat_mode,
+                antigravity_seat_mode = excluded.antigravity_seat_mode,
+                antigravity_auth_method = excluded.antigravity_auth_method,
+                antigravity_gcp_project = excluded.antigravity_gcp_project,
+                antigravity_gcp_location = excluded.antigravity_gcp_location,
                 providers_json = excluded.providers_json,
                 projects_json = excluded.projects_json,
                 skills_json = excluded.skills_json,
@@ -1131,7 +1191,9 @@ const make = Effect.gen(function* () {
             `;
             const rows = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                     antigravity_gcp_project, antigravity_gcp_location,
+                     providers_json, projects_json, skills_json,
                      preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${input.teamId}
@@ -1168,7 +1230,9 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const rows = yield* sql<LocalBindingRow>`
               SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
-                     allow_member_codex_login, providers_json, projects_json, skills_json,
+                     allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
+                     antigravity_gcp_project, antigravity_gcp_location,
+                     providers_json, projects_json, skills_json,
                      preprompts_json, assets_revision, updated_at
               FROM team_local_bindings
               WHERE team_id = ${teamId}

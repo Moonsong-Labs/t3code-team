@@ -59,12 +59,15 @@ import {
   EnvironmentId,
   formatAcceptedTeamNoteForPrompt,
   isTeamOwnedThreadAttribution,
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   isTeamProxyProviderDriver,
+  TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID,
   TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID,
   parseTeamProviderInstanceId,
+  resolveTeamCodexSeatMode,
   isValidTeamPseudo,
   normalizeTeamPseudo,
   resolveScheduledTaskEffectiveThreadId,
@@ -106,8 +109,10 @@ import {
   type TeamMessageAttribution,
   type TeamAssignProjectInput,
   type TeamAttachEnvironmentInput,
+  type TeamAntigravityLoginStatusResult,
   type TeamAutomationCodexAuthStatus,
   type TeamAutomationGitHubIdentity,
+  type TeamCancelAntigravityLoginResult,
   type TeamCancelGitHubDeviceFlowInput,
   type TeamCancelGitHubDeviceFlowResult,
   type TeamCancelMyCodexLoginResult,
@@ -136,6 +141,7 @@ import {
   type TeamDeleteViewResult,
   type TeamDetachEnvironmentInput,
   type TeamDetachEnvironmentResult,
+  type TeamDisconnectAntigravityResult,
   type TeamDisconnectMyCodexResult,
   type TeamDisconnectMyGitHubResult,
   type TeamEditThreadNoteInput,
@@ -155,6 +161,7 @@ import {
   type TeamLeaveResult,
   type TeamListThreadNotesInput,
   type TeamMember,
+  type TeamMemberAntigravityAuthStatus,
   type TeamMemberCodexAuthStatus,
   type TeamMemberCodexLoginStatusResult,
   type TeamMobilePairingLinkSummary,
@@ -181,8 +188,11 @@ import {
   type TeamScheduledTaskMeta,
   type TeamScheduledTaskAction,
   type TeamSetAllowMemberCodexLoginInput,
+  type TeamSetAntigravitySeatConfigInput,
   type TeamSetAutomationGitHubInput,
   type TeamSetGitHubAppConfigInput,
+  type TeamSharedAntigravityAuthStatus,
+  type TeamSubmitAntigravityLoginInput,
   type TeamSetQueuedRunEditLockInput,
   type TeamSetQueuedRunEditLockResult,
   type TeamSetThreadLockedInput,
@@ -269,6 +279,7 @@ import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubOAuth from "./TeamGitHubOAuth.ts";
 import { collectTeamInferredGitHubRepositories } from "./teamGitHubRepositories.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
+import * as TeamAntigravitySeatService from "./TeamAntigravitySeatService.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import {
   localSyncMirroredMessageId,
@@ -1455,6 +1466,42 @@ export class TeamService extends Context.Service<
     readonly disconnectAutomationCodex: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<TeamDisconnectMyCodexResult, TeamOperationError>;
+    readonly setAntigravitySeatConfig: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSetAntigravitySeatConfigInput;
+    }) => Effect.Effect<TeamWorkspace, TeamOperationError>;
+    readonly startMyAntigravityLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly submitMyAntigravityLogin: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSubmitAntigravityLoginInput;
+    }) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly getMyAntigravityLoginStatus: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly cancelMyAntigravityLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamCancelAntigravityLoginResult, TeamOperationError>;
+    readonly disconnectMyAntigravity: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamDisconnectAntigravityResult, TeamOperationError>;
+    readonly startSharedAntigravityLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly submitSharedAntigravityLogin: (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSubmitAntigravityLoginInput;
+    }) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly getSharedAntigravityLoginStatus: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly cancelSharedAntigravityLogin: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamCancelAntigravityLoginResult, TeamOperationError>;
+    readonly disconnectSharedAntigravity: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<TeamDisconnectAntigravityResult, TeamOperationError>;
     readonly upsertSkill: (input: {
       readonly sessionId: AuthSessionId;
       readonly payload: TeamUpsertSkillInput;
@@ -1628,6 +1675,9 @@ const make = Effect.gen(function* () {
   );
   const memberCodexServiceOption = yield* Effect.serviceOption(
     TeamMemberCodexService.TeamMemberCodexService,
+  );
+  const antigravitySeatServiceOption = yield* Effect.serviceOption(
+    TeamAntigravitySeatService.TeamAntigravitySeatService,
   );
   const githubOAuthFlowStore = TeamGitHubOAuth.createGitHubOAuthFlowStore();
   const eventsPubSub = yield* PubSub.unbounded<TeamStateStreamEvent>();
@@ -2318,6 +2368,8 @@ const make = Effect.gen(function* () {
       myGitHubIdentity,
       myCodexAuth,
       automationCodexAuth,
+      myAntigravityAuth,
+      sharedAntigravityAuth,
       automationGitHubIdentity,
       githubAppConfig,
     ] = yield* Effect.all([
@@ -2385,15 +2437,37 @@ const make = Effect.gen(function* () {
       Option.isSome(memberCodexServiceOption)
         ? memberCodexServiceOption.value.getMemberCodexStatus(team.id, currentMember.id)
         : Effect.succeed<TeamMemberCodexAuthStatus | null>(null),
-      // Dedicated team automation Codex account status visible to active members for team scheduled tasks.
+      // Dedicated team automation / shared Codex account status visible to active members.
       currentMember !== null &&
       currentMember.status === "active" &&
       team.teamType === "professional" &&
-      team.allowMemberCodexLogin === true &&
+      resolveTeamCodexSeatMode(team) !== "disabled" &&
       singleAccountMode &&
       Option.isSome(memberCodexServiceOption)
         ? memberCodexServiceOption.value.getAutomationCodexStatus(team.id)
         : Effect.succeed<TeamAutomationCodexAuthStatus | null>(null),
+      // Strictly scoped to `currentMember` on Professional Teams with per-member Antigravity seats.
+      currentMember !== null &&
+      currentMember.status === "active" &&
+      team.teamType === "professional" &&
+      team.antigravitySeatMode === "per_member" &&
+      singleAccountMode &&
+      Option.isSome(antigravitySeatServiceOption)
+        ? antigravitySeatServiceOption.value
+            .getMemberAuthStatus({ teamId: team.id, memberId: currentMember.id })
+            .pipe(Effect.orElseSucceed(() => null))
+        : Effect.succeed<TeamMemberAntigravityAuthStatus | null>(null),
+      // Shared team seat (in `shared` mode) or dedicated automation seat (in `per_member` mode).
+      currentMember !== null &&
+      currentMember.status === "active" &&
+      team.teamType === "professional" &&
+      (team.antigravitySeatMode === "shared" || team.antigravitySeatMode === "per_member") &&
+      singleAccountMode &&
+      Option.isSome(antigravitySeatServiceOption)
+        ? antigravitySeatServiceOption.value
+            .getSharedAuthStatus({ teamId: team.id })
+            .pipe(Effect.orElseSucceed(() => null))
+        : Effect.succeed<TeamSharedAntigravityAuthStatus | null>(null),
       currentMember !== null &&
       currentMember.status === "active" &&
       team.teamType !== "personal" &&
@@ -2476,6 +2550,8 @@ const make = Effect.gen(function* () {
       myGitHubIdentity,
       myCodexAuth,
       automationCodexAuth,
+      myAntigravityAuth,
+      sharedAntigravityAuth,
       automationGitHubIdentity,
       githubAppConfig,
       scheduledTaskMetas: visibleScheduledTaskMetas,
@@ -2666,7 +2742,9 @@ const make = Effect.gen(function* () {
                   (event.type === "myGitHubIdentityUpdated" &&
                     currentMember?.id !== currentTeam.creatorMemberId) ||
                   event.type === "myCodexAuthUpdated" ||
-                  event.type === "automationCodexAuthUpdated")
+                  event.type === "automationCodexAuthUpdated" ||
+                  event.type === "myAntigravityAuthUpdated" ||
+                  event.type === "sharedAntigravityAuthUpdated")
               )
                 return Option.none<TeamStateStreamEvent>();
               if (event.type === "myGitHubIdentityUpdated") {
@@ -2684,6 +2762,18 @@ const make = Effect.gen(function* () {
                   : Option.none<TeamStateStreamEvent>();
               }
               if (event.type === "automationCodexAuthUpdated") {
+                return currentMember !== null && currentMember.status === "active"
+                  ? Option.some<TeamStateStreamEvent>(event)
+                  : Option.none<TeamStateStreamEvent>();
+              }
+              if (event.type === "myAntigravityAuthUpdated") {
+                return currentMember !== null &&
+                  currentMember.status === "active" &&
+                  event.payload.memberId === currentMember.id
+                  ? Option.some<TeamStateStreamEvent>(event)
+                  : Option.none<TeamStateStreamEvent>();
+              }
+              if (event.type === "sharedAntigravityAuthUpdated") {
                 return currentMember !== null && currentMember.status === "active"
                   ? Option.some<TeamStateStreamEvent>(event)
                   : Option.none<TeamStateStreamEvent>();
@@ -3481,6 +3571,11 @@ const make = Effect.gen(function* () {
           .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
           .pipe(Effect.ignore);
       }
+      if (Option.isSome(antigravitySeatServiceOption)) {
+        yield* antigravitySeatServiceOption.value
+          .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
+          .pipe(Effect.ignore);
+      }
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         team.id,
         updatedMember.id,
@@ -3685,6 +3780,11 @@ const make = Effect.gen(function* () {
           }
           if (Option.isSome(memberCodexServiceOption)) {
             yield* memberCodexServiceOption.value
+              .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
+              .pipe(Effect.ignore);
+          }
+          if (Option.isSome(antigravitySeatServiceOption)) {
+            yield* antigravitySeatServiceOption.value
               .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
               .pipe(Effect.ignore);
           }
@@ -4043,6 +4143,11 @@ const make = Effect.gen(function* () {
         }
         if (Option.isSome(memberCodexServiceOption)) {
           yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
+        }
+        if (Option.isSome(antigravitySeatServiceOption)) {
+          yield* antigravitySeatServiceOption.value
+            .disconnectAllForTeam({ teamId: team.id })
+            .pipe(Effect.ignore);
         }
         yield* notifyGitHubCredentialChanged({
           kind: "automation",
@@ -8057,22 +8162,38 @@ const make = Effect.gen(function* () {
       return yield* teamPostAuthError("This scheduled task must use a team provider.");
     }
     if (isTeamMemberCodexInstanceId(args.input.modelSelection.instanceId, team.id)) {
-      if (
-        args.attachedRunner === true ||
-        !singleAccountMode ||
-        team.allowMemberCodexLogin !== true
-      ) {
+      const codexSeatMode = resolveTeamCodexSeatMode(team);
+      if (args.attachedRunner === true || !singleAccountMode || codexSeatMode === "disabled") {
         return yield* teamPostAuthError(
           "Remote or non-Single-Account scheduled tasks cannot use server Codex accounts. Select an API-based Team Provider.",
         );
       }
-      if (ownerKind === "team") {
+      if (ownerKind === "team" || codexSeatMode === "shared") {
         const automationConnected = Option.isSome(memberCodexServiceOption)
           ? yield* memberCodexServiceOption.value.isAutomationCodexConnected(team.id)
           : false;
         if (!automationConnected) {
           return yield* teamPostAuthError(
-            "Connect a Team Codex account with an organization plan in Team Settings → Providers before using Codex for team scheduled tasks, or select an API-based Team Provider.",
+            "Connect a Team Codex account with an organization plan in Team Settings → Providers before using Codex for scheduled tasks, or select an API-based Team Provider.",
+          );
+        }
+      }
+    }
+    if (isTeamAntigravitySeatInstanceId(args.input.modelSelection.instanceId, team.id)) {
+      if (args.attachedRunner === true || team.antigravitySeatMode === "disabled") {
+        return yield* teamPostAuthError(
+          "This scheduled task cannot use a team Antigravity seat. Enable Antigravity team seats in Team Settings → Providers or select an API-based Team Provider.",
+        );
+      }
+      if (ownerKind === "team" || team.antigravitySeatMode === "shared") {
+        const sharedStatus = Option.isSome(antigravitySeatServiceOption)
+          ? yield* antigravitySeatServiceOption.value
+              .getSharedAuthStatus({ teamId: team.id })
+              .pipe(Effect.orElseSucceed(() => null))
+          : null;
+        if (sharedStatus?.connected !== true) {
+          return yield* teamPostAuthError(
+            "Connect a team Antigravity seat in Team Settings → Providers before using Antigravity for scheduled tasks, or select an API-based Team Provider.",
           );
         }
       }
@@ -10736,13 +10857,31 @@ const make = Effect.gen(function* () {
         ) {
           const automationConnected =
             workspace.value.teamType === "professional" &&
-            workspace.value.allowMemberCodexLogin === true &&
+            resolveTeamCodexSeatMode(workspace.value) !== "disabled" &&
             Option.isSome(memberCodexServiceOption)
               ? yield* memberCodexServiceOption.value.isAutomationCodexConnected(workspace.value.id)
               : false;
           if (!automationConnected) {
             return yield* teamPostAuthError(
               "Connect a Team Codex account with an organization plan in Team Settings → Providers before running team scheduled tasks on Codex, or select an API-based Team Provider.",
+            );
+          }
+        }
+        if (
+          Option.isSome(workspace) &&
+          input.providerInstanceId !== undefined &&
+          isTeamAntigravitySeatInstanceId(input.providerInstanceId, workspace.value.id)
+        ) {
+          const sharedStatus =
+            workspace.value.antigravitySeatMode !== "disabled" &&
+            Option.isSome(antigravitySeatServiceOption)
+              ? yield* antigravitySeatServiceOption.value
+                  .getSharedAuthStatus({ teamId: workspace.value.id })
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null;
+          if (sharedStatus?.connected !== true) {
+            return yield* teamPostAuthError(
+              "Connect a team Antigravity seat in Team Settings → Providers before running team scheduled tasks on Antigravity, or select an API-based Team Provider.",
             );
           }
         }
@@ -13951,6 +14090,12 @@ const make = Effect.gen(function* () {
         message: `Provider instance ID "${TEAM_MEMBER_CODEX_SOURCE_INSTANCE_ID}" is reserved for per-member Codex accounts.`,
       });
     }
+    if (input.payload.providerInstanceId === TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID) {
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: `Provider instance ID "${TEAM_ANTIGRAVITY_SEAT_SOURCE_INSTANCE_ID}" is reserved for team Antigravity seats.`,
+      });
+    }
     if (deliveryStrategy !== "proxy" || !isTeamProxyProviderDriver(input.payload.driver)) {
       return yield* new TeamOperationError({
         code: "invalid_input",
@@ -14131,15 +14276,19 @@ const make = Effect.gen(function* () {
           message: "Only team owners and admins can change per-member Codex login settings.",
         });
       }
+      const nextSeatMode =
+        input.payload.codexSeatMode ??
+        (input.payload.allowMemberCodexLogin === true ? "per_member" : "disabled");
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* repository
         .setAllowMemberCodexLogin({
           teamId: team.id,
-          allowMemberCodexLogin: input.payload.allowMemberCodexLogin,
+          allowMemberCodexLogin: nextSeatMode === "per_member",
+          codexSeatMode: nextSeatMode,
           updatedAt,
         })
         .pipe(Effect.mapError(toInternalError));
-      if (!input.payload.allowMemberCodexLogin) {
+      if (nextSeatMode === "disabled") {
         if (Option.isSome(memberCodexServiceOption)) {
           yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
         }
@@ -14158,6 +14307,23 @@ const make = Effect.gen(function* () {
           type: "automationCodexAuthUpdated",
           payload: null,
         });
+        yield* publishAccessChange({ type: "workspace" });
+      } else if (nextSeatMode === "shared") {
+        const members = yield* repository
+          .listMembers(team.id)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
+        for (const member of members) {
+          if (Option.isSome(memberCodexServiceOption)) {
+            yield* memberCodexServiceOption.value
+              .disconnectMember({ teamId: team.id, memberId: member.id })
+              .pipe(Effect.ignore);
+          }
+          yield* publish({
+            version: 1,
+            type: "myCodexAuthUpdated",
+            payload: { memberId: member.id, codexAuth: null },
+          });
+        }
         yield* publishAccessChange({ type: "workspace" });
       }
       const refreshed = yield* requireWorkspace();
@@ -14316,12 +14482,12 @@ const make = Effect.gen(function* () {
       const team = yield* requireWorkspace();
       if (
         team.teamType !== "professional" ||
-        team.allowMemberCodexLogin !== true ||
+        resolveTeamCodexSeatMode(team) === "disabled" ||
         !singleAccountMode
       ) {
         return yield* new TeamOperationError({
           code: "forbidden",
-          message: "Per-member Codex login is not enabled for this team.",
+          message: "Team Codex login is not enabled for this team.",
         });
       }
       const actor = yield* requireActiveMember(input.sessionId);
@@ -14347,7 +14513,7 @@ const make = Effect.gen(function* () {
                   Option.isSome(wsOpt) &&
                   wsOpt.value.id === team.id &&
                   wsOpt.value.teamType === "professional" &&
-                  wsOpt.value.allowMemberCodexLogin === true &&
+                  resolveTeamCodexSeatMode(wsOpt.value) !== "disabled" &&
                   Option.isSome(memberOpt) &&
                   memberOpt.value.teamId === team.id &&
                   memberOpt.value.status === "active" &&
@@ -14378,7 +14544,7 @@ const make = Effect.gen(function* () {
       const team = yield* requireWorkspace();
       if (
         team.teamType !== "professional" ||
-        team.allowMemberCodexLogin !== true ||
+        resolveTeamCodexSeatMode(team) === "disabled" ||
         !singleAccountMode
       ) {
         return {
@@ -14444,6 +14610,460 @@ const make = Effect.gen(function* () {
     yield* publishAccessChange({ type: "workspace" });
     return { disconnected } satisfies TeamDisconnectMyCodexResult;
   });
+
+  const requireAntigravitySeatService = () =>
+    Effect.fromOption(antigravitySeatServiceOption).pipe(
+      Effect.tapError((cause) =>
+        Effect.logDebug("Team Antigravity seat service is unavailable on this server.", { cause }),
+      ),
+      Effect.mapError(
+        () =>
+          new TeamOperationError({
+            code: "internal",
+            message: "Team Antigravity seat service is unavailable on this server.",
+          }),
+      ),
+    );
+
+  const loadTeamSkillsAndPreprompts = (teamId: TeamId) =>
+    Option.isSome(assetsRepositoryOption)
+      ? Effect.all([
+          assetsRepositoryOption.value.listSkills(teamId).pipe(Effect.orElseSucceed(() => [])),
+          assetsRepositoryOption.value.listPreprompts(teamId).pipe(Effect.orElseSucceed(() => [])),
+          assetsRepositoryOption.value
+            .getAssetsRevision(teamId)
+            .pipe(Effect.orElseSucceed(() => 0)),
+        ])
+      : Effect.succeed([[], [], 0] as const);
+
+  const setAntigravitySeatConfig = Effect.fn("TeamService.setAntigravitySeatConfig")(
+    function* (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSetAntigravitySeatConfigInput;
+    }) {
+      const team = yield* requireWorkspace();
+      if (team.teamType === "personal") {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Team Antigravity seats are available only on Professional Team servers.",
+        });
+      }
+      const actor = yield* requireActiveMember(input.sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can change Antigravity seat settings.",
+        });
+      }
+      const seatMode = input.payload.seatMode;
+      const authMethod = input.payload.authMethod ?? team.antigravityAuthMethod ?? "oauth-personal";
+      const gcpProject =
+        input.payload.gcpProject !== undefined
+          ? input.payload.gcpProject?.trim() || null
+          : (team.antigravityGcpProject ?? null);
+      const gcpLocation =
+        input.payload.gcpLocation !== undefined
+          ? input.payload.gcpLocation?.trim() || null
+          : (team.antigravityGcpLocation ?? null);
+      if (
+        seatMode !== "disabled" &&
+        authMethod === "oauth-business" &&
+        (!gcpProject || !gcpLocation)
+      ) {
+        return yield* new TeamOperationError({
+          code: "invalid_input",
+          message: "Gemini Enterprise requires both a GCP project and a GCP location.",
+        });
+      }
+      const prevMode = team.antigravitySeatMode ?? "disabled";
+      const prevAuthChanged =
+        (team.antigravityAuthMethod ?? "oauth-personal") !== authMethod ||
+        (team.antigravityGcpProject ?? null) !== gcpProject ||
+        (team.antigravityGcpLocation ?? null) !== gcpLocation;
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* repository
+        .setAntigravitySeatConfig({
+          teamId: team.id,
+          seatMode,
+          authMethod,
+          gcpProject,
+          gcpLocation,
+          updatedAt,
+        })
+        .pipe(Effect.mapError(toInternalError));
+
+      if (Option.isSome(antigravitySeatServiceOption)) {
+        if (seatMode === "disabled" || prevAuthChanged) {
+          yield* antigravitySeatServiceOption.value
+            .disconnectAllForTeam({ teamId: team.id })
+            .pipe(Effect.ignore);
+          const members = yield* repository
+            .listMembers(team.id)
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
+          for (const member of members) {
+            yield* publish({
+              version: 1,
+              type: "myAntigravityAuthUpdated",
+              payload: { memberId: member.id, antigravityAuth: null },
+            });
+          }
+          yield* publish({
+            version: 1,
+            type: "sharedAntigravityAuthUpdated",
+            payload: null,
+          });
+          yield* publishAccessChange({ type: "workspace" });
+        } else if (prevMode === "per_member" && seatMode === "shared") {
+          yield* antigravitySeatServiceOption.value
+            .disconnectAllMembersForTeam({ teamId: team.id })
+            .pipe(Effect.ignore);
+          const members = yield* repository
+            .listMembers(team.id)
+            .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
+          for (const member of members) {
+            yield* publish({
+              version: 1,
+              type: "myAntigravityAuthUpdated",
+              payload: { memberId: member.id, antigravityAuth: null },
+            });
+          }
+          yield* publishAccessChange({ type: "workspace" });
+        }
+      }
+
+      const refreshed = yield* requireWorkspace();
+      yield* publish({ version: 1, type: "teamUpdated", payload: refreshed });
+      yield* notifyProviderManagerChanged();
+      return refreshed;
+    },
+  );
+
+  const startMyAntigravityLogin = Effect.fn("TeamService.startMyAntigravityLogin")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    if (
+      team.teamType !== "professional" ||
+      team.antigravitySeatMode !== "per_member" ||
+      !singleAccountMode
+    ) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "Per-member Antigravity seats are not enabled on this Team Server.",
+      });
+    }
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    const seatService = yield* requireAntigravitySeatService();
+    const [skills, preprompts, assetsRevision] = yield* loadTeamSkillsAndPreprompts(team.id);
+    const result = yield* seatService
+      .startMemberLogin({
+        teamId: team.id,
+        memberId: actor.id,
+        authConfig: {
+          authMethod: team.antigravityAuthMethod ?? "oauth-personal",
+          gcpProject: team.antigravityGcpProject ?? null,
+          gcpLocation: team.antigravityGcpLocation ?? null,
+        },
+        skills,
+        preprompts,
+        assetsRevision,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) => new TeamOperationError({ code: "internal", message: error.message }),
+        ),
+      );
+    if (result.status === "completed") {
+      yield* publish({
+        version: 1,
+        type: "myAntigravityAuthUpdated",
+        payload: { memberId: actor.id, antigravityAuth: result.antigravityAuth },
+      });
+    }
+    return result;
+  });
+
+  const submitMyAntigravityLogin = Effect.fn("TeamService.submitMyAntigravityLogin")(
+    function* (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSubmitAntigravityLoginInput;
+    }) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(input.sessionId);
+      if (actor.teamId !== team.id) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "This session does not belong to the active team.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      return yield* seatService
+        .submitMemberLogin({
+          teamId: team.id,
+          memberId: actor.id,
+          flowId: input.payload.flowId,
+          response: input.payload.response,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "invalid_input", message: error.message }),
+          ),
+        );
+    },
+  );
+
+  const getMyAntigravityLoginStatus = Effect.fn("TeamService.getMyAntigravityLoginStatus")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "This session does not belong to the active team.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      const result = yield* seatService
+        .getMemberLoginStatus({ teamId: team.id, memberId: actor.id })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "internal", message: error.message }),
+          ),
+        );
+      if (result.status === "completed" && result.antigravityAuth?.connected === true) {
+        yield* publish({
+          version: 1,
+          type: "myAntigravityAuthUpdated",
+          payload: { memberId: actor.id, antigravityAuth: result.antigravityAuth },
+        });
+      }
+      return result;
+    },
+  );
+
+  const cancelMyAntigravityLogin = Effect.fn("TeamService.cancelMyAntigravityLogin")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    if (Option.isNone(antigravitySeatServiceOption)) {
+      return { cancelled: false } satisfies TeamCancelAntigravityLoginResult;
+    }
+    const cancelled = yield* antigravitySeatServiceOption.value
+      .cancelMemberLogin({ teamId: team.id, memberId: actor.id })
+      .pipe(
+        Effect.mapError(
+          (error) => new TeamOperationError({ code: "internal", message: error.message }),
+        ),
+      );
+    return { cancelled } satisfies TeamCancelAntigravityLoginResult;
+  });
+
+  const disconnectMyAntigravity = Effect.fn("TeamService.disconnectMyAntigravity")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const team = yield* requireWorkspace();
+    const actor = yield* requireActiveMember(sessionId);
+    if (actor.teamId !== team.id) {
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This session does not belong to the active team.",
+      });
+    }
+    const seatService = yield* requireAntigravitySeatService();
+    const disconnected = yield* seatService
+      .disconnectMember({ teamId: team.id, memberId: actor.id })
+      .pipe(
+        Effect.mapError(
+          (error) => new TeamOperationError({ code: "internal", message: error.message }),
+        ),
+      );
+    yield* publish({
+      version: 1,
+      type: "myAntigravityAuthUpdated",
+      payload: { memberId: actor.id, antigravityAuth: null },
+    });
+    yield* publishAccessChange({ type: "workspace" });
+    return { disconnected } satisfies TeamDisconnectAntigravityResult;
+  });
+
+  const startSharedAntigravityLogin = Effect.fn("TeamService.startSharedAntigravityLogin")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      if (
+        team.teamType !== "professional" ||
+        (team.antigravitySeatMode !== "shared" && team.antigravitySeatMode !== "per_member") ||
+        !singleAccountMode
+      ) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Team Antigravity seats are not enabled on this Team Server.",
+        });
+      }
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Antigravity seat.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      const [skills, preprompts, assetsRevision] = yield* loadTeamSkillsAndPreprompts(team.id);
+      const result = yield* seatService
+        .startSharedLogin({
+          teamId: team.id,
+          updatedByMemberId: actor.id,
+          authConfig: {
+            authMethod: team.antigravityAuthMethod ?? "oauth-personal",
+            gcpProject: team.antigravityGcpProject ?? null,
+            gcpLocation: team.antigravityGcpLocation ?? null,
+          },
+          skills,
+          preprompts,
+          assetsRevision,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "internal", message: error.message }),
+          ),
+        );
+      if (result.status === "completed") {
+        const shared = yield* seatService
+          .getSharedAuthStatus({ teamId: team.id })
+          .pipe(Effect.orElseSucceed(() => null));
+        yield* publish({
+          version: 1,
+          type: "sharedAntigravityAuthUpdated",
+          payload: shared,
+        });
+      }
+      return result;
+    },
+  );
+
+  const submitSharedAntigravityLogin = Effect.fn("TeamService.submitSharedAntigravityLogin")(
+    function* (input: {
+      readonly sessionId: AuthSessionId;
+      readonly payload: TeamSubmitAntigravityLoginInput;
+    }) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(input.sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Antigravity seat.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      return yield* seatService
+        .submitSharedLogin({
+          teamId: team.id,
+          flowId: input.payload.flowId,
+          response: input.payload.response,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "invalid_input", message: error.message }),
+          ),
+        );
+    },
+  );
+
+  const getSharedAntigravityLoginStatus = Effect.fn("TeamService.getSharedAntigravityLoginStatus")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Antigravity seat.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      const result = yield* seatService
+        .getSharedLoginStatus({ teamId: team.id })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "internal", message: error.message }),
+          ),
+        );
+      if (result.status === "completed") {
+        const shared = yield* seatService
+          .getSharedAuthStatus({ teamId: team.id })
+          .pipe(Effect.orElseSucceed(() => null));
+        yield* publish({
+          version: 1,
+          type: "sharedAntigravityAuthUpdated",
+          payload: shared,
+        });
+      }
+      return result;
+    },
+  );
+
+  const cancelSharedAntigravityLogin = Effect.fn("TeamService.cancelSharedAntigravityLogin")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Antigravity seat.",
+        });
+      }
+      if (Option.isNone(antigravitySeatServiceOption)) {
+        return { cancelled: false } satisfies TeamCancelAntigravityLoginResult;
+      }
+      const cancelled = yield* antigravitySeatServiceOption.value
+        .cancelSharedLogin({ teamId: team.id })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "internal", message: error.message }),
+          ),
+        );
+      return { cancelled } satisfies TeamCancelAntigravityLoginResult;
+    },
+  );
+
+  const disconnectSharedAntigravity = Effect.fn("TeamService.disconnectSharedAntigravity")(
+    function* (sessionId: AuthSessionId) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(sessionId);
+      if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Only team owners and admins can manage the team Antigravity seat.",
+        });
+      }
+      const seatService = yield* requireAntigravitySeatService();
+      const disconnected = yield* seatService
+        .disconnectShared({ teamId: team.id })
+        .pipe(
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "internal", message: error.message }),
+          ),
+        );
+      yield* publish({
+        version: 1,
+        type: "sharedAntigravityAuthUpdated",
+        payload: null,
+      });
+      yield* publishAccessChange({ type: "workspace" });
+      return { disconnected } satisfies TeamDisconnectAntigravityResult;
+    },
+  );
 
   const upsertSkill = Effect.fn("TeamService.upsertSkill")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -17102,6 +17722,17 @@ const make = Effect.gen(function* () {
     getAutomationCodexLoginStatus,
     cancelAutomationCodexLogin,
     disconnectAutomationCodex,
+    setAntigravitySeatConfig,
+    startMyAntigravityLogin,
+    submitMyAntigravityLogin,
+    getMyAntigravityLoginStatus,
+    cancelMyAntigravityLogin,
+    disconnectMyAntigravity,
+    startSharedAntigravityLogin,
+    submitSharedAntigravityLogin,
+    getSharedAntigravityLoginStatus,
+    cancelSharedAntigravityLogin,
+    disconnectSharedAntigravity,
     upsertSkill,
     deleteSkill,
     upsertPreprompt,

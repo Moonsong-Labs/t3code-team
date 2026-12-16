@@ -12,6 +12,7 @@ import {
   type TeamGitHubIdentity,
   type TeamInvite,
   type TeamMember,
+  type TeamMemberAntigravityAuthStatus,
   type TeamMemberCodexAuthStatus,
   type TeamMemberId,
   type TeamPreprompt,
@@ -20,6 +21,7 @@ import {
   type TeamQueuedMessageNotification,
   type TeamQueuedRunEditLock,
   type TeamScheduledTaskMeta,
+  type TeamSharedAntigravityAuthStatus,
   type TeamSkill,
   type TeamStateSnapshot,
   type TeamStateStreamEvent,
@@ -99,6 +101,8 @@ export interface TeamEnvironmentState {
   readonly myGitHubIdentity: TeamGitHubIdentity | null;
   readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
   readonly automationCodexAuth?: TeamAutomationCodexAuthStatus | null;
+  readonly myAntigravityAuth?: TeamMemberAntigravityAuthStatus | null;
+  readonly sharedAntigravityAuth?: TeamSharedAntigravityAuthStatus | null;
   readonly automationGitHubIdentity: TeamAutomationGitHubIdentity | null;
   readonly githubAppConfig: TeamGitHubAppConfig | null;
   readonly scheduledTaskMetas: ReadonlyArray<TeamScheduledTaskMeta>;
@@ -137,6 +141,8 @@ export const EMPTY_TEAM_ENVIRONMENT_STATE: TeamEnvironmentState = {
   myGitHubIdentity: null,
   myCodexAuth: null,
   automationCodexAuth: null,
+  myAntigravityAuth: null,
+  sharedAntigravityAuth: null,
   automationGitHubIdentity: null,
   githubAppConfig: null,
   scheduledTaskMetas: [],
@@ -262,6 +268,8 @@ function buildStateFromSnapshot(snapshot: TeamStateSnapshot): TeamEnvironmentSta
     myGitHubIdentity: snapshot.myGitHubIdentity ?? null,
     myCodexAuth: snapshot.myCodexAuth ?? null,
     automationCodexAuth: snapshot.automationCodexAuth ?? null,
+    myAntigravityAuth: snapshot.myAntigravityAuth ?? null,
+    sharedAntigravityAuth: snapshot.sharedAntigravityAuth ?? null,
     automationGitHubIdentity: snapshot.automationGitHubIdentity ?? null,
     githubAppConfig: snapshot.githubAppConfig ?? null,
     scheduledTaskMetas,
@@ -758,6 +766,23 @@ export function applyTeamStreamEvent(
       };
     }
 
+    case "myAntigravityAuthUpdated": {
+      if (current.currentMember?.id !== event.payload.memberId) {
+        return current;
+      }
+      return {
+        ...current,
+        myAntigravityAuth: event.payload.antigravityAuth,
+      };
+    }
+
+    case "sharedAntigravityAuthUpdated": {
+      return {
+        ...current,
+        sharedAntigravityAuth: event.payload,
+      };
+    }
+
     case "automationGitHubIdentityUpdated": {
       return {
         ...current,
@@ -1064,6 +1089,50 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:disconnect-automation-codex",
       tag: TEAM_WS_METHODS.teamDisconnectAutomationCodex,
     }),
+    setAntigravitySeatConfig: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:set-antigravity-seat-config",
+      tag: TEAM_WS_METHODS.teamSetAntigravitySeatConfig,
+    }),
+    startMyAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-my-antigravity-login",
+      tag: TEAM_WS_METHODS.teamStartMyAntigravityLogin,
+    }),
+    submitMyAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:submit-my-antigravity-login",
+      tag: TEAM_WS_METHODS.teamSubmitMyAntigravityLogin,
+    }),
+    getMyAntigravityLoginStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-my-antigravity-login-status",
+      tag: TEAM_WS_METHODS.teamGetMyAntigravityLoginStatus,
+    }),
+    cancelMyAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-my-antigravity-login",
+      tag: TEAM_WS_METHODS.teamCancelMyAntigravityLogin,
+    }),
+    disconnectMyAntigravity: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-my-antigravity",
+      tag: TEAM_WS_METHODS.teamDisconnectMyAntigravity,
+    }),
+    startSharedAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-shared-antigravity-login",
+      tag: TEAM_WS_METHODS.teamStartSharedAntigravityLogin,
+    }),
+    submitSharedAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:submit-shared-antigravity-login",
+      tag: TEAM_WS_METHODS.teamSubmitSharedAntigravityLogin,
+    }),
+    getSharedAntigravityLoginStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-shared-antigravity-login-status",
+      tag: TEAM_WS_METHODS.teamGetSharedAntigravityLoginStatus,
+    }),
+    cancelSharedAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-shared-antigravity-login",
+      tag: TEAM_WS_METHODS.teamCancelSharedAntigravityLogin,
+    }),
+    disconnectSharedAntigravity: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-shared-antigravity",
+      tag: TEAM_WS_METHODS.teamDisconnectSharedAntigravity,
+    }),
     upsertSkill: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:upsert-skill",
       tag: TEAM_WS_METHODS.teamUpsertSkill,
@@ -1187,6 +1256,26 @@ export function createTeamEnvironmentAtoms<R, E>(
     disconnectLocalCodex: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:disconnect-local-codex",
       tag: TEAM_WS_METHODS.teamDisconnectLocalCodex,
+    }),
+    getLocalAntigravityStatus: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:get-local-antigravity-status",
+      tag: TEAM_WS_METHODS.teamGetLocalAntigravityStatus,
+    }),
+    startLocalAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:start-local-antigravity-login",
+      tag: TEAM_WS_METHODS.teamStartLocalAntigravityLogin,
+    }),
+    submitLocalAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:submit-local-antigravity-login",
+      tag: TEAM_WS_METHODS.teamSubmitLocalAntigravityLogin,
+    }),
+    cancelLocalAntigravityLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:cancel-local-antigravity-login",
+      tag: TEAM_WS_METHODS.teamCancelLocalAntigravityLogin,
+    }),
+    disconnectLocalAntigravity: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:disconnect-local-antigravity",
+      tag: TEAM_WS_METHODS.teamDisconnectLocalAntigravity,
     }),
   };
 }

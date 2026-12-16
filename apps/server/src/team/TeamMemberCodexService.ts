@@ -1582,7 +1582,7 @@ const make = Effect.gen(function* () {
               const safeMember = assertSafePathSegment("memberId", input.memberId);
               return assertContainedPath(
                 profilesRoot,
-                NodePath.join(profilesRoot, safeTeam, safeMember),
+                NodePath.join(profilesRoot, safeTeam, safeMember, CODEX_DIRNAME),
               );
             },
             catch: (cause) =>
@@ -1630,7 +1630,10 @@ const make = Effect.gen(function* () {
                   TEAM_AUTOMATION_PROFILES_DIRNAME,
                 );
                 const safeTeam = assertSafePathSegment("teamId", input.teamId);
-                return assertContainedPath(profilesRoot, NodePath.join(profilesRoot, safeTeam));
+                return assertContainedPath(
+                  profilesRoot,
+                  NodePath.join(profilesRoot, safeTeam, CODEX_DIRNAME),
+                );
               },
               catch: (cause) =>
                 new TeamMemberCodexError({
@@ -1681,7 +1684,7 @@ const make = Effect.gen(function* () {
                 const safeMember = assertSafePathSegment("memberId", LOCAL_BINDING_MEMBER_ID);
                 return assertContainedPath(
                   profilesRoot,
-                  NodePath.join(profilesRoot, safeTeam, safeMember),
+                  NodePath.join(profilesRoot, safeTeam, safeMember, CODEX_DIRNAME),
                 );
               },
               catch: (cause) =>
@@ -1743,28 +1746,61 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
       Effect.ignore,
     );
-    for (const rootDirname of [TEAM_MEMBER_PROFILES_DIRNAME, TEAM_AUTOMATION_PROFILES_DIRNAME]) {
-      const teamDirOption = yield* Effect.option(
-        Effect.try({
-          try: () => {
-            const profilesRoot = NodePath.resolve(config.stateDir, rootDirname);
-            const safeTeam = assertSafePathSegment("teamId", teamId);
-            return assertContainedPath(profilesRoot, NodePath.join(profilesRoot, safeTeam));
-          },
-          catch: (cause) =>
-            new TeamMemberCodexError({
-              operation: "purgeTeamMembers",
-              detail: "Invalid team identifier for isolated Codex profile.",
-              cause,
-            }),
-        }),
-      );
-      if (Option.isSome(teamDirOption)) {
-        yield* Effect.tryPromise({
-          try: () => NodeFSP.rm(teamDirOption.value, { recursive: true, force: true }),
-          catch: () => undefined,
-        }).pipe(Effect.ignore);
-      }
+    const memberTeamDirOption = yield* Effect.option(
+      Effect.try({
+        try: () => {
+          const profilesRoot = NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME);
+          const safeTeam = assertSafePathSegment("teamId", teamId);
+          return assertContainedPath(profilesRoot, NodePath.join(profilesRoot, safeTeam));
+        },
+        catch: (cause) =>
+          new TeamMemberCodexError({
+            operation: "purgeTeamMembers",
+            detail: "Invalid team identifier for isolated Codex profile.",
+            cause,
+          }),
+      }),
+    );
+    if (Option.isSome(memberTeamDirOption)) {
+      yield* Effect.tryPromise({
+        try: async () => {
+          const entries = await NodeFSP.readdir(memberTeamDirOption.value, {
+            withFileTypes: true,
+          }).catch(() => []);
+          for (const entry of entries) {
+            if (!entry.isDirectory()) continue;
+            await NodeFSP.rm(NodePath.join(memberTeamDirOption.value, entry.name, CODEX_DIRNAME), {
+              recursive: true,
+              force: true,
+            }).catch(() => undefined);
+          }
+        },
+        catch: () => undefined,
+      }).pipe(Effect.ignore);
+    }
+    const automationCodexDirOption = yield* Effect.option(
+      Effect.try({
+        try: () => {
+          const profilesRoot = NodePath.resolve(config.stateDir, TEAM_AUTOMATION_PROFILES_DIRNAME);
+          const safeTeam = assertSafePathSegment("teamId", teamId);
+          return assertContainedPath(
+            profilesRoot,
+            NodePath.join(profilesRoot, safeTeam, CODEX_DIRNAME),
+          );
+        },
+        catch: (cause) =>
+          new TeamMemberCodexError({
+            operation: "purgeTeamMembers",
+            detail: "Invalid team identifier for isolated Codex profile.",
+            cause,
+          }),
+      }),
+    );
+    if (Option.isSome(automationCodexDirOption)) {
+      yield* Effect.tryPromise({
+        try: () => NodeFSP.rm(automationCodexDirOption.value, { recursive: true, force: true }),
+        catch: () => undefined,
+      }).pipe(Effect.ignore);
     }
     yield* bumpAuthGeneration({ teamId, memberId: "*" });
   });

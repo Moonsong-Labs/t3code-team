@@ -2,6 +2,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
+  isTeamAntigravitySeatInstanceId,
   isTeamProviderInstanceId,
   ProviderDriverKind,
   type ProviderInstallState,
@@ -438,6 +439,7 @@ export const AntigravityDriver: ProviderDriver<
     };
     const isTeamProxyProvider =
       isTeamProviderInstanceId(instanceId) && auth.authMethod === "gemini-api-key";
+    const isTeamSeatProvider = isTeamAntigravitySeatInstanceId(instanceId);
     const rawAuthConfigIssue = antigravityAuthConfigIssue(auth);
     const authConfigIssue =
       rawAuthConfigIssue !== null && isTeamProxyProvider
@@ -468,7 +470,13 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const profileDirectory = directories.profile;
+    const configuredSeatHome =
+      isTeamSeatProvider &&
+      typeof processEnvironment.GEMINI_HOME === "string" &&
+      processEnvironment.GEMINI_HOME.trim().length > 0
+        ? processEnvironment.GEMINI_HOME.trim()
+        : undefined;
+    const profileDirectory = configuredSeatHome ?? directories.profile;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -614,7 +622,9 @@ export const AntigravityDriver: ProviderDriver<
               ...snapshot,
               setup: {
                 ...snapshot.setup,
-                canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
+                canAuthenticate: isTeamSeatProvider
+                  ? false
+                  : (snapshot.setup?.canAuthenticate ?? true),
                 canInstall,
               },
             },
@@ -680,8 +690,15 @@ export const AntigravityDriver: ProviderDriver<
         auth.authMethod === "gemini-api-key" && sessionApiKey !== undefined
           ? { ...auth, apiKey: sessionApiKey }
           : auth;
+      const sessionGeminiHome =
+        isTeamSeatProvider &&
+        typeof sessionOverride.GEMINI_HOME === "string" &&
+        sessionOverride.GEMINI_HOME.trim().length > 0
+          ? sessionOverride.GEMINI_HOME.trim()
+          : undefined;
+      const effectiveProfileDirectory = sessionGeminiHome ?? profileDirectory;
       const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
+        profileDirectory: effectiveProfileDirectory,
         baseEnv: effectiveBaseEnv,
         auth: effectiveAuth,
         userHome,
@@ -701,7 +718,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+      const profileMcpNames = yield* readAntigravityProfileMcpNames(effectiveProfileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
@@ -1329,7 +1346,11 @@ export const AntigravityDriver: ProviderDriver<
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
-      ...(isTeamProxyProvider ? { teamManaged: true, discoverModels: discoverTeamModels } : {}),
+      ...(isTeamProxyProvider
+        ? { teamManaged: true, discoverModels: discoverTeamModels }
+        : isTeamSeatProvider
+          ? { teamManaged: true }
+          : {}),
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
         writeFileStringAtomically({

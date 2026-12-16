@@ -15,15 +15,20 @@ import {
   ProviderInstanceId,
   type EnvironmentId,
   type ServerProvider,
+  type TeamAntigravityAuthMethod,
+  type TeamAntigravitySeatMode,
   type TeamAutomationCodexAuthStatus,
+  type TeamCodexSeatMode,
   type TeamId,
   type TeamMember,
+  type TeamMemberAntigravityAuthStatus,
   type TeamMemberCodexAuthStatus,
   type TeamMemberCodexLoginStatusResult,
   type TeamMemberId,
   type TeamProvider,
   type TeamProviderDeliveryStrategy,
   type TeamProviderUsageSummary,
+  type TeamSharedAntigravityAuthStatus,
 } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -53,6 +58,7 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
+import { TeamAntigravitySeatSection } from "./TeamAntigravitySeatSection";
 import { TeamMemberCodexCard, useCanShowLocalDeviceCodexPanel } from "./TeamMemberCodexCard";
 import { TeamProviderRuntimeInstallControl } from "./TeamProviderRuntimeInstallControl";
 import {
@@ -109,8 +115,15 @@ export function TeamProvidersSettingsSection({
   providers,
   singleAccountMode = false,
   allowMemberCodexLogin = false,
+  codexSeatMode,
   myCodexAuth = null,
   automationCodexAuth = null,
+  antigravitySeatMode = "disabled",
+  antigravityAuthMethod = "oauth-personal",
+  antigravityGcpProject = null,
+  antigravityGcpLocation = null,
+  myAntigravityAuth = null,
+  sharedAntigravityAuth = null,
 }: {
   readonly environmentId: EnvironmentId;
   readonly teamId?: TeamId | undefined;
@@ -119,8 +132,15 @@ export function TeamProvidersSettingsSection({
   readonly providers: ReadonlyArray<TeamProvider>;
   readonly singleAccountMode?: boolean;
   readonly allowMemberCodexLogin?: boolean;
+  readonly codexSeatMode?: TeamCodexSeatMode;
   readonly myCodexAuth?: TeamMemberCodexAuthStatus | null;
   readonly automationCodexAuth?: TeamAutomationCodexAuthStatus | null;
+  readonly antigravitySeatMode?: TeamAntigravitySeatMode;
+  readonly antigravityAuthMethod?: TeamAntigravityAuthMethod;
+  readonly antigravityGcpProject?: string | null;
+  readonly antigravityGcpLocation?: string | null;
+  readonly myAntigravityAuth?: TeamMemberAntigravityAuthStatus | null;
+  readonly sharedAntigravityAuth?: TeamSharedAntigravityAuthStatus | null;
 }) {
   const gt = useGT();
 
@@ -230,6 +250,9 @@ export function TeamProvidersSettingsSection({
     };
   }, []);
 
+  const effectiveCodexSeatMode: TeamCodexSeatMode =
+    codexSeatMode ?? (allowMemberCodexLogin ? "per_member" : "disabled");
+
   const pollAutomationCodexLoginOnce = async () => {
     const result = await runGetAutomationCodexLoginStatus({ environmentId, input: {} });
     if (result._tag !== "Success") {
@@ -249,19 +272,31 @@ export function TeamProvidersSettingsSection({
       setAutomationCodexLoginFlow(null);
       toastManager.add({
         type: "success",
-        title: gt`Team Codex account connected for scheduled threads`,
+        title:
+          effectiveCodexSeatMode === "shared"
+            ? gt`Shared team Codex account connected`
+            : gt`Team Codex account connected for scheduled threads`,
       });
     } else if (status.status === "failed" && status.error) {
       reportError(gt`Team Codex sign-in failed`, new Error(status.error));
     }
   };
 
-  const handleToggleAllowMemberCodexLogin = async (enabled: boolean) => {
-    if (!enabled) {
+  const handleChangeCodexSeatMode = async (nextMode: TeamCodexSeatMode) => {
+    if (nextMode === effectiveCodexSeatMode) return;
+    if (nextMode === "disabled") {
       const confirmed = await confirmTeamDestructiveAction(
         [
-          gt`Disable per-member Codex ChatGPT Enterprise accounts?`,
-          gt`Every teammate's isolated Codex login and the team scheduled threads Codex account on this server will be signed out and deleted immediately.`,
+          gt`Disable ChatGPT Codex seats for this team?`,
+          gt`Every teammate's isolated Codex login and the shared/team scheduled threads Codex account on this server will be signed out and deleted immediately.`,
+        ].join("\n"),
+      );
+      if (!confirmed) return;
+    } else if (effectiveCodexSeatMode === "per_member" && nextMode === "shared") {
+      const confirmed = await confirmTeamDestructiveAction(
+        [
+          gt`Switch Codex to a single shared team seat?`,
+          gt`Every teammate's isolated Codex login on this server and local devices will be signed out and deleted immediately. The shared team account runs on the Team Server only.`,
         ].join("\n"),
       );
       if (!confirmed) return;
@@ -269,24 +304,30 @@ export function TeamProvidersSettingsSection({
     setTogglingMemberCodex(true);
     const result = await runSetAllowMemberCodexLogin({
       environmentId,
-      input: { allowMemberCodexLogin: enabled },
+      input: {
+        allowMemberCodexLogin: nextMode === "per_member",
+        codexSeatMode: nextMode,
+      },
     });
     setTogglingMemberCodex(false);
     if (result._tag === "Success") {
-      if (!enabled) {
+      if (nextMode === "disabled") {
         stopAutomationCodexLoginPolling();
         setAutomationCodexLoginFlow(null);
       }
       toastManager.add({
         type: "success",
-        title: enabled
-          ? gt`Per-member Codex accounts enabled`
-          : gt`Per-member Codex accounts disabled`,
+        title:
+          nextMode === "shared"
+            ? gt`Codex set to shared team seat`
+            : nextMode === "per_member"
+              ? gt`Codex set to seat per team member`
+              : gt`Codex team seats disabled`,
       });
       return;
     }
     if (!isAtomCommandInterrupted(result)) {
-      reportError(gt`Could not update per-member Codex setting`, squashAtomCommandFailure(result));
+      reportError(gt`Could not update Codex seat mode`, squashAtomCommandFailure(result));
     }
   };
 
@@ -320,7 +361,9 @@ export function TeamProvidersSettingsSection({
 
   const handleDisconnectAutomationCodex = async () => {
     const confirmed = await confirmTeamDestructiveAction(
-      gt`Disconnect the team ChatGPT Enterprise account used by team scheduled threads?`,
+      effectiveCodexSeatMode === "shared"
+        ? gt`Disconnect the shared team ChatGPT account used by teammates and team scheduled threads?`
+        : gt`Disconnect the team ChatGPT Enterprise account used by team scheduled threads?`,
     );
     if (!confirmed) return;
     stopAutomationCodexLoginPolling();
@@ -910,28 +953,75 @@ export function TeamProvidersSettingsSection({
         </SettingsRow>
       ) : null}
 
+      <TeamAntigravitySeatSection
+        environmentId={environmentId}
+        teamId={teamId}
+        currentMember={currentMember}
+        memberById={memberById}
+        canManage={canManage}
+        singleAccountMode={singleAccountMode}
+        antigravitySeatMode={antigravitySeatMode}
+        antigravityAuthMethod={antigravityAuthMethod}
+        antigravityGcpProject={antigravityGcpProject}
+        antigravityGcpLocation={antigravityGcpLocation}
+        myAntigravityAuth={myAntigravityAuth}
+        sharedAntigravityAuth={sharedAntigravityAuth}
+      />
+
       {canManage ||
-      (allowMemberCodexLogin && (singleAccountMode || canShowLocalDeviceCodexPanel)) ? (
+      (effectiveCodexSeatMode === "shared" && singleAccountMode) ||
+      (effectiveCodexSeatMode === "per_member" &&
+        (singleAccountMode || canShowLocalDeviceCodexPanel)) ? (
         <SettingsRow
-          title={gt`Per-member Codex (ChatGPT Enterprise)`}
-          description={gt`Optional per-member isolated ChatGPT Enterprise login for Codex. Teammates use their own isolated account for interactive chats and local threads, and admins can optionally configure a dedicated team ChatGPT Enterprise account for team scheduled threads.`}
+          title={gt`Codex (ChatGPT Team / Enterprise)`}
+          description={gt`Connect ChatGPT Team or Enterprise seats for Codex: either one shared seat on the Team Server for the whole team, or an isolated seat per team member (with an optional dedicated account for team scheduled threads).`}
         >
           <div className="mt-2 space-y-3 pb-3" data-testid="team-member-codex-section">
             {canManage ? (
-              <label className="flex items-center gap-2 text-xs text-foreground">
-                <Switch
-                  checked={allowMemberCodexLogin}
+              <div className="space-y-1">
+                <label
+                  className="block text-xs font-medium text-muted-foreground"
+                  htmlFor="team-codex-seat-mode"
+                >
+                  <T>Seat setup</T>
+                </label>
+                <Select
+                  value={effectiveCodexSeatMode}
                   disabled={togglingMemberCodex}
-                  onCheckedChange={(checked) => void handleToggleAllowMemberCodexLogin(checked)}
-                  data-testid="team-member-codex-toggle"
-                />
-                <span>
-                  <T>Allow teammates to sign in with their own ChatGPT Enterprise account</T>
-                </span>
-              </label>
+                  onValueChange={(value) => {
+                    if (value === "disabled" || value === "shared" || value === "per_member") {
+                      void handleChangeCodexSeatMode(value);
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    id="team-codex-seat-mode"
+                    data-testid="team-codex-seat-mode-select"
+                  >
+                    <SelectValue>
+                      {effectiveCodexSeatMode === "shared"
+                        ? gt`Shared seat for the whole team`
+                        : effectiveCodexSeatMode === "per_member"
+                          ? gt`Seat per team member`
+                          : gt`Disabled`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup>
+                    <SelectItem value="disabled">
+                      <T>Disabled</T>
+                    </SelectItem>
+                    <SelectItem value="shared">
+                      <T>Shared seat for the whole team</T>
+                    </SelectItem>
+                    <SelectItem value="per_member">
+                      <T>Seat per team member</T>
+                    </SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
             ) : null}
 
-            {allowMemberCodexLogin &&
+            {effectiveCodexSeatMode === "per_member" &&
             currentMember !== null &&
             currentMember.status === "active" ? (
               <TeamMemberCodexCard
@@ -943,8 +1033,8 @@ export function TeamProvidersSettingsSection({
               />
             ) : null}
 
-            {singleAccountMode &&
-            allowMemberCodexLogin &&
+            {effectiveCodexSeatMode !== "disabled" &&
+            (singleAccountMode || (effectiveCodexSeatMode === "shared" && canManage)) &&
             currentMember !== null &&
             currentMember.status === "active" ? (
               <div
@@ -954,7 +1044,11 @@ export function TeamProvidersSettingsSection({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-medium">
-                      <T>Team scheduled threads Codex account</T>
+                      {effectiveCodexSeatMode === "shared" ? (
+                        <T>Shared team Codex account</T>
+                      ) : (
+                        <T>Team scheduled threads Codex account</T>
+                      )}
                     </span>
                     {isAutomationCodexConnected ? (
                       <Badge
@@ -974,6 +1068,11 @@ export function TeamProvidersSettingsSection({
                         <T>Not connected</T>
                       </Badge>
                     )}
+                    {effectiveCodexSeatMode === "shared" ? (
+                      <Badge variant="warning" size="sm">
+                        <T>Remote only</T>
+                      </Badge>
+                    ) : null}
                     {isAutomationCodexConnected && effectiveAutomationCodexAuth?.planType ? (
                       <Badge variant="secondary" size="sm">
                         {effectiveAutomationCodexAuth.planType}
@@ -1022,7 +1121,11 @@ export function TeamProvidersSettingsSection({
                           ) : (
                             <KeyRoundIcon />
                           )}
-                          <T>Connect team ChatGPT account</T>
+                          {effectiveCodexSeatMode === "shared" ? (
+                            <T>Connect shared ChatGPT account</T>
+                          ) : (
+                            <T>Connect team ChatGPT account</T>
+                          )}
                         </Button>
                       )}
                     </div>
@@ -1031,7 +1134,30 @@ export function TeamProvidersSettingsSection({
 
                 {isAutomationCodexConnected ? (
                   <p className="text-xs text-muted-foreground">
-                    {effectiveAutomationCodexAuth?.accountLabel ? (
+                    {effectiveCodexSeatMode === "shared" ? (
+                      effectiveAutomationCodexAuth?.accountLabel ? (
+                        automationCodexUpdaterPseudo ? (
+                          <T>
+                            Signed in as <Var>{effectiveAutomationCodexAuth.accountLabel}</Var>{" "}
+                            (configured by <Var>{automationCodexUpdaterPseudo}</Var>). Shared across
+                            all active teammates and team scheduled threads on this Team Server
+                            (never synced to local devices).
+                          </T>
+                        ) : (
+                          <T>
+                            Signed in as <Var>{effectiveAutomationCodexAuth.accountLabel}</Var>.
+                            Shared across all active teammates and team scheduled threads on this
+                            Team Server (never synced to local devices).
+                          </T>
+                        )
+                      ) : (
+                        <T>
+                          Connected in an isolated shared team profile. Shared across all active
+                          teammates and team scheduled threads on this Team Server (never synced to
+                          local devices).
+                        </T>
+                      )
+                    ) : effectiveAutomationCodexAuth?.accountLabel ? (
                       automationCodexUpdaterPseudo ? (
                         <T>
                           Signed in as <Var>{effectiveAutomationCodexAuth.accountLabel}</Var>{" "}
@@ -1059,10 +1185,17 @@ export function TeamProvidersSettingsSection({
                     data-testid="team-automation-codex-device-flow"
                   >
                     <p className="text-muted-foreground">
-                      <T>
-                        Open the verification link in your browser and enter this one-time code to
-                        connect a dedicated team ChatGPT Enterprise account for scheduled threads:
-                      </T>
+                      {effectiveCodexSeatMode === "shared" ? (
+                        <T>
+                          Open the verification link in your browser and enter this one-time code to
+                          connect a shared team ChatGPT account on this Team Server:
+                        </T>
+                      ) : (
+                        <T>
+                          Open the verification link in your browser and enter this one-time code to
+                          connect a dedicated team ChatGPT Enterprise account for scheduled threads:
+                        </T>
+                      )}
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       {automationCodexLoginFlow.userCode ? (
@@ -1092,10 +1225,19 @@ export function TeamProvidersSettingsSection({
                   </div>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    <T>
-                      Dedicated ChatGPT Enterprise account used only by team-owned scheduled threads
-                      running on this shared server. Never usable by interactive member chats.
-                    </T>
+                    {effectiveCodexSeatMode === "shared" ? (
+                      <T>
+                        Shared ChatGPT Team/Enterprise seat used by all active teammates and team
+                        scheduled threads on this Team Server. Runs on remote team environments only
+                        (never exposes refresh tokens locally).
+                      </T>
+                    ) : (
+                      <T>
+                        Dedicated ChatGPT Enterprise account used only by team-owned scheduled
+                        threads running on this shared server. Never usable by interactive member
+                        chats.
+                      </T>
+                    )}
                   </p>
                 )}
               </div>

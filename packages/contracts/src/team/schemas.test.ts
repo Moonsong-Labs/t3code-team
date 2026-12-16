@@ -1,10 +1,13 @@
 import * as Schema from "effect/Schema";
 import {
   TeamType,
+  TeamAntigravitySeatMode,
   TeamInitializeInput,
   TeamProviderDeliveryStrategy,
   TeamCreateInviteInput,
   TeamSetMemberPasswordInput,
+  isTeamAntigravitySeatInstanceId,
+  makeTeamAntigravitySeatInstanceId,
 } from "./schemas.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -1433,5 +1436,30 @@ describe("Personal password input bytes", () => {
     const password = "  custom member password  ";
     expect(decodeInvitePasswordInput({ role: "regular", password }).password).toBe(password);
     expect(decodeResetPasswordInput({ memberId: "member", password }).password).toBe(password);
+  });
+});
+
+const isAntigravitySeatMode = Schema.is(TeamAntigravitySeatMode);
+
+describe("Team Antigravity seat contracts", () => {
+  it("validates seat modes and round-trips virtual seat instance IDs", () => {
+    expect(isAntigravitySeatMode("disabled")).toBe(true);
+    expect(isAntigravitySeatMode("shared")).toBe(true);
+    expect(isAntigravitySeatMode("per_member")).toBe(true);
+    expect(isAntigravitySeatMode("personal")).toBe(false);
+
+    const teamA = TeamId.make("team-alpha");
+    const teamB = TeamId.make("team-beta");
+    const seatId = makeTeamAntigravitySeatInstanceId(teamA);
+    expect(seatId).toBe("team:team-alpha:seat-antigravity");
+    expect(isTeamAntigravitySeatInstanceId(seatId, teamA)).toBe(true);
+    expect(isTeamAntigravitySeatInstanceId(seatId, teamB)).toBe(false);
+    expect(isTeamAntigravitySeatInstanceId(seatId)).toBe(true);
+    expect(
+      isTeamAntigravitySeatInstanceId(
+        makeTeamProviderInstanceId(teamA, ProviderInstanceId.make("other")),
+        teamA,
+      ),
+    ).toBe(false);
   });
 });

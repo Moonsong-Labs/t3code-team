@@ -307,7 +307,7 @@ function isAllowedOwnStateProfileDir(candidate: string, ownStateDir: string): bo
     if (
       bucket === "team-automation-profiles" &&
       isSafePathSegment(driver) &&
-      profileId === "codex"
+      (profileId === "codex" || profileId === "antigravity")
     ) {
       return true;
     }
@@ -326,7 +326,7 @@ function isAllowedOwnStateProfileDir(candidate: string, ownStateDir: string): bo
       bucket === "team-member-profiles" &&
       isSafePathSegment(second) &&
       isSafePathSegment(third) &&
-      leaf === "codex"
+      (leaf === "codex" || leaf === "antigravity")
     ) {
       return true;
     }

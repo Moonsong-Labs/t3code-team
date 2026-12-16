@@ -11,15 +11,19 @@ import {
   TeamAssetsDeltaResponse,
   TeamId,
   TeamOperationError,
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceIdForTeam,
+  makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   parseTeamProviderInstanceId,
+  resolveTeamCodexSeatMode,
   type ProjectId,
   type ProviderInstanceConfig,
   type ProviderInstanceConfigMap,
   ProviderSessionId,
+  type TeamAntigravityLoginStatusResult,
   type TeamMemberCodexLoginMode,
   type TeamMemberCodexLoginStatusResult,
   type TeamMemberId,
@@ -57,6 +61,7 @@ import {
 import { getTeamHarnessProfile } from "./harnessProfiles.ts";
 
 import * as TeamRepository from "./TeamRepository.ts";
+import * as TeamAntigravitySeatService from "./TeamAntigravitySeatService.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import { readRunnerBinding } from "./RunnerBinding.ts";
 import { loadRunnerProviders } from "./RunnerProviderCatalog.ts";
@@ -207,6 +212,23 @@ export class TeamProviderManager extends Context.Service<
     readonly disconnectLocalCodex: (
       teamId: TeamId,
     ) => Effect.Effect<{ readonly disconnected: boolean }, TeamOperationError>;
+    readonly getLocalAntigravityStatus: (
+      teamId: TeamId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly startLocalAntigravityLogin: (
+      teamId: TeamId,
+    ) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly submitLocalAntigravityLogin: (input: {
+      readonly teamId: TeamId;
+      readonly flowId: string;
+      readonly response: string;
+    }) => Effect.Effect<TeamAntigravityLoginStatusResult, TeamOperationError>;
+    readonly cancelLocalAntigravityLogin: (
+      teamId: TeamId,
+    ) => Effect.Effect<{ readonly cancelled: boolean }, TeamOperationError>;
+    readonly disconnectLocalAntigravity: (
+      teamId: TeamId,
+    ) => Effect.Effect<{ readonly disconnected: boolean }, TeamOperationError>;
     /** Purges materialized workspace profiles for a deleted server-hosted team. */
     readonly purgeTeamWorkspaceProfiles: (input: {
       readonly teamId: TeamId;
@@ -255,6 +277,20 @@ export class TeamProviderManager extends Context.Service<
       readonly isTeamAutomation?: boolean;
     }) => Effect.Effect<Readonly<Record<string, string>> | null, TeamProviderIsolationError>;
     readonly getMemberCodexAuthGeneration: (input: {
+      readonly virtualInstanceId: ProviderInstanceId;
+      readonly actingMemberId?: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<number | null>;
+    /** Resolves an isolated `GEMINI_HOME` env override for `team:<teamId>:seat-antigravity`. */
+    readonly resolveAntigravitySeatSessionEnvironment: (input: {
+      readonly virtualInstanceId: ProviderInstanceId;
+      readonly actingMemberId: TeamMemberId | null;
+      readonly isTeamAutomation?: boolean;
+    }) => Effect.Effect<
+      Readonly<Record<string, string>> | null,
+      TeamProviderIsolationError | TeamProviderRemoteOnlyError
+    >;
+    readonly getAntigravitySeatAuthGeneration: (input: {
       readonly virtualInstanceId: ProviderInstanceId;
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
@@ -371,6 +407,9 @@ const make = Effect.gen(function* () {
   const memberCodexServiceOption = yield* Effect.serviceOption(
     TeamMemberCodexService.TeamMemberCodexService,
   );
+  const antigravitySeatServiceOption = yield* Effect.serviceOption(
+    TeamAntigravitySeatService.TeamAntigravitySeatService,
+  );
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -397,6 +436,13 @@ const make = Effect.gen(function* () {
     PubSub.unbounded<void>(),
     PubSub.shutdown,
   );
+  if (Option.isSome(antigravitySeatServiceOption)) {
+    yield* antigravitySeatServiceOption.value.streamInvalidations.pipe(
+      Stream.runForEach(() => PubSub.publish(virtualChangesPubSub, undefined).pipe(Effect.asVoid)),
+      Effect.ignoreCause,
+      Effect.forkScoped,
+    );
+  }
   const skillRefreshPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<ProviderInstanceId>>(),
     PubSub.shutdown,
@@ -440,6 +486,11 @@ const make = Effect.gen(function* () {
     }
     if (Option.isSome(memberCodexServiceOption)) {
       yield* memberCodexServiceOption.value.disconnectLocalBinding({ teamId }).pipe(Effect.ignore);
+    }
+    if (Option.isSome(antigravitySeatServiceOption)) {
+      yield* antigravitySeatServiceOption.value
+        .disconnectLocalBinding({ teamId })
+        .pipe(Effect.ignore);
     }
   });
 
@@ -604,42 +655,119 @@ const make = Effect.gen(function* () {
             result[built.virtualInstanceId] = built.config;
           }
         }
-        if (team.allowMemberCodexLogin === true && config.teamHubOnly !== true) {
-          const memberCodexId = makeTeamMemberCodexInstanceId(team.id);
-          const codexDriver = ProviderDriverKind.make("codex");
-          const profilePaths = yield* materializeTeamProfileAssets({
-            stateDir: config.stateDir,
-            teamId: team.id,
-            virtualInstanceId: memberCodexId,
-            driver: codexDriver,
-            skills,
-            preprompts,
-            revision: assetsRevision,
-          }).pipe(
-            Effect.provideService(Digest.Digest, digest),
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
+        const codexSeatMode = resolveTeamCodexSeatMode(team);
+        if (codexSeatMode !== "disabled" && config.teamHubOnly !== true) {
+          const sharedCodexConnected =
+            codexSeatMode === "shared" && Option.isSome(memberCodexServiceOption)
+              ? yield* memberCodexServiceOption.value
+                  .isAutomationCodexConnected(team.id)
+                  .pipe(Effect.orElseSucceed(() => false))
+              : false;
+          if (codexSeatMode === "per_member" || sharedCodexConnected) {
+            const memberCodexId = makeTeamMemberCodexInstanceId(team.id);
+            const codexDriver = ProviderDriverKind.make("codex");
+            const profilePaths = yield* materializeTeamProfileAssets({
+              stateDir: config.stateDir,
+              teamId: team.id,
+              virtualInstanceId: memberCodexId,
+              driver: codexDriver,
+              skills,
+              preprompts,
+              revision: assetsRevision,
+            }).pipe(
+              Effect.provideService(Digest.Digest, digest),
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+            const dedupedEnv = new Map<
+              string,
+              { readonly name: string; readonly value: string; readonly sensitive: boolean }
+            >();
+            for (const entry of buildStrippedAmbientEnv(codexDriver)) {
+              dedupedEnv.set(entry.name, entry);
+            }
+            dedupedEnv.set("CODEX_HOME", {
+              name: "CODEX_HOME",
+              value: profilePaths.profileDir,
+              sensitive: false,
+            });
+            result[memberCodexId] = {
+              driver: codexDriver,
+              displayName:
+                codexSeatMode === "shared"
+                  ? `${team.name} · Codex (Shared Seat)`
+                  : `${team.name} · Codex (Personal ChatGPT)`,
+              enabled: true,
+              environment: [...dedupedEnv.values()],
+              config: {
+                enabled: true,
+                homePath: profilePaths.profileDir,
+              },
+            };
+          }
+        }
+        const antigravitySeatMode = team.antigravitySeatMode ?? "disabled";
+        if (antigravitySeatMode !== "disabled" && config.teamHubOnly !== true) {
+          const seatAntigravityId = makeTeamAntigravitySeatInstanceId(team.id);
+          const antigravityDriver = ProviderDriverKind.make("antigravity");
+          const antigravityHarness = getTeamHarnessProfile(antigravityDriver);
+          const seatGeminiHome =
+            antigravitySeatMode === "shared" && Option.isSome(antigravitySeatServiceOption)
+              ? yield* antigravitySeatServiceOption.value
+                  .rematerializeSharedProfile({
+                    teamId: team.id,
+                    skills,
+                    preprompts,
+                    assetsRevision,
+                  })
+                  .pipe(
+                    Effect.orElseSucceed(() =>
+                      antigravitySeatServiceOption.value.resolveSharedAntigravityHome(team.id),
+                    ),
+                  )
+              : (yield* materializeTeamProfileAssets({
+                  stateDir: config.stateDir,
+                  teamId: team.id,
+                  virtualInstanceId: seatAntigravityId,
+                  driver: antigravityDriver,
+                  skills,
+                  preprompts,
+                  revision: assetsRevision,
+                }).pipe(
+                  Effect.provideService(Digest.Digest, digest),
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                )).profileDir;
           const dedupedEnv = new Map<
             string,
             { readonly name: string; readonly value: string; readonly sensitive: boolean }
           >();
-          for (const entry of buildStrippedAmbientEnv(codexDriver)) {
+          for (const entry of buildStrippedAmbientEnv(antigravityDriver)) {
             dedupedEnv.set(entry.name, entry);
           }
-          dedupedEnv.set("CODEX_HOME", {
-            name: "CODEX_HOME",
-            value: profilePaths.profileDir,
+          dedupedEnv.set("GEMINI_HOME", {
+            name: "GEMINI_HOME",
+            value: seatGeminiHome,
             sensitive: false,
           });
-          result[memberCodexId] = {
-            driver: codexDriver,
-            displayName: `${team.name} · Codex (Personal ChatGPT)`,
+          if (antigravityHarness.extraProfileEnv !== undefined) {
+            for (const [name, value] of Object.entries(antigravityHarness.extraProfileEnv)) {
+              dedupedEnv.set(name, { name, value, sensitive: false });
+            }
+          }
+          result[seatAntigravityId] = {
+            driver: antigravityDriver,
+            displayName:
+              antigravitySeatMode === "shared"
+                ? `${team.name} · Antigravity (Shared Seat)`
+                : `${team.name} · Antigravity (Member Seat)`,
             enabled: true,
             environment: [...dedupedEnv.values()],
             config: {
               enabled: true,
-              homePath: profilePaths.profileDir,
+              authMethod: team.antigravityAuthMethod ?? "oauth-personal",
+              ...(team.antigravityGcpProject ? { gcpProject: team.antigravityGcpProject } : {}),
+              ...(team.antigravityGcpLocation ? { gcpLocation: team.antigravityGcpLocation } : {}),
             },
           };
         }
@@ -703,6 +831,57 @@ const make = Effect.gen(function* () {
               config: {
                 enabled: true,
                 homePath: localCodexHome,
+              },
+            };
+          }
+        }
+        if (
+          binding.antigravitySeatMode === "per_member" &&
+          Option.isSome(antigravitySeatServiceOption)
+        ) {
+          const connected = yield* antigravitySeatServiceOption.value
+            .isLocalBindingAntigravityConnected(binding.teamId)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (connected) {
+            yield* antigravitySeatServiceOption.value
+              .rematerializeLocalBindingForTeam(binding.teamId)
+              .pipe(Effect.ignore);
+            const seatAntigravityId = makeTeamAntigravitySeatInstanceId(binding.teamId);
+            const antigravityDriver = ProviderDriverKind.make("antigravity");
+            const antigravityHarness = getTeamHarnessProfile(antigravityDriver);
+            const localGeminiHome =
+              antigravitySeatServiceOption.value.resolveLocalBindingAntigravityHome(binding.teamId);
+            const dedupedEnv = new Map<
+              string,
+              { readonly name: string; readonly value: string; readonly sensitive: boolean }
+            >();
+            for (const entry of buildStrippedAmbientEnv(antigravityDriver)) {
+              dedupedEnv.set(entry.name, entry);
+            }
+            dedupedEnv.set("GEMINI_HOME", {
+              name: "GEMINI_HOME",
+              value: localGeminiHome,
+              sensitive: false,
+            });
+            if (antigravityHarness.extraProfileEnv !== undefined) {
+              for (const [name, value] of Object.entries(antigravityHarness.extraProfileEnv)) {
+                dedupedEnv.set(name, { name, value, sensitive: false });
+              }
+            }
+            result[seatAntigravityId] = {
+              driver: antigravityDriver,
+              displayName: `${binding.teamName} · Antigravity (Member Seat)`,
+              enabled: true,
+              environment: [...dedupedEnv.values()],
+              config: {
+                enabled: true,
+                authMethod: binding.antigravityAuthMethod ?? "oauth-personal",
+                ...(binding.antigravityGcpProject
+                  ? { gcpProject: binding.antigravityGcpProject }
+                  : {}),
+                ...(binding.antigravityGcpLocation
+                  ? { gcpLocation: binding.antigravityGcpLocation }
+                  : {}),
               },
             };
           }
@@ -962,6 +1141,14 @@ const make = Effect.gen(function* () {
           });
         }
         const bindingOpt = yield* assetsRepo.getLocalBinding(input.teamId);
+        if (Option.isSome(bindingOpt) && bindingOpt.value.codexSeatMode === "shared") {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "This team uses a shared ChatGPT Codex seat hosted on the Team Server (remote-only). Run this thread on the Team Server instead.",
+          });
+        }
         if (
           Option.isNone(bindingOpt) ||
           bindingOpt.value.teamType !== "professional" ||
@@ -993,16 +1180,17 @@ const make = Effect.gen(function* () {
         }
         return;
       }
+      const codexSeatMode = resolveTeamCodexSeatMode(workspaceOpt.value);
       if (
         workspaceOpt.value.id !== input.teamId ||
         workspaceOpt.value.teamType !== "professional" ||
-        workspaceOpt.value.allowMemberCodexLogin !== true ||
+        codexSeatMode === "disabled" ||
         config.teamHubOnly === true
       ) {
         return yield* new TeamProviderIsolationError({
           teamId: input.teamId,
           instanceId: input.instanceId,
-          detail: "Per-member Codex accounts are not enabled on this Professional Team server.",
+          detail: "Team Codex accounts are not enabled on this Professional Team server.",
         });
       }
       if (input.isTeamAutomation === true) {
@@ -1010,7 +1198,7 @@ const make = Effect.gen(function* () {
           return yield* new TeamProviderIsolationError({
             teamId: input.teamId,
             instanceId: input.instanceId,
-            detail: "Per-member Codex service is unavailable on this server.",
+            detail: "Team Codex service is unavailable on this server.",
           });
         }
         const automationConnected =
@@ -1029,7 +1217,7 @@ const make = Effect.gen(function* () {
         return yield* new TeamProviderIsolationError({
           teamId: input.teamId,
           instanceId: input.instanceId,
-          detail: "Per-member Codex requires an active signed-in team member.",
+          detail: "Team Codex requires an active signed-in team member.",
         });
       }
       const memberOpt = yield* teamRepo.getMemberById(input.actingMemberId);
@@ -1048,8 +1236,22 @@ const make = Effect.gen(function* () {
         return yield* new TeamProviderIsolationError({
           teamId: input.teamId,
           instanceId: input.instanceId,
-          detail: "Per-member Codex service is unavailable on this server.",
+          detail: "Team Codex service is unavailable on this server.",
         });
+      }
+      if (codexSeatMode === "shared") {
+        const sharedConnected = yield* memberCodexServiceOption.value.isAutomationCodexConnected(
+          input.teamId,
+        );
+        if (!sharedConnected) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Ask a team owner or admin to connect the shared team ChatGPT Codex account in Team Settings → Providers.",
+          });
+        }
+        return;
       }
       const connected = yield* memberCodexServiceOption.value.isMemberCodexConnected(
         input.teamId,
@@ -1131,7 +1333,8 @@ const make = Effect.gen(function* () {
         OPENAI_BASE_URL: "",
       };
     }
-    if (input.isTeamAutomation === true) {
+    const codexSeatMode = resolveTeamCodexSeatMode(workspaceOpt.value);
+    if (input.isTeamAutomation === true || codexSeatMode === "shared") {
       const prepared = yield* memberCodexServiceOption.value
         .prepareAutomationCodexHomeForTurn({
           teamId: parsed.teamId,
@@ -1201,11 +1404,317 @@ const make = Effect.gen(function* () {
         isLocalBinding: true,
       });
     }
+    if (resolveTeamCodexSeatMode(workspaceOpt.value) === "shared") {
+      return yield* memberCodexServiceOption.value.getAuthGeneration({
+        teamId: parsed.teamId,
+        isTeamAutomation: true,
+      });
+    }
     return yield* memberCodexServiceOption.value.getAuthGeneration({
       teamId: parsed.teamId,
       ...(input.actingMemberId === undefined ? {} : { memberId: input.actingMemberId }),
       ...(input.isTeamAutomation === undefined ? {} : { isTeamAutomation: input.isTeamAutomation }),
     });
+  });
+
+  const assertAntigravitySeatAllowed = Effect.fn(
+    "TeamProviderManager.assertAntigravitySeatAllowed",
+  )(function* (input: {
+    readonly teamId: TeamId;
+    readonly instanceId: ProviderInstanceId;
+    readonly actingMemberId?: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+    readonly isRunnerTurn?: boolean;
+  }): Effect.fn.Return<
+    void,
+    TeamProviderLookupError | TeamProviderIsolationError | TeamProviderRemoteOnlyError
+  > {
+    if (input.isRunnerTurn === true) {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail: "Team Antigravity seats cannot be used on attached runner turns.",
+      });
+    }
+    if (Option.isNone(antigravitySeatServiceOption)) {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail: "Team Antigravity seat service is unavailable on this server.",
+      });
+    }
+    const workspaceOpt = yield* teamRepo.getWorkspace();
+    if (Option.isSome(workspaceOpt)) {
+      const workspace = workspaceOpt.value;
+      const seatMode = workspace.antigravitySeatMode ?? "disabled";
+      if (
+        workspace.id !== input.teamId ||
+        workspace.teamType !== "professional" ||
+        seatMode === "disabled"
+      ) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Team Antigravity seats are not enabled for this team.",
+        });
+      }
+      if (config.teamHubOnly === true) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Team Antigravity seats are not available on a hub-only Team Server.",
+        });
+      }
+      if (seatMode === "shared") {
+        const shared = yield* antigravitySeatServiceOption.value
+          .getSharedAuthStatus({ teamId: input.teamId })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (shared?.connected !== true) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Ask a team owner or admin to connect the shared Google Antigravity seat in Team Settings → Providers & GitHub.",
+          });
+        }
+        return;
+      }
+      if (input.isTeamAutomation === true) {
+        const shared = yield* antigravitySeatServiceOption.value
+          .getSharedAuthStatus({ teamId: input.teamId })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (shared?.connected !== true) {
+          return yield* new TeamProviderIsolationError({
+            teamId: input.teamId,
+            instanceId: input.instanceId,
+            detail:
+              "Connect a dedicated team Antigravity seat for scheduled threads in Team Settings → Providers & GitHub, or choose another Team Provider.",
+          });
+        }
+        return;
+      }
+      if (input.actingMemberId == null) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail: "Per-member Antigravity requires an active member with a connected Google seat.",
+        });
+      }
+      const memberAuth = yield* antigravitySeatServiceOption.value
+        .getMemberAuthStatus({ teamId: input.teamId, memberId: input.actingMemberId })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (memberAuth?.connected !== true) {
+        return yield* new TeamProviderIsolationError({
+          teamId: input.teamId,
+          instanceId: input.instanceId,
+          detail:
+            "Connect your own Google Antigravity seat in Team Settings → Providers & GitHub before using Antigravity, or choose another Team Provider.",
+        });
+      }
+      return;
+    }
+
+    const bindingOpt = yield* assetsRepo.getLocalBinding(input.teamId);
+    if (Option.isNone(bindingOpt) || bindingOpt.value.teamType !== "professional") {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail: "Team Antigravity seats are not available on this device.",
+      });
+    }
+    if (bindingOpt.value.antigravitySeatMode === "shared") {
+      return yield* new TeamProviderRemoteOnlyError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail:
+          "Shared team Antigravity seat is remote-only and runs on the Team Server (never exposes refresh tokens locally).",
+      });
+    }
+    if (bindingOpt.value.antigravitySeatMode !== "per_member") {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail: "Per-member Antigravity seats are not enabled for this team.",
+      });
+    }
+    if (input.isTeamAutomation === true || input.actingMemberId != null) {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail:
+          "Local device Antigravity seats can only be used by the device owner's interactive local threads.",
+      });
+    }
+    const connected = yield* antigravitySeatServiceOption.value
+      .isLocalBindingAntigravityConnected(input.teamId)
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!connected) {
+      return yield* new TeamProviderIsolationError({
+        teamId: input.teamId,
+        instanceId: input.instanceId,
+        detail:
+          "Connect your own Google Antigravity seat on this device in Team Settings → Providers & GitHub.",
+      });
+    }
+  });
+
+  const resolveAntigravitySeatSessionEnvironment = Effect.fn(
+    "TeamProviderManager.resolveAntigravitySeatSessionEnvironment",
+  )(function* (input: {
+    readonly virtualInstanceId: ProviderInstanceId;
+    readonly actingMemberId: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+  }): Effect.fn.Return<
+    Readonly<Record<string, string>> | null,
+    TeamProviderIsolationError | TeamProviderRemoteOnlyError
+  > {
+    if (!isTeamAntigravitySeatInstanceId(input.virtualInstanceId)) return null;
+    const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
+    if (parsed === null) return null;
+    yield* assertAntigravitySeatAllowed({
+      teamId: parsed.teamId,
+      instanceId: input.virtualInstanceId,
+      actingMemberId: input.actingMemberId,
+      ...(input.isTeamAutomation === undefined ? {} : { isTeamAutomation: input.isTeamAutomation }),
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "TeamProviderIsolationError" || error._tag === "TeamProviderRemoteOnlyError"
+          ? error
+          : new TeamProviderIsolationError({
+              teamId: parsed.teamId,
+              instanceId: input.virtualInstanceId,
+              detail: "Could not verify Team Antigravity seat authorization.",
+            }),
+      ),
+    );
+    if (Option.isNone(antigravitySeatServiceOption)) {
+      return yield* new TeamProviderIsolationError({
+        teamId: parsed.teamId,
+        instanceId: input.virtualInstanceId,
+        detail: "Team Antigravity seat service is unavailable on this server.",
+      });
+    }
+    const workspaceOpt = yield* teamRepo
+      .getWorkspace()
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(workspaceOpt)) {
+      const localHome = yield* antigravitySeatServiceOption.value
+        .rematerializeLocalBindingForTeam(parsed.teamId)
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamProviderIsolationError({
+                teamId: parsed.teamId,
+                instanceId: input.virtualInstanceId,
+                detail: error.message,
+              }),
+          ),
+        );
+      if (localHome === null) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed.teamId,
+          instanceId: input.virtualInstanceId,
+          detail: "Connect your own Google Antigravity seat on this device first.",
+        });
+      }
+      return {
+        GEMINI_HOME: localHome,
+        GEMINI_API_KEY: "",
+        GOOGLE_API_KEY: "",
+        GOOGLE_GEMINI_BASE_URL: "",
+      };
+    }
+
+    const [skills, preprompts, assetsRevision] = yield* Effect.all([
+      assetsRepo.listSkills(parsed.teamId).pipe(Effect.orElseSucceed(() => [])),
+      assetsRepo.listPreprompts(parsed.teamId).pipe(Effect.orElseSucceed(() => [])),
+      assetsRepo.getAssetsRevision(parsed.teamId).pipe(Effect.orElseSucceed(() => 0)),
+    ]);
+    const seatMode = workspaceOpt.value.antigravitySeatMode ?? "disabled";
+    if (seatMode === "shared" || input.isTeamAutomation === true) {
+      const sharedHome = yield* antigravitySeatServiceOption.value
+        .rematerializeSharedProfile({
+          teamId: parsed.teamId,
+          skills,
+          preprompts,
+          assetsRevision,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new TeamProviderIsolationError({
+                teamId: parsed.teamId,
+                instanceId: input.virtualInstanceId,
+                detail: error.message,
+              }),
+          ),
+        );
+      return {
+        GEMINI_HOME: sharedHome,
+        GEMINI_API_KEY: "",
+        GOOGLE_API_KEY: "",
+        GOOGLE_GEMINI_BASE_URL: "",
+      };
+    }
+    if (input.actingMemberId === null) {
+      return yield* new TeamProviderIsolationError({
+        teamId: parsed.teamId,
+        instanceId: input.virtualInstanceId,
+        detail: "Per-member Antigravity requires an active member with a connected Google seat.",
+      });
+    }
+    const memberHome = yield* antigravitySeatServiceOption.value
+      .rematerializeMemberProfile({
+        teamId: parsed.teamId,
+        memberId: input.actingMemberId,
+        skills,
+        preprompts,
+        assetsRevision,
+      })
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            new TeamProviderIsolationError({
+              teamId: parsed.teamId,
+              instanceId: input.virtualInstanceId,
+              detail: error.message,
+            }),
+        ),
+      );
+    return {
+      GEMINI_HOME: memberHome,
+      GEMINI_API_KEY: "",
+      GOOGLE_API_KEY: "",
+      GOOGLE_GEMINI_BASE_URL: "",
+    };
+  });
+
+  const getAntigravitySeatAuthGeneration = Effect.fn(
+    "TeamProviderManager.getAntigravitySeatAuthGeneration",
+  )(function* (input: {
+    readonly virtualInstanceId: ProviderInstanceId;
+    readonly actingMemberId?: TeamMemberId | null;
+    readonly isTeamAutomation?: boolean;
+  }) {
+    if (!isTeamAntigravitySeatInstanceId(input.virtualInstanceId)) return null;
+    if (Option.isNone(antigravitySeatServiceOption)) return null;
+    const parsed = parseTeamProviderInstanceId(input.virtualInstanceId);
+    if (parsed === null) return null;
+    const workspaceOpt = yield* teamRepo
+      .getWorkspace()
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(workspaceOpt)) {
+      return yield* antigravitySeatServiceOption.value.getLocalBindingAuthGeneration(parsed.teamId);
+    }
+    const seatMode = workspaceOpt.value.antigravitySeatMode ?? "disabled";
+    if (seatMode === "shared" || input.isTeamAutomation === true) {
+      return yield* antigravitySeatServiceOption.value.getSharedAuthGeneration(parsed.teamId);
+    }
+    if (input.actingMemberId == null) return null;
+    return yield* antigravitySeatServiceOption.value.getMemberAuthGeneration(
+      parsed.teamId,
+      input.actingMemberId,
+    );
   });
 
   const assertProviderAllowedForProject = Effect.fn(
@@ -1275,6 +1784,17 @@ const make = Effect.gen(function* () {
         });
         return;
       }
+      if (isTeamAntigravitySeatInstanceId(input.instanceId, teamId)) {
+        yield* assertAntigravitySeatAllowed({
+          teamId,
+          instanceId: input.instanceId,
+          ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+          ...(input.isTeamAutomation === undefined
+            ? {}
+            : { isTeamAutomation: input.isTeamAutomation }),
+        });
+        return;
+      }
       // Check Team Server workspace provider table exclusively on Team Server hosts.
       const serverProviderOpt = yield* assetsRepo.getProviderByInstanceId(
         teamId,
@@ -1291,6 +1811,18 @@ const make = Effect.gen(function* () {
     }
     if (isTeamMemberCodexInstanceId(input.instanceId, teamId)) {
       yield* assertMemberCodexAllowed({
+        teamId,
+        instanceId: input.instanceId,
+        ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
+        ...(input.isTeamAutomation === undefined
+          ? {}
+          : { isTeamAutomation: input.isTeamAutomation }),
+        ...(input.isRunnerTurn === true ? { isRunnerTurn: true } : {}),
+      });
+      return;
+    }
+    if (isTeamAntigravitySeatInstanceId(input.instanceId, teamId)) {
+      yield* assertAntigravitySeatAllowed({
         teamId,
         instanceId: input.instanceId,
         ...(input.actingMemberId === undefined ? {} : { actingMemberId: input.actingMemberId }),
@@ -1406,7 +1938,7 @@ const make = Effect.gen(function* () {
         );
         refreshedIds.push(virtualId);
       }
-      if (team.allowMemberCodexLogin === true && config.teamHubOnly !== true) {
+      if (resolveTeamCodexSeatMode(team) !== "disabled" && config.teamHubOnly !== true) {
         const memberCodexId = makeTeamMemberCodexInstanceId(team.id);
         yield* materializeTeamProfileAssets({
           stateDir: config.stateDir,
@@ -1425,6 +1957,20 @@ const make = Effect.gen(function* () {
           yield* memberCodexServiceOption.value.rematerializeConnectedMembersForTeam(team.id);
         }
         refreshedIds.push(memberCodexId);
+      }
+      if ((team.antigravitySeatMode ?? "disabled") !== "disabled" && config.teamHubOnly !== true) {
+        const seatAntigravityId = makeTeamAntigravitySeatInstanceId(team.id);
+        if (team.antigravitySeatMode === "shared" && Option.isSome(antigravitySeatServiceOption)) {
+          yield* antigravitySeatServiceOption.value
+            .rematerializeSharedProfile({
+              teamId: team.id,
+              skills,
+              preprompts,
+              assetsRevision,
+            })
+            .pipe(Effect.ignore);
+        }
+        refreshedIds.push(seatAntigravityId);
       }
     }
     yield* PubSub.publish(virtualChangesPubSub, undefined);
@@ -1456,8 +2002,12 @@ const make = Effect.gen(function* () {
       }
 
       const providers = input.teamType === "personal" ? [] : input.providers;
-      const allowMemberCodexLogin =
-        input.teamType === "personal" ? false : input.allowMemberCodexLogin === true;
+      const codexSeatMode =
+        input.teamType === "personal"
+          ? "disabled"
+          : (input.codexSeatMode ??
+            (input.allowMemberCodexLogin === true ? "per_member" : "disabled"));
+      const allowMemberCodexLogin = codexSeatMode === "per_member";
       const existingOpt = yield* assetsRepo
         .getLocalBinding(input.teamId)
         .pipe(Effect.orElseSucceed(() => Option.none()));
@@ -1482,6 +2032,11 @@ const make = Effect.gen(function* () {
       }
 
       const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const antigravitySeatMode =
+        input.teamType === "personal" ? "disabled" : (input.antigravitySeatMode ?? "disabled");
+      const antigravityAuthMethod = input.antigravityAuthMethod ?? "oauth-personal";
+      const antigravityGcpProject = input.antigravityGcpProject ?? null;
+      const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
       const saved = yield* assetsRepo
         .upsertLocalBinding({
           teamId: input.teamId,
@@ -1490,6 +2045,11 @@ const make = Effect.gen(function* () {
           teamServerUrl: input.teamServerUrl,
           tokenSecretKey: effectiveSecretKey,
           allowMemberCodexLogin,
+          codexSeatMode,
+          antigravitySeatMode,
+          antigravityAuthMethod,
+          antigravityGcpProject,
+          antigravityGcpLocation,
           providers: providers,
           ...(input.teamType === "personal"
             ? { skills: [], preprompts: [], assetsRevision: 0 }
@@ -1501,6 +2061,19 @@ const make = Effect.gen(function* () {
 
       if (!allowMemberCodexLogin && Option.isSome(memberCodexServiceOption)) {
         yield* memberCodexServiceOption.value
+          .disconnectLocalBinding({ teamId: input.teamId })
+          .pipe(Effect.ignore);
+      }
+      const prevAntigravityAuthChanged =
+        Option.isSome(existingOpt) &&
+        (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
+          existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
+          existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
+      if (
+        (antigravitySeatMode !== "per_member" || prevAntigravityAuthChanged) &&
+        Option.isSome(antigravitySeatServiceOption)
+      ) {
+        yield* antigravitySeatServiceOption.value
           .disconnectLocalBinding({ teamId: input.teamId })
           .pipe(Effect.ignore);
       }
@@ -1528,6 +2101,11 @@ const make = Effect.gen(function* () {
         existingOpt.value.teamServerUrl !== input.teamServerUrl ||
         existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
         existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
+        existingOpt.value.codexSeatMode !== codexSeatMode ||
+        existingOpt.value.antigravitySeatMode !== antigravitySeatMode ||
+        existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
+        existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
+        existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation ||
         memberTokenChanged ||
         providersChanged;
 
@@ -1618,6 +2196,24 @@ const make = Effect.gen(function* () {
         }
       }
 
+      let localAntigravityAuth: TeamSyncLocalBindingResult["localAntigravityAuth"] = null;
+      if (antigravitySeatMode === "per_member" && Option.isSome(antigravitySeatServiceOption)) {
+        localAntigravityAuth = yield* antigravitySeatServiceOption.value
+          .getLocalBindingAuthStatus({ teamId: input.teamId })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (localAntigravityAuth?.connected === true) {
+          const prevAllowedAntigravity =
+            Option.isSome(existingOpt) && existingOpt.value.antigravitySeatMode === "per_member";
+          if (assetsOrProfilesChanged || !prevAllowedAntigravity) {
+            assetsOrProfilesChanged = true;
+            yield* antigravitySeatServiceOption.value
+              .rematerializeLocalBindingForTeam(input.teamId)
+              .pipe(Effect.ignore);
+          }
+          virtualInstanceIds.push(makeTeamAntigravitySeatInstanceId(input.teamId));
+        }
+      }
+
       if (bindingMetadataChanged || assetsOrProfilesChanged) {
         yield* PubSub.publish(virtualChangesPubSub, undefined);
       }
@@ -1630,6 +2226,7 @@ const make = Effect.gen(function* () {
         virtualInstanceIds,
         assetsRevision: NonNegativeInt.make(syncedRevision),
         localCodexAuth,
+        localAntigravityAuth,
       } satisfies TeamSyncLocalBindingResult;
     }),
 
@@ -1657,6 +2254,11 @@ const make = Effect.gen(function* () {
         }
         if (Option.isSome(memberCodexServiceOption)) {
           yield* memberCodexServiceOption.value
+            .disconnectLocalBinding({ teamId })
+            .pipe(Effect.ignore);
+        }
+        if (Option.isSome(antigravitySeatServiceOption)) {
+          yield* antigravitySeatServiceOption.value
             .disconnectLocalBinding({ teamId })
             .pipe(Effect.ignore);
         }
@@ -1766,6 +2368,134 @@ const make = Effect.gen(function* () {
       return { disconnected };
     }),
 
+    getLocalAntigravityStatus: Effect.fn("TeamProviderManager.getLocalAntigravityStatus")(
+      function* (teamId) {
+        const bindingOpt = yield* assetsRepo
+          .getLocalBinding(teamId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(bindingOpt) ||
+          bindingOpt.value.teamType !== "professional" ||
+          bindingOpt.value.antigravitySeatMode !== "per_member" ||
+          Option.isNone(antigravitySeatServiceOption)
+        ) {
+          return {
+            flowId: null,
+            status: "idle" as const,
+            authMethod: null,
+            responseKind: null,
+            authorizationUrl: null,
+            error: null,
+            antigravityAuth: null,
+          };
+        }
+        return yield* antigravitySeatServiceOption.value
+          .getLocalBindingLoginStatus({ teamId })
+          .pipe(
+            Effect.mapError(
+              (error) => new TeamOperationError({ code: "internal", message: error.message }),
+            ),
+          );
+      },
+    ),
+
+    startLocalAntigravityLogin: Effect.fn("TeamProviderManager.startLocalAntigravityLogin")(
+      function* (teamId) {
+        const bindingOpt = yield* assetsRepo
+          .getLocalBinding(teamId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(bindingOpt) ||
+          bindingOpt.value.teamType !== "professional" ||
+          bindingOpt.value.antigravitySeatMode !== "per_member"
+        ) {
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "Per-member Antigravity seats are not enabled for this team on this device.",
+          });
+        }
+        if (Option.isNone(antigravitySeatServiceOption)) {
+          return yield* new TeamOperationError({
+            code: "internal",
+            message: "Team Antigravity seat service is unavailable on this device.",
+          });
+        }
+        const binding = bindingOpt.value;
+        return yield* antigravitySeatServiceOption.value
+          .startLocalBindingLogin({
+            teamId,
+            authConfig: {
+              authMethod: binding.antigravityAuthMethod,
+              gcpProject: binding.antigravityGcpProject,
+              gcpLocation: binding.antigravityGcpLocation,
+            },
+            skills: binding.skills,
+            preprompts: binding.preprompts,
+            assetsRevision: binding.assetsRevision,
+          })
+          .pipe(
+            Effect.tap((result) =>
+              result.status === "completed"
+                ? PubSub.publish(virtualChangesPubSub, undefined)
+                : Effect.void,
+            ),
+            Effect.mapError(
+              (error) => new TeamOperationError({ code: "internal", message: error.message }),
+            ),
+          );
+      },
+    ),
+
+    submitLocalAntigravityLogin: Effect.fn("TeamProviderManager.submitLocalAntigravityLogin")(
+      function* (input) {
+        if (Option.isNone(antigravitySeatServiceOption)) {
+          return yield* new TeamOperationError({
+            code: "internal",
+            message: "Team Antigravity seat service is unavailable on this device.",
+          });
+        }
+        return yield* antigravitySeatServiceOption.value.submitLocalBindingLogin(input).pipe(
+          Effect.tap(() => PubSub.publish(virtualChangesPubSub, undefined)),
+          Effect.mapError(
+            (error) => new TeamOperationError({ code: "invalid_input", message: error.message }),
+          ),
+        );
+      },
+    ),
+
+    cancelLocalAntigravityLogin: Effect.fn("TeamProviderManager.cancelLocalAntigravityLogin")(
+      function* (teamId) {
+        if (Option.isNone(antigravitySeatServiceOption)) {
+          return { cancelled: false };
+        }
+        const cancelled = yield* antigravitySeatServiceOption.value
+          .cancelLocalBindingLogin({ teamId })
+          .pipe(
+            Effect.mapError(
+              (error) => new TeamOperationError({ code: "internal", message: error.message }),
+            ),
+          );
+        return { cancelled };
+      },
+    ),
+
+    disconnectLocalAntigravity: Effect.fn("TeamProviderManager.disconnectLocalAntigravity")(
+      function* (teamId) {
+        if (Option.isNone(antigravitySeatServiceOption)) {
+          return { disconnected: false };
+        }
+        const disconnected = yield* antigravitySeatServiceOption.value
+          .disconnectLocalBinding({ teamId })
+          .pipe(
+            Effect.mapError(
+              (error) => new TeamOperationError({ code: "internal", message: error.message }),
+            ),
+          );
+        yield* PubSub.publish(virtualChangesPubSub, undefined);
+        return { disconnected };
+      },
+    ),
+
     purgeTeamWorkspaceProfiles: Effect.fn("TeamProviderManager.purgeTeamWorkspaceProfiles")(
       function* (input) {
         for (const provider of input.providers) {
@@ -1791,6 +2521,8 @@ const make = Effect.gen(function* () {
     assertProviderAllowedForProject,
     resolveMemberCodexSessionEnvironment,
     getMemberCodexAuthGeneration,
+    resolveAntigravitySeatSessionEnvironment,
+    getAntigravitySeatAuthGeneration,
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {
       const parsed = parseTeamProviderInstanceId(input.instanceId);
@@ -1799,6 +2531,16 @@ const make = Effect.gen(function* () {
           teamId: parsed?.teamId ?? input.verifiedRunnerTeam,
           instanceId: input.instanceId,
           detail: "Per-member Codex ChatGPT accounts cannot be used on attached runner turns.",
+        });
+      }
+      if (
+        input.verifiedRunnerTeam !== undefined &&
+        isTeamAntigravitySeatInstanceId(input.instanceId)
+      ) {
+        return yield* new TeamProviderIsolationError({
+          teamId: parsed?.teamId ?? input.verifiedRunnerTeam,
+          instanceId: input.instanceId,
+          detail: "Team Antigravity seats cannot be used on attached runner turns.",
         });
       }
       const runnerProvider =

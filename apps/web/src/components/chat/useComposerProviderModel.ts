@@ -1,5 +1,6 @@
 import {
   filterProviderEntriesForTeamProject,
+  isAntigravitySeatConnectAvailable,
   isMemberCodexConnectAvailable,
   listRemoteOnlyTeamProviders,
   type ResolvedProjectTeamAssignment,
@@ -11,6 +12,7 @@ import {
 } from "../../composerDraftStore";
 import { draftModelSelectionApplies } from "../../lib/chatThreadActions";
 import {
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   type ModelSelection,
   type ProjectId,
@@ -83,6 +85,16 @@ export function useComposerProviderModel(
     isLocalExecution,
     localMemberCodexConnected,
   });
+  const localAntigravitySeatConnected =
+    isLocalExecution &&
+    teamAssignment != null &&
+    providerInstanceEntries.some((entry) =>
+      isTeamAntigravitySeatInstanceId(entry.instanceId, teamAssignment.team.id),
+    );
+  const antigravitySeatConnectAvailable = isAntigravitySeatConnectAvailable(teamAssignment, {
+    isLocalExecution,
+    localAntigravityConnected: localAntigravitySeatConnected,
+  });
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
     candidateInstanceIds: [
@@ -121,6 +133,7 @@ export function useComposerProviderModel(
     providerInstanceEntries,
     remoteOnlyTeamProviders,
     memberCodexConnectAvailable,
+    antigravitySeatConnectAvailable,
     ...selection,
     selectedInstanceId,
     selectedProvider,

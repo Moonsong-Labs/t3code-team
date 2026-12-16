@@ -1085,6 +1085,130 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 27,
+    name: "TeamAntigravitySeats",
+    up: Effect.fn("TeamMigrations.TeamAntigravitySeats")(function* (sql: SqlClient.SqlClient) {
+      const workspaceColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_workspaces)
+      `;
+      if (!workspaceColumns.some((column) => column.name === "antigravity_seat_mode")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN antigravity_seat_mode TEXT NOT NULL DEFAULT 'disabled' CHECK (antigravity_seat_mode IN ('disabled', 'shared', 'per_member'))
+        `;
+      }
+      if (!workspaceColumns.some((column) => column.name === "antigravity_auth_method")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN antigravity_auth_method TEXT NOT NULL DEFAULT 'oauth-personal' CHECK (antigravity_auth_method IN ('oauth-personal', 'oauth-business'))
+        `;
+      }
+      if (!workspaceColumns.some((column) => column.name === "antigravity_gcp_project")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN antigravity_gcp_project TEXT
+        `;
+      }
+      if (!workspaceColumns.some((column) => column.name === "antigravity_gcp_location")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN antigravity_gcp_location TEXT
+        `;
+      }
+      const localBindingColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_local_bindings)
+      `;
+      if (!localBindingColumns.some((column) => column.name === "antigravity_seat_mode")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN antigravity_seat_mode TEXT NOT NULL DEFAULT 'disabled' CHECK (antigravity_seat_mode IN ('disabled', 'shared', 'per_member'))
+        `;
+      }
+      if (!localBindingColumns.some((column) => column.name === "antigravity_auth_method")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN antigravity_auth_method TEXT NOT NULL DEFAULT 'oauth-personal' CHECK (antigravity_auth_method IN ('oauth-personal', 'oauth-business'))
+        `;
+      }
+      if (!localBindingColumns.some((column) => column.name === "antigravity_gcp_project")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN antigravity_gcp_project TEXT
+        `;
+      }
+      if (!localBindingColumns.some((column) => column.name === "antigravity_gcp_location")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN antigravity_gcp_location TEXT
+        `;
+      }
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_member_antigravity_auth (
+          member_id TEXT PRIMARY KEY REFERENCES team_members(id) ON DELETE CASCADE,
+          team_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+          account_email TEXT,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE INDEX IF NOT EXISTS idx_team_member_antigravity_auth_team
+          ON team_member_antigravity_auth (team_id)
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_shared_antigravity_auth (
+          team_id TEXT PRIMARY KEY REFERENCES team_workspaces(id) ON DELETE CASCADE,
+          account_email TEXT,
+          updated_by_member_id TEXT REFERENCES team_members(id) ON DELETE SET NULL,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+      yield* sql`
+        CREATE TABLE IF NOT EXISTS team_local_antigravity_auth (
+          team_id TEXT PRIMARY KEY,
+          account_email TEXT,
+          connected_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      `;
+    }),
+  },
+  {
+    id: 28,
+    name: "TeamCodexSeatMode",
+    up: Effect.fn("TeamMigrations.028_TeamCodexSeatMode")(function* (sql) {
+      const workspaceColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_workspaces)
+      `;
+      if (!workspaceColumns.some((column) => column.name === "codex_seat_mode")) {
+        yield* sql`
+          ALTER TABLE team_workspaces
+          ADD COLUMN codex_seat_mode TEXT NOT NULL DEFAULT 'disabled'
+        `;
+        yield* sql`
+          UPDATE team_workspaces
+          SET codex_seat_mode = 'per_member'
+          WHERE allow_member_codex_login = 1
+        `;
+      }
+      const localBindingColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(team_local_bindings)
+      `;
+      if (!localBindingColumns.some((column) => column.name === "codex_seat_mode")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN codex_seat_mode TEXT NOT NULL DEFAULT 'disabled'
+        `;
+        yield* sql`
+          UPDATE team_local_bindings
+          SET codex_seat_mode = 'per_member'
+          WHERE allow_member_codex_login = 1
+        `;
+      }
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();
