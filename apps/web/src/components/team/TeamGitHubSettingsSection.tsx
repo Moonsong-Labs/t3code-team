@@ -763,8 +763,13 @@ export function TeamGitHubSettingsSection({
               authMethod: "pat",
               token,
               apiBaseUrl: myApiBaseUrlInput.trim() || null,
-              githubName: myGitNameInput.trim() || null,
-              githubEmail: myGitEmailInput.trim() || null,
+              githubLogin: result.value.githubLogin,
+              githubName: myGitNameInput.trim() || result.value.githubName || null,
+              githubEmail: myGitEmailInput.trim() || result.value.githubEmail || null,
+              ...(result.value.patKind !== undefined ? { patKind: result.value.patKind } : {}),
+              ...(result.value.tokenScopes !== undefined
+                ? { tokenScopes: [...(result.value.tokenScopes ?? [])] }
+                : {}),
             },
           },
         });

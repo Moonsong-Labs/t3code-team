@@ -93,7 +93,7 @@ describe("desktop GitHub auto-share", () => {
     expect(mocks.read).toHaveBeenCalledWith({ environmentId: "local", input: { teamId: "team" } });
     expect(mocks.share).toHaveBeenCalledWith({
       environmentId: "shared",
-      input: { token: "local-only-pat" },
+      input: { token: "local-only-pat", optimisticVerify: true },
     });
     mocks.connected = false;
     await screen.rerender(<TeamGitHubShareCoordinator />);

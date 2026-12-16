@@ -283,6 +283,46 @@ const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 const MAX_SYNC_RETRIES = 6;
 const PERMANENT_SYNC_ERROR_CODES = new Set(["forbidden", "invalid_input", "not_found"]);
+const SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY = "t3code:team:local-synced-shell-fingerprints";
+const MAX_PERSISTED_SHELL_FINGERPRINTS = 500;
+
+function readPersistedSyncedShellFingerprints(): Map<string, string> {
+  if (typeof window === "undefined") return new Map();
+  try {
+    const raw = window.localStorage.getItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Map();
+    const map = new Map<string, string>();
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        item.length === 2 &&
+        typeof item[0] === "string" &&
+        typeof item[1] === "string"
+      ) {
+        map.set(item[0], item[1]);
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function writePersistedSyncedShellFingerprints(map: ReadonlyMap<string, string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const entries = Array.from(map.entries()).slice(-MAX_PERSISTED_SHELL_FINGERPRINTS);
+    if (entries.length === 0) {
+      window.localStorage.removeItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
 
 function isPermanentSyncError(failure: unknown): boolean {
   if (typeof failure !== "object" || failure === null) return false;
@@ -377,7 +417,10 @@ export function TeamLocalThreadSyncCoordinator() {
   const unmountedRef = useRef(false);
 
   const syncedPayloadFingerprintByKeyRef = useRef(new Map<string, string>());
-  const syncedShellFingerprintByKeyRef = useRef(new Map<string, string>());
+  const syncedShellFingerprintByKeyRef = useRef<Map<string, string> | null>(null);
+  if (syncedShellFingerprintByKeyRef.current === null) {
+    syncedShellFingerprintByKeyRef.current = readPersistedSyncedShellFingerprints();
+  }
   const syncInFlightFingerprintByKeyRef = useRef(new Map<string, string>());
   const pendingRetryByKeyRef = useRef(new Map<string, SyncEntry>());
   const latestEntryByKeyRef = useRef(new Map<string, SyncEntry>());
@@ -447,6 +490,26 @@ export function TeamLocalThreadSyncCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes dirty or active local team-project thread snapshots to the remote Team Server without subscribing to idle historical threads
   useEffect(() => {
     if (!primaryEnvironmentId) return;
+    const setSyncedShellFingerprint = (
+      syncKey: string,
+      fingerprint: string,
+      options?: { readonly persist?: boolean },
+    ) => {
+      const map = syncedShellFingerprintByKeyRef.current!;
+      const unchanged = map.get(syncKey) === fingerprint;
+      if (!unchanged) {
+        map.delete(syncKey);
+        map.set(syncKey, fingerprint);
+      }
+      if (options?.persist === true) {
+        writePersistedSyncedShellFingerprints(map);
+      }
+    };
+    const deleteSyncedShellFingerprint = (syncKey: string) => {
+      const map = syncedShellFingerprintByKeyRef.current!;
+      if (!map.delete(syncKey)) return;
+      writePersistedSyncedShellFingerprints(map);
+    };
     const localEnv = environments.find((env) => env.environmentId === primaryEnvironmentId);
     const localLabel = localEnv?.label ?? "Local";
     const localProjectsById = new Map(
@@ -472,12 +535,17 @@ export function TeamLocalThreadSyncCoordinator() {
       const syncKey = `${assignment.teamEnvironmentId}\0${shell.id}`;
       const existingAttribution = assignment.teamState.attributionByThreadId.get(shell.id);
       const isClosed = shell.deletedAt !== null || shell.archivedAt !== null;
+      // If the Team Server does not have an attribution for this thread (e.g. reset/new team),
+      // ignore any stale persisted local fingerprint so the thread gets mirrored.
+      if (existingAttribution === undefined && !isClosed) {
+        deleteSyncedShellFingerprint(syncKey);
+      }
       // Never start syncing threads that were already archived/deleted before ever being synced,
       // but DO propagate delete/archive transitions for threads already mirrored to the Team Server.
       if (
         isClosed &&
         existingAttribution === undefined &&
-        !syncedShellFingerprintByKeyRef.current.has(syncKey)
+        !syncedShellFingerprintByKeyRef.current!.has(syncKey)
       ) {
         continue;
       }
@@ -562,7 +630,7 @@ export function TeamLocalThreadSyncCoordinator() {
         resolveProjectTeamAssignment({ project: localProject, teamStates })?.teamEnvironmentId ===
           previousEntry.teamEnvironmentId;
       const teamStateLive = currentLiveTeamEnvIds.has(previousEntry.teamEnvironmentId);
-      const wasSynced = syncedShellFingerprintByKeyRef.current.has(syncKey);
+      const wasSynced = syncedShellFingerprintByKeyRef.current!.has(syncKey);
       if (
         stillAssignedToSameTeam &&
         teamStateLive &&
@@ -606,7 +674,7 @@ export function TeamLocalThreadSyncCoordinator() {
         latestEntryByKeyRef.current.set(syncKey, closingEntry);
       } else if (!pendingClosingEntriesByKeyRef.current.has(syncKey)) {
         latestEntryByKeyRef.current.delete(syncKey);
-        syncedShellFingerprintByKeyRef.current.delete(syncKey);
+        deleteSyncedShellFingerprint(syncKey);
         syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
         streamingThrottleRef.current?.clear(syncKey);
         retryAttemptsByKeyRef.current.delete(syncKey);
@@ -632,7 +700,7 @@ export function TeamLocalThreadSyncCoordinator() {
       ) {
         return;
       }
-      if (syncedShellFingerprintByKeyRef.current.get(syncKey) !== latest.shellFingerprint) return;
+      if (syncedShellFingerprintByKeyRef.current!.get(syncKey) !== latest.shellFingerprint) return;
       let detailToCheck: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null;
       if (syncedDetail !== undefined) {
         detailToCheck = syncedDetail;
@@ -675,13 +743,15 @@ export function TeamLocalThreadSyncCoordinator() {
       const syncedDetail = hasLoadedDetail ? { runs: basePayload.runs } : null;
       const fingerprint = JSON.stringify({ ...basePayload, syncSeq: undefined });
       if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) === fingerprint) {
-        syncedShellFingerprintByKeyRef.current.set(syncKey, entry.shellFingerprint);
+        setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
+          persist: isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+        });
         if (isClosingRequest) {
           pendingClosingEntriesByKeyRef.current.delete(syncKey);
           if (latestEntryByKeyRef.current.get(syncKey) === entry) {
             latestEntryByKeyRef.current.delete(syncKey);
           }
-          syncedShellFingerprintByKeyRef.current.delete(syncKey);
+          deleteSyncedShellFingerprint(syncKey);
           syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
           streamingThrottleRef.current?.clear(syncKey);
           retryAttemptsByKeyRef.current.delete(syncKey);
@@ -723,7 +793,10 @@ export function TeamLocalThreadSyncCoordinator() {
         .then((result) => {
           if (result._tag === "Success") {
             syncedPayloadFingerprintByKeyRef.current.set(syncKey, fingerprint);
-            syncedShellFingerprintByKeyRef.current.set(syncKey, entry.shellFingerprint);
+            setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
+              persist:
+                !isClosingRequest && isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+            });
             retryAttemptsByKeyRef.current.delete(syncKey);
             retryScheduledFingerprintByKeyRef.current.delete(syncKey);
             if (isClosingRequest) {
@@ -732,7 +805,7 @@ export function TeamLocalThreadSyncCoordinator() {
                 if (latestEntryByKeyRef.current.get(syncKey) === entry) {
                   latestEntryByKeyRef.current.delete(syncKey);
                 }
-                syncedShellFingerprintByKeyRef.current.delete(syncKey);
+                deleteSyncedShellFingerprint(syncKey);
                 syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
                 streamingThrottleRef.current?.clear(syncKey);
               }
@@ -794,7 +867,7 @@ export function TeamLocalThreadSyncCoordinator() {
 
     for (const [syncKey, entry] of currentEntriesByKey) {
       const isDirty =
-        syncedShellFingerprintByKeyRef.current.get(syncKey) !== entry.shellFingerprint;
+        syncedShellFingerprintByKeyRef.current!.get(syncKey) !== entry.shellFingerprint;
       if (!isDirty && !entry.isActive) {
         releaseSubscriptionIfSettled(syncKey);
         continue;

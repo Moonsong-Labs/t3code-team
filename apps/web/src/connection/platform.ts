@@ -438,6 +438,7 @@ const authenticateDesktopSshEnvironment = Effect.fn(
     label: descriptor.label,
     bootstrap,
     bearerToken: access.access_token,
+    descriptor,
   };
 });
 
@@ -480,7 +481,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       });
       if (input.teamMember === true) {
         if (session.authenticated) {
-          return { bootstrap, bearerToken };
+          return { bootstrap, bearerToken, descriptor };
         }
         return yield* teamSessionExpiredError();
       }
@@ -490,7 +491,7 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
         session.authenticated &&
         AuthStandardClientScopes.every((scope) => granted.includes(scope))
       ) {
-        return { bootstrap, bearerToken };
+        return { bootstrap, bearerToken, descriptor };
       }
       if (descriptor.teamConfigured === true || session.auth?.team?.configured === true) {
         return yield* teamServerSignInRequiredError(session.auth?.team?.name ?? descriptor.label);
@@ -503,7 +504,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       input.target,
       input.expectedEnvironmentId,
     );
-    return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
+    return {
+      bootstrap: provisioned.bootstrap,
+      bearerToken: provisioned.bearerToken,
+      ...(provisioned.descriptor === undefined ? {} : { descriptor: provisioned.descriptor }),
+    };
   },
 );
 

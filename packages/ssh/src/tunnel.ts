@@ -684,11 +684,14 @@ cat >"$RUNNER_NEXT" <<'SH'
 SH
 chmod 700 "$RUNNER_NEXT"
 T3_ARCHIVE_MODE=@@T3_ARCHIVE_MODE@@
+T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
-  # needs no Node at all. Resolving the runner once here also downloads the
-  # archive before the port and readiness probes rely on it.
-  "$RUNNER_NEXT" --version >/dev/null
+  # needs no Node at all. Skip the preflight --version spawn when this exact
+  # release archive is already installed on disk.
+  if [ -z "$T3_ARCHIVE_VERSION" ] || [ ! -x "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/t3" ] || [ "$(cat "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/.install-complete" 2>/dev/null)" != "$T3_ARCHIVE_VERSION" ]; then
+    "$RUNNER_NEXT" --version >/dev/null
+  fi
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
@@ -1301,6 +1304,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
     T3_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    T3_ARCHIVE_VERSION: shellSingleQuote(input?.archiveVersion?.trim() || ""),
     T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),

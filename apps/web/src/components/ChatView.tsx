@@ -262,6 +262,7 @@ import {
   teamReadOnlyComposerBannerItem,
   teamMissingGitHubComposerBannerItem,
 } from "./team/teamComposerBanner";
+import { useTeamGitHubAutoSharePending } from "./team/TeamGitHubShareCoordinator";
 import {
   openTeamForkDialog,
   setTeamThreadNoteMode,
@@ -1618,11 +1619,14 @@ export default function ChatView(props: ChatViewProps) {
       isServerThread,
       canCheckoutPullRequestIntoThread,
     });
-  const serverConfig = activeThread
-    ? (activeEnvironment?.serverConfig ?? null)
-    : (primaryEnvironment?.serverConfig ?? null);
-  const providerEnvironmentId = (activeThread ? activeEnvironment : primaryEnvironment)
-    ?.environmentId;
+  const targetEnvironment =
+    activeThread != null
+      ? activeEnvironment
+      : routeKind === "server"
+        ? (environmentById.get(environmentId) ?? null)
+        : primaryEnvironment;
+  const serverConfig = targetEnvironment?.serverConfig ?? null;
+  const providerEnvironmentId = targetEnvironment?.environmentId;
   const gitCwd = activeProject
     ? projectScriptCwd({
         project: { cwd: activeProject.workspaceRoot },
@@ -3372,6 +3376,10 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onDispatchAcceptedTeamNoteStable = useStableCallback(onDispatchAcceptedTeamNote);
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const teamGitHubAutoSharePending = useTeamGitHubAutoSharePending(
+    teamThreadContext.teamEnvironmentId,
+    teamThreadContext.teamState,
+  );
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3495,7 +3503,13 @@ export default function ChatView(props: ChatViewProps) {
       isServerThread && teamInaccessibleEnvBanner === null && !effectiveTeamNoteMode
         ? teamReadOnlyComposerBannerItem(teamThreadPostPermission, messages)
         : null;
-    const missingGitHubBanner = teamMissingGitHubComposerBannerItem(teamThreadContext, messages);
+    const missingGitHubBanner = teamMissingGitHubComposerBannerItem(
+      {
+        ...teamThreadContext,
+        autoSharePending: teamGitHubAutoSharePending,
+      },
+      messages,
+    );
     const teamReadOnlyItems = [
       ...(missingGitHubBanner ? [missingGitHubBanner] : []),
       ...(teamNoteModeBanner ? [teamNoteModeBanner] : []),

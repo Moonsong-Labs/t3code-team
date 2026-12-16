@@ -1519,6 +1519,7 @@ const make = Effect.gen(function* () {
 
       // Sync skills & preprompts delta whenever Team Server revision is ahead (or initial sync).
       let syncedRevision = saved.assetsRevision;
+      let assetsOrProfilesChanged = false;
       if (
         input.teamType !== "personal" &&
         (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt))
@@ -1527,11 +1528,20 @@ const make = Effect.gen(function* () {
           targetRevision: input.assetsRevision,
           forceFull: Option.isNone(existingOpt),
         }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
+        assetsOrProfilesChanged = true;
       } else {
-        // Ensure profiles are materialized for newly added providers even if assetsRevision did not bump.
+        // Ensure profiles are materialized for newly added or re-enabled providers without
+        // re-materializing unchanged providers or triggering a redundant login-shell refresh.
+        const existingEnabledIds = new Set(
+          (Option.isSome(existingOpt) ? existingOpt.value.providers : [])
+            .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
+            .map((p) => p.providerInstanceId),
+        );
         for (const provider of providers) {
           const virtualId = makeTeamProviderInstanceId(input.teamId, provider.providerInstanceId);
           if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
+          if (existingEnabledIds.has(provider.providerInstanceId)) continue;
+          assetsOrProfilesChanged = true;
           yield* materializeTeamProfileAssets({
             stateDir: config.stateDir,
             teamId: input.teamId,
@@ -1558,15 +1568,19 @@ const make = Effect.gen(function* () {
           .getLocalBindingCodexStatus(input.teamId)
           .pipe(Effect.orElseSucceed(() => null));
         if (localCodexAuth?.connected === true) {
-          yield* memberCodexServiceOption.value
-            .rematerializeLocalBindingForTeam(input.teamId)
-            .pipe(Effect.ignore);
+          const prevAllowedMemberCodex =
+            Option.isSome(existingOpt) && existingOpt.value.allowMemberCodexLogin;
+          if (assetsOrProfilesChanged || !prevAllowedMemberCodex) {
+            yield* memberCodexServiceOption.value
+              .rematerializeLocalBindingForTeam(input.teamId)
+              .pipe(Effect.ignore);
+          }
           virtualInstanceIds.push(makeTeamMemberCodexInstanceId(input.teamId));
         }
       }
 
       yield* PubSub.publish(virtualChangesPubSub, undefined);
-      if (virtualInstanceIds.length > 0) {
+      if (assetsOrProfilesChanged && virtualInstanceIds.length > 0) {
         yield* PubSub.publish(skillRefreshPubSub, virtualInstanceIds);
       }
 

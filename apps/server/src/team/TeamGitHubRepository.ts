@@ -1217,7 +1217,7 @@ const make = Effect.gen(function* () {
             });
           }
           const previous = shares.get(sessionId);
-          if (previous) {
+          if (previous && previous.secretKey !== record.secretKey) {
             ephemeralSecrets.delete(previous.secretKey);
             secretSessions.delete(previous.secretKey);
           }
