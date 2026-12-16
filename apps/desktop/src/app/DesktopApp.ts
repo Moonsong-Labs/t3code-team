@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { ConnectionCatalogDocument } from "@t3tools/client-runtime/platform";
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -27,6 +28,7 @@ import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
@@ -37,6 +39,7 @@ import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
+import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
@@ -309,6 +312,72 @@ const startLocalBackend = Effect.gen(function* () {
   return true;
 }).pipe(Effect.withSpan("desktop.startLocalBackend"));
 
+const decodeConnectionCatalogDocument = Schema.decodeEffect(
+  Schema.fromJsonString(ConnectionCatalogDocument),
+);
+
+const prewarmSavedSshEnvironments = Effect.gen(function* () {
+  const catalogStoreOption = yield* Effect.serviceOption(
+    DesktopConnectionCatalogStore.DesktopConnectionCatalogStore,
+  );
+  const sshEnvironmentOption = yield* Effect.serviceOption(
+    DesktopSshEnvironment.DesktopSshEnvironment,
+  );
+  if (Option.isNone(catalogStoreOption) || Option.isNone(sshEnvironmentOption)) {
+    return;
+  }
+  const rawCatalogOption = yield* catalogStoreOption.value.get.pipe(
+    Effect.option,
+    Effect.map(Option.flatten),
+  );
+  if (Option.isNone(rawCatalogOption)) {
+    return;
+  }
+  const catalog = yield* decodeConnectionCatalogDocument(rawCatalogOption.value).pipe(
+    Effect.option,
+  );
+  if (Option.isNone(catalog)) {
+    return;
+  }
+  const disabledEnvironmentIds = new Set(catalog.value.disabledEnvironmentIds);
+  // Only pre-warm SSH-only environments; environments with direct/relay routes let normal selection choose.
+  const environmentsWithNonSshRoute = new Set<string>();
+  for (const target of catalog.value.targets) {
+    if (target._tag !== "SshConnectionTarget") {
+      environmentsWithNonSshRoute.add(target.environmentId);
+    }
+  }
+  const enabledSshConnectionIds = new Set<string>();
+  const selectedSshEnvironmentIds = new Set<string>();
+  for (const target of catalog.value.targets) {
+    if (
+      target._tag === "SshConnectionTarget" &&
+      !disabledEnvironmentIds.has(target.environmentId) &&
+      !environmentsWithNonSshRoute.has(target.environmentId) &&
+      !selectedSshEnvironmentIds.has(target.environmentId)
+    ) {
+      selectedSshEnvironmentIds.add(target.environmentId);
+      enabledSshConnectionIds.add(target.connectionId);
+    }
+  }
+  if (enabledSshConnectionIds.size === 0) {
+    return;
+  }
+  const sshTargets = catalog.value.profiles.flatMap((profile) =>
+    profile._tag === "SshConnectionProfile" && enabledSshConnectionIds.has(profile.connectionId)
+      ? [profile.target]
+      : [],
+  );
+  if (sshTargets.length === 0) {
+    return;
+  }
+  yield* Effect.forEach(
+    sshTargets,
+    (target) => sshEnvironmentOption.value.prewarmEnvironment(target).pipe(Effect.ignoreCause),
+    { concurrency: 4, discard: true },
+  );
+}).pipe(Effect.ignoreCause, Effect.withSpan("desktop.prewarmSavedSshEnvironments"));
+
 const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: boolean) {
   const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -441,11 +510,12 @@ const startup = Effect.gen(function* () {
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
-  // Resolve the saved frontend alongside the backend so the first window usually loads it.
+  // Resolve the saved frontend and pre-warm enabled SSH tunnels alongside the local backend.
   const frontendStarted = yield* Effect.forkScoped(
     (yield* DesktopCustomFrontend.DesktopCustomFrontend).start,
     { startImmediately: true },
   );
+  yield* Effect.forkScoped(prewarmSavedSshEnvironments, { startImmediately: true });
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),
   );

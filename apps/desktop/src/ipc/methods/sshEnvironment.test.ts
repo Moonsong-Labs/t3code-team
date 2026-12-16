@@ -83,6 +83,7 @@ it.effect("returns the desktop SSH cancellation result when a host key is declin
           closeAllTunnels: Effect.void,
           ensureEnvironment: () =>
             Effect.fail(new SshPasswordPromptError({ message: cause.message, cause })),
+          prewarmEnvironment: () => Effect.die("unexpected prewarm"),
         }),
       );
     assert.deepEqual(result, { type: "ssh-password-prompt-cancelled", message: cause.message });

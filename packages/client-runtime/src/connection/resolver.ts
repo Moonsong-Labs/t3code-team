@@ -262,6 +262,13 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       yield* permissions.forget(target.environmentId);
     }
     yield* profiles.put(preparedProfile);
+    if (prepared.descriptor !== undefined) {
+      yield* remote.rememberCheckedDescriptor(
+        prepared.bootstrap.httpBaseUrl,
+        Option.some(prepared.descriptor),
+        true,
+      );
+    }
     const authorized = yield* remote.authorizeBearer({
       expectedEnvironmentId: target.environmentId,
       httpBaseUrl: prepared.bootstrap.httpBaseUrl,

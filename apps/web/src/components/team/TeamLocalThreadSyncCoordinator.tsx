@@ -136,7 +136,11 @@ function buildLocalSyncPayload(input: {
   readonly defaultViewId: TeamSyncLocalThreadInput["viewId"];
   readonly initialLocked?: boolean;
   readonly shell: ReturnType<typeof useThreadShells>[number];
-}): { readonly payload: TeamSyncLocalThreadInput; readonly hasLoadedDetail: boolean } {
+}): {
+  readonly payload: TeamSyncLocalThreadInput;
+  readonly hasLoadedDetail: boolean;
+  readonly hasLiveDetail: boolean;
+} {
   const {
     localEnvironmentId,
     localEnvironmentLabel,
@@ -179,8 +183,14 @@ function buildLocalSyncPayload(input: {
       }))
     : [];
 
+  const hasLiveDetail =
+    detail !== null &&
+    Option.isSome(detailState) &&
+    (detailState.value.status === "live" || detailState.value.status === "deleted");
+
   return {
     hasLoadedDetail: detail !== null,
+    hasLiveDetail,
     payload: {
       threadId: shell.id,
       projectId: teamProjectId,
@@ -283,6 +293,46 @@ const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 30_000;
 const MAX_SYNC_RETRIES = 6;
 const PERMANENT_SYNC_ERROR_CODES = new Set(["forbidden", "invalid_input", "not_found"]);
+const SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY = "t3code:team:local-synced-shell-fingerprints";
+const MAX_PERSISTED_SHELL_FINGERPRINTS = 500;
+
+function readPersistedSyncedShellFingerprints(): Map<string, string> {
+  if (typeof window === "undefined") return new Map();
+  try {
+    const raw = window.localStorage.getItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Map();
+    const map = new Map<string, string>();
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        item.length === 2 &&
+        typeof item[0] === "string" &&
+        typeof item[1] === "string"
+      ) {
+        map.set(item[0], item[1]);
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function writePersistedSyncedShellFingerprints(map: ReadonlyMap<string, string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const entries = Array.from(map.entries()).slice(-MAX_PERSISTED_SHELL_FINGERPRINTS);
+    if (entries.length === 0) {
+      window.localStorage.removeItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(SYNCED_SHELL_FINGERPRINTS_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
 
 function isPermanentSyncError(failure: unknown): boolean {
   if (typeof failure !== "object" || failure === null) return false;
@@ -377,7 +427,9 @@ export function TeamLocalThreadSyncCoordinator() {
   const unmountedRef = useRef(false);
 
   const syncedPayloadFingerprintByKeyRef = useRef(new Map<string, string>());
-  const syncedShellFingerprintByKeyRef = useRef(new Map<string, string>());
+  const persistedShellFingerprintByKeyRef = useRef<Map<string, string> | null>(null);
+  const syncedShellFingerprintByKeyRef = useRef<Map<string, string> | null>(null);
+  const persistFlushScheduledRef = useRef(false);
   const syncInFlightFingerprintByKeyRef = useRef(new Map<string, string>());
   const pendingRetryByKeyRef = useRef(new Map<string, SyncEntry>());
   const latestEntryByKeyRef = useRef(new Map<string, SyncEntry>());
@@ -447,6 +499,62 @@ export function TeamLocalThreadSyncCoordinator() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes dirty or active local team-project thread snapshots to the remote Team Server without subscribing to idle historical threads
   useEffect(() => {
     if (!primaryEnvironmentId) return;
+    if (persistedShellFingerprintByKeyRef.current === null) {
+      persistedShellFingerprintByKeyRef.current = readPersistedSyncedShellFingerprints();
+    }
+    if (syncedShellFingerprintByKeyRef.current === null) {
+      syncedShellFingerprintByKeyRef.current = new Map(persistedShellFingerprintByKeyRef.current);
+    }
+    const schedulePersistFlush = () => {
+      if (persistFlushScheduledRef.current) return;
+      persistFlushScheduledRef.current = true;
+      queueMicrotask(() => {
+        persistFlushScheduledRef.current = false;
+        if (persistedShellFingerprintByKeyRef.current !== null) {
+          writePersistedSyncedShellFingerprints(persistedShellFingerprintByKeyRef.current);
+        }
+      });
+    };
+    const setSyncedShellFingerprint = (
+      syncKey: string,
+      fingerprint: string,
+      options?: { readonly persist?: boolean },
+    ) => {
+      const memoryMap = syncedShellFingerprintByKeyRef.current!;
+      if (memoryMap.get(syncKey) !== fingerprint) {
+        memoryMap.delete(syncKey);
+        memoryMap.set(syncKey, fingerprint);
+      }
+      const persistedMap = persistedShellFingerprintByKeyRef.current!;
+      if (options?.persist === true) {
+        if (persistedMap.get(syncKey) !== fingerprint) {
+          persistedMap.delete(syncKey);
+          persistedMap.set(syncKey, fingerprint);
+          while (persistedMap.size > MAX_PERSISTED_SHELL_FINGERPRINTS) {
+            const oldestKey = persistedMap.keys().next().value;
+            if (oldestKey === undefined) break;
+            persistedMap.delete(oldestKey);
+          }
+          schedulePersistFlush();
+        }
+      } else if (persistedMap.has(syncKey) && persistedMap.get(syncKey) !== fingerprint) {
+        // Newer unsettled state invalidates any older persisted fingerprint.
+        persistedMap.delete(syncKey);
+        schedulePersistFlush();
+      }
+    };
+    const deleteSyncedShellFingerprint = (
+      syncKey: string,
+      options?: { readonly persist?: boolean },
+    ) => {
+      syncedShellFingerprintByKeyRef.current!.delete(syncKey);
+      if (
+        options?.persist !== false &&
+        persistedShellFingerprintByKeyRef.current!.delete(syncKey)
+      ) {
+        schedulePersistFlush();
+      }
+    };
     const localEnv = environments.find((env) => env.environmentId === primaryEnvironmentId);
     const localLabel = localEnv?.label ?? "Local";
     const localProjectsById = new Map(
@@ -472,12 +580,17 @@ export function TeamLocalThreadSyncCoordinator() {
       const syncKey = `${assignment.teamEnvironmentId}\0${shell.id}`;
       const existingAttribution = assignment.teamState.attributionByThreadId.get(shell.id);
       const isClosed = shell.deletedAt !== null || shell.archivedAt !== null;
+      // If the Team Server does not have an attribution for this thread (e.g. reset/new team),
+      // ignore any stale persisted local fingerprint so the thread gets mirrored.
+      if (existingAttribution === undefined && !isClosed) {
+        deleteSyncedShellFingerprint(syncKey);
+      }
       // Never start syncing threads that were already archived/deleted before ever being synced,
       // but DO propagate delete/archive transitions for threads already mirrored to the Team Server.
       if (
         isClosed &&
         existingAttribution === undefined &&
-        !syncedShellFingerprintByKeyRef.current.has(syncKey)
+        !syncedShellFingerprintByKeyRef.current!.has(syncKey)
       ) {
         continue;
       }
@@ -562,7 +675,7 @@ export function TeamLocalThreadSyncCoordinator() {
         resolveProjectTeamAssignment({ project: localProject, teamStates })?.teamEnvironmentId ===
           previousEntry.teamEnvironmentId;
       const teamStateLive = currentLiveTeamEnvIds.has(previousEntry.teamEnvironmentId);
-      const wasSynced = syncedShellFingerprintByKeyRef.current.has(syncKey);
+      const wasSynced = syncedShellFingerprintByKeyRef.current!.has(syncKey);
       if (
         stillAssignedToSameTeam &&
         teamStateLive &&
@@ -606,7 +719,17 @@ export function TeamLocalThreadSyncCoordinator() {
         latestEntryByKeyRef.current.set(syncKey, closingEntry);
       } else if (!pendingClosingEntriesByKeyRef.current.has(syncKey)) {
         latestEntryByKeyRef.current.delete(syncKey);
-        syncedShellFingerprintByKeyRef.current.delete(syncKey);
+        if (teamStateLive) {
+          deleteSyncedShellFingerprint(syncKey);
+        } else {
+          // Preserve only settled fingerprints across transient disconnects; drop unsettled in-memory entries.
+          const persisted = persistedShellFingerprintByKeyRef.current!.get(syncKey);
+          if (persisted !== undefined) {
+            syncedShellFingerprintByKeyRef.current!.set(syncKey, persisted);
+          } else {
+            syncedShellFingerprintByKeyRef.current!.delete(syncKey);
+          }
+        }
         syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
         streamingThrottleRef.current?.clear(syncKey);
         retryAttemptsByKeyRef.current.delete(syncKey);
@@ -622,7 +745,9 @@ export function TeamLocalThreadSyncCoordinator() {
     const releaseSubscriptionIfSettled = (
       syncKey: string,
       syncedDetail?: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null,
+      hasLiveDetail?: boolean,
     ) => {
+      if (!subscriptionsByKeyRef.current.has(syncKey)) return;
       const latest = latestEntryByKeyRef.current.get(syncKey);
       if (!latest || latest.isActive) return;
       if (
@@ -632,10 +757,12 @@ export function TeamLocalThreadSyncCoordinator() {
       ) {
         return;
       }
-      if (syncedShellFingerprintByKeyRef.current.get(syncKey) !== latest.shellFingerprint) return;
+      if (syncedShellFingerprintByKeyRef.current!.get(syncKey) !== latest.shellFingerprint) return;
       let detailToCheck: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null;
-      if (syncedDetail !== undefined) {
+      let detailIsLive: boolean;
+      if (syncedDetail !== undefined && hasLiveDetail !== undefined) {
         detailToCheck = syncedDetail;
+        detailIsLive = hasLiveDetail;
       } else {
         const current = buildLocalSyncPayload({
           localEnvironmentId: latest.localEnvironmentId,
@@ -648,7 +775,9 @@ export function TeamLocalThreadSyncCoordinator() {
         const currentFingerprint = JSON.stringify({ ...current.payload, syncSeq: undefined });
         if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) !== currentFingerprint) return;
         detailToCheck = current.hasLoadedDetail ? { runs: current.payload.runs } : null;
+        detailIsLive = current.hasLiveDetail;
       }
+      if (latest.shell.deletedAt === null && !detailIsLive) return;
       if (!isLocalSyncDetailSettledForShell(latest.shell, detailToCheck)) return;
       const unsubscribe = subscriptionsByKeyRef.current.get(syncKey);
       if (unsubscribe) {
@@ -664,7 +793,11 @@ export function TeamLocalThreadSyncCoordinator() {
       if (!liveTeamEnvIdsRef.current.has(entry.teamEnvironmentId)) {
         return;
       }
-      const { payload: basePayload, hasLoadedDetail } = buildLocalSyncPayload({
+      const {
+        payload: basePayload,
+        hasLoadedDetail,
+        hasLiveDetail,
+      } = buildLocalSyncPayload({
         localEnvironmentId: entry.localEnvironmentId,
         localEnvironmentLabel: entry.localEnvironmentLabel,
         teamProjectId: entry.teamProjectId,
@@ -673,21 +806,28 @@ export function TeamLocalThreadSyncCoordinator() {
         shell: entry.shell,
       });
       const syncedDetail = hasLoadedDetail ? { runs: basePayload.runs } : null;
+      const canPersistSettledDetail =
+        !isClosingRequest &&
+        !entry.isActive &&
+        (entry.shell.deletedAt !== null || hasLiveDetail) &&
+        isLocalSyncDetailSettledForShell(entry.shell, syncedDetail);
       const fingerprint = JSON.stringify({ ...basePayload, syncSeq: undefined });
       if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) === fingerprint) {
-        syncedShellFingerprintByKeyRef.current.set(syncKey, entry.shellFingerprint);
+        setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
+          persist: canPersistSettledDetail,
+        });
         if (isClosingRequest) {
           pendingClosingEntriesByKeyRef.current.delete(syncKey);
           if (latestEntryByKeyRef.current.get(syncKey) === entry) {
             latestEntryByKeyRef.current.delete(syncKey);
           }
-          syncedShellFingerprintByKeyRef.current.delete(syncKey);
+          deleteSyncedShellFingerprint(syncKey);
           syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
           streamingThrottleRef.current?.clear(syncKey);
           retryAttemptsByKeyRef.current.delete(syncKey);
           retryScheduledFingerprintByKeyRef.current.delete(syncKey);
         } else {
-          releaseSubscriptionIfSettled(syncKey, syncedDetail);
+          releaseSubscriptionIfSettled(syncKey, syncedDetail, hasLiveDetail);
         }
         return;
       }
@@ -701,9 +841,10 @@ export function TeamLocalThreadSyncCoordinator() {
           return;
         }
       }
+      const inFlightKey = `${fingerprint}\0${canPersistSettledDetail ? "1" : "0"}`;
       const inFlightFingerprint = syncInFlightFingerprintByKeyRef.current.get(syncKey);
       if (inFlightFingerprint !== undefined) {
-        if (inFlightFingerprint !== fingerprint) {
+        if (inFlightFingerprint !== inFlightKey) {
           pendingRetryByKeyRef.current.set(syncKey, entry);
         }
         return;
@@ -713,7 +854,7 @@ export function TeamLocalThreadSyncCoordinator() {
         clearTimeout(existingTimer);
         retryTimerByKeyRef.current.delete(syncKey);
       }
-      syncInFlightFingerprintByKeyRef.current.set(syncKey, fingerprint);
+      syncInFlightFingerprintByKeyRef.current.set(syncKey, inFlightKey);
       pendingRetryByKeyRef.current.delete(syncKey);
       let shouldRelease = false;
       void syncLocalThread({
@@ -723,7 +864,9 @@ export function TeamLocalThreadSyncCoordinator() {
         .then((result) => {
           if (result._tag === "Success") {
             syncedPayloadFingerprintByKeyRef.current.set(syncKey, fingerprint);
-            syncedShellFingerprintByKeyRef.current.set(syncKey, entry.shellFingerprint);
+            setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
+              persist: canPersistSettledDetail,
+            });
             retryAttemptsByKeyRef.current.delete(syncKey);
             retryScheduledFingerprintByKeyRef.current.delete(syncKey);
             if (isClosingRequest) {
@@ -732,7 +875,7 @@ export function TeamLocalThreadSyncCoordinator() {
                 if (latestEntryByKeyRef.current.get(syncKey) === entry) {
                   latestEntryByKeyRef.current.delete(syncKey);
                 }
-                syncedShellFingerprintByKeyRef.current.delete(syncKey);
+                deleteSyncedShellFingerprint(syncKey);
                 syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
                 streamingThrottleRef.current?.clear(syncKey);
               }
@@ -775,7 +918,7 @@ export function TeamLocalThreadSyncCoordinator() {
             pendingRetryByKeyRef.current.delete(syncKey);
             scheduleSync(pending.syncKey);
           } else if (shouldRelease) {
-            releaseSubscriptionIfSettled(syncKey, syncedDetail);
+            releaseSubscriptionIfSettled(syncKey, syncedDetail, hasLiveDetail);
           }
         });
     };
@@ -794,7 +937,7 @@ export function TeamLocalThreadSyncCoordinator() {
 
     for (const [syncKey, entry] of currentEntriesByKey) {
       const isDirty =
-        syncedShellFingerprintByKeyRef.current.get(syncKey) !== entry.shellFingerprint;
+        syncedShellFingerprintByKeyRef.current!.get(syncKey) !== entry.shellFingerprint;
       if (!isDirty && !entry.isActive) {
         releaseSubscriptionIfSettled(syncKey);
         continue;

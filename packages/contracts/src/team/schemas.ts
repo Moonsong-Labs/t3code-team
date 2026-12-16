@@ -1426,10 +1426,25 @@ export const TeamConnectMyGitHubInput = Schema.Struct({
   token: TrimmedNonEmptyString,
   /** Optional GitHub API base URL (defaults to https://api.github.com; supports GHE / testing). */
   apiBaseUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached GitHub login from a previous verified share (used for optimistic auto-share). */
+  githubLogin: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached GitHub display name from a previous verified share (not an explicit override). */
+  cachedGitHubName: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached GitHub email from a previous verified share (not an explicit override). */
+  cachedGitHubEmail: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   /** Optional git author display name override (defaults to verified GitHub profile name/login). */
   githubName: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   /** Optional git author email override (defaults to verified GitHub email or noreply address). */
   githubEmail: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached PAT classification from a previous verified share. */
+  patKind: Schema.optionalKey(Schema.NullOr(TeamGitHubPatKind)),
+  /** Optional cached OAuth scopes from a previous verified share. */
+  tokenScopes: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
+  /**
+   * When true in single-account mode, accepts the shared credential immediately and verifies it
+   * against GitHub in the background (marking `needsReconnect: true` if revoked).
+   */
+  optimisticVerify: Schema.optionalKey(Schema.Boolean),
 });
 export type TeamConnectMyGitHubInput = typeof TeamConnectMyGitHubInput.Type;
 

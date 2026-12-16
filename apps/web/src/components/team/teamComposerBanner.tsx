@@ -253,15 +253,17 @@ export function teamMissingGitHubComposerBannerItem(
   context: {
     readonly teamEnvironmentId: import("@t3tools/contracts").EnvironmentId | null;
     readonly teamState: import("@t3tools/client-runtime/team").TeamEnvironmentState;
+    readonly autoSharePending?: boolean;
   },
   resolve: MessageResolver,
 ): ComposerBannerStackItem | null {
-  const { teamEnvironmentId, teamState } = context;
+  const { teamEnvironmentId, teamState, autoSharePending } = context;
   if (
     teamEnvironmentId === null ||
     teamState.currentMember === null ||
     !canCurrentMemberExecuteOnTeamHost(teamState) ||
-    teamState.myGitHubIdentity !== null
+    (teamState.myGitHubIdentity !== null && teamState.myGitHubIdentity.needsReconnect !== true) ||
+    autoSharePending === true
   )
     return null;
   return {

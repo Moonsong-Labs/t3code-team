@@ -70,6 +70,9 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopSshEnvironmentTarget,
       options?: DesktopSshEnvironmentEnsureOptions,
     ) => Effect.Effect<DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentOperationError>;
+    readonly prewarmEnvironment: (
+      target: DesktopSshEnvironmentTarget,
+    ) => Effect.Effect<DesktopSshEnvironmentBootstrap, DesktopSshEnvironmentOperationError>;
     readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
     readonly disconnectEnvironment: (
       target: DesktopSshEnvironmentTarget,
@@ -210,6 +213,22 @@ export const make = Effect.gen(function* () {
           hostKeys.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
       }),
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
+      Effect.provide(runtimeContext),
+    ),
+    prewarmEnvironment: Effect.fn("desktop.ssh.prewarmEnvironment")(
+      function* (target) {
+        return yield* manager.ensureEnvironment(target, { issuePairingToken: false });
+      },
+      Effect.provideService(SshAuth.SshHostKeyPrompt, {
+        isAvailable: false,
+        requireKnownHost: true,
+        request: () => Effect.succeed(false),
+      }),
+      Effect.provideService(SshAuth.SshPasswordPrompt, {
+        isAvailable: false,
+        batchOnly: true,
+        request: () => Effect.succeed(null),
+      }),
       Effect.provide(runtimeContext),
     ),
     finishTunnelClaim: manager.finishTunnelClaim,

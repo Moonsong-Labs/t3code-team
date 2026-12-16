@@ -63,6 +63,7 @@ export interface SshAuthOptions {
 
 export interface SshPasswordPromptShape {
   readonly isAvailable: boolean;
+  readonly batchOnly?: boolean;
   readonly request: (
     request: SshPasswordRequest,
   ) => Effect.Effect<string | null, SshPasswordPromptError>;

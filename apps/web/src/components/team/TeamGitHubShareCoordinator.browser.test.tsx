@@ -13,8 +13,15 @@ const mocks = vi.hoisted(() => ({
   generation: 1,
   teamType: "professional" as "personal" | "professional",
   creatorMemberId: "host-creator",
-  read: vi.fn(async () => ({ _tag: "Success", value: { token: "local-only-pat" } })),
-  share: vi.fn(async () => ({ _tag: "Success" })),
+  read: vi.fn(async () => ({
+    _tag: "Success",
+    value: { token: "local-only-pat", githubLogin: "octocat" },
+  })),
+  save: vi.fn(async () => ({ _tag: "Success" })),
+  share: vi.fn(async () => ({
+    _tag: "Success",
+    value: { githubLogin: "octocat", githubName: "Octo Cat", githubEmail: "octo@example.com" },
+  })),
 }));
 vi.mock(import("~/env"), () => ({ isElectron: true }));
 vi.mock(import("~/state/environments"), () => ({
@@ -38,6 +45,7 @@ vi.mock(import("~/state/environments"), () => ({
 vi.mock(import("~/state/team"), () => ({
   teamEnvironment: {
     readLocalGitHubShare: { run: mocks.read },
+    saveLocalGitHubShare: { run: mocks.save },
     connectMyGitHub: { run: mocks.share },
   } as never,
   useTeamStatesByEnvironment: (() =>
@@ -93,7 +101,7 @@ describe("desktop GitHub auto-share", () => {
     expect(mocks.read).toHaveBeenCalledWith({ environmentId: "local", input: { teamId: "team" } });
     expect(mocks.share).toHaveBeenCalledWith({
       environmentId: "shared",
-      input: { token: "local-only-pat" },
+      input: { token: "local-only-pat", githubLogin: "octocat", optimisticVerify: true },
     });
     mocks.connected = false;
     await screen.rerender(<TeamGitHubShareCoordinator />);

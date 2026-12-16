@@ -1463,10 +1463,21 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       const tokenSecretKey = localBindingTokenSecretKey(input.teamId);
       let effectiveSecretKey = Option.isSome(existingOpt) ? existingOpt.value.tokenSecretKey : null;
-      if (input.memberToken !== undefined && input.memberToken.trim().length > 0) {
-        yield* secrets
-          .set(tokenSecretKey, textEncoder.encode(input.memberToken.trim()))
-          .pipe(Effect.ignore);
+      let memberTokenChanged = false;
+      const trimmedMemberToken = input.memberToken?.trim() ?? "";
+      if (trimmedMemberToken.length > 0) {
+        const previousTokenBytes = yield* secrets
+          .get(tokenSecretKey)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const previousToken = Option.isSome(previousTokenBytes)
+          ? textDecoder.decode(previousTokenBytes.value)
+          : null;
+        if (previousToken !== trimmedMemberToken) {
+          memberTokenChanged = true;
+          yield* secrets
+            .set(tokenSecretKey, textEncoder.encode(trimmedMemberToken))
+            .pipe(Effect.ignore);
+        }
         effectiveSecretKey = tokenSecretKey;
       }
 
@@ -1494,6 +1505,32 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
       }
 
+      const providersChanged =
+        Option.isNone(existingOpt) ||
+        existingOpt.value.providers.length !== providers.length ||
+        existingOpt.value.providers.some((prev, index) => {
+          const next = providers[index];
+          return (
+            next === undefined ||
+            prev.providerInstanceId !== next.providerInstanceId ||
+            prev.driver !== next.driver ||
+            prev.displayName !== next.displayName ||
+            prev.enabled !== next.enabled ||
+            prev.deliveryStrategy !== next.deliveryStrategy ||
+            prev.apiKeyPrefix !== next.apiKeyPrefix ||
+            prev.updatedAt !== next.updatedAt
+          );
+        });
+      const bindingMetadataChanged =
+        Option.isNone(existingOpt) ||
+        existingOpt.value.teamName !== input.teamName ||
+        existingOpt.value.teamType !== input.teamType ||
+        existingOpt.value.teamServerUrl !== input.teamServerUrl ||
+        existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
+        existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
+        memberTokenChanged ||
+        providersChanged;
+
       // Purge any isolated profiles belonging to providers that were removed or disabled.
       if (Option.isSome(existingOpt)) {
         const nextIds = new Set(
@@ -1519,6 +1556,7 @@ const make = Effect.gen(function* () {
 
       // Sync skills & preprompts delta whenever Team Server revision is ahead (or initial sync).
       let syncedRevision = saved.assetsRevision;
+      let assetsOrProfilesChanged = false;
       if (
         input.teamType !== "personal" &&
         (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt))
@@ -1527,11 +1565,21 @@ const make = Effect.gen(function* () {
           targetRevision: input.assetsRevision,
           forceFull: Option.isNone(existingOpt),
         }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
+        assetsOrProfilesChanged = true;
       } else {
-        // Ensure profiles are materialized for newly added providers even if assetsRevision did not bump.
+        // Ensure profiles are materialized for newly added or re-enabled providers without
+        // re-materializing unchanged providers or triggering a redundant login-shell refresh.
+        const existingEnabledKeys = new Set(
+          (Option.isSome(existingOpt) ? existingOpt.value.providers : [])
+            .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
+            .map((p) => `${p.providerInstanceId}\0${p.driver}`),
+        );
         for (const provider of providers) {
           const virtualId = makeTeamProviderInstanceId(input.teamId, provider.providerInstanceId);
           if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
+          if (existingEnabledKeys.has(`${provider.providerInstanceId}\0${provider.driver}`))
+            continue;
+          assetsOrProfilesChanged = true;
           yield* materializeTeamProfileAssets({
             stateDir: config.stateDir,
             teamId: input.teamId,
@@ -1558,15 +1606,22 @@ const make = Effect.gen(function* () {
           .getLocalBindingCodexStatus(input.teamId)
           .pipe(Effect.orElseSucceed(() => null));
         if (localCodexAuth?.connected === true) {
-          yield* memberCodexServiceOption.value
-            .rematerializeLocalBindingForTeam(input.teamId)
-            .pipe(Effect.ignore);
+          const prevAllowedMemberCodex =
+            Option.isSome(existingOpt) && existingOpt.value.allowMemberCodexLogin;
+          if (assetsOrProfilesChanged || !prevAllowedMemberCodex) {
+            assetsOrProfilesChanged = true;
+            yield* memberCodexServiceOption.value
+              .rematerializeLocalBindingForTeam(input.teamId)
+              .pipe(Effect.ignore);
+          }
           virtualInstanceIds.push(makeTeamMemberCodexInstanceId(input.teamId));
         }
       }
 
-      yield* PubSub.publish(virtualChangesPubSub, undefined);
-      if (virtualInstanceIds.length > 0) {
+      if (bindingMetadataChanged || assetsOrProfilesChanged) {
+        yield* PubSub.publish(virtualChangesPubSub, undefined);
+      }
+      if (assetsOrProfilesChanged && virtualInstanceIds.length > 0) {
         yield* PubSub.publish(skillRefreshPubSub, virtualInstanceIds);
       }
 
