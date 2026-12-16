@@ -89,7 +89,7 @@ export function shouldShowInstanceBadge(
   entry: {
     readonly driverKind: ProviderDriverKind;
     readonly instanceId?: string;
-    readonly displayName?: string;
+    readonly displayName?: string | undefined;
     readonly accentColor?: string | undefined;
     readonly acpRegistryAgentId?: string | undefined;
     readonly enabled: boolean;
@@ -104,11 +104,11 @@ export function shouldShowInstanceBadge(
   // The unlabelled team default already has its driver's logo. Named accounts keep their badges.
   if (
     entry.instanceId &&
-    entry.displayName === driverLabel(entry.driverKind) &&
     parseTeamProviderInstanceId(entry.instanceId)?.sourceInstanceId ===
       defaultInstanceIdForDriver(entry.driverKind)
   ) {
-    return false;
+    const name = entry.displayName?.trim();
+    if (!name || name === driverLabel(entry.driverKind)) return false;
   }
   let sharedProviderCount = 0;
   for (const candidate of entries) {
