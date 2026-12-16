@@ -340,11 +340,19 @@ const prewarmSavedSshEnvironments = Effect.gen(function* () {
     return;
   }
   const disabledEnvironmentIds = new Set(catalog.value.disabledEnvironmentIds);
+  // Only pre-warm SSH-only environments; environments with direct/relay routes let normal selection choose.
+  const environmentsWithNonSshRoute = new Set<string>();
+  for (const target of catalog.value.targets) {
+    if (target._tag !== "SshConnectionTarget") {
+      environmentsWithNonSshRoute.add(target.environmentId);
+    }
+  }
   const enabledSshConnectionIds = new Set<string>();
   for (const target of catalog.value.targets) {
     if (
       target._tag === "SshConnectionTarget" &&
-      !disabledEnvironmentIds.has(target.environmentId)
+      !disabledEnvironmentIds.has(target.environmentId) &&
+      !environmentsWithNonSshRoute.has(target.environmentId)
     ) {
       enabledSshConnectionIds.add(target.connectionId);
     }
@@ -362,13 +370,10 @@ const prewarmSavedSshEnvironments = Effect.gen(function* () {
   }
   yield* Effect.forEach(
     sshTargets,
-    (target) =>
-      sshEnvironmentOption.value
-        .ensureEnvironment(target, { issuePairingToken: false })
-        .pipe(Effect.ignore),
-    { concurrency: "unbounded", discard: true },
+    (target) => sshEnvironmentOption.value.prewarmEnvironment(target).pipe(Effect.ignoreCause),
+    { concurrency: 4, discard: true },
   );
-}).pipe(Effect.withSpan("desktop.prewarmSavedSshEnvironments"));
+}).pipe(Effect.ignoreCause, Effect.withSpan("desktop.prewarmSavedSshEnvironments"));
 
 const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: boolean) {
   const state = yield* DesktopState.DesktopState;

@@ -5,6 +5,7 @@ import {
 } from "./personalTeamPolicy.ts";
 import { hashMemberPassword, verifyMemberPassword } from "./password.ts";
 import { isTeamHubOnlyServer } from "./hubOnly.ts";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 digest for invite token hashing.
@@ -15568,105 +15569,106 @@ const make = Effect.gen(function* () {
         githubEmailOverride: input.payload.githubEmail ?? null,
       });
     }
-    const { identity, secretKey, connectedAt } =
-      yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
-        team.id,
-        actor.id,
-        Effect.gen(function* () {
-          if (
-            TeamGitHubOAuth.getMemberOAuthGeneration(githubOAuthFlowStore, actor.id) !==
-            credentialGeneration
-          ) {
-            return yield* new TeamOperationError({
-              code: "forbidden",
-              message: "GitHub connection was cancelled or replaced.",
-            });
-          }
-          const latestActor = yield* requireActiveMember(input.sessionId);
-          if (latestActor.teamId !== team.id) {
-            return yield* new TeamOperationError({
-              code: "forbidden",
-              message: "This session does not belong to the active team.",
-            });
-          }
-          TeamGitHubOAuth.purgeMemberPendingGitHubOAuthFlows(githubOAuthFlowStore, actor.id);
-          const nowIso = DateTime.formatIso(yield* DateTime.now);
-          const existingOpt = yield* githubRepo
-            .getMemberCredential(actor.id)
-            .pipe(Effect.mapError(toInternalError));
-          const secretRevision = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 12);
-          const secretKey = `${TeamGitHubRepository.teamMemberGitHubSecretKey(team.id, actor.id)}-${secretRevision}`;
-          yield* TeamGitHubRepository.writeTeamGitHubSecret(
-            secrets,
-            secretKey,
+    const { identity, secretKey } = yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
+      team.id,
+      actor.id,
+      Effect.gen(function* () {
+        if (
+          TeamGitHubOAuth.getMemberOAuthGeneration(githubOAuthFlowStore, actor.id) !==
+          credentialGeneration
+        ) {
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "GitHub connection was cancelled or replaced.",
+          });
+        }
+        const latestActor = yield* requireActiveMember(input.sessionId);
+        if (latestActor.teamId !== team.id) {
+          return yield* new TeamOperationError({
+            code: "forbidden",
+            message: "This session does not belong to the active team.",
+          });
+        }
+        TeamGitHubOAuth.purgeMemberPendingGitHubOAuthFlows(githubOAuthFlowStore, actor.id);
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const existingOpt = yield* githubRepo
+          .getMemberCredential(actor.id)
+          .pipe(Effect.mapError(toInternalError));
+        const secretRevision = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 12);
+        const secretKey = `${TeamGitHubRepository.teamMemberGitHubSecretKey(team.id, actor.id)}-${secretRevision}`;
+        yield* TeamGitHubRepository.writeTeamGitHubSecret(
+          secrets,
+          secretKey,
+          {
+            authMethod,
+            accessToken: trimmedToken,
+            apiBaseUrl: verified.apiBaseUrl,
+            githubLogin: verified.githubLogin,
+            githubName: verified.githubName,
+            githubEmail: verified.githubEmail,
+          },
+          Option.getOrUndefined(githubRepositoryOption),
+          input.sessionId,
+        );
+        const connectedAt = Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso;
+        const stored = yield* githubRepo
+          .upsertMemberCredential(
             {
+              memberId: actor.id,
+              teamId: team.id,
               authMethod,
-              accessToken: trimmedToken,
-              apiBaseUrl: verified.apiBaseUrl,
+              ...(authMethod === "pat"
+                ? { patKind: verified.patKind, tokenScopes: verified.tokenScopes }
+                : {}),
               githubLogin: verified.githubLogin,
               githubName: verified.githubName,
               githubEmail: verified.githubEmail,
+              apiBaseUrl: verified.apiBaseUrl,
+              secretKey,
+              connectedAt,
+              updatedAt: nowIso,
+              tokenExpiresAt: null,
+              hasRefreshToken: false,
+              needsReconnect: false,
+              reconnectReason: null,
             },
-            Option.getOrUndefined(githubRepositoryOption),
             input.sessionId,
-          );
-          const connectedAt = Option.isSome(existingOpt) ? existingOpt.value.connectedAt : nowIso;
-          const stored = yield* githubRepo
-            .upsertMemberCredential(
-              {
-                memberId: actor.id,
-                teamId: team.id,
-                authMethod,
-                ...(authMethod === "pat"
-                  ? { patKind: verified.patKind, tokenScopes: verified.tokenScopes }
-                  : {}),
-                githubLogin: verified.githubLogin,
-                githubName: verified.githubName,
-                githubEmail: verified.githubEmail,
-                apiBaseUrl: verified.apiBaseUrl,
+          )
+          .pipe(
+            Effect.onError(() =>
+              TeamGitHubRepository.removeTeamGitHubSecret(
+                secrets,
                 secretKey,
-                connectedAt,
-                updatedAt: nowIso,
-                tokenExpiresAt: null,
-                hasRefreshToken: false,
-                needsReconnect: false,
-                reconnectReason: null,
-              },
-              input.sessionId,
-            )
-            .pipe(
-              Effect.onError(() =>
-                TeamGitHubRepository.removeTeamGitHubSecret(
-                  secrets,
-                  secretKey,
-                  Option.getOrUndefined(githubRepositoryOption),
-                ).pipe(Effect.ignore),
-              ),
-              Effect.mapError(toInternalError),
-            );
-          yield* notifyGitHubCredentialChanged(memberGitHubChange(stored, "connected"));
-          if (
-            !singleAccountMode &&
-            Option.isSome(existingOpt) &&
-            existingOpt.value.secretKey !== secretKey
-          ) {
-            yield* TeamGitHubRepository.removeTeamGitHubSecret(
-              secrets,
-              existingOpt.value.secretKey,
-              Option.getOrUndefined(githubRepositoryOption),
-            ).pipe(Effect.ignore);
-          }
-          const identity = TeamGitHubRepository.stripMemberGitHubSecretKey(stored);
-          yield* publish({
-            version: 1,
-            type: "myGitHubIdentityUpdated",
-            payload: { memberId: actor.id, identity },
-          });
-          return { identity, secretKey, connectedAt };
-        }),
-      );
+                Option.getOrUndefined(githubRepositoryOption),
+              ).pipe(Effect.ignore),
+            ),
+            Effect.mapError(toInternalError),
+          );
+        yield* notifyGitHubCredentialChanged(memberGitHubChange(stored, "connected"));
+        if (
+          !singleAccountMode &&
+          Option.isSome(existingOpt) &&
+          existingOpt.value.secretKey !== secretKey
+        ) {
+          yield* TeamGitHubRepository.removeTeamGitHubSecret(
+            secrets,
+            existingOpt.value.secretKey,
+            Option.getOrUndefined(githubRepositoryOption),
+          ).pipe(Effect.ignore);
+        }
+        const identity = TeamGitHubRepository.stripMemberGitHubSecretKey(stored);
+        yield* publish({
+          version: 1,
+          type: "myGitHubIdentityUpdated",
+          payload: { memberId: actor.id, identity },
+        });
+        return { identity, secretKey, connectedAt };
+      }),
+    );
     if (optimisticVerify) {
       // Verify the optimistically accepted share in the background and reconcile metadata or mark reconnect required.
+      const isDefinitiveRejection = (error: TeamOperationError) =>
+        error.message.startsWith("GitHub rejected the token.");
       yield* TeamGitHubRepository.verifyGitHubToken({
         httpClient,
         token: trimmedToken,
@@ -15674,34 +15676,35 @@ const make = Effect.gen(function* () {
         githubNameOverride: input.payload.githubName ?? null,
         githubEmailOverride: input.payload.githubEmail ?? null,
       }).pipe(
+        Effect.retry({
+          times: 2,
+          while: (error) => !isDefinitiveRejection(error),
+          schedule: Schedule.exponential("2 seconds"),
+        }),
         Effect.matchEffect({
           onSuccess: (verifiedLive) =>
             TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
               team.id,
               actor.id,
               Effect.gen(function* () {
-                const currentOpt = yield* githubRepo
-                  .getMemberCredential(actor.id)
-                  .pipe(Effect.orElseSucceed(() => Option.none()));
-                if (Option.isNone(currentOpt) || currentOpt.value.secretKey !== secretKey) {
+                const updatedOpt = yield* githubRepo
+                  .updateMemberCredentialMetadata({
+                    memberId: actor.id,
+                    expectedSecretKey: secretKey,
+                    ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+                    githubLogin: verifiedLive.githubLogin,
+                    githubName: verifiedLive.githubName,
+                    githubEmail: verifiedLive.githubEmail,
+                    apiBaseUrl: verifiedLive.apiBaseUrl,
+                    ...(authMethod === "pat"
+                      ? { patKind: verifiedLive.patKind, tokenScopes: verifiedLive.tokenScopes }
+                      : {}),
+                  })
+                  .pipe(Effect.option, Effect.map(Option.flatten));
+                if (Option.isNone(updatedOpt)) {
                   return;
                 }
-                const current = currentOpt.value;
-                const currentScopes = current.tokenScopes ?? null;
-                const liveScopes = verifiedLive.tokenScopes ?? null;
-                const scopesEqual =
-                  currentScopes === liveScopes ||
-                  (currentScopes !== null &&
-                    liveScopes !== null &&
-                    currentScopes.length === liveScopes.length &&
-                    currentScopes.every((scope, index) => scope === liveScopes[index]));
-                const metadataChanged =
-                  current.githubLogin !== verifiedLive.githubLogin ||
-                  current.githubName !== verifiedLive.githubName ||
-                  current.githubEmail !== verifiedLive.githubEmail ||
-                  current.patKind !== verifiedLive.patKind ||
-                  !scopesEqual;
-                if (!metadataChanged) return;
+                const { record: updated, isCurrentShare } = updatedOpt.value;
                 yield* TeamGitHubRepository.writeTeamGitHubSecret(
                   secrets,
                   secretKey,
@@ -15716,69 +15719,69 @@ const make = Effect.gen(function* () {
                   Option.getOrUndefined(githubRepositoryOption),
                   input.sessionId,
                 ).pipe(Effect.ignore);
-                const updatedOpt = yield* githubRepo
-                  .upsertMemberCredential(
-                    {
-                      memberId: actor.id,
-                      teamId: team.id,
-                      authMethod,
-                      ...(authMethod === "pat"
-                        ? { patKind: verifiedLive.patKind, tokenScopes: verifiedLive.tokenScopes }
-                        : {}),
-                      githubLogin: verifiedLive.githubLogin,
-                      githubName: verifiedLive.githubName,
-                      githubEmail: verifiedLive.githubEmail,
-                      apiBaseUrl: verifiedLive.apiBaseUrl,
-                      secretKey,
-                      connectedAt,
-                      updatedAt: current.updatedAt,
-                      tokenExpiresAt: null,
-                      hasRefreshToken: false,
-                      needsReconnect: false,
-                      reconnectReason: null,
-                    },
-                    input.sessionId,
-                  )
-                  .pipe(Effect.option);
-                if (Option.isSome(updatedOpt)) {
+                if (isCurrentShare) {
                   yield* publish({
                     version: 1,
                     type: "myGitHubIdentityUpdated",
                     payload: {
                       memberId: actor.id,
-                      identity: TeamGitHubRepository.stripMemberGitHubSecretKey(updatedOpt.value),
+                      identity: TeamGitHubRepository.stripMemberGitHubSecretKey(updated),
                     },
                   });
                 }
               }),
             ),
           onFailure: (error) =>
-            TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
-              team.id,
-              actor.id,
-              Effect.gen(function* () {
-                const updatedOpt = yield* githubRepo
-                  .updateMemberCredentialRefreshState({
+            isDefinitiveRejection(error)
+              ? TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
+                  team.id,
+                  actor.id,
+                  Effect.gen(function* () {
+                    const updatedOpt = yield* githubRepo
+                      .updateMemberCredentialRefreshState({
+                        memberId: actor.id,
+                        expectedSecretKey: secretKey,
+                        tokenExpiresAt: null,
+                        hasRefreshToken: false,
+                        needsReconnect: true,
+                        reconnectReason: error.message,
+                      })
+                      .pipe(Effect.orElseSucceed(() => Option.none()));
+                    if (Option.isSome(updatedOpt)) {
+                      yield* notifyGitHubCredentialChanged(
+                        memberGitHubChange(updatedOpt.value, "disconnected"),
+                      );
+                      yield* TeamGitHubRepository.removeTeamGitHubSecret(
+                        secrets,
+                        secretKey,
+                        Option.getOrUndefined(githubRepositoryOption),
+                      ).pipe(Effect.ignore);
+                      const currentOpt = yield* githubRepo
+                        .getMemberCredential(actor.id)
+                        .pipe(Effect.orElseSucceed(() => Option.none()));
+                      if (Option.isSome(currentOpt) && currentOpt.value.secretKey === secretKey) {
+                        yield* publish({
+                          version: 1,
+                          type: "myGitHubIdentityUpdated",
+                          payload: {
+                            memberId: actor.id,
+                            identity: TeamGitHubRepository.stripMemberGitHubSecretKey(
+                              updatedOpt.value,
+                            ),
+                          },
+                        });
+                      }
+                    }
+                  }),
+                )
+              : Effect.logWarning(
+                  "Background GitHub PAT verification failed transiently; keeping optimistic share.",
+                  {
+                    teamId: team.id,
                     memberId: actor.id,
-                    expectedSecretKey: secretKey,
-                    tokenExpiresAt: null,
-                    hasRefreshToken: false,
-                    needsReconnect: true,
-                    reconnectReason: error.message,
-                  })
-                  .pipe(Effect.orElseSucceed(() => Option.none()));
-                if (Option.isSome(updatedOpt)) {
-                  yield* publish({
-                    version: 1,
-                    type: "myGitHubIdentityUpdated",
-                    payload: {
-                      memberId: actor.id,
-                      identity: TeamGitHubRepository.stripMemberGitHubSecretKey(updatedOpt.value),
-                    },
-                  });
-                }
-              }),
-            ),
+                    message: error.message,
+                  },
+                ),
         }),
         Effect.ignore,
         Effect.forkIn(serviceScope),

@@ -685,12 +685,14 @@ SH
 chmod 700 "$RUNNER_NEXT"
 T3_ARCHIVE_MODE=@@T3_ARCHIVE_MODE@@
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
+T3_ARCHIVE_PREFLIGHT_DONE=0
 if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
-  # needs no Node at all. Skip the preflight --version spawn when this exact
-  # release archive is already installed on disk.
-  if [ -z "$T3_ARCHIVE_VERSION" ] || [ ! -x "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/t3" ] || [ "$(cat "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/.install-complete" 2>/dev/null)" != "$T3_ARCHIVE_VERSION" ]; then
+  # needs no Node at all. Skip the preflight --version spawn on ordinary reuse
+  # when this exact release archive is already installed on disk.
+  if [ -z "$T3_ARCHIVE_VERSION" ] || [ ! -x "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/t3" ] || [ "$(cat "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/.install-complete" 2>/dev/null || true)" != "$T3_ARCHIVE_VERSION" ]; then
     "$RUNNER_NEXT" --version >/dev/null
+    T3_ARCHIVE_PREFLIGHT_DONE=1
   fi
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
@@ -1021,6 +1023,10 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
   # Reconnect owns the local tunnel, not the lifetime of an already running
   # server. A changed runner is the update path and replaces an older server.
   if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
+    if [ "$T3_ARCHIVE_MODE" = "1" ] && [ "$T3_ARCHIVE_PREFLIGHT_DONE" -eq 0 ]; then
+      "$RUNNER_FILE" --version >/dev/null
+      T3_ARCHIVE_PREFLIGHT_DONE=1
+    fi
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""

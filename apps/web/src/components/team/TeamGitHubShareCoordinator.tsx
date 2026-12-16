@@ -23,7 +23,13 @@ const settledAutoShareKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>(
 function markAutoShareSettled(key: string) {
   const current = appAtomRegistry.get(settledAutoShareKeysAtom);
   if (current.has(key)) return;
-  const next = new Set(current);
+  const separatorIndex = key.indexOf(":");
+  const envPrefix = separatorIndex > 0 ? key.slice(0, separatorIndex + 1) : null;
+  const next = new Set<string>();
+  for (const existing of current) {
+    if (envPrefix !== null && existing.startsWith(envPrefix)) continue;
+    next.add(existing);
+  }
   next.add(key);
   appAtomRegistry.set(settledAutoShareKeysAtom, next);
 }
@@ -85,10 +91,14 @@ export function useTeamGitHubAutoSharePending(
   const teamEnvironmentEntry = environments.find(
     (environment) => environment.environmentId === teamEnvironmentId,
   );
-  if (
-    localEnvironment?.connection.phase !== "connected" ||
-    teamEnvironmentEntry?.connection.phase !== "connected"
-  ) {
+  if (teamEnvironmentEntry?.connection.phase !== "connected") {
+    return false;
+  }
+  const localPhase = localEnvironment?.connection.phase;
+  if (localPhase === undefined || localPhase === "connecting" || localPhase === "reconnecting") {
+    return true;
+  }
+  if (localPhase !== "connected" || !localEnvironment) {
     return false;
   }
   const shareKey = `${teamEnvironmentId}:${teamEnvironmentEntry.connection.generation}:${localEnvironment.connection.generation}`;
@@ -134,7 +144,9 @@ function ConnectedShare({
         }
       })
       .finally(() => {
-        markAutoShareSettled(shareKey);
+        if (connected) {
+          markAutoShareSettled(shareKey);
+        }
       });
     return () => {
       window.removeEventListener(SHARE_DISABLED_EVENT, onDisable);

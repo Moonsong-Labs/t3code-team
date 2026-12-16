@@ -1494,6 +1494,32 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
       }
 
+      const providersChanged =
+        Option.isNone(existingOpt) ||
+        existingOpt.value.providers.length !== providers.length ||
+        existingOpt.value.providers.some((prev, index) => {
+          const next = providers[index];
+          return (
+            next === undefined ||
+            prev.providerInstanceId !== next.providerInstanceId ||
+            prev.driver !== next.driver ||
+            prev.displayName !== next.displayName ||
+            prev.enabled !== next.enabled ||
+            prev.deliveryStrategy !== next.deliveryStrategy ||
+            prev.apiKeyPrefix !== next.apiKeyPrefix ||
+            prev.updatedAt !== next.updatedAt
+          );
+        });
+      const bindingMetadataChanged =
+        Option.isNone(existingOpt) ||
+        existingOpt.value.teamName !== input.teamName ||
+        existingOpt.value.teamType !== input.teamType ||
+        existingOpt.value.teamServerUrl !== input.teamServerUrl ||
+        existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
+        existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
+        (input.memberToken !== undefined && input.memberToken.trim().length > 0) ||
+        providersChanged;
+
       // Purge any isolated profiles belonging to providers that were removed or disabled.
       if (Option.isSome(existingOpt)) {
         const nextIds = new Set(
@@ -1571,6 +1597,7 @@ const make = Effect.gen(function* () {
           const prevAllowedMemberCodex =
             Option.isSome(existingOpt) && existingOpt.value.allowMemberCodexLogin;
           if (assetsOrProfilesChanged || !prevAllowedMemberCodex) {
+            assetsOrProfilesChanged = true;
             yield* memberCodexServiceOption.value
               .rematerializeLocalBindingForTeam(input.teamId)
               .pipe(Effect.ignore);
@@ -1579,7 +1606,9 @@ const make = Effect.gen(function* () {
         }
       }
 
-      yield* PubSub.publish(virtualChangesPubSub, undefined);
+      if (bindingMetadataChanged || assetsOrProfilesChanged) {
+        yield* PubSub.publish(virtualChangesPubSub, undefined);
+      }
       if (assetsOrProfilesChanged && virtualInstanceIds.length > 0) {
         yield* PubSub.publish(skillRefreshPubSub, virtualInstanceIds);
       }

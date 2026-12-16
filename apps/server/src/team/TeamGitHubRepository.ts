@@ -1068,6 +1068,23 @@ export interface UpdateMemberRefreshStateInput {
   readonly reconnectReason: string | null;
 }
 
+export interface UpdateMemberMetadataInput {
+  readonly memberId: TeamMemberId;
+  readonly expectedSecretKey: string;
+  readonly sessionId?: AuthSessionId;
+  readonly githubLogin: string;
+  readonly githubName: string | null;
+  readonly githubEmail: string | null;
+  readonly apiBaseUrl: string;
+  readonly patKind?: TeamGitHubPatKind | null;
+  readonly tokenScopes?: ReadonlyArray<string> | null;
+}
+
+export interface UpdatedMemberMetadataResult {
+  readonly record: StoredMemberGitHubRecord;
+  readonly isCurrentShare: boolean;
+}
+
 export class TeamGitHubRepository extends Context.Service<
   TeamGitHubRepository,
   {
@@ -1093,6 +1110,9 @@ export class TeamGitHubRepository extends Context.Service<
     readonly updateMemberCredentialRefreshState: (
       input: UpdateMemberRefreshStateInput,
     ) => Effect.Effect<Option.Option<StoredMemberGitHubRecord>, TeamGitHubRepositoryError>;
+    readonly updateMemberCredentialMetadata: (
+      input: UpdateMemberMetadataInput,
+    ) => Effect.Effect<Option.Option<UpdatedMemberMetadataResult>, TeamGitHubRepositoryError>;
     readonly deleteMemberCredential: (
       memberId: TeamMemberId,
       updatedAt?: string,
@@ -1327,8 +1347,6 @@ const make = Effect.gen(function* () {
       "TeamGitHubRepository.updateMemberCredentialRefreshState",
     )(function* (input) {
       if (singleAccountMode) {
-        if (currentShare(input.memberId)?.secretKey !== input.expectedSecretKey)
-          return Option.none();
         const entry = [...shares.entries()].find(
           ([, record]) =>
             record.memberId === input.memberId && record.secretKey === input.expectedSecretKey,
@@ -1371,6 +1389,88 @@ const make = Effect.gen(function* () {
               LIMIT 1
             `;
             return rows[0] !== undefined ? Option.some(mapMemberRow(rows[0])) : Option.none();
+          }),
+        ),
+      );
+    }),
+
+    updateMemberCredentialMetadata: Effect.fn(
+      "TeamGitHubRepository.updateMemberCredentialMetadata",
+    )(function* (input) {
+      if (singleAccountMode) {
+        const entry =
+          input.sessionId !== undefined
+            ? (() => {
+                const record = shares.get(input.sessionId);
+                return record &&
+                  record.memberId === input.memberId &&
+                  record.secretKey === input.expectedSecretKey
+                  ? ([input.sessionId, record] as const)
+                  : undefined;
+              })()
+            : [...shares.entries()].find(
+                ([, record]) =>
+                  record.memberId === input.memberId &&
+                  record.secretKey === input.expectedSecretKey,
+              );
+        if (!entry) return Option.none();
+        const [sessionId, record] = entry;
+        const { patKind: _patKind, tokenScopes: _tokenScopes, ...baseRecord } = record;
+        const next: StoredMemberGitHubRecord = {
+          ...baseRecord,
+          githubLogin: input.githubLogin,
+          githubName: input.githubName,
+          githubEmail: input.githubEmail,
+          apiBaseUrl: input.apiBaseUrl,
+          ...(record.authMethod === "pat" && input.patKind !== undefined && input.patKind !== null
+            ? { patKind: input.patKind }
+            : {}),
+          ...(input.tokenScopes !== undefined && input.tokenScopes !== null
+            ? { tokenScopes: input.tokenScopes }
+            : {}),
+        };
+        shares.set(sessionId, next);
+        return Option.some({
+          record: next,
+          isCurrentShare: currentShare(input.memberId)?.secretKey === input.expectedSecretKey,
+        });
+      }
+      const patKind = input.patKind ?? null;
+      const tokenScopesJson =
+        input.tokenScopes !== undefined && input.tokenScopes !== null
+          ? encodeTokenScopesJson(input.tokenScopes)
+          : null;
+      return yield* wrap(
+        "updateMemberCredentialMetadata",
+        sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE team_github_member_credentials
+              SET github_login = ${input.githubLogin},
+                  github_name = ${input.githubName},
+                  github_email = ${input.githubEmail},
+                  api_base_url = ${input.apiBaseUrl},
+                  pat_kind = CASE WHEN auth_method = 'pat' THEN ${patKind} ELSE pat_kind END,
+                  token_scopes_json = ${tokenScopesJson}
+              WHERE member_id = ${input.memberId} AND secret_key = ${input.expectedSecretKey}
+            `;
+            const rows = yield* sql<MemberCredentialRow>`
+              SELECT member_id, team_id, auth_method, pat_kind, token_scopes_json, github_login, github_name, github_email,
+                     api_base_url, secret_key, connected_at, updated_at,
+                     token_expires_at, has_refresh_token, needs_reconnect, reconnect_reason
+              FROM team_github_member_credentials
+              WHERE member_id = ${input.memberId} AND secret_key = ${input.expectedSecretKey}
+              LIMIT 1
+            `;
+            if (rows[0] === undefined) return Option.none();
+            yield* sql`
+              UPDATE team_members
+              SET github_login = ${input.githubLogin},
+                  github_name = ${input.githubName},
+                  github_email = ${input.githubEmail}
+              WHERE id = ${input.memberId}
+            `;
+            return Option.some({ record: mapMemberRow(rows[0]), isCurrentShare: true });
           }),
         ),
       );

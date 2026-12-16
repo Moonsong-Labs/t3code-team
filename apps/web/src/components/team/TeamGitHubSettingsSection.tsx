@@ -764,11 +764,14 @@ export function TeamGitHubSettingsSection({
               token,
               apiBaseUrl: myApiBaseUrlInput.trim() || null,
               githubLogin: result.value.githubLogin,
-              githubName: myGitNameInput.trim() || result.value.githubName || null,
-              githubEmail: myGitEmailInput.trim() || result.value.githubEmail || null,
+              githubName: myGitNameInput.trim() || null,
+              githubEmail: myGitEmailInput.trim() || null,
               ...(result.value.patKind !== undefined ? { patKind: result.value.patKind } : {}),
               ...(result.value.tokenScopes !== undefined
-                ? { tokenScopes: [...(result.value.tokenScopes ?? [])] }
+                ? {
+                    tokenScopes:
+                      result.value.tokenScopes === null ? null : [...result.value.tokenScopes],
+                  }
                 : {}),
             },
           },
