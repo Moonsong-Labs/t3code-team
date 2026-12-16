@@ -787,6 +787,12 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerModelManifest = ModelManifest.layer;
+const layerAntigravityInstallation = AntigravityInstallation.AntigravityInstallation.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(layerModelManifest),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -878,9 +884,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerPortScanner),
   Layer.provideMerge(
     Layer.mergeAll(
-      AntigravityInstallation.AntigravityInstallation.layer.pipe(
-        Layer.provide(layerServerSettings),
-      ),
+      layerAntigravityInstallation,
       CodexInstallation.CodexInstallation.layer,
       VendorCliInstallation.layer,
     ),
@@ -893,7 +897,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       layerProviderEventLoggers,
-      ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
+      ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(layerModelManifest)),
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
@@ -929,11 +933,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     TeamAntigravitySeatService.TeamAntigravitySeatServiceLive.pipe(
       Layer.provide(layerPersistence),
-      Layer.provide(
-        AntigravityInstallation.AntigravityInstallation.layer.pipe(
-          Layer.provide(layerServerSettings),
-        ),
-      ),
+      Layer.provide(layerAntigravityInstallation),
     ),
   ),
   Layer.provideMerge(TeamMemberCodexService.layer.pipe(Layer.provide(layerPersistence))),

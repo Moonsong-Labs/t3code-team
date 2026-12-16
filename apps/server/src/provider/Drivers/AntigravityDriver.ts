@@ -885,10 +885,18 @@ export const AntigravityDriver: ProviderDriver<
               }),
           ),
         );
+      const sessionOverrideOpt = yield* Effect.serviceOption(ProviderSessionEnvironmentOverride);
+      const effectiveProfileDirectory =
+        isTeamSeatProvider &&
+        Option.isSome(sessionOverrideOpt) &&
+        typeof sessionOverrideOpt.value.GEMINI_HOME === "string" &&
+        sessionOverrideOpt.value.GEMINI_HOME.trim().length > 0
+          ? sessionOverrideOpt.value.GEMINI_HOME.trim()
+          : profileDirectory;
       let sessionId: string | undefined;
       yield* Effect.addFinalizer(() =>
         removeAntigravitySessionFiles({
-          profileDirectory,
+          profileDirectory: effectiveProfileDirectory,
           sessionId,
           cwd,
         }).pipe(
@@ -1034,19 +1042,27 @@ export const AntigravityDriver: ProviderDriver<
       "AntigravityDriver.withTeamProxyProbeEnvironment",
     )(function* <A, E, R>(
       task: Effect.Effect<A, E, R>,
+      explicitSeatOverride?: Readonly<Record<string, string>>,
     ): Effect.fn.Return<{ readonly ran: true; readonly value: A } | { readonly ran: false }, E, R> {
       if (isTeamSeatProvider) {
+        if (explicitSeatOverride !== undefined) {
+          const value = yield* task.pipe(
+            Effect.provideService(ProviderSessionEnvironmentOverride, explicitSeatOverride),
+          );
+          return { ran: true as const, value };
+        }
         if (Option.isNone(teamProviderManagerOption)) {
           return { ran: false as const };
         }
-        const seatEnv = yield* teamProviderManagerOption.value
-          .resolveAntigravitySeatDiscoveryEnvironment(instanceId)
+        const context = yield* teamProviderManagerOption.value
+          .resolveAntigravitySeatDiscoveryContext(instanceId)
           .pipe(Effect.orElseSucceed(() => null));
-        if (seatEnv === null) {
+        const firstCandidate = context?.candidates[0];
+        if (firstCandidate === undefined) {
           return { ran: false as const };
         }
         const value = yield* task.pipe(
-          Effect.provideService(ProviderSessionEnvironmentOverride, seatEnv),
+          Effect.provideService(ProviderSessionEnvironmentOverride, firstCandidate),
         );
         return { ran: true as const, value };
       }
@@ -1086,7 +1102,10 @@ export const AntigravityDriver: ProviderDriver<
     });
 
     const runModelCatalogProbe = Effect.fn("AntigravityDriver.runModelCatalogProbe")(
-      function* (options?: { readonly notifyOnAuthRequired?: boolean }) {
+      function* (options?: {
+        readonly notifyOnAuthRequired?: boolean;
+        readonly seatEnvironmentOverride?: Readonly<Record<string, string>>;
+      }) {
         return yield* Effect.scoped(
           Effect.gen(function* () {
             const processScope = yield* Scope.make();
@@ -1106,6 +1125,7 @@ export const AntigravityDriver: ProviderDriver<
                   }),
                 )
                 .pipe(Effect.provideService(Scope.Scope, processScope)),
+              options?.seatEnvironmentOverride,
             );
           }),
         );
@@ -1114,7 +1134,14 @@ export const AntigravityDriver: ProviderDriver<
 
     const readTeamProviderUpdatedAt = Effect.fn("AntigravityDriver.readTeamProviderUpdatedAt")(
       function* () {
-        if (!isTeamProxyProvider || Option.isNone(teamProviderManagerOption)) return null;
+        if (Option.isNone(teamProviderManagerOption)) return null;
+        if (isTeamSeatProvider) {
+          const context = yield* teamProviderManagerOption.value
+            .resolveAntigravitySeatDiscoveryContext(instanceId)
+            .pipe(Effect.orElseSucceed(() => null));
+          return context?.fingerprint ?? null;
+        }
+        if (!isTeamProxyProvider) return null;
         return yield* teamProviderManagerOption.value
           .getVirtualProviderUpdatedAt(instanceId)
           .pipe(Effect.orElseSucceed(() => null));
@@ -1132,6 +1159,79 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly status: "discovered" | "skipped" | "unchanged" }
       | { readonly status: "failed"; readonly message: string; readonly authRejected?: boolean }
     > {
+      const timeoutMs = resolveProviderProbeTimeoutMs(
+        "antigravity",
+        TEAM_DISCOVERY_TIMEOUT_MS,
+        processEnvironment,
+      );
+      if (isTeamSeatProvider) {
+        if (Option.isNone(teamProviderManagerOption)) {
+          return { status: "skipped" as const };
+        }
+        const context = yield* teamProviderManagerOption.value
+          .resolveAntigravitySeatDiscoveryContext(instanceId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (context === null || context.candidates.length === 0) {
+          return { status: "skipped" as const };
+        }
+        if (
+          lastDiscoveryState !== undefined &&
+          context.fingerprint === lastDiscoveryState.updatedAt &&
+          ((lastDiscoveryState.outcome === "discovered" &&
+            input.authenticated &&
+            input.modelCount > 0) ||
+            (lastDiscoveryState.outcome === "auth-rejected" &&
+              (context.seatMode === "per_member" || input.authStatus === "unauthenticated")))
+        ) {
+          return { status: "unchanged" as const };
+        }
+        let sawAuthRejected = false;
+        for (const candidate of context.candidates) {
+          const outcome = yield* runModelCatalogProbe({
+            notifyOnAuthRequired: false,
+            seatEnvironmentOverride: candidate,
+          }).pipe(Effect.timeoutOption(timeoutMs), Effect.result);
+          if (outcome._tag === "Success") {
+            if (Option.isNone(outcome.success)) {
+              lastDiscoveryState = undefined;
+              return { status: "failed" as const, message: TEAM_DISCOVERY_TIMED_OUT };
+            }
+            if (!outcome.success.value.ran) {
+              continue;
+            }
+            lastDiscoveryState = { updatedAt: context.fingerprint, outcome: "discovered" };
+            return { status: "discovered" as const };
+          }
+          const cause = outcome.failure;
+          const authRejected =
+            isAntigravitySignInRequiredError(cause) ||
+            (isAcpRequestError(cause) && cause.code === -32602);
+          if (authRejected) {
+            sawAuthRejected = true;
+            continue;
+          }
+          lastDiscoveryState = undefined;
+          const message =
+            cause._tag === "ProviderSetupError"
+              ? cause.detail
+              : cause._tag === "AcpTransportError" && isProviderSetupError(cause.cause)
+                ? cause.cause.detail
+                : TEAM_DISCOVERY_FAILED;
+          return { status: "failed" as const, message, authRejected: false };
+        }
+        if (sawAuthRejected) {
+          lastDiscoveryState = { updatedAt: context.fingerprint, outcome: "auth-rejected" };
+          // In per_member mode, a revoked token on one member's profile must not mark the
+          // shared virtual provider globally unauthenticated and block other members.
+          return {
+            status: "failed" as const,
+            message: TEAM_AUTH_REJECTED,
+            authRejected: context.seatMode === "shared",
+          };
+        }
+        return { status: "skipped" as const };
+      }
+
       const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
       if (
         lastDiscoveryState !== undefined &&
@@ -1144,11 +1244,6 @@ export const AntigravityDriver: ProviderDriver<
       ) {
         return { status: "unchanged" as const };
       }
-      const timeoutMs = resolveProviderProbeTimeoutMs(
-        "antigravity",
-        TEAM_DISCOVERY_TIMEOUT_MS,
-        processEnvironment,
-      );
       const outcome = yield* runModelCatalogProbe({ notifyOnAuthRequired: false }).pipe(
         Effect.timeoutOption(timeoutMs),
         Effect.result,
@@ -1398,16 +1493,15 @@ export const AntigravityDriver: ProviderDriver<
         teamProviderManager.streamVirtualProviderChanges.pipe(
           Stream.runForEach(() =>
             Effect.gen(function* () {
-              if (isTeamProxyProvider) {
-                const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
-                if (
-                  lastDiscoveryState !== undefined &&
-                  currentUpdatedAt === lastDiscoveryState.updatedAt
-                ) {
-                  return;
-                }
-              } else {
-                lastDiscoveryState = undefined;
+              const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
+              if (
+                lastDiscoveryState !== undefined &&
+                currentUpdatedAt === lastDiscoveryState.updatedAt
+              ) {
+                return;
+              }
+              if (isTeamSeatProvider && currentUpdatedAt === null) {
+                return;
               }
               yield* provider.snapshot.refresh.pipe(Effect.ignore);
             }),
@@ -1442,7 +1536,7 @@ export const AntigravityDriver: ProviderDriver<
         provider.onSessionStarted(started, cwd, session).pipe(
           Effect.andThen(authFlow.onSignedInElsewhere),
           Effect.andThen(
-            isTeamProxyProvider
+            isTeamProxyProvider || isTeamSeatProvider
               ? readTeamProviderUpdatedAt().pipe(
                   Effect.tap((updatedAt) =>
                     Effect.sync(() => {
@@ -1483,6 +1577,32 @@ export const AntigravityDriver: ProviderDriver<
 
     const refreshModels = Effect.fn("AntigravityDriver.refreshModels")(
       function* () {
+        if (isTeamSeatProvider) {
+          lastDiscoveryState = undefined;
+          const discovered = yield* discoverTeamModels({
+            authenticated: false,
+            authStatus: "unknown",
+            modelCount: 0,
+          });
+          if (discovered.status === "skipped") {
+            return yield* new ProviderDriverError({
+              driver: DRIVER,
+              instanceId,
+              detail:
+                "Sign in to your team Antigravity seat in Team Settings → Providers before refreshing models.",
+            });
+          }
+          if (discovered.status === "failed") {
+            return yield* new ProviderDriverError({
+              driver: DRIVER,
+              instanceId,
+              detail: discovered.authRejected
+                ? "Sign in to your team Antigravity seat in Team Settings → Providers before refreshing models."
+                : discovered.message,
+            });
+          }
+          return;
+        }
         const result = yield* runModelCatalogProbe();
         if (result.ran && isTeamProxyProvider) {
           lastDiscoveryState = {

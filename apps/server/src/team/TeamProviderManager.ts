@@ -295,10 +295,14 @@ export class TeamProviderManager extends Context.Service<
       readonly actingMemberId?: TeamMemberId | null;
       readonly isTeamAutomation?: boolean;
     }) => Effect.Effect<number | null>;
-    /** Resolves a connected `GEMINI_HOME` override for background model catalog discovery on a Team Antigravity seat. */
-    readonly resolveAntigravitySeatDiscoveryEnvironment: (
+    /** Resolves connected `GEMINI_HOME` candidates and a change fingerprint for background model catalog discovery on a Team Antigravity seat. */
+    readonly resolveAntigravitySeatDiscoveryContext: (
       virtualInstanceId: ProviderInstanceId,
-    ) => Effect.Effect<Readonly<Record<string, string>> | null>;
+    ) => Effect.Effect<{
+      readonly fingerprint: string;
+      readonly seatMode: "shared" | "per_member";
+      readonly candidates: ReadonlyArray<Readonly<Record<string, string>>>;
+    } | null>;
     /** Pre-turn hook: enforces provider isolation, syncs assets, and resolves pre-prompts. */
     readonly prepareForTurn: (input: {
       readonly projectId: ProjectId;
@@ -2133,6 +2137,38 @@ const make = Effect.gen(function* () {
       const antigravityAuthMethod = input.antigravityAuthMethod ?? "oauth-personal";
       const antigravityGcpProject = input.antigravityGcpProject ?? null;
       const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
+
+      // Fail closed when member ownership changes or was unknown (e.g. migrated legacy binding).
+      const nextMemberId = input.memberId ?? null;
+      const memberIdentityChanged =
+        Option.isSome(existingOpt) && existingOpt.value.memberId !== nextMemberId;
+      const prevAntigravityAuthChanged =
+        Option.isSome(existingOpt) &&
+        (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
+          existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
+          existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
+
+      // Purge local credentials before persisting the updated binding so cleanup failures
+      // cannot silently associate previous-member credentials with the new binding owner.
+      if (
+        (!allowMemberCodexLogin || memberIdentityChanged) &&
+        Option.isSome(memberCodexServiceOption)
+      ) {
+        yield* memberCodexServiceOption.value
+          .disconnectLocalBinding({ teamId: input.teamId })
+          .pipe(Effect.orDie);
+      }
+      if (
+        (antigravitySeatMode !== "per_member" ||
+          prevAntigravityAuthChanged ||
+          memberIdentityChanged) &&
+        Option.isSome(antigravitySeatServiceOption)
+      ) {
+        yield* antigravitySeatServiceOption.value
+          .disconnectLocalBinding({ teamId: input.teamId })
+          .pipe(Effect.orDie);
+      }
+
       const saved = yield* assetsRepo
         .upsertLocalBinding({
           teamId: input.teamId,
@@ -2155,36 +2191,6 @@ const make = Effect.gen(function* () {
           updatedAt: nowIso,
         })
         .pipe(Effect.orDie);
-
-      const memberIdentityChanged =
-        Option.isSome(existingOpt) &&
-        existingOpt.value.memberId !== null &&
-        input.memberId !== undefined &&
-        existingOpt.value.memberId !== input.memberId;
-
-      if (
-        (!allowMemberCodexLogin || memberIdentityChanged) &&
-        Option.isSome(memberCodexServiceOption)
-      ) {
-        yield* memberCodexServiceOption.value
-          .disconnectLocalBinding({ teamId: input.teamId })
-          .pipe(Effect.ignore);
-      }
-      const prevAntigravityAuthChanged =
-        Option.isSome(existingOpt) &&
-        (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
-          existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
-          existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
-      if (
-        (antigravitySeatMode !== "per_member" ||
-          prevAntigravityAuthChanged ||
-          memberIdentityChanged) &&
-        Option.isSome(antigravitySeatServiceOption)
-      ) {
-        yield* antigravitySeatServiceOption.value
-          .disconnectLocalBinding({ teamId: input.teamId })
-          .pipe(Effect.ignore);
-      }
 
       const providersChanged =
         Option.isNone(existingOpt) ||
@@ -2631,8 +2637,8 @@ const make = Effect.gen(function* () {
     getMemberCodexAuthGeneration,
     resolveAntigravitySeatSessionEnvironment,
     getAntigravitySeatAuthGeneration,
-    resolveAntigravitySeatDiscoveryEnvironment: Effect.fn(
-      "TeamProviderManager.resolveAntigravitySeatDiscoveryEnvironment",
+    resolveAntigravitySeatDiscoveryContext: Effect.fn(
+      "TeamProviderManager.resolveAntigravitySeatDiscoveryContext",
     )(function* (virtualInstanceId: ProviderInstanceId) {
       if (Option.isNone(antigravitySeatServiceOption)) return null;
       const parsed = parseTeamProviderInstanceId(virtualInstanceId);
@@ -2645,36 +2651,57 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       if (Option.isSome(workspaceOpt)) {
         const team = workspaceOpt.value;
+        const seatMode = team.antigravitySeatMode ?? "disabled";
         if (
           team.id !== parsed.teamId ||
           team.teamType !== "professional" ||
-          (team.antigravitySeatMode ?? "disabled") === "disabled" ||
+          seatMode === "disabled" ||
           config.teamHubOnly === true
         ) {
           return null;
         }
+        const candidates: Array<Readonly<Record<string, string>>> = [];
+        const fingerprintParts: Array<string> = [
+          team.id,
+          seatMode,
+          team.antigravityAuthMethod ?? "oauth-personal",
+          team.antigravityGcpProject ?? "",
+          team.antigravityGcpLocation ?? "",
+        ];
         const shared = yield* seatService
           .getSharedAuthStatus({ teamId: parsed.teamId })
           .pipe(Effect.orElseSucceed(() => null));
         if (shared?.connected === true) {
-          return { GEMINI_HOME: seatService.resolveSharedAntigravityHome(parsed.teamId) };
+          const sharedGen = yield* seatService
+            .getSharedAuthGeneration(parsed.teamId)
+            .pipe(Effect.orElseSucceed(() => 0));
+          candidates.push({ GEMINI_HOME: seatService.resolveSharedAntigravityHome(parsed.teamId) });
+          fingerprintParts.push(`shared:${sharedGen}`);
         }
-        if (team.antigravitySeatMode === "per_member") {
+        if (seatMode === "per_member") {
           const connectedMembers = yield* seatService
             .listConnectedMemberIds(parsed.teamId)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMemberId>));
-          for (const memberId of connectedMembers) {
+          for (const memberId of [...connectedMembers].sort()) {
             const memberAuth = yield* seatService
               .getMemberAuthStatus({ teamId: parsed.teamId, memberId })
               .pipe(Effect.orElseSucceed(() => null));
             if (memberAuth?.connected === true) {
-              return {
+              const memberGen = yield* seatService
+                .getMemberAuthGeneration(parsed.teamId, memberId)
+                .pipe(Effect.orElseSucceed(() => 0));
+              candidates.push({
                 GEMINI_HOME: seatService.resolveMemberAntigravityHome(parsed.teamId, memberId),
-              };
+              });
+              fingerprintParts.push(`member:${memberId}:${memberGen}`);
             }
           }
         }
-        return null;
+        return {
+          fingerprint: fingerprintParts.join("|"),
+          seatMode,
+          candidates,
+        };
       }
       const bindingOpt = yield* assetsRepo
         .getLocalBinding(parsed.teamId)
@@ -2686,12 +2713,29 @@ const make = Effect.gen(function* () {
       ) {
         return null;
       }
+      const binding = bindingOpt.value;
       const localConnected = yield* seatService
         .isLocalBindingAntigravityConnected(parsed.teamId)
         .pipe(Effect.orElseSucceed(() => false));
-      return localConnected
-        ? { GEMINI_HOME: seatService.resolveLocalBindingAntigravityHome(parsed.teamId) }
-        : null;
+      const localGen = yield* seatService
+        .getLocalBindingAuthGeneration(parsed.teamId)
+        .pipe(Effect.orElseSucceed(() => 0));
+      return {
+        fingerprint: [
+          "local",
+          binding.teamId,
+          binding.memberId ?? "",
+          binding.antigravitySeatMode,
+          binding.antigravityAuthMethod,
+          binding.antigravityGcpProject ?? "",
+          binding.antigravityGcpLocation ?? "",
+          localConnected ? `connected:${localGen}` : "disconnected",
+        ].join("|"),
+        seatMode: "per_member" as const,
+        candidates: localConnected
+          ? [{ GEMINI_HOME: seatService.resolveLocalBindingAntigravityHome(parsed.teamId) }]
+          : [],
+      };
     }),
 
     prepareForTurn: Effect.fn("TeamProviderManager.prepareForTurn")(function* (input) {

@@ -186,6 +186,24 @@ export function makeAntigravityAcpAdapterFlavor(
           ? sessionOverrideOpt.value.GEMINI_HOME.trim()
           : undefined;
       const effectiveProfileDirectory = overrideGeminiHome ?? profileDirectory;
+      const registeredSessionIds = new Set<string>();
+      const registerSessionProfile = (sessionId: string) => {
+        if (effectiveProfileDirectory !== undefined) {
+          registeredSessionIds.add(sessionId);
+          profileDirectoryBySessionId.set(sessionId, effectiveProfileDirectory);
+        }
+      };
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          for (const sessionId of registeredSessionIds) {
+            if (profileDirectoryBySessionId.get(sessionId) === effectiveProfileDirectory) {
+              profileDirectoryBySessionId.delete(sessionId);
+            }
+          }
+          registeredSessionIds.clear();
+        }),
+      );
       const profileMcpLogFile =
         effectiveProfileDirectory === undefined
           ? undefined
@@ -287,9 +305,7 @@ export function makeAntigravityAcpAdapterFlavor(
         start: () =>
           runtime.start().pipe(
             Effect.tap((started) => {
-              if (effectiveProfileDirectory !== undefined) {
-                profileDirectoryBySessionId.set(started.sessionId, effectiveProfileDirectory);
-              }
+              registerSessionProfile(started.sessionId);
               return (
                 options.onSessionStarted?.(started, input.cwd, {
                   resumed:
@@ -299,6 +315,30 @@ export function makeAntigravityAcpAdapterFlavor(
               );
             }),
           ),
+        newSession: (activationOptions) =>
+          runtime
+            .newSession(activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        loadSession: (sessionId, activationOptions) =>
+          runtime
+            .loadSession(sessionId, activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        resumeSession: (sessionId, activationOptions) =>
+          runtime
+            .resumeSession(sessionId, activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          runtime
+            .forkSession(sessionId, activationOptions, meta)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
       } satisfies typeof runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),

@@ -141,19 +141,6 @@ function AntigravitySeatAuthCard({
     }
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels active Antigravity OAuth polling on unmount
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      pollGenerationRef.current += 1;
-      if (pollTimerRef.current !== null) {
-        clearTimeout(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-    };
-  }, []);
-
   const reportError = (errorTitle: string, error: unknown) => {
     toastManager.add({
       type: "error",
@@ -197,10 +184,36 @@ function AntigravitySeatAuthCard({
     }
   });
 
+  const hydrateActiveFlow = useEffectEvent(async (generation: number) => {
+    if (!canAct || authStatus?.connected === true) return;
+    const status = await onPollStatus();
+    if (!mountedRef.current || pollGenerationRef.current !== generation || status === null) return;
+    if (isAntigravityFlowActive(status.status)) {
+      setLoginFlow(status);
+      void pollLoop(generation);
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates any active Antigravity OAuth flow on mount and cancels polling on unmount
+  useEffect(() => {
+    mountedRef.current = true;
+    const generation = pollGenerationRef.current;
+    void hydrateActiveFlow(generation);
+    return () => {
+      mountedRef.current = false;
+      pollGenerationRef.current += 1;
+      if (pollTimerRef.current !== null) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleStart = async () => {
     stopPolling();
     const generation = pollGenerationRef.current;
     setStarting(true);
+    setSubmitting(false);
     setResponseInput("");
     const status = await onStartLogin();
     if (!mountedRef.current || pollGenerationRef.current !== generation) return;
@@ -247,6 +260,8 @@ function AntigravitySeatAuthCard({
 
   const handleCancel = async () => {
     stopPolling();
+    setStarting(false);
+    setSubmitting(false);
     await onCancelLogin();
     if (mountedRef.current) {
       setLoginFlow(null);
@@ -392,7 +407,7 @@ function AntigravitySeatAuthCard({
                 onChange={(event) => setResponseInput(event.currentTarget.value)}
                 placeholder={
                   loginFlow.responseKind === "callbackUrl"
-                    ? "http://localhost:.../oauth2callback?code=...&state=..."
+                    ? "http://127.0.0.1:.../oauth2callback?code=...&state=..."
                     : gt`Paste authorization code`
                 }
                 disabled={submitting}

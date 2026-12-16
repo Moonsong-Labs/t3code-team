@@ -15,7 +15,6 @@ import {
   normalizeTeamPseudo,
   parseTeamJoinLink,
   PositiveInt,
-  resolveTeamCodexSeatMode,
   type EnvironmentId,
   type TeamInviteCreatedResult,
   type TeamRole,
@@ -1689,7 +1688,9 @@ export function TeamsSettings({
                   providers={teamState.providers}
                   singleAccountMode={teamState.singleAccountMode ?? false}
                   allowMemberCodexLogin={teamState.team.allowMemberCodexLogin === true}
-                  codexSeatMode={resolveTeamCodexSeatMode(teamState.team)}
+                  {...(teamState.team.codexSeatMode !== undefined
+                    ? { codexSeatMode: teamState.team.codexSeatMode }
+                    : {})}
                   myCodexAuth={teamState.myCodexAuth ?? null}
                   automationCodexAuth={teamState.automationCodexAuth ?? null}
                   antigravitySeatMode={teamState.team.antigravitySeatMode ?? "disabled"}

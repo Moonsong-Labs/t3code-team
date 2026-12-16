@@ -13,6 +13,7 @@ import {
   makeTeamProviderInstanceId,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolveTeamCodexSeatMode,
   type EnvironmentId,
   type ServerProvider,
   type TeamAntigravityAuthMethod,
@@ -250,6 +251,7 @@ export function TeamProvidersSettingsSection({
     };
   }, []);
 
+  const serverSupportsSharedCodex = codexSeatMode !== undefined;
   const effectiveCodexSeatMode: TeamCodexSeatMode =
     codexSeatMode ?? (allowMemberCodexLogin ? "per_member" : "disabled");
 
@@ -304,13 +306,24 @@ export function TeamProvidersSettingsSection({
     setTogglingMemberCodex(true);
     const result = await runSetAllowMemberCodexLogin({
       environmentId,
-      input: {
-        allowMemberCodexLogin: nextMode === "per_member",
-        codexSeatMode: nextMode,
-      },
+      input:
+        nextMode === "shared"
+          ? { codexSeatMode: "shared" }
+          : {
+              allowMemberCodexLogin: nextMode === "per_member",
+              ...(serverSupportsSharedCodex ? { codexSeatMode: nextMode } : {}),
+            },
     });
     setTogglingMemberCodex(false);
     if (result._tag === "Success") {
+      const appliedMode = resolveTeamCodexSeatMode(result.value);
+      if (appliedMode !== nextMode) {
+        reportError(
+          gt`Could not update Codex seat mode`,
+          new Error(gt`This server does not support the selected Codex seat mode.`),
+        );
+        return;
+      }
       if (nextMode === "disabled") {
         stopAutomationCodexLoginPolling();
         setAutomationCodexLoginFlow(null);
@@ -1010,7 +1023,8 @@ export function TeamProvidersSettingsSection({
                     <SelectItem value="disabled">
                       <T>Disabled</T>
                     </SelectItem>
-                    {singleAccountMode || effectiveCodexSeatMode === "shared" ? (
+                    {(serverSupportsSharedCodex && singleAccountMode) ||
+                    effectiveCodexSeatMode === "shared" ? (
                       <SelectItem value="shared">
                         <T>Shared seat for the whole team</T>
                       </SelectItem>
