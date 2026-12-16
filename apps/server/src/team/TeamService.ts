@@ -419,8 +419,45 @@ export interface TeamTurnInterruptEvent {
 
 export type TeamTurnInterruptHook = (event: TeamTurnInterruptEvent) => Effect.Effect<void>;
 
+export interface TeamGitHubShareChange {
+  readonly state: "disconnected" | "connected";
+  readonly sessionId: AuthSessionId;
+  readonly shareSeq?: number;
+  readonly fingerprint?: NonNullable<
+    TeamGitHubRepository.StoredMemberGitHubRecord["shareFingerprint"]
+  >;
+  readonly updatedAt: string;
+}
+
+function memberGitHubChange(
+  record: TeamGitHubRepository.StoredMemberGitHubRecord,
+  state: TeamGitHubShareChange["state"],
+): TeamGitHubCredentialChangeEvent {
+  return {
+    kind: "member",
+    teamId: record.teamId,
+    memberId: record.memberId,
+    ...(record.shareSessionId
+      ? {
+          share: {
+            state,
+            sessionId: record.shareSessionId,
+            ...(record.shareSeq !== undefined ? { shareSeq: record.shareSeq } : {}),
+            ...(record.shareFingerprint ? { fingerprint: record.shareFingerprint } : {}),
+            updatedAt: record.updatedAt,
+          },
+        }
+      : {}),
+  };
+}
+
 export type TeamGitHubCredentialChangeEvent =
-  | { readonly kind: "member"; readonly teamId: TeamId; readonly memberId: TeamMemberId }
+  | {
+      readonly kind: "member";
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly share?: TeamGitHubShareChange;
+    }
   | { readonly kind: "automation"; readonly teamId: TeamId }
   | {
       readonly kind: "environment";
@@ -15568,13 +15605,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.mapError(toInternalError),
           );
-        // Immediately invalidate prior active turn leases & recycle warm sessions on PAT rotation,
-        // then remove the superseded secret key after the DB commit has flipped to the new revision.
-        yield* notifyGitHubCredentialChanged({
-          kind: "member",
-          teamId: team.id,
-          memberId: actor.id,
-        });
+        yield* notifyGitHubCredentialChanged(memberGitHubChange(stored, "connected"));
         if (
           !singleAccountMode &&
           Option.isSome(existingOpt) &&
@@ -16560,11 +16591,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(githubRepositoryOption)) return;
     const records = yield* githubRepositoryOption.value.sessionDisconnected(sessionId);
     for (const record of records) {
-      yield* notifyGitHubCredentialChanged({
-        kind: "member",
-        teamId: record.teamId,
-        memberId: record.memberId,
-      });
+      // Suspend/revoke leases immediately after secret eviction (before waiting on the mutation lock)
+      // so concurrent renewals/lookups cannot observe an evicted secret against an unsuspended lease.
+      // Monotonic shareSeq prevents any out-of-order disconnect from affecting a newer share.
+      yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         record.teamId,
         record.memberId,

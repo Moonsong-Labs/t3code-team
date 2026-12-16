@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -873,6 +874,9 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
 });
 
 export interface StoredMemberGitHubRecord extends TeamGitHubIdentity {
+  readonly shareSessionId?: AuthSessionId;
+  readonly shareSeq?: number;
+  readonly shareFingerprint?: Redacted.Redacted<string>;
   readonly memberId: TeamMemberId;
   readonly teamId: TeamId;
   readonly secretKey: string;
@@ -1124,6 +1128,7 @@ const make = Effect.gen(function* () {
   const shares = new Map<AuthSessionId, StoredMemberGitHubRecord>();
   const ephemeralSecrets = new Map<string, StoredTeamGitHubSecret>();
   const secretSessions = new Map<string, AuthSessionId>();
+  let nextShareSeq = 0;
   const currentShare = (memberId: TeamMemberId) =>
     [...shares.values()].findLast((record) => record.memberId === memberId);
   const sql = yield* SqlClient.SqlClient;
@@ -1216,7 +1221,29 @@ const make = Effect.gen(function* () {
             ephemeralSecrets.delete(previous.secretKey);
             secretSessions.delete(previous.secretKey);
           }
-          const next = { ...record, ephemeral: true };
+          const secret = ephemeralSecrets.get(record.secretKey);
+          const canonicalApiBaseUrl = secret?.apiBaseUrl.trim().replace(/\/+$/, "");
+          const next = {
+            ...record,
+            ephemeral: true,
+            shareSessionId: sessionId,
+            shareSeq: ++nextShareSeq,
+            ...(secret?.authMethod === "pat"
+              ? {
+                  shareFingerprint: Redacted.make(
+                    NodeCrypto.createHash("sha256")
+                      .update(sessionId)
+                      .update("\0")
+                      .update(secret.authMethod)
+                      .update("\0")
+                      .update(canonicalApiBaseUrl ?? "")
+                      .update("\0")
+                      .update(secret.accessToken)
+                      .digest("hex"),
+                  ),
+                }
+              : {}),
+          };
           shares.delete(sessionId);
           shares.set(sessionId, next);
           return next;
