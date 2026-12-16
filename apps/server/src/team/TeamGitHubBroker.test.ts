@@ -569,10 +569,6 @@ describe("TeamGitHubBroker", () => {
           });
           const isHttp = /^https?:\/\//i.test(endpoint);
           const url = isHttp ? new URL("/v1/git-askpass", endpoint) : null;
-          let markSent!: () => void;
-          const sent = new Promise<void>((resolve) => {
-            markSent = resolve;
-          });
           const response = new Promise<{ status: number; body: string }>((resolve, reject) => {
             const req = NodeHttp.request(
               url !== null
@@ -609,14 +605,9 @@ describe("TeamGitHubBroker", () => {
               },
             );
             req.on("error", reject);
-            req.end(payload, () => {
-              setImmediate(() => setImmediate(markSent));
-            });
+            req.end(payload);
           });
-          return {
-            sent: Effect.promise(() => sent),
-            response,
-          };
+          return { response };
         };
         const turns = [input, { ...input, threadId: ThreadId.make("parallel-thread") }];
         for (const turn of turns) {
@@ -639,7 +630,7 @@ describe("TeamGitHubBroker", () => {
           `Password for '${fake.baseUrl}':`,
           threadId,
         );
-        yield* pendingAskpass.sent;
+        yield* broker.waitForReconnectWaiter(threadId);
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
         expect(yield* Fiber.join(renewing)).toBe(true);
@@ -661,7 +652,7 @@ describe("TeamGitHubBroker", () => {
           `Password for '${fake.baseUrl}':`,
           threadId,
         );
-        yield* pendingRevokedChannel.sent;
+        yield* broker.waitForReconnectWaiter(threadId);
         yield* broker.revokeSessionChannel(brokerSessionId);
         const revokedAskpass = yield* Effect.promise(() => pendingRevokedChannel.response);
         expect(revokedAskpass.status).toBe(403);
@@ -686,9 +677,9 @@ describe("TeamGitHubBroker", () => {
         const pendingDetached = postBrokerAskpass(
           detachEnv,
           `Password for '${fake.baseUrl}':`,
-          turns[1]!.threadId,
+          ThreadId.make("unrelated-outer-thread"),
         );
-        yield* pendingDetached.sent;
+        yield* broker.waitForReconnectWaiter(turns[1]!.threadId);
         yield* broker.detachThreadFromSessionChannel({
           providerSessionId: detachSessionId,
           threadId: turns[1]!.threadId,

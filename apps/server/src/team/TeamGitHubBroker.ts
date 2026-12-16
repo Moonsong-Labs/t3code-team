@@ -1582,6 +1582,7 @@ export class TeamGitHubBroker extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnId?: string | null;
     }) => Effect.Effect<boolean>;
+    readonly waitForReconnectWaiter: (threadId: ThreadId) => Effect.Effect<void>;
     readonly issueRemoteTurnLease: (
       input: IssueRemoteTurnLeaseInput,
     ) => Effect.Effect<TeamGitHubRemoteLeaseIssueResponse>;
@@ -1697,6 +1698,9 @@ const make = Effect.gen(function* () {
     );
   const mcpLeasedTurns = yield* Ref.make<ReadonlyMap<ThreadId, string>>(new Map());
   const activeTurnLeasesRef = yield* Ref.make<ReadonlyMap<string, ActiveTurnLease>>(new Map());
+  const disconnectedShareSeqBySession = new Map<AuthSessionId, number>();
+  const pendingReconnectWaiters = new Map<ThreadId, number>();
+  const reconnectWaiterSignals = new Map<ThreadId, Array<() => void>>();
   const remoteLeasesRef = yield* Ref.make<ReadonlyMap<string, IssuedRemoteTurnLease>>(new Map());
   const memberCredGenRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const automationCredGenRef = yield* Ref.make<number>(0);
@@ -2048,9 +2052,31 @@ const make = Effect.gen(function* () {
           : Math.min(deadline, lease.reconnect.deadline, lease.expiresAtMs);
       const remaining = deadline - (yield* Clock.currentTimeMillis);
       if (remaining <= 0) return null;
-      const resumed = yield* Deferred.await(lease.reconnect.ready).pipe(
-        Effect.timeout(remaining),
-        Effect.orElseSucceed(() => null),
+      const resumed = yield* Effect.suspend(() => {
+        pendingReconnectWaiters.set(
+          lease.threadId,
+          (pendingReconnectWaiters.get(lease.threadId) ?? 0) + 1,
+        );
+        const signals = reconnectWaiterSignals.get(lease.threadId);
+        if (signals !== undefined) {
+          reconnectWaiterSignals.delete(lease.threadId);
+          for (const notify of signals) notify();
+        }
+        return Deferred.await(lease.reconnect!.ready).pipe(
+          Effect.timeout(remaining),
+          Effect.orElseSucceed(() => null),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            const nextCount = (pendingReconnectWaiters.get(lease.threadId) ?? 1) - 1;
+            if (nextCount <= 0) {
+              pendingReconnectWaiters.delete(lease.threadId);
+            } else {
+              pendingReconnectWaiters.set(lease.threadId, nextCount);
+            }
+          }),
+        ),
       );
       const now = yield* Clock.currentTimeMillis;
       if (!resumed || resumed.expiresAtMs <= now) return null;
@@ -2186,8 +2212,7 @@ const make = Effect.gen(function* () {
             enforceDefaultEnvironmentAcl: true,
           });
           if (resolved !== null) {
-            if (!(yield* isLeaseStillLive(lease))) return null;
-            return resolved;
+            if (yield* isLeaseStillLive(lease)) return resolved;
           }
           const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(lease);
           if (nextCandidate === null) return null;
@@ -2245,6 +2270,7 @@ const make = Effect.gen(function* () {
     if (channel.mcpTurnId !== undefined) {
       const threadId = [...channel.attachedThreadIds][0];
       if (threadId === undefined || requestedThreadId !== threadId) return null;
+      if (!(yield* isChannelStillAuthorized(channel, threadId))) return null;
       const active = [...(yield* Ref.get(activeTurnLeasesRef)).values()].find(
         (lease) => lease.threadId === threadId,
       );
@@ -2305,6 +2331,7 @@ const make = Effect.gen(function* () {
     let currentCandidate: ActiveTurnLease | null = initialCandidate;
     let reconnectDeadline = initialCandidate.reconnect?.deadline;
     for (let attempt = 0; attempt < 3 && currentCandidate !== null; attempt++) {
+      if (!(yield* isChannelStillAuthorized(channel, currentCandidate.threadId))) return null;
       const matchedLease: ActiveTurnLease | null = yield* awaitShare(
         currentCandidate,
         reconnectDeadline,
@@ -2338,12 +2365,13 @@ const make = Effect.gen(function* () {
       if (resolved !== null) {
         if (
           !(yield* canUseScheduledMemberLease(matchedLease)) ||
-          !(yield* isLeaseStillLive(matchedLease)) ||
           !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
         ) {
           return null;
         }
-        return { ...resolved, threadId: matchedLease.threadId };
+        if (yield* isLeaseStillLive(matchedLease)) {
+          return { ...resolved, threadId: matchedLease.threadId };
+        }
       }
       const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(matchedLease);
       if (nextCandidate === null) return null;
@@ -2610,7 +2638,12 @@ const make = Effect.gen(function* () {
               rawBody.trim().length > 0 ? decodeAskpassRequest(rawBody) : Option.none();
             const prompt = Option.isSome(parsed) ? (parsed.value.prompt ?? "") : "";
             const requestedThreadId = Option.isSome(parsed) ? parsed.value.threadId : undefined;
-            if (requestedThreadId !== undefined) requestMeta.threadId = requestedThreadId;
+            if (
+              requestedThreadId !== undefined &&
+              channel.attachedThreadIds.has(requestedThreadId as ThreadId)
+            ) {
+              requestMeta.threadId = requestedThreadId;
+            }
             const parsedPrompt = parseGitAskpassPrompt(prompt);
             if (parsedPrompt === null) {
               writeJson(res, 403, { error: "askpass_prompt_rejected" });
@@ -2638,7 +2671,12 @@ const make = Effect.gen(function* () {
           const parsedGh =
             rawBody.trim().length > 0 ? decodeGhTokenRequest(rawBody) : Option.none();
           const requestedThreadId = Option.isSome(parsedGh) ? parsedGh.value.threadId : undefined;
-          if (requestedThreadId !== undefined) requestMeta.threadId = requestedThreadId;
+          if (
+            requestedThreadId !== undefined &&
+            channel.attachedThreadIds.has(requestedThreadId as ThreadId)
+          ) {
+            requestMeta.threadId = requestedThreadId;
+          }
           const resolved = await runBrokerEffect(
             resolveActiveCredentialForChannel(channel, requestedThreadId),
             { signal: abortController.signal },
@@ -2863,6 +2901,14 @@ const make = Effect.gen(function* () {
       return next;
     });
     const now = yield* Clock.currentTimeMillis;
+    if (share?.state === "disconnected" && share.shareSeq !== undefined) {
+      const prev = disconnectedShareSeqBySession.get(share.sessionId) ?? 0;
+      if (share.shareSeq > prev) disconnectedShareSeqBySession.set(share.sessionId, share.shareSeq);
+    }
+    const connectedAlreadyDisconnected =
+      share?.state === "connected" &&
+      share.shareSeq !== undefined &&
+      share.shareSeq <= (disconnectedShareSeqBySession.get(share.sessionId) ?? 0);
     const wake: Array<Effect.Effect<boolean>> = [];
     const removedLeases: Array<ActiveTurnLease> = [];
     const suspendedLeases: Array<ActiveTurnLease> = [];
@@ -2915,6 +2961,25 @@ const make = Effect.gen(function* () {
             !lease.scheduledMemberTask &&
             (!lease.reconnect || lease.reconnect.deadline > now)
           ) {
+            if (connectedAlreadyDisconnected) {
+              // Reverse out-of-order delivery: disconnected(seq) arrived before connected(seq).
+              // Keep existing reconnect wait or suspend without waking waiters against an evicted secret.
+              if (!lease.reconnect) {
+                const suspended: ActiveTurnLease = {
+                  ...lease,
+                  ...(share.shareSeq !== undefined ? { shareSeq: share.shareSeq } : {}),
+                  source: { ...lease.source, credentialUpdatedAt: share.updatedAt },
+                  reconnect: {
+                    deadline: now + SHARE_RECONNECT_MS,
+                    ready: Deferred.makeUnsafe<ActiveTurnLease | null>(),
+                  },
+                };
+                next.set(key, suspended);
+                suspendedLeases.push(suspended);
+                changed = true;
+              }
+              continue;
+            }
             const { reconnect, ...rest } = lease;
             const resumed: ActiveTurnLease = {
               ...rest,
@@ -3856,6 +3921,29 @@ const make = Effect.gen(function* () {
       return false;
     }),
 
+    waitForReconnectWaiter: Effect.fn("TeamGitHubBroker.waitForReconnectWaiter")(
+      function* (threadId) {
+        if ((pendingReconnectWaiters.get(threadId) ?? 0) > 0) return;
+        yield* Effect.callback<void>((resume) => {
+          if ((pendingReconnectWaiters.get(threadId) ?? 0) > 0) {
+            resume(Effect.void);
+            return;
+          }
+          const notify = () => resume(Effect.void);
+          const list = reconnectWaiterSignals.get(threadId) ?? [];
+          list.push(notify);
+          reconnectWaiterSignals.set(threadId, list);
+          return Effect.sync(() => {
+            const current = reconnectWaiterSignals.get(threadId);
+            if (current === undefined) return;
+            const idx = current.indexOf(notify);
+            if (idx >= 0) current.splice(idx, 1);
+            if (current.length === 0) reconnectWaiterSignals.delete(threadId);
+          });
+        });
+      },
+    ),
+
     issueRemoteTurnLease: Effect.fn("TeamGitHubBroker.issueRemoteTurnLease")(function* (input) {
       const leaseScope = { ...input, issuingSessionId: input.issuingSessionId ?? null };
       if (
@@ -3948,6 +4036,29 @@ const make = Effect.gen(function* () {
           expiresAt: null,
           identity: null,
         } satisfies TeamGitHubRemoteLeaseIssueResponse;
+      }
+      // Revalidate the captured member share after async authorization checks so a concurrent
+      // disconnect or rotation cannot leave a stale remote lease in remoteLeasesRef.
+      if (input.authorKind === "member" && input.authorMemberId !== null) {
+        const latestMemberCredOpt = yield* githubRepoOption.value
+          .getMemberCredential(input.authorMemberId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(latestMemberCredOpt) ||
+          latestMemberCredOpt.value.teamId !== input.teamId ||
+          latestMemberCredOpt.value.needsReconnect === true ||
+          latestMemberCredOpt.value.updatedAt !== credentialUpdatedAt ||
+          latestMemberCredOpt.value.shareSessionId !== shareSessionId ||
+          latestMemberCredOpt.value.shareSeq !== shareSeq
+        ) {
+          return {
+            hasCredential: false,
+            leaseId: null,
+            leaseToken: null,
+            expiresAt: null,
+            identity: null,
+          } satisfies TeamGitHubRemoteLeaseIssueResponse;
+        }
       }
 
       const nowMs = yield* Clock.currentTimeMillis;
