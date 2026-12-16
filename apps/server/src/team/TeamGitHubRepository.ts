@@ -875,6 +875,7 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
 
 export interface StoredMemberGitHubRecord extends TeamGitHubIdentity {
   readonly shareSessionId?: AuthSessionId;
+  readonly shareSeq?: number;
   readonly shareFingerprint?: Redacted.Redacted<string>;
   readonly memberId: TeamMemberId;
   readonly teamId: TeamId;
@@ -1127,6 +1128,7 @@ const make = Effect.gen(function* () {
   const shares = new Map<AuthSessionId, StoredMemberGitHubRecord>();
   const ephemeralSecrets = new Map<string, StoredTeamGitHubSecret>();
   const secretSessions = new Map<string, AuthSessionId>();
+  let nextShareSeq = 0;
   const currentShare = (memberId: TeamMemberId) =>
     [...shares.values()].findLast((record) => record.memberId === memberId);
   const sql = yield* SqlClient.SqlClient;
@@ -1220,11 +1222,12 @@ const make = Effect.gen(function* () {
             secretSessions.delete(previous.secretKey);
           }
           const secret = ephemeralSecrets.get(record.secretKey);
-          const normalizedApiBaseUrl = secret?.apiBaseUrl.trim().replace(/\/+$/, "").toLowerCase();
+          const canonicalApiBaseUrl = secret?.apiBaseUrl.trim().replace(/\/+$/, "");
           const next = {
             ...record,
             ephemeral: true,
             shareSessionId: sessionId,
+            shareSeq: ++nextShareSeq,
             ...(secret?.authMethod === "pat"
               ? {
                   shareFingerprint: Redacted.make(
@@ -1233,7 +1236,7 @@ const make = Effect.gen(function* () {
                       .update("\0")
                       .update(secret.authMethod)
                       .update("\0")
-                      .update(normalizedApiBaseUrl ?? "")
+                      .update(canonicalApiBaseUrl ?? "")
                       .update("\0")
                       .update(secret.accessToken)
                       .digest("hex"),

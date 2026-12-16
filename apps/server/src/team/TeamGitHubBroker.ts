@@ -1315,6 +1315,7 @@ type LocalTurnLeaseSource =
 
 interface ActiveTurnLease {
   readonly shareSessionId?: AuthSessionId;
+  readonly shareSeq?: number;
   readonly shareFingerprint?: Redacted.Redacted<string>;
   readonly reconnect?: {
     readonly deadline: number;
@@ -1352,6 +1353,8 @@ interface IssuedRemoteTurnLease {
   readonly authorKind: TeamGitHubTurnAuthorKind;
   readonly authorMemberId: TeamMemberId | null;
   readonly issuingSessionId: AuthSessionId | null;
+  readonly shareSessionId?: AuthSessionId;
+  readonly shareSeq?: number;
   readonly credentialUpdatedAt: string;
   readonly expiresAt: IsoDateTime;
   readonly expiresAtMs: number;
@@ -2088,6 +2091,32 @@ const make = Effect.gen(function* () {
     return current;
   });
 
+  const isLeaseStillLive = Effect.fnUntraced(function* (lease: ActiveTurnLease) {
+    const now = yield* Clock.currentTimeMillis;
+    const current = (yield* Ref.get(activeTurnLeasesRef)).get(
+      turnLeaseKey(lease.threadId, lease.turnId),
+    );
+    if (
+      current === undefined ||
+      current.revoked ||
+      current.reconnect !== undefined ||
+      current.expiresAtMs <= now ||
+      current.authorKind !== lease.authorKind ||
+      current.authorMemberId !== lease.authorMemberId ||
+      current.source.kind !== lease.source.kind
+    ) {
+      return false;
+    }
+    if (lease.source.kind === "local" && current.source.kind === "local") {
+      return (
+        current.source.teamId === lease.source.teamId &&
+        current.source.credentialUpdatedAt === lease.source.credentialUpdatedAt &&
+        current.shareSeq === lease.shareSeq
+      );
+    }
+    return true;
+  });
+
   const isChannelStillAuthorized = Effect.fnUntraced(function* (
     channel: SessionBrokerChannel,
     threadId: ThreadId,
@@ -2145,7 +2174,9 @@ const make = Effect.gen(function* () {
           );
           if (!lease || !(yield* canUseScheduledMemberLease(lease))) return null;
           if (lease.source.kind === "remote") {
-            return yield* resolveRemoteLeaseFromServer(lease);
+            const resolved = yield* resolveRemoteLeaseFromServer(lease);
+            if (resolved === null || !(yield* isLeaseStillLive(lease))) return null;
+            return resolved;
           }
           const resolved = yield* resolveLocalCredential({
             teamId: lease.source.teamId,
@@ -2154,7 +2185,10 @@ const make = Effect.gen(function* () {
             expectedUpdatedAt: lease.source.credentialUpdatedAt,
             enforceDefaultEnvironmentAcl: true,
           });
-          if (resolved !== null) return resolved;
+          if (resolved !== null) {
+            if (!(yield* isLeaseStillLive(lease))) return null;
+            return resolved;
+          }
           const nextCandidate: ActiveTurnLease | null = yield* findRetryableLocalLease(lease);
           if (nextCandidate === null) return null;
           if (reconnectDeadline === undefined && nextCandidate.reconnect) {
@@ -2275,12 +2309,19 @@ const make = Effect.gen(function* () {
         currentCandidate,
         reconnectDeadline,
       );
-      if (matchedLease === null || !(yield* canUseScheduledMemberLease(matchedLease))) return null;
+      if (
+        matchedLease === null ||
+        !(yield* canUseScheduledMemberLease(matchedLease)) ||
+        !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
+      ) {
+        return null;
+      }
       if (matchedLease.source.kind === "remote") {
         const resolved = yield* resolveRemoteLeaseFromServer(matchedLease);
         if (
           resolved === null ||
           !(yield* canUseScheduledMemberLease(matchedLease)) ||
+          !(yield* isLeaseStillLive(matchedLease)) ||
           !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
         ) {
           return null;
@@ -2297,6 +2338,7 @@ const make = Effect.gen(function* () {
       if (resolved !== null) {
         if (
           !(yield* canUseScheduledMemberLease(matchedLease)) ||
+          !(yield* isLeaseStillLive(matchedLease)) ||
           !(yield* isChannelStillAuthorized(channel, matchedLease.threadId))
         ) {
           return null;
@@ -2509,7 +2551,19 @@ const make = Effect.gen(function* () {
     const brokerContext = yield* Effect.context<never>();
     const runBrokerEffect = Effect.runPromiseWith(brokerContext);
     const activeSockets = new Set<NodeNet.Socket>();
-    const activeRequestControllers = new Set<AbortController>();
+    const activeRequestControllers = new Map<
+      AbortController,
+      { providerSessionId?: ProviderSessionId; threadId?: string }
+    >();
+    const abortChannelRequests = (providerSessionId: ProviderSessionId, threadId?: ThreadId) => {
+      for (const [controller, meta] of activeRequestControllers) {
+        if (meta.providerSessionId !== providerSessionId) continue;
+        if (threadId !== undefined && meta.threadId !== undefined && meta.threadId !== threadId) {
+          continue;
+        }
+        controller.abort();
+      }
+    };
     const server = NodeHttp.createServer((req, res) => {
       if (!isLocalBrokerHttpRequest(req, isUnixSocket)) {
         writeJson(res, 403, { error: "forbidden_non_local_request" });
@@ -2530,7 +2584,8 @@ const make = Effect.gen(function* () {
         return;
       }
       const abortController = new AbortController();
-      activeRequestControllers.add(abortController);
+      const requestMeta: { providerSessionId?: ProviderSessionId; threadId?: string } = {};
+      activeRequestControllers.set(abortController, requestMeta);
       const onResponseClose = () => {
         if (!res.writableEnded) abortController.abort();
       };
@@ -2549,11 +2604,13 @@ const make = Effect.gen(function* () {
             writeJson(res, 401, { error: "invalid_broker_token" });
             return;
           }
+          requestMeta.providerSessionId = channel.providerSessionId;
           if (pathname === "/v1/git-askpass") {
             const parsed =
               rawBody.trim().length > 0 ? decodeAskpassRequest(rawBody) : Option.none();
             const prompt = Option.isSome(parsed) ? (parsed.value.prompt ?? "") : "";
             const requestedThreadId = Option.isSome(parsed) ? parsed.value.threadId : undefined;
+            if (requestedThreadId !== undefined) requestMeta.threadId = requestedThreadId;
             const parsedPrompt = parseGitAskpassPrompt(prompt);
             if (parsedPrompt === null) {
               writeJson(res, 403, { error: "askpass_prompt_rejected" });
@@ -2581,6 +2638,7 @@ const make = Effect.gen(function* () {
           const parsedGh =
             rawBody.trim().length > 0 ? decodeGhTokenRequest(rawBody) : Option.none();
           const requestedThreadId = Option.isSome(parsedGh) ? parsedGh.value.threadId : undefined;
+          if (requestedThreadId !== undefined) requestMeta.threadId = requestedThreadId;
           const resolved = await runBrokerEffect(
             resolveActiveCredentialForChannel(channel, requestedThreadId),
             { signal: abortController.signal },
@@ -2603,8 +2661,12 @@ const make = Effect.gen(function* () {
           activeRequestControllers.delete(abortController);
         }
       })().catch(() => {
-        if (!abortController.signal.aborted && !res.headersSent) {
-          writeJson(res, 500, { error: "broker_internal_error" });
+        if (!res.headersSent) {
+          if (abortController.signal.aborted && !res.destroyed) {
+            writeJson(res, 403, { error: "no_active_turn_credential" });
+          } else if (!abortController.signal.aborted) {
+            writeJson(res, 500, { error: "broker_internal_error" });
+          }
         }
       });
     });
@@ -2620,7 +2682,7 @@ const make = Effect.gen(function* () {
         const leases = yield* Ref.get(activeTurnLeasesRef);
         yield* settleReconnects(leases.values());
         yield* Effect.promise(async () => {
-          for (const controller of activeRequestControllers) controller.abort();
+          for (const controller of activeRequestControllers.keys()) controller.abort();
           activeRequestControllers.clear();
           for (const socket of activeSockets) socket.destroy();
           activeSockets.clear();
@@ -2670,6 +2732,7 @@ const make = Effect.gen(function* () {
       ghRunsDir: owned.ghRunsDir,
       emptyGitConfigPath: owned.emptyGitConfigPath,
       sshGuardCommand: owned.sshGuardCommand,
+      abortChannelRequests,
     };
   });
 
@@ -2705,17 +2768,22 @@ const make = Effect.gen(function* () {
   const sweepGhRunDirs = Effect.fn("TeamGitHubBroker.sweepGhRunDirs")(function* (filter?: {
     readonly channelHashes?: ReadonlySet<string>;
     readonly threadHash?: string;
+    readonly threadHashes?: ReadonlySet<string>;
   }) {
     if (listener === null) return;
     yield* Effect.promise(async () => {
       const entries = await NodeFSP.readdir(listener.ghRunsDir).catch(() => [] as Array<string>);
       for (const entry of entries) {
         const match = /^run-([0-9a-f]{12})-([0-9a-f]{12})-(\d+)-/.exec(entry);
+        const threadMatched =
+          (filter?.threadHash === undefined || match?.[2] === filter.threadHash) &&
+          (filter?.threadHashes === undefined ||
+            (match !== null && filter.threadHashes.has(match[2]!)));
         const channelMatched =
           match !== null &&
           filter?.channelHashes !== undefined &&
           filter.channelHashes.has(match[1]!) &&
-          (filter.threadHash === undefined || match[2] === filter.threadHash);
+          threadMatched;
         const shouldRemove =
           match === null || channelMatched || !isPidAlive(Number.parseInt(match[3]!, 10));
         if (shouldRemove) {
@@ -2810,6 +2878,9 @@ const make = Effect.gen(function* () {
               lease.source.kind === "local" &&
               lease.shareSessionId !== undefined &&
               (lease.shareSessionId !== share.sessionId ||
+                (share.shareSeq !== undefined &&
+                  lease.shareSeq !== undefined &&
+                  lease.shareSeq !== share.shareSeq) ||
                 lease.source.credentialUpdatedAt !== share.updatedAt)
             ) {
               continue;
@@ -2845,8 +2916,9 @@ const make = Effect.gen(function* () {
             (!lease.reconnect || lease.reconnect.deadline > now)
           ) {
             const { reconnect, ...rest } = lease;
-            const resumed = {
+            const resumed: ActiveTurnLease = {
               ...rest,
+              ...(share.shareSeq !== undefined ? { shareSeq: share.shareSeq } : {}),
               source: { ...lease.source, credentialUpdatedAt: share.updatedAt },
             };
             next.set(key, resumed);
@@ -2862,39 +2934,60 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
-    if (share === undefined || removedLeases.length > 0 || suspendedLeases.length > 0) {
-      if (share === undefined || share.state !== "connected") {
-        yield* Ref.update(remoteLeasesRef, (current) => {
-          let changed = false;
-          const next = new Map(current);
-          for (const [leaseId, lease] of next) {
-            if (lease.authorKind === "member" && lease.authorMemberId === memberId) {
-              next.delete(leaseId);
-              changed = true;
+    yield* Effect.gen(function* () {
+      yield* Ref.update(remoteLeasesRef, (current) => {
+        let changed = false;
+        const next = new Map(current);
+        for (const [leaseId, lease] of next) {
+          if (lease.authorKind !== "member" || lease.authorMemberId !== memberId) continue;
+          if (share?.state === "disconnected") {
+            const sessionMatches =
+              lease.shareSessionId === undefined || lease.shareSessionId === share.sessionId;
+            const seqMatches =
+              share.shareSeq === undefined ||
+              lease.shareSeq === undefined ||
+              lease.shareSeq === share.shareSeq;
+            if (!sessionMatches || !seqMatches || lease.credentialUpdatedAt !== share.updatedAt) {
+              continue;
+            }
+          } else if (share?.state === "connected") {
+            if (
+              lease.credentialUpdatedAt === share.updatedAt &&
+              (share.shareSeq === undefined || lease.shareSeq === share.shareSeq)
+            ) {
+              continue;
             }
           }
-          return changed ? next : current;
+          next.delete(leaseId);
+          changed = true;
+        }
+        return changed ? next : current;
+      });
+      if (share === undefined || removedLeases.length > 0 || suspendedLeases.length > 0) {
+        const affectedLeases = [...removedLeases, ...suspendedLeases];
+        const affectedThreadIds = new Set(affectedLeases.map((lease) => lease.threadId));
+        const affectedSessionIds = new Set(
+          affectedLeases
+            .map((lease) => lease.providerSessionId)
+            .filter((id): id is ProviderSessionId => id !== null),
+        );
+        const channelHashes = yield* collectChannelHashes(
+          share === undefined
+            ? (channel) => channel.authorKind === "member" && channel.authorMemberId === memberId
+            : (channel) =>
+                channel.authorKind === "member" &&
+                channel.authorMemberId === memberId &&
+                (affectedSessionIds.has(channel.providerSessionId) ||
+                  [...channel.attachedThreadIds].some((id) => affectedThreadIds.has(id))),
+        );
+        yield* sweepGhRunDirs({
+          channelHashes,
+          ...(share !== undefined
+            ? { threadHashes: new Set([...affectedThreadIds].map(threadHashForId)) }
+            : {}),
         });
       }
-      const affectedLeases = [...removedLeases, ...suspendedLeases];
-      const affectedThreadIds = new Set(affectedLeases.map((lease) => lease.threadId));
-      const affectedSessionIds = new Set(
-        affectedLeases
-          .map((lease) => lease.providerSessionId)
-          .filter((id): id is ProviderSessionId => id !== null),
-      );
-      const channelHashes = yield* collectChannelHashes(
-        share === undefined
-          ? (channel) => channel.authorKind === "member" && channel.authorMemberId === memberId
-          : (channel) =>
-              channel.authorKind === "member" &&
-              channel.authorMemberId === memberId &&
-              (affectedSessionIds.has(channel.providerSessionId) ||
-                [...channel.attachedThreadIds].some((id) => affectedThreadIds.has(id))),
-      );
-      yield* sweepGhRunDirs({ channelHashes });
-    }
-    yield* Effect.all(wake, { discard: true });
+    }).pipe(Effect.ensuring(Effect.all(wake, { discard: true })));
     if (removedLeases.length > 0) {
       yield* Effect.forEach(removedLeases, revokeRemoteLeaseBestEffort, { discard: true });
     }
@@ -3373,6 +3466,7 @@ const make = Effect.gen(function* () {
           }
           return changed ? next : current;
         });
+        listener?.abortChannelRequests(input.providerSessionId, input.threadId);
       },
     ),
 
@@ -3391,6 +3485,7 @@ const make = Effect.gen(function* () {
           }
           return changed ? next : current;
         });
+        listener?.abortChannelRequests(providerSessionId);
         const removedLeases: Array<ActiveTurnLease> = [];
         yield* Ref.update(activeTurnLeasesRef, (current) => {
           let changed = false;
@@ -3426,6 +3521,7 @@ const make = Effect.gen(function* () {
       const teamId = workspaceOpt.value.id;
 
       let shareSessionId: AuthSessionId | undefined;
+      let shareSeq: number | undefined;
       let shareFingerprint: Redacted.Redacted<string> | undefined;
       let credentialUpdatedAt: string | null = null;
       if (Option.isSome(githubRepoOption)) {
@@ -3464,6 +3560,7 @@ const make = Effect.gen(function* () {
               : null;
           if (credentialUpdatedAt && Option.isSome(memberCredOpt)) {
             shareSessionId = memberCredOpt.value.shareSessionId;
+            shareSeq = memberCredOpt.value.shareSeq;
             shareFingerprint = memberCredOpt.value.shareFingerprint;
           }
         }
@@ -3481,6 +3578,7 @@ const make = Effect.gen(function* () {
       const ttlMs = Math.max(1_000, input.ttlMs ?? DEFAULT_TURN_LEASE_TTL_MS);
       const lease: ActiveTurnLease = {
         ...(shareSessionId ? { shareSessionId } : {}),
+        ...(shareSeq !== undefined ? { shareSeq } : {}),
         ...(shareFingerprint ? { shareFingerprint } : {}),
         ...(input.scheduledTaskId !== undefined && leaseVersion !== null
           ? { scheduledMemberTask: { id: input.scheduledTaskId, leaseVersion } }
@@ -3776,6 +3874,8 @@ const make = Effect.gen(function* () {
 
       let identity: TeamGitHubIdentity | null = null;
       let credentialUpdatedAt: string | null = null;
+      let shareSessionId: AuthSessionId | undefined;
+      let shareSeq: number | undefined;
       if (input.authorKind === "team_automation") {
         const autoOpt = yield* githubRepoOption.value
           .getAutomationCredential(input.teamId)
@@ -3831,6 +3931,8 @@ const make = Effect.gen(function* () {
         ) {
           identity = TeamGitHubRepository.stripMemberGitHubSecretKey(memberCredOpt.value);
           credentialUpdatedAt = memberCredOpt.value.updatedAt;
+          shareSessionId = memberCredOpt.value.shareSessionId;
+          shareSeq = memberCredOpt.value.shareSeq;
         }
       }
 
@@ -3878,6 +3980,8 @@ const make = Effect.gen(function* () {
         authorKind: input.authorKind,
         authorMemberId: input.authorMemberId,
         issuingSessionId: input.issuingSessionId ?? null,
+        ...(shareSessionId ? { shareSessionId } : {}),
+        ...(shareSeq !== undefined ? { shareSeq } : {}),
         credentialUpdatedAt,
         expiresAt,
         expiresAtMs,

@@ -422,6 +422,7 @@ export type TeamTurnInterruptHook = (event: TeamTurnInterruptEvent) => Effect.Ef
 export interface TeamGitHubShareChange {
   readonly state: "disconnected" | "connected";
   readonly sessionId: AuthSessionId;
+  readonly shareSeq?: number;
   readonly fingerprint?: NonNullable<
     TeamGitHubRepository.StoredMemberGitHubRecord["shareFingerprint"]
   >;
@@ -441,6 +442,7 @@ function memberGitHubChange(
           share: {
             state,
             sessionId: record.shareSessionId,
+            ...(record.shareSeq !== undefined ? { shareSeq: record.shareSeq } : {}),
             ...(record.shareFingerprint ? { fingerprint: record.shareFingerprint } : {}),
             updatedAt: record.updatedAt,
           },
@@ -16589,6 +16591,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(githubRepositoryOption)) return;
     const records = yield* githubRepositoryOption.value.sessionDisconnected(sessionId);
     for (const record of records) {
+      // Suspend/revoke leases immediately after secret eviction (before waiting on the mutation lock)
+      // so concurrent renewals/lookups cannot observe an evicted secret against an unsuspended lease.
+      // Monotonic shareSeq prevents any out-of-order disconnect from affecting a newer share.
+      yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         record.teamId,
         record.memberId,
@@ -16596,12 +16602,6 @@ const make = Effect.gen(function* () {
           const remaining = yield* githubRepositoryOption.value
             .getMemberCredential(record.memberId)
             .pipe(Effect.orElseSucceed(() => Option.none()));
-          // Skip stale disconnect notifications if this same session already reconnected and shared a newer credential.
-          const supersededBySameSession =
-            Option.isSome(remaining) && remaining.value.shareSessionId === sessionId;
-          if (!supersededBySameSession) {
-            yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
-          }
           yield* publishMemberGitHubIdentityUpdate({
             memberId: record.memberId,
             identity: Option.isSome(remaining)

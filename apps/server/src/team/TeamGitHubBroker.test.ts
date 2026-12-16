@@ -556,6 +556,68 @@ describe("TeamGitHubBroker", () => {
           { ...process.env },
           brokerOverride,
         );
+        const postBrokerAskpass = (
+          env: NodeJS.ProcessEnv,
+          prompt: string,
+          requestedThreadId?: ThreadId,
+        ) => {
+          const endpoint = env.T3_TEAM_GH_BROKER_ENDPOINT!;
+          const token = env.T3_TEAM_GH_BROKER_TOKEN!;
+          const payload = JSON.stringify({
+            prompt,
+            ...(requestedThreadId !== undefined ? { threadId: requestedThreadId } : {}),
+          });
+          const isHttp = /^https?:\/\//i.test(endpoint);
+          const url = isHttp ? new URL("/v1/git-askpass", endpoint) : null;
+          let markSent!: () => void;
+          const sent = new Promise<void>((resolve) => {
+            markSent = resolve;
+          });
+          const response = new Promise<{ status: number; body: string }>((resolve, reject) => {
+            const req = NodeHttp.request(
+              url !== null
+                ? {
+                    hostname: url.hostname,
+                    port: url.port,
+                    path: url.pathname,
+                    method: "POST",
+                    headers: {
+                      authorization: `Bearer ${token}`,
+                      "content-type": "application/json",
+                      "content-length": Buffer.byteLength(payload),
+                    },
+                  }
+                : {
+                    socketPath: endpoint,
+                    path: "/v1/git-askpass",
+                    method: "POST",
+                    headers: {
+                      authorization: `Bearer ${token}`,
+                      "content-type": "application/json",
+                      "content-length": Buffer.byteLength(payload),
+                    },
+                  },
+              (res) => {
+                const chunks: Array<Buffer> = [];
+                res.on("data", (chunk: Buffer) => chunks.push(chunk));
+                res.on("end", () =>
+                  resolve({
+                    status: res.statusCode ?? 0,
+                    body: Buffer.concat(chunks).toString("utf8"),
+                  }),
+                );
+              },
+            );
+            req.on("error", reject);
+            req.end(payload, () => {
+              setImmediate(() => setImmediate(markSent));
+            });
+          });
+          return {
+            sent: Effect.promise(() => sent),
+            response,
+          };
+        };
         const turns = [input, { ...input, threadId: ThreadId.make("parallel-thread") }];
         for (const turn of turns) {
           yield* broker.activateLocalTurnLease({
@@ -572,39 +634,69 @@ describe("TeamGitHubBroker", () => {
         const renewing = yield* broker
           .renewTurnLease({ threadId, turnId: activeRunId })
           .pipe(Effect.forkChild({ startImmediately: true }));
-        const pendingAskpass = yield* runHelper(
-          brokerEnv.GIT_ASKPASS!,
-          [`Password for '${fake.baseUrl}':`],
+        const pendingAskpass = postBrokerAskpass(
           brokerEnv,
-        ).pipe(Effect.forkChild({ startImmediately: true }));
+          `Password for '${fake.baseUrl}':`,
+          threadId,
+        );
+        yield* pendingAskpass.sent;
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
         expect(yield* Fiber.join(renewing)).toBe(true);
         expect((yield* Fiber.join(pending))?.token).toBe("PAT_ALICE");
-        const resumedAskpass = yield* Fiber.join(pendingAskpass);
-        expect(resumedAskpass.status).toBe(0);
-        expect(resumedAskpass.stdout.trim()).toBe("PAT_ALICE");
+        const resumedAskpass = yield* Effect.promise(() => pendingAskpass.response);
+        expect(resumedAskpass.status).toBe(200);
+        expect(JSON.parse(resumedAskpass.body)).toEqual({ value: "PAT_ALICE" });
         for (const turn of turns) {
           expect((yield* broker.resolveMcpCredential(turn))?.token).toBe("PAT_ALICE");
           expect(
             yield* broker.renewTurnLease({ threadId: turn.threadId, turnId: activeRunId }),
           ).toBe(true);
         }
-        // Revoking the broker channel while an HTTP request is waiting denies it immediately.
+        // Revoking the broker channel while an HTTP request is parked in awaitShare denies it
+        // immediately (before reconnect).
         yield* teams.memberSocketDisconnected(session.sessionId);
-        const pendingRevokedChannel = yield* runHelper(
-          brokerEnv.GIT_ASKPASS!,
-          [`Password for '${fake.baseUrl}':`],
+        const pendingRevokedChannel = postBrokerAskpass(
           brokerEnv,
-        ).pipe(Effect.forkChild({ startImmediately: true }));
+          `Password for '${fake.baseUrl}':`,
+          threadId,
+        );
+        yield* pendingRevokedChannel.sent;
         yield* broker.revokeSessionChannel(brokerSessionId);
+        const revokedAskpass = yield* Effect.promise(() => pendingRevokedChannel.response);
+        expect(revokedAskpass.status).toBe(403);
         yield* teams.memberSocketConnected(session.sessionId);
         yield* share();
-        const revokedAskpass = yield* Fiber.join(pendingRevokedChannel);
-        expect(revokedAskpass.status).not.toBe(0);
-        expect(revokedAskpass.stdout).toBe("");
         expect(yield* broker.resolveMcpCredential(input)).toBeNull();
         expect((yield* broker.resolveMcpCredential(turns[1]!))?.token).toBe("PAT_ALICE");
+        // Detaching a thread from a channel while an HTTP request is parked on a providerSessionId: null
+        // lease aborts and denies the request immediately (before reconnect).
+        const detachSessionId = ProviderSessionId.make(`ps-detach-${teamType}`);
+        const detachOverride = yield* broker.prepareSessionEnvironment({
+          providerSessionId: detachSessionId,
+          threadId: turns[1]!.threadId,
+          authorKind: "member",
+          authorMemberId: owner.id,
+        });
+        const detachEnv = applyProviderSessionEnvironmentOverride(
+          { ...process.env },
+          detachOverride,
+        );
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        const pendingDetached = postBrokerAskpass(
+          detachEnv,
+          `Password for '${fake.baseUrl}':`,
+          turns[1]!.threadId,
+        );
+        yield* pendingDetached.sent;
+        yield* broker.detachThreadFromSessionChannel({
+          providerSessionId: detachSessionId,
+          threadId: turns[1]!.threadId,
+        });
+        const detachedAskpass = yield* Effect.promise(() => pendingDetached.response);
+        expect(detachedAskpass.status).toBe(403);
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
         // Explicit disconnectMyGitHub wakes pending callers immediately with null.
         yield* broker.activateLocalTurnLease({
           ...input,
