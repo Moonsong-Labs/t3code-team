@@ -73,6 +73,7 @@ export interface StoredLocalTeamBinding {
   readonly teamType: "personal" | "professional";
   readonly teamName: string;
   readonly teamServerUrl: string;
+  readonly memberId: TeamMemberId | null;
   readonly tokenSecretKey: string | null;
   readonly allowMemberCodexLogin: boolean;
   readonly codexSeatMode: "disabled" | "shared" | "per_member";
@@ -164,6 +165,7 @@ interface LocalBindingRow {
   readonly team_id: string;
   readonly team_name: string;
   readonly team_server_url: string;
+  readonly member_id?: string | null;
   readonly token_secret_key: string | null;
   readonly allow_member_codex_login: number;
   readonly codex_seat_mode?: "disabled" | "shared" | "per_member" | null;
@@ -269,6 +271,7 @@ const mapLocalBindingRow = (row: LocalBindingRow): StoredLocalTeamBinding => {
     teamName: row.team_name,
     teamType: row.team_type,
     teamServerUrl: row.team_server_url,
+    memberId: row.member_id ? TeamMemberId.make(row.member_id) : null,
     tokenSecretKey: row.token_secret_key,
     allowMemberCodexLogin: codexSeatMode === "per_member",
     codexSeatMode,
@@ -467,6 +470,7 @@ export class TeamAssetsRepository extends Context.Service<
       readonly teamType: "personal" | "professional";
       readonly teamName: string;
       readonly teamServerUrl: string;
+      readonly memberId?: TeamMemberId | null;
       readonly tokenSecretKey: string | null;
       readonly allowMemberCodexLogin?: boolean;
       readonly codexSeatMode?: "disabled" | "shared" | "per_member";
@@ -1061,7 +1065,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "listLocalBindings",
         sql<LocalBindingRow>`
-          SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
+          SELECT team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                  allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                  antigravity_gcp_project, antigravity_gcp_location,
                  providers_json, projects_json, skills_json,
@@ -1077,7 +1081,7 @@ const make = Effect.gen(function* () {
       const rows = yield* runSql(
         "getLocalBinding",
         sql<LocalBindingRow>`
-          SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
+          SELECT team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                  allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                  antigravity_gcp_project, antigravity_gcp_location,
                  providers_json, projects_json, skills_json,
@@ -1098,7 +1102,7 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const existing = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                      allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                      antigravity_gcp_project, antigravity_gcp_location,
                      providers_json, projects_json, skills_json,
@@ -1117,6 +1121,8 @@ const make = Effect.gen(function* () {
                 ? encodeJsonUnknown(input.preprompts)
                 : (prev?.preprompts_json ?? "[]");
             const assetsRevision = input.assetsRevision ?? prev?.assets_revision ?? 0;
+            const memberId =
+              input.memberId !== undefined ? input.memberId : (prev?.member_id ?? null);
             const tokenSecretKey = input.tokenSecretKey ?? prev?.token_secret_key ?? null;
             const codexSeatMode =
               input.teamType === "personal"
@@ -1146,7 +1152,7 @@ const make = Effect.gen(function* () {
                 : (prev?.antigravity_gcp_location ?? null);
             yield* sql`
               INSERT INTO team_local_bindings (
-                team_id, team_name, team_type, team_server_url, token_secret_key,
+                team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                 allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                 antigravity_gcp_project, antigravity_gcp_location,
                 providers_json, projects_json, skills_json,
@@ -1157,6 +1163,7 @@ const make = Effect.gen(function* () {
                 ${input.teamName},
                 ${input.teamType},
                 ${input.teamServerUrl},
+                ${memberId},
                 ${tokenSecretKey},
                 ${allowMemberCodexLogin},
                 ${codexSeatMode},
@@ -1175,6 +1182,7 @@ const make = Effect.gen(function* () {
                 team_name = excluded.team_name,
                 team_type = excluded.team_type,
                 team_server_url = excluded.team_server_url,
+                member_id = excluded.member_id,
                 token_secret_key = excluded.token_secret_key,
                 allow_member_codex_login = excluded.allow_member_codex_login,
                 codex_seat_mode = excluded.codex_seat_mode,
@@ -1190,7 +1198,7 @@ const make = Effect.gen(function* () {
                 updated_at = excluded.updated_at
             `;
             const rows = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                      allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                      antigravity_gcp_project, antigravity_gcp_location,
                      providers_json, projects_json, skills_json,
@@ -1229,7 +1237,7 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const rows = yield* sql<LocalBindingRow>`
-              SELECT team_id, team_name, team_type, team_server_url, token_secret_key,
+              SELECT team_id, team_name, team_type, team_server_url, member_id, token_secret_key,
                      allow_member_codex_login, codex_seat_mode, antigravity_seat_mode, antigravity_auth_method,
                      antigravity_gcp_project, antigravity_gcp_location,
                      providers_json, projects_json, skills_json,

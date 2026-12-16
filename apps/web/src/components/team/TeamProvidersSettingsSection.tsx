@@ -1010,9 +1010,11 @@ export function TeamProvidersSettingsSection({
                     <SelectItem value="disabled">
                       <T>Disabled</T>
                     </SelectItem>
-                    <SelectItem value="shared">
-                      <T>Shared seat for the whole team</T>
-                    </SelectItem>
+                    {singleAccountMode || effectiveCodexSeatMode === "shared" ? (
+                      <SelectItem value="shared">
+                        <T>Shared seat for the whole team</T>
+                      </SelectItem>
+                    ) : null}
                     <SelectItem value="per_member">
                       <T>Seat per team member</T>
                     </SelectItem>
@@ -1034,7 +1036,7 @@ export function TeamProvidersSettingsSection({
             ) : null}
 
             {effectiveCodexSeatMode !== "disabled" &&
-            (singleAccountMode || (effectiveCodexSeatMode === "shared" && canManage)) &&
+            singleAccountMode &&
             currentMember !== null &&
             currentMember.status === "active" ? (
               <div

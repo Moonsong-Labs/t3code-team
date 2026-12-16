@@ -415,13 +415,16 @@ const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCaller
     if (Option.isNone(workspaceOpt) || workspaceOpt.value.id !== teamId) return false;
     const codexSeatMode = resolveTeamCodexSeatMode(workspaceOpt.value);
     if (codexSeatMode === "disabled") return false;
+    const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(callerOpt)) return false;
     if (codexSeatMode === "shared") {
+      if (callerOpt.value.teamAutomation === null && callerOpt.value.memberId === null) {
+        return false;
+      }
       return yield* codexOpt.value
         .isAutomationCodexConnected(teamId)
         .pipe(Effect.orElseSucceed(() => false));
     }
-    const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(callerOpt)) return false;
     if (callerOpt.value.teamAutomation !== null) {
       return yield* codexOpt.value
         .isAutomationCodexConnected(teamId)
@@ -486,14 +489,17 @@ const canTeamMcpCallerUseAntigravitySeat = Effect.fn(
   if (Option.isNone(workspaceOpt) || workspaceOpt.value.id !== teamId) return false;
   const seatMode = workspaceOpt.value.antigravitySeatMode ?? "disabled";
   if (seatMode === "disabled") return false;
+  const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isNone(callerOpt)) return false;
   if (seatMode === "shared") {
+    if (callerOpt.value.teamAutomation === null && callerOpt.value.memberId === null) {
+      return false;
+    }
     const shared = yield* seatOpt.value
       .getSharedAuthStatus({ teamId })
       .pipe(Effect.orElseSucceed(() => null));
     return shared?.connected === true;
   }
-  const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
-  if (Option.isNone(callerOpt)) return false;
   if (callerOpt.value.teamAutomation !== null) {
     const shared = yield* seatOpt.value
       .getSharedAuthStatus({ teamId })

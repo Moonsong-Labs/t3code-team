@@ -213,6 +213,8 @@ function AntigravitySeatAuthCard({
         setLoginFlow(null);
         onConnected?.();
         toastManager.add({ type: "success", title: connectedToastTitle });
+      } else if (status.status === "failed" && status.error) {
+        reportError(gt`Antigravity sign-in failed`, new Error(status.error));
       }
     }
   };
@@ -407,6 +409,20 @@ function AntigravitySeatAuthCard({
               <T>Submit</T>
             </Button>
           </form>
+        </div>
+      ) : canAct && isPending ? (
+        <div
+          className="flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/30 p-2.5 text-xs text-muted-foreground"
+          data-testid={`${testId}-oauth-progress`}
+        >
+          <Spinner className="size-3" />
+          <span>
+            {loginFlow?.status === "verifying" ? (
+              <T>Verifying Google sign-in…</T>
+            ) : (
+              <T>Starting Google sign-in…</T>
+            )}
+          </span>
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">{description}</p>
@@ -687,11 +703,24 @@ export function TeamAntigravitySeatSection({
       );
       return;
     }
+    const authSettingsChanged =
+      antigravitySeatMode !== "disabled" &&
+      (draftAuthMethod !== antigravityAuthMethod ||
+        normalizedDraftProject !== (antigravityGcpProject ?? null) ||
+        normalizedDraftLocation !== (antigravityGcpLocation ?? null));
     if (draftMode === "disabled" && antigravitySeatMode !== "disabled") {
       const confirmed = await confirmTeamDestructiveAction(
         [
           gt`Disable Google Antigravity team seats?`,
           gt`All stored Antigravity credentials on this Team Server will be signed out and deleted immediately.`,
+        ].join("\n"),
+      );
+      if (!confirmed) return;
+    } else if (authSettingsChanged) {
+      const confirmed = await confirmTeamDestructiveAction(
+        [
+          gt`Change Google Antigravity account settings?`,
+          gt`All stored Antigravity credentials on this Team Server and local devices will be signed out and deleted immediately.`,
         ].join("\n"),
       );
       if (!confirmed) return;
@@ -729,7 +758,7 @@ export function TeamAntigravitySeatSection({
   };
 
   const isActiveMember = currentMember !== null && currentMember.status === "active";
-  const showSharedCard = antigravitySeatMode === "shared" && isActiveMember;
+  const showSharedCard = antigravitySeatMode === "shared" && singleAccountMode && isActiveMember;
   const showPerMemberServerCard =
     antigravitySeatMode === "per_member" && singleAccountMode && isActiveMember;
   const showPerMemberLocalCard =
@@ -781,7 +810,9 @@ export function TeamAntigravitySeatSection({
                   </SelectTrigger>
                   <SelectPopup>
                     <SelectItem value="disabled">{formatSeatModeLabel("disabled", gt)}</SelectItem>
-                    <SelectItem value="shared">{formatSeatModeLabel("shared", gt)}</SelectItem>
+                    {singleAccountMode || antigravitySeatMode === "shared" ? (
+                      <SelectItem value="shared">{formatSeatModeLabel("shared", gt)}</SelectItem>
+                    ) : null}
                     <SelectItem value="per_member">
                       {formatSeatModeLabel("per_member", gt)}
                     </SelectItem>

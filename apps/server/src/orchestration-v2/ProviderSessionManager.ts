@@ -429,6 +429,10 @@ interface LiveSessionEntry {
   readonly remoteGitHubIdentityKey: string | null;
   /** Tracks per-principal Codex auth generation so disconnects and account switches never reuse warm processes. */
   readonly memberCodexAuthGeneration: number | null;
+  /** Tracks per-principal Antigravity seat auth generation so disconnects and account switches never reuse warm processes. */
+  readonly antigravitySeatAuthGeneration: number | null;
+  /** True when this session's Codex or Antigravity home points to the team-wide shared/automation profile. */
+  readonly usesSharedTeamSeatProfile: boolean;
   readonly supportsMultipleProviderThreads: boolean;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -3775,9 +3779,10 @@ export const layerWithOptions = (
                 }
                 const matchesPrincipal =
                   event.memberId === "*" ||
-                  event.memberId === null ||
-                  entry.ownerActingMemberId === event.memberId ||
-                  [...entry.actingMemberIdByThread.values()].includes(event.memberId);
+                  (event.memberId === null && entry.usesSharedTeamSeatProfile) ||
+                  (event.memberId !== null &&
+                    (entry.ownerActingMemberId === event.memberId ||
+                      [...entry.actingMemberIdByThread.values()].includes(event.memberId)));
                 if (matchesPrincipal) {
                   matchingIds.push(entry.runtime.providerSessionId);
                 }
@@ -3809,9 +3814,10 @@ export const layerWithOptions = (
                 }
                 const matchesPrincipal =
                   event.memberId === "*" ||
-                  event.memberId === null ||
-                  entry.ownerActingMemberId === event.memberId ||
-                  [...entry.actingMemberIdByThread.values()].includes(event.memberId);
+                  (event.memberId === null && entry.usesSharedTeamSeatProfile) ||
+                  (event.memberId !== null &&
+                    (entry.ownerActingMemberId === event.memberId ||
+                      [...entry.actingMemberIdByThread.values()].includes(event.memberId)));
                 if (matchesPrincipal) {
                   matchingIds.push(entry.runtime.providerSessionId);
                 }
@@ -4146,6 +4152,57 @@ export const layerWithOptions = (
                   existingAfterCwdCheck = undefined;
                 }
               }
+              if (existingAfterCwdCheck !== undefined && isAntigravitySeatSession) {
+                if (Option.isNone(teamProviderManagerOption)) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Team Antigravity seat authorization service unavailable; closing session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause:
+                      "Team Antigravity seat authorization service is unavailable on this server.",
+                  });
+                }
+                const recheckResult = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveAntigravitySeatSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (recheckResult._tag === "Failure") {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Antigravity seat credentials revoked or disconnected; closing warm session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause: recheckResult.failure,
+                  });
+                }
+                const liveAntigravityGen =
+                  yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                if (liveAntigravityGen !== existingAfterCwdCheck.antigravitySeatAuthGeneration) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail: "Antigravity seat account changed; recycling warm provider session.",
+                    preserveTeamEphemeralTokens: true,
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  existingAfterCwdCheck = undefined;
+                }
+              }
               if (existingAfterCwdCheck !== undefined) {
                 const existing = existingAfterCwdCheck;
                 yield* checkDriver(target, existing.runtime.driver);
@@ -4277,14 +4334,6 @@ export const layerWithOptions = (
                         ),
                       )
                     : null;
-              const antigravitySeatAuthGeneration =
-                isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)
-                  ? yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
-                      virtualInstanceId: input.modelSelection.instanceId,
-                      actingMemberId: input.actingMemberId ?? null,
-                      ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
-                    })
-                  : null;
               const antigravitySeatSessionEnv =
                 isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)
                   ? yield* teamProviderManagerOption.value
@@ -4344,6 +4393,20 @@ export const layerWithOptions = (
                         ),
                       )
                     : null;
+              const antigravitySeatAuthGeneration =
+                isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
+                      virtualInstanceId: input.modelSelection.instanceId,
+                      actingMemberId: input.actingMemberId ?? null,
+                      ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                    })
+                  : null;
+              const usesSharedTeamSeatProfile =
+                nextAutomationKey !== null ||
+                (memberCodexSessionEnv?.CODEX_HOME?.includes("team-automation-profiles") ??
+                  false) ||
+                (antigravitySeatSessionEnv?.GEMINI_HOME?.includes("team-automation-profiles") ??
+                  false);
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
@@ -4521,6 +4584,8 @@ export const layerWithOptions = (
                 openedCwd: cwd,
                 remoteGitHubIdentityKey: nextRemoteIdentityKey,
                 memberCodexAuthGeneration,
+                antigravitySeatAuthGeneration,
+                usesSharedTeamSeatProfile,
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,

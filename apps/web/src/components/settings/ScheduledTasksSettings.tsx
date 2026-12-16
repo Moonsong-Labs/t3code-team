@@ -1984,17 +1984,19 @@ function ScheduledTaskEditorForm({
   const codexSeatMode = teamState?.team ? resolveTeamCodexSeatMode(teamState.team) : "disabled";
   const allowTeamScheduledCodex =
     codexSeatMode !== "disabled" &&
+    singleAccountMode &&
     rpcEnvironmentId === environmentId &&
     (ownerKind === "team" || codexSeatMode === "shared"
       ? teamState?.automationCodexAuth?.connected === true
-      : singleAccountMode && teamState?.myCodexAuth?.connected === true);
+      : teamState?.myCodexAuth?.connected === true);
   const antigravitySeatMode = teamState?.team?.antigravitySeatMode ?? "disabled";
   const allowTeamScheduledAntigravity =
     antigravitySeatMode !== "disabled" &&
+    singleAccountMode &&
     rpcEnvironmentId === environmentId &&
     (ownerKind === "team" || antigravitySeatMode === "shared"
       ? teamState?.sharedAntigravityAuth?.connected === true
-      : singleAccountMode && teamState?.myAntigravityAuth?.connected === true);
+      : teamState?.myAntigravityAuth?.connected === true);
   const providers =
     teamId && (singleAccountMode || ownerKind === "member" || rpcEnvironmentId !== environmentId)
       ? allProviders.filter(

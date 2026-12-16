@@ -2559,6 +2559,7 @@ export const TeamSyncLocalBindingInput = Schema.Struct({
   teamId: TeamId,
   teamName: TrimmedNonEmptyString,
   teamServerUrl: TrimmedNonEmptyString,
+  memberId: Schema.optionalKey(TeamMemberId),
   memberToken: Schema.optionalKey(TrimmedNonEmptyString),
   providers: Schema.Array(TeamProvider),
   projects: Schema.Array(TeamLocalProjectMapping),

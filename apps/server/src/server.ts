@@ -927,7 +927,14 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
   Layer.provideMerge(TeamProviderManager.layer),
   Layer.provideMerge(
-    TeamAntigravitySeatService.TeamAntigravitySeatServiceLive.pipe(Layer.provide(layerPersistence)),
+    TeamAntigravitySeatService.TeamAntigravitySeatServiceLive.pipe(
+      Layer.provide(layerPersistence),
+      Layer.provide(
+        AntigravityInstallation.AntigravityInstallation.layer.pipe(
+          Layer.provide(layerServerSettings),
+        ),
+      ),
+    ),
   ),
   Layer.provideMerge(TeamMemberCodexService.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(

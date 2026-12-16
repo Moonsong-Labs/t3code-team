@@ -4146,7 +4146,10 @@ const make = Effect.gen(function* () {
         }
         if (Option.isSome(antigravitySeatServiceOption)) {
           yield* antigravitySeatServiceOption.value
-            .disconnectAllForTeam({ teamId: team.id })
+            .disconnectAllForTeam({
+              teamId: team.id,
+              memberIds: members.map((member) => member.id),
+            })
             .pipe(Effect.ignore);
         }
         yield* notifyGitHubCredentialChanged({
@@ -8180,12 +8183,17 @@ const make = Effect.gen(function* () {
       }
     }
     if (isTeamAntigravitySeatInstanceId(args.input.modelSelection.instanceId, team.id)) {
-      if (args.attachedRunner === true || team.antigravitySeatMode === "disabled") {
+      const antigravitySeatMode = team.antigravitySeatMode ?? "disabled";
+      if (
+        args.attachedRunner === true ||
+        !singleAccountMode ||
+        antigravitySeatMode === "disabled"
+      ) {
         return yield* teamPostAuthError(
           "This scheduled task cannot use a team Antigravity seat. Enable Antigravity team seats in Team Settings → Providers or select an API-based Team Provider.",
         );
       }
-      if (ownerKind === "team" || team.antigravitySeatMode === "shared") {
+      if (ownerKind === "team" || antigravitySeatMode === "shared") {
         const sharedStatus = Option.isSome(antigravitySeatServiceOption)
           ? yield* antigravitySeatServiceOption.value
               .getSharedAuthStatus({ teamId: team.id })
@@ -10873,7 +10881,8 @@ const make = Effect.gen(function* () {
           isTeamAntigravitySeatInstanceId(input.providerInstanceId, workspace.value.id)
         ) {
           const sharedStatus =
-            workspace.value.antigravitySeatMode !== "disabled" &&
+            singleAccountMode &&
+            (workspace.value.antigravitySeatMode ?? "disabled") !== "disabled" &&
             Option.isSome(antigravitySeatServiceOption)
               ? yield* antigravitySeatServiceOption.value
                   .getSharedAuthStatus({ teamId: workspace.value.id })
@@ -14276,9 +14285,25 @@ const make = Effect.gen(function* () {
           message: "Only team owners and admins can change per-member Codex login settings.",
         });
       }
+      if (
+        input.payload.codexSeatMode === undefined &&
+        input.payload.allowMemberCodexLogin === undefined
+      ) {
+        return yield* new TeamOperationError({
+          code: "invalid_input",
+          message: "Specify codexSeatMode or allowMemberCodexLogin.",
+        });
+      }
+      const prevSeatMode = resolveTeamCodexSeatMode(team);
       const nextSeatMode =
         input.payload.codexSeatMode ??
         (input.payload.allowMemberCodexLogin === true ? "per_member" : "disabled");
+      if (nextSeatMode === "shared" && !singleAccountMode) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Shared Codex seats are not available on a hub-only Team Server.",
+        });
+      }
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* repository
         .setAllowMemberCodexLogin({
@@ -14323,6 +14348,11 @@ const make = Effect.gen(function* () {
             type: "myCodexAuthUpdated",
             payload: { memberId: member.id, codexAuth: null },
           });
+        }
+        yield* publishAccessChange({ type: "workspace" });
+      } else if (prevSeatMode === "shared" && nextSeatMode === "per_member") {
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value.invalidateTeamSessions(team.id).pipe(Effect.ignore);
         }
         yield* publishAccessChange({ type: "workspace" });
       }
@@ -14680,6 +14710,12 @@ const make = Effect.gen(function* () {
         (team.antigravityAuthMethod ?? "oauth-personal") !== authMethod ||
         (team.antigravityGcpProject ?? null) !== gcpProject ||
         (team.antigravityGcpLocation ?? null) !== gcpLocation;
+      if (seatMode === "shared" && !singleAccountMode) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Shared Antigravity seats are not available on a hub-only Team Server.",
+        });
+      }
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* repository
         .setAntigravitySeatConfig({
@@ -14728,6 +14764,11 @@ const make = Effect.gen(function* () {
             });
           }
           yield* publishAccessChange({ type: "workspace" });
+        } else if (prevMode === "shared" && seatMode === "per_member") {
+          yield* antigravitySeatServiceOption.value
+            .invalidateTeamSessions(team.id)
+            .pipe(Effect.ignore);
+          yield* publishAccessChange({ type: "workspace" });
         }
       }
 
@@ -14773,6 +14814,36 @@ const make = Effect.gen(function* () {
         skills,
         preprompts,
         assetsRevision,
+        validateStillAuthorized: Effect.fn("TeamService.validateMyAntigravityStillAuthorized")(
+          function* () {
+            const latestTeamOpt = yield* repository
+              .getWorkspace()
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (
+              Option.isNone(latestTeamOpt) ||
+              latestTeamOpt.value.id !== team.id ||
+              latestTeamOpt.value.teamType !== "professional" ||
+              latestTeamOpt.value.antigravitySeatMode !== "per_member" ||
+              !singleAccountMode
+            ) {
+              return false;
+            }
+            const latestMemberOpt = yield* repository
+              .getMemberById(actor.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            return (
+              Option.isSome(latestMemberOpt) &&
+              latestMemberOpt.value.teamId === team.id &&
+              latestMemberOpt.value.status === "active"
+            );
+          },
+        ),
+        onStatusChanged: (antigravityAuth) =>
+          publish({
+            version: 1,
+            type: "myAntigravityAuthUpdated",
+            payload: { memberId: actor.id, antigravityAuth },
+          }),
       })
       .pipe(
         Effect.mapError(
@@ -14795,6 +14866,16 @@ const make = Effect.gen(function* () {
       readonly payload: TeamSubmitAntigravityLoginInput;
     }) {
       const team = yield* requireWorkspace();
+      if (
+        team.teamType !== "professional" ||
+        team.antigravitySeatMode !== "per_member" ||
+        !singleAccountMode
+      ) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Per-member Antigravity seats are not enabled on this Team Server.",
+        });
+      }
       const actor = yield* requireActiveMember(input.sessionId);
       if (actor.teamId !== team.id) {
         return yield* new TeamOperationError({
@@ -14933,6 +15014,38 @@ const make = Effect.gen(function* () {
           skills,
           preprompts,
           assetsRevision,
+          validateStillAuthorized: Effect.fn(
+            "TeamService.validateSharedAntigravityStillAuthorized",
+          )(function* () {
+            const latestTeamOpt = yield* repository
+              .getWorkspace()
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (
+              Option.isNone(latestTeamOpt) ||
+              latestTeamOpt.value.id !== team.id ||
+              latestTeamOpt.value.teamType !== "professional" ||
+              (latestTeamOpt.value.antigravitySeatMode !== "shared" &&
+                latestTeamOpt.value.antigravitySeatMode !== "per_member") ||
+              !singleAccountMode
+            ) {
+              return false;
+            }
+            const latestMemberOpt = yield* repository
+              .getMemberById(actor.id)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            return (
+              Option.isSome(latestMemberOpt) &&
+              latestMemberOpt.value.teamId === team.id &&
+              latestMemberOpt.value.status === "active" &&
+              canManageTeamProviders(latestMemberOpt.value.role)
+            );
+          }),
+          onStatusChanged: (sharedAuth) =>
+            publish({
+              version: 1,
+              type: "sharedAntigravityAuthUpdated",
+              payload: sharedAuth,
+            }),
         })
         .pipe(
           Effect.mapError(
@@ -14959,6 +15072,16 @@ const make = Effect.gen(function* () {
       readonly payload: TeamSubmitAntigravityLoginInput;
     }) {
       const team = yield* requireWorkspace();
+      if (
+        team.teamType !== "professional" ||
+        (team.antigravitySeatMode !== "shared" && team.antigravitySeatMode !== "per_member") ||
+        !singleAccountMode
+      ) {
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Team Antigravity seats are not enabled on this Team Server.",
+        });
+      }
       const actor = yield* requireActiveMember(input.sessionId);
       if (actor.teamId !== team.id || !canManageTeamProviders(actor.role)) {
         return yield* new TeamOperationError({

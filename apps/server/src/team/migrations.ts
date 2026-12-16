@@ -1207,6 +1207,12 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
           WHERE allow_member_codex_login = 1
         `;
       }
+      if (!localBindingColumns.some((column) => column.name === "member_id")) {
+        yield* sql`
+          ALTER TABLE team_local_bindings
+          ADD COLUMN member_id TEXT
+        `;
+      }
     }),
   },
 ];

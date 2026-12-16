@@ -8,6 +8,7 @@ import {
 import {
   NonNegativeInt,
   resolveTeamCodexSeatMode,
+  TeamMemberId,
   type EnvironmentId,
   type TeamId,
   type TeamSyncLocalBindingInput,
@@ -1208,6 +1209,7 @@ export function TeamLocalThreadSyncCoordinator() {
             teamName: desired.teamName,
             teamType: desired.teamType,
             teamServerUrl: desired.teamServerUrl,
+            memberId: TeamMemberId.make(desired.memberId),
             memberToken,
             providers: [...desired.providers],
             projects: desired.projects,

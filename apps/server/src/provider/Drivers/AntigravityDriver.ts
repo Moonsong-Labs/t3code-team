@@ -1035,6 +1035,21 @@ export const AntigravityDriver: ProviderDriver<
     )(function* <A, E, R>(
       task: Effect.Effect<A, E, R>,
     ): Effect.fn.Return<{ readonly ran: true; readonly value: A } | { readonly ran: false }, E, R> {
+      if (isTeamSeatProvider) {
+        if (Option.isNone(teamProviderManagerOption)) {
+          return { ran: false as const };
+        }
+        const seatEnv = yield* teamProviderManagerOption.value
+          .resolveAntigravitySeatDiscoveryEnvironment(instanceId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (seatEnv === null) {
+          return { ran: false as const };
+        }
+        const value = yield* task.pipe(
+          Effect.provideService(ProviderSessionEnvironmentOverride, seatEnv),
+        );
+        return { ran: true as const, value };
+      }
       if (!isTeamProxyProvider) {
         return { ran: true as const, value: yield* task };
       }
@@ -1346,11 +1361,9 @@ export const AntigravityDriver: ProviderDriver<
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
-      ...(isTeamProxyProvider
+      ...(isTeamProxyProvider || isTeamSeatProvider
         ? { teamManaged: true, discoverModels: discoverTeamModels }
-        : isTeamSeatProvider
-          ? { teamManaged: true }
-          : {}),
+        : {}),
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
         writeFileStringAtomically({
@@ -1378,20 +1391,23 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    // Proactive re-discovery when a Team Provider secret or upstream URL changes (its virtual config
-    // omits those fields, so registry reconciliation alone will not recreate or refresh the instance).
-    if (isTeamProxyProvider && Option.isSome(teamProviderManagerOption)) {
+    // Proactive re-discovery when a Team Provider secret/URL or Team Antigravity seat changes.
+    if ((isTeamProxyProvider || isTeamSeatProvider) && Option.isSome(teamProviderManagerOption)) {
       const teamProviderManager = teamProviderManagerOption.value;
       yield* Effect.forkIn(
         teamProviderManager.streamVirtualProviderChanges.pipe(
           Stream.runForEach(() =>
             Effect.gen(function* () {
-              const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
-              if (
-                lastDiscoveryState !== undefined &&
-                currentUpdatedAt === lastDiscoveryState.updatedAt
-              ) {
-                return;
+              if (isTeamProxyProvider) {
+                const currentUpdatedAt = yield* readTeamProviderUpdatedAt();
+                if (
+                  lastDiscoveryState !== undefined &&
+                  currentUpdatedAt === lastDiscoveryState.updatedAt
+                ) {
+                  return;
+                }
+              } else {
+                lastDiscoveryState = undefined;
               }
               yield* provider.snapshot.refresh.pipe(Effect.ignore);
             }),
@@ -1550,7 +1566,7 @@ export const AntigravityDriver: ProviderDriver<
             ),
       orchestrationAdapter,
       textGeneration,
-      auth: authFlow.controller,
+      ...(isTeamSeatProvider ? {} : { auth: authFlow.controller }),
       invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;

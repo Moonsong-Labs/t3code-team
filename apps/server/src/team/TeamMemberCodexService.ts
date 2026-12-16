@@ -350,6 +350,7 @@ export class TeamMemberCodexService extends Context.Service<
       readonly isLocalBinding?: boolean;
     }) => Effect.Effect<number>;
     readonly subscribeAuthInvalidations: () => Stream.Stream<TeamMemberCodexInvalidationEvent>;
+    readonly invalidateTeamSessions: (teamId: TeamId) => Effect.Effect<void>;
     readonly rematerializeConnectedMembersForTeam: (teamId: TeamId) => Effect.Effect<void>;
     readonly rematerializeLocalBindingForTeam: (teamId: TeamId) => Effect.Effect<void>;
   }
@@ -462,6 +463,11 @@ const make = Effect.gen(function* () {
   );
 
   const subscribeAuthInvalidations = () => Stream.fromPubSub(invalidationsPubSub);
+  const invalidateTeamSessions = Effect.fn("TeamMemberCodexService.invalidateTeamSessions")(
+    function* (teamId: TeamId) {
+      yield* bumpAuthGeneration({ teamId, memberId: "*" });
+    },
+  );
 
   const resolveMemberCodexHome = (teamId: TeamId, memberId: TeamMemberId) =>
     resolveTeamMemberCodexHomePath({ stateDir: config.stateDir, teamId, memberId });
@@ -1974,6 +1980,7 @@ const make = Effect.gen(function* () {
     prepareLocalBindingCodexHomeForTurn,
     getAuthGeneration,
     subscribeAuthInvalidations,
+    invalidateTeamSessions,
     rematerializeConnectedMembersForTeam,
     rematerializeLocalBindingForTeam,
   });
