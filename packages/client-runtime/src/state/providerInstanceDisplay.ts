@@ -1,5 +1,6 @@
 import {
   defaultInstanceIdForDriver,
+  parseTeamProviderInstanceId,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerProvider,
@@ -14,14 +15,20 @@ function humanizeSlug(slug: string): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
+function driverLabel(driver: ProviderDriverKind) {
+  return PROVIDER_DISPLAY_NAMES[driver] ?? humanizeSlug(driver);
+}
+
 export function resolveProviderInstanceDisplayName(
   snapshot: Pick<ServerProvider, "instanceId" | "driver" | "displayName">,
 ): string {
   const trimmedSnapshotName = snapshot.displayName?.trim();
-  const kindLabel = PROVIDER_DISPLAY_NAMES[snapshot.driver] ?? humanizeSlug(snapshot.driver);
+  const kindLabel = driverLabel(snapshot.driver);
   if (trimmedSnapshotName && trimmedSnapshotName !== kindLabel) return trimmedSnapshotName;
-  if (snapshot.instanceId !== defaultInstanceIdForDriver(snapshot.driver)) {
-    const humanized = humanizeSlug(snapshot.instanceId);
+  const sourceId =
+    parseTeamProviderInstanceId(snapshot.instanceId)?.sourceInstanceId ?? snapshot.instanceId;
+  if (sourceId !== defaultInstanceIdForDriver(snapshot.driver)) {
+    const humanized = humanizeSlug(sourceId);
     if (humanized.length > 0) return humanized;
   }
   return trimmedSnapshotName || kindLabel;
@@ -81,6 +88,8 @@ export function providerAccentForegroundColor(accentColor: string) {
 export function shouldShowInstanceBadge(
   entry: {
     readonly driverKind: ProviderDriverKind;
+    readonly instanceId?: string;
+    readonly displayName?: string;
     readonly accentColor?: string | undefined;
     readonly acpRegistryAgentId?: string | undefined;
     readonly enabled: boolean;
@@ -92,6 +101,15 @@ export function shouldShowInstanceBadge(
   }>,
 ): boolean {
   if (normalizeProviderAccentColor(entry.accentColor)) return true;
+  // The unlabelled team default already has its driver's logo. Named accounts keep their badges.
+  if (
+    entry.instanceId &&
+    entry.displayName === driverLabel(entry.driverKind) &&
+    parseTeamProviderInstanceId(entry.instanceId)?.sourceInstanceId ===
+      defaultInstanceIdForDriver(entry.driverKind)
+  ) {
+    return false;
+  }
   let sharedProviderCount = 0;
   for (const candidate of entries) {
     if (candidate.driverKind !== entry.driverKind) continue;
