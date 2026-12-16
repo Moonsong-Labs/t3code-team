@@ -773,6 +773,10 @@ done
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
+  if [ "$T3_ARCHIVE_MODE" = "1" ] && [ "$T3_ARCHIVE_PREFLIGHT_DONE" -eq 0 ]; then
+    "$RUNNER_NEXT" --version >/dev/null
+    T3_ARCHIVE_PREFLIGHT_DONE=1
+  fi
 fi
 mv "$RUNNER_NEXT" "$RUNNER_FILE"
 # Desktops with the same connection details share this record. A server
@@ -1023,10 +1027,6 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
   # Reconnect owns the local tunnel, not the lifetime of an already running
   # server. A changed runner is the update path and replaces an older server.
   if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
-    if [ "$T3_ARCHIVE_MODE" = "1" ] && [ "$T3_ARCHIVE_PREFLIGHT_DONE" -eq 0 ]; then
-      "$RUNNER_FILE" --version >/dev/null
-      T3_ARCHIVE_PREFLIGHT_DONE=1
-    fi
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""
@@ -2129,16 +2129,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
     const authOptions =
-      input.authSecret === null
+      promptService.batchOnly === true
         ? {
-            batchMode: promptService.isAvailable ? ("yes" as const) : ("no" as const),
-            interactiveAuth: !promptService.isAvailable,
+            batchMode: "yes" as const,
+            interactiveAuth: false,
           }
-        : {
-            authSecret: input.authSecret,
-            batchMode: "no" as const,
-            interactiveAuth: true,
-          };
+        : input.authSecret === null
+          ? {
+              batchMode: promptService.isAvailable ? ("yes" as const) : ("no" as const),
+              interactiveAuth: !promptService.isAvailable,
+            }
+          : {
+              authSecret: input.authSecret,
+              batchMode: "no" as const,
+              interactiveAuth: true,
+            };
 
     return yield* input
       .operation(authOptions)

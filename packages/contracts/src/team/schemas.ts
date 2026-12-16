@@ -1428,6 +1428,10 @@ export const TeamConnectMyGitHubInput = Schema.Struct({
   apiBaseUrl: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   /** Optional cached GitHub login from a previous verified share (used for optimistic auto-share). */
   githubLogin: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached GitHub display name from a previous verified share (not an explicit override). */
+  cachedGitHubName: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /** Optional cached GitHub email from a previous verified share (not an explicit override). */
+  cachedGitHubEmail: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   /** Optional git author display name override (defaults to verified GitHub profile name/login). */
   githubName: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   /** Optional git author email override (defaults to verified GitHub email or noreply address). */

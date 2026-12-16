@@ -262,7 +262,7 @@ export function teamMissingGitHubComposerBannerItem(
     teamEnvironmentId === null ||
     teamState.currentMember === null ||
     !canCurrentMemberExecuteOnTeamHost(teamState) ||
-    teamState.myGitHubIdentity !== null ||
+    (teamState.myGitHubIdentity !== null && teamState.myGitHubIdentity.needsReconnect !== true) ||
     autoSharePending === true
   )
     return null;

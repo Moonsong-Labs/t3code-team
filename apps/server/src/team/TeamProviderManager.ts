@@ -1463,10 +1463,21 @@ const make = Effect.gen(function* () {
         .pipe(Effect.orElseSucceed(() => Option.none()));
       const tokenSecretKey = localBindingTokenSecretKey(input.teamId);
       let effectiveSecretKey = Option.isSome(existingOpt) ? existingOpt.value.tokenSecretKey : null;
-      if (input.memberToken !== undefined && input.memberToken.trim().length > 0) {
-        yield* secrets
-          .set(tokenSecretKey, textEncoder.encode(input.memberToken.trim()))
-          .pipe(Effect.ignore);
+      let memberTokenChanged = false;
+      const trimmedMemberToken = input.memberToken?.trim() ?? "";
+      if (trimmedMemberToken.length > 0) {
+        const previousTokenBytes = yield* secrets
+          .get(tokenSecretKey)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const previousToken = Option.isSome(previousTokenBytes)
+          ? textDecoder.decode(previousTokenBytes.value)
+          : null;
+        if (previousToken !== trimmedMemberToken) {
+          memberTokenChanged = true;
+          yield* secrets
+            .set(tokenSecretKey, textEncoder.encode(trimmedMemberToken))
+            .pipe(Effect.ignore);
+        }
         effectiveSecretKey = tokenSecretKey;
       }
 
@@ -1517,7 +1528,7 @@ const make = Effect.gen(function* () {
         existingOpt.value.teamServerUrl !== input.teamServerUrl ||
         existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
         existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
-        (input.memberToken !== undefined && input.memberToken.trim().length > 0) ||
+        memberTokenChanged ||
         providersChanged;
 
       // Purge any isolated profiles belonging to providers that were removed or disabled.

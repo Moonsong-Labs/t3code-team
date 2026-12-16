@@ -711,6 +711,14 @@ export function TeamLocalThreadSyncCoordinator() {
         latestEntryByKeyRef.current.delete(syncKey);
         if (teamStateLive) {
           deleteSyncedShellFingerprint(syncKey);
+        } else {
+          // Preserve only settled fingerprints across transient disconnects; drop unsettled in-memory entries.
+          const persisted = persistedShellFingerprintByKeyRef.current!.get(syncKey);
+          if (persisted !== undefined) {
+            syncedShellFingerprintByKeyRef.current!.set(syncKey, persisted);
+          } else {
+            syncedShellFingerprintByKeyRef.current!.delete(syncKey);
+          }
         }
         syncedPayloadFingerprintByKeyRef.current.delete(syncKey);
         streamingThrottleRef.current?.clear(syncKey);
@@ -728,6 +736,7 @@ export function TeamLocalThreadSyncCoordinator() {
       syncKey: string,
       syncedDetail?: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null,
     ) => {
+      if (!subscriptionsByKeyRef.current.has(syncKey)) return;
       const latest = latestEntryByKeyRef.current.get(syncKey);
       if (!latest || latest.isActive) return;
       if (
@@ -781,7 +790,10 @@ export function TeamLocalThreadSyncCoordinator() {
       const fingerprint = JSON.stringify({ ...basePayload, syncSeq: undefined });
       if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) === fingerprint) {
         setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
-          persist: isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+          persist:
+            !isClosingRequest &&
+            !entry.isActive &&
+            isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
         });
         if (isClosingRequest) {
           pendingClosingEntriesByKeyRef.current.delete(syncKey);
@@ -832,7 +844,9 @@ export function TeamLocalThreadSyncCoordinator() {
             syncedPayloadFingerprintByKeyRef.current.set(syncKey, fingerprint);
             setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
               persist:
-                !isClosingRequest && isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+                !isClosingRequest &&
+                !entry.isActive &&
+                isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
             });
             retryAttemptsByKeyRef.current.delete(syncKey);
             retryScheduledFingerprintByKeyRef.current.delete(syncKey);

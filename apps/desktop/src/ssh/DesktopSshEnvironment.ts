@@ -226,13 +226,8 @@ export const make = Effect.gen(function* () {
       }),
       Effect.provideService(SshAuth.SshPasswordPrompt, {
         isAvailable: false,
-        request: () =>
-          Effect.fail(
-            new SshPasswordPromptError({
-              message: "Interactive SSH authentication is disabled during startup pre-warming.",
-              cause: undefined,
-            }),
-          ),
+        batchOnly: true,
+        request: () => Effect.succeed(null),
       }),
       Effect.provide(runtimeContext),
     ),

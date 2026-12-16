@@ -1149,8 +1149,10 @@ const make = Effect.gen(function* () {
   const ephemeralSecrets = new Map<string, StoredTeamGitHubSecret>();
   const secretSessions = new Map<string, AuthSessionId>();
   let nextShareSeq = 0;
-  const currentShare = (memberId: TeamMemberId) =>
-    [...shares.values()].findLast((record) => record.memberId === memberId);
+  const currentShare = (memberId: TeamMemberId) => {
+    const memberShares = [...shares.values()].filter((record) => record.memberId === memberId);
+    return memberShares.findLast((record) => record.needsReconnect !== true) ?? memberShares.at(-1);
+  };
   const sql = yield* SqlClient.SqlClient;
   yield* runTeamMigrations();
 
