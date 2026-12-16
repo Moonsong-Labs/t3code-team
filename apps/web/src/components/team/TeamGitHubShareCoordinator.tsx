@@ -15,31 +15,24 @@ import { useAtomCommand } from "~/state/use-atom-command";
 const SHARE_DISABLED_EVENT = "t3:team-github-share-disabled";
 const SHARE_PREFERENCE_PREFIX = "t3:team-github-auto-share:";
 const disabledShares = new Set<string>();
-const settledAutoShareKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("team:github-auto-share-settled"),
-);
+const settledAutoShareKeyByEnvAtom = Atom.make<ReadonlyMap<EnvironmentId, string>>(
+  new Map<EnvironmentId, string>(),
+).pipe(Atom.keepAlive, Atom.withLabel("team:github-auto-share-settled"));
 
-function markAutoShareSettled(key: string) {
-  const current = appAtomRegistry.get(settledAutoShareKeysAtom);
-  if (current.has(key)) return;
-  const separatorIndex = key.indexOf(":");
-  const envPrefix = separatorIndex > 0 ? key.slice(0, separatorIndex + 1) : null;
-  const next = new Set<string>();
-  for (const existing of current) {
-    if (envPrefix !== null && existing.startsWith(envPrefix)) continue;
-    next.add(existing);
-  }
-  next.add(key);
-  appAtomRegistry.set(settledAutoShareKeysAtom, next);
+function markAutoShareSettled(environmentId: EnvironmentId, key: string) {
+  const current = appAtomRegistry.get(settledAutoShareKeyByEnvAtom);
+  if (current.get(environmentId) === key) return;
+  const next = new Map(current);
+  next.set(environmentId, key);
+  appAtomRegistry.set(settledAutoShareKeyByEnvAtom, next);
 }
 
-function clearAutoShareSettled(key: string) {
-  const current = appAtomRegistry.get(settledAutoShareKeysAtom);
-  if (!current.has(key)) return;
-  const next = new Set(current);
-  next.delete(key);
-  appAtomRegistry.set(settledAutoShareKeysAtom, next);
+function clearAutoShareSettled(environmentId: EnvironmentId, key: string) {
+  const current = appAtomRegistry.get(settledAutoShareKeyByEnvAtom);
+  if (current.get(environmentId) !== key) return;
+  const next = new Map(current);
+  next.delete(environmentId);
+  appAtomRegistry.set(settledAutoShareKeyByEnvAtom, next);
 }
 
 export function isTeamGitHubShareEnabled(teamId: string): boolean {
@@ -70,7 +63,7 @@ export function useTeamGitHubAutoSharePending(
 ): boolean {
   const { environments } = useEnvironments();
   const localEnvironmentId = usePrimaryEnvironmentId();
-  const settledKeys = useAtomValue(settledAutoShareKeysAtom);
+  const settledKeyByEnv = useAtomValue(settledAutoShareKeyByEnvAtom);
   if (
     !isElectron ||
     teamEnvironmentId === null ||
@@ -102,7 +95,7 @@ export function useTeamGitHubAutoSharePending(
     return false;
   }
   const shareKey = `${teamEnvironmentId}:${teamEnvironmentEntry.connection.generation}:${localEnvironment.connection.generation}`;
-  return !settledKeys.has(shareKey);
+  return settledKeyByEnv.get(teamEnvironmentId) !== shareKey;
 }
 
 function ConnectedShare({
@@ -117,15 +110,16 @@ function ConnectedShare({
   readonly teamId: string;
 }) {
   const read = useAtomCommand(teamEnvironment.readLocalGitHubShare, { reportFailure: false });
+  const save = useAtomCommand(teamEnvironment.saveLocalGitHubShare, { reportFailure: false });
   const share = useAtomCommand(teamEnvironment.connectMyGitHub, { reportFailure: false });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Share local credentials with the live remote connection while this component is mounted.
   useEffect(() => {
     let connected = true;
-    clearAutoShareSettled(shareKey);
+    clearAutoShareSettled(environmentId, shareKey);
     const onDisable = (event: Event) => {
       if (event instanceof CustomEvent && event.detail === teamId) {
         connected = false;
-        markAutoShareSettled(shareKey);
+        markAutoShareSettled(environmentId, shareKey);
       }
     };
     window.addEventListener(SHARE_DISABLED_EVENT, onDisable);
@@ -137,22 +131,56 @@ function ConnectedShare({
           result._tag === "Success" &&
           result.value !== null
         ) {
+          const savedCredential = result.value;
+          const hasCachedIdentity =
+            typeof savedCredential.githubLogin === "string" &&
+            savedCredential.githubLogin.trim().length > 0;
           return share({
             environmentId,
-            input: { ...result.value, optimisticVerify: true },
+            input: hasCachedIdentity
+              ? { ...savedCredential, optimisticVerify: true }
+              : savedCredential,
+          }).then((shareResult) => {
+            if (
+              !hasCachedIdentity &&
+              connected &&
+              shareResult._tag === "Success" &&
+              isTeamGitHubShareEnabled(teamId)
+            ) {
+              const verified = shareResult.value;
+              void save({
+                environmentId: localEnvironmentId,
+                input: {
+                  teamId,
+                  credential: {
+                    ...savedCredential,
+                    githubLogin: verified.githubLogin,
+                    cachedGitHubName: verified.githubName ?? null,
+                    cachedGitHubEmail: verified.githubEmail ?? null,
+                    ...(verified.patKind !== undefined ? { patKind: verified.patKind } : {}),
+                    ...(verified.tokenScopes !== undefined
+                      ? {
+                          tokenScopes:
+                            verified.tokenScopes === null ? null : [...verified.tokenScopes],
+                        }
+                      : {}),
+                  },
+                },
+              });
+            }
           });
         }
       })
       .finally(() => {
         if (connected) {
-          markAutoShareSettled(shareKey);
+          markAutoShareSettled(environmentId, shareKey);
         }
       });
     return () => {
       window.removeEventListener(SHARE_DISABLED_EVENT, onDisable);
       connected = false;
     };
-  }, [environmentId, localEnvironmentId, shareKey, teamId, read, share]);
+  }, [environmentId, localEnvironmentId, shareKey, teamId, read, save, share]);
   return null;
 }
 

@@ -136,7 +136,11 @@ function buildLocalSyncPayload(input: {
   readonly defaultViewId: TeamSyncLocalThreadInput["viewId"];
   readonly initialLocked?: boolean;
   readonly shell: ReturnType<typeof useThreadShells>[number];
-}): { readonly payload: TeamSyncLocalThreadInput; readonly hasLoadedDetail: boolean } {
+}): {
+  readonly payload: TeamSyncLocalThreadInput;
+  readonly hasLoadedDetail: boolean;
+  readonly hasLiveDetail: boolean;
+} {
   const {
     localEnvironmentId,
     localEnvironmentLabel,
@@ -179,8 +183,14 @@ function buildLocalSyncPayload(input: {
       }))
     : [];
 
+  const hasLiveDetail =
+    detail !== null &&
+    Option.isSome(detailState) &&
+    (detailState.value.status === "live" || detailState.value.status === "deleted");
+
   return {
     hasLoadedDetail: detail !== null,
+    hasLiveDetail,
     payload: {
       threadId: shell.id,
       projectId: teamProjectId,
@@ -778,7 +788,11 @@ export function TeamLocalThreadSyncCoordinator() {
       if (!liveTeamEnvIdsRef.current.has(entry.teamEnvironmentId)) {
         return;
       }
-      const { payload: basePayload, hasLoadedDetail } = buildLocalSyncPayload({
+      const {
+        payload: basePayload,
+        hasLoadedDetail,
+        hasLiveDetail,
+      } = buildLocalSyncPayload({
         localEnvironmentId: entry.localEnvironmentId,
         localEnvironmentLabel: entry.localEnvironmentLabel,
         teamProjectId: entry.teamProjectId,
@@ -787,13 +801,15 @@ export function TeamLocalThreadSyncCoordinator() {
         shell: entry.shell,
       });
       const syncedDetail = hasLoadedDetail ? { runs: basePayload.runs } : null;
+      const canPersistSettledDetail =
+        !isClosingRequest &&
+        !entry.isActive &&
+        (entry.shell.deletedAt !== null || hasLiveDetail) &&
+        isLocalSyncDetailSettledForShell(entry.shell, syncedDetail);
       const fingerprint = JSON.stringify({ ...basePayload, syncSeq: undefined });
       if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) === fingerprint) {
         setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
-          persist:
-            !isClosingRequest &&
-            !entry.isActive &&
-            isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+          persist: canPersistSettledDetail,
         });
         if (isClosingRequest) {
           pendingClosingEntriesByKeyRef.current.delete(syncKey);
@@ -843,10 +859,7 @@ export function TeamLocalThreadSyncCoordinator() {
           if (result._tag === "Success") {
             syncedPayloadFingerprintByKeyRef.current.set(syncKey, fingerprint);
             setSyncedShellFingerprint(syncKey, entry.shellFingerprint, {
-              persist:
-                !isClosingRequest &&
-                !entry.isActive &&
-                isLocalSyncDetailSettledForShell(entry.shell, syncedDetail),
+              persist: canPersistSettledDetail,
             });
             retryAttemptsByKeyRef.current.delete(syncKey);
             retryScheduledFingerprintByKeyRef.current.delete(syncKey);

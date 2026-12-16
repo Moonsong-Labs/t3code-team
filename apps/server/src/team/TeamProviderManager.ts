@@ -1569,15 +1569,16 @@ const make = Effect.gen(function* () {
       } else {
         // Ensure profiles are materialized for newly added or re-enabled providers without
         // re-materializing unchanged providers or triggering a redundant login-shell refresh.
-        const existingEnabledIds = new Set(
+        const existingEnabledKeys = new Set(
           (Option.isSome(existingOpt) ? existingOpt.value.providers : [])
             .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
-            .map((p) => p.providerInstanceId),
+            .map((p) => `${p.providerInstanceId}\0${p.driver}`),
         );
         for (const provider of providers) {
           const virtualId = makeTeamProviderInstanceId(input.teamId, provider.providerInstanceId);
           if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
-          if (existingEnabledIds.has(provider.providerInstanceId)) continue;
+          if (existingEnabledKeys.has(`${provider.providerInstanceId}\0${provider.driver}`))
+            continue;
           assetsOrProfilesChanged = true;
           yield* materializeTeamProfileAssets({
             stateDir: config.stateDir,

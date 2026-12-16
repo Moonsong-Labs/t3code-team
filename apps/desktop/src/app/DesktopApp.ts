@@ -348,12 +348,15 @@ const prewarmSavedSshEnvironments = Effect.gen(function* () {
     }
   }
   const enabledSshConnectionIds = new Set<string>();
+  const selectedSshEnvironmentIds = new Set<string>();
   for (const target of catalog.value.targets) {
     if (
       target._tag === "SshConnectionTarget" &&
       !disabledEnvironmentIds.has(target.environmentId) &&
-      !environmentsWithNonSshRoute.has(target.environmentId)
+      !environmentsWithNonSshRoute.has(target.environmentId) &&
+      !selectedSshEnvironmentIds.has(target.environmentId)
     ) {
+      selectedSshEnvironmentIds.add(target.environmentId);
       enabledSshConnectionIds.add(target.connectionId);
     }
   }

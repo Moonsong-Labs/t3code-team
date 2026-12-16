@@ -15525,7 +15525,18 @@ const make = Effect.gen(function* () {
       githubOAuthFlowStore,
       actor.id,
     );
-    const optimisticVerify = singleAccountMode && input.payload.optimisticVerify === true;
+    const existingCurrent =
+      singleAccountMode && input.payload.optimisticVerify === true
+        ? yield* githubRepo
+            .getMemberCredential(actor.id)
+            .pipe(Effect.orElseSucceed(() => Option.none()))
+        : Option.none();
+    const otherSessionHasHealthyShare =
+      Option.isSome(existingCurrent) &&
+      existingCurrent.value.needsReconnect !== true &&
+      existingCurrent.value.shareSessionId !== input.sessionId;
+    const optimisticVerify =
+      singleAccountMode && input.payload.optimisticVerify === true && !otherSessionHasHealthyShare;
     const trimmedToken = input.payload.token.trim();
     let verified: {
       readonly githubLogin: string;
@@ -15761,6 +15772,7 @@ const make = Effect.gen(function* () {
                         hasRefreshToken: false,
                         needsReconnect: true,
                         reconnectReason: error.message,
+                        allowNonCurrentShare: true,
                       })
                       .pipe(Effect.orElseSucceed(() => Option.none()));
                     if (Option.isSome(updatedOpt)) {

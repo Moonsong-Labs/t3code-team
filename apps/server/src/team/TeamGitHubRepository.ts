@@ -786,11 +786,16 @@ export const verifyGitHubToken = Effect.fn("TeamGitHubRepository.verifyToken")(f
   }
   if (userRes.status === 403) {
     const ssoHeader = userRes.headers["x-github-sso"];
+    const rateLimited =
+      userRes.headers["x-ratelimit-remaining"] === "0" ||
+      userRes.headers["retry-after"] !== undefined;
     return yield* new TeamOperationError({
       code: "github_verification_failed",
       message: ssoHeader
         ? "GitHub requires SAML SSO authorization for this token. Authorize it for your organization in GitHub Settings → Developer settings → Personal access tokens and try again."
-        : "GitHub denied access for this token (HTTP 403). Check the token's permissions, organization approval, and SAML SSO status.",
+        : rateLimited
+          ? "GitHub API rate limit exceeded (HTTP 403). Try again shortly."
+          : "GitHub denied access for this token (HTTP 403). Check the token's permissions, organization approval, and SAML SSO status.",
     });
   }
   if (userRes.status < 200 || userRes.status >= 300) {
@@ -1066,6 +1071,7 @@ export interface UpdateMemberRefreshStateInput {
   readonly hasRefreshToken: boolean;
   readonly needsReconnect: boolean;
   readonly reconnectReason: string | null;
+  readonly allowNonCurrentShare?: boolean;
 }
 
 export interface UpdateMemberMetadataInput {
@@ -1349,6 +1355,12 @@ const make = Effect.gen(function* () {
       "TeamGitHubRepository.updateMemberCredentialRefreshState",
     )(function* (input) {
       if (singleAccountMode) {
+        if (
+          input.allowNonCurrentShare !== true &&
+          currentShare(input.memberId)?.secretKey !== input.expectedSecretKey
+        ) {
+          return Option.none();
+        }
         const entry = [...shares.entries()].find(
           ([, record]) =>
             record.memberId === input.memberId && record.secretKey === input.expectedSecretKey,
