@@ -22,6 +22,7 @@ import {
 import { applyProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Scope from "effect/Scope";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -476,7 +477,7 @@ describe("TeamGitHubBroker", () => {
   );
 
   it.live.each(["personal", "professional"] as const)(
-    "evicts connection GitHub credentials on %s teams and denies active-turn access immediately on disconnect",
+    "clears %s team credentials on socket loss and resumes live turns only for the same share",
     (teamType) => {
       let activeRunId: RunId | null = null;
       const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -536,6 +537,52 @@ describe("TeamGitHubBroker", () => {
         yield* teams.memberSocketDisconnected(session.sessionId);
         expect((yield* teams.getState(session.sessionId)).myGitHubIdentity).toBeNull();
         expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        const share = () =>
+          teams.connectMyGitHub({
+            sessionId: session.sessionId,
+            payload: { token: "PAT_ALICE", apiBaseUrl: fake.baseUrl },
+          });
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
+        const turns = [input, { ...input, threadId: ThreadId.make("parallel-thread") }];
+        for (const turn of turns) {
+          yield* broker.activateLocalTurnLease({
+            ...turn,
+            turnId: activeRunId,
+            providerSessionId: null,
+          });
+        }
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        expect(yield* broker.hasActiveTurnLease(input)).toBe(false);
+        const pending = yield* broker
+          .resolveMcpCredential(input)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const renewing = yield* broker
+          .renewTurnLease({ threadId, turnId: activeRunId })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
+        expect(yield* Fiber.join(renewing)).toBe(true);
+        expect((yield* Fiber.join(pending))?.token).toBe("PAT_ALICE");
+        for (const turn of turns) {
+          expect((yield* broker.resolveMcpCredential(turn))?.token).toBe("PAT_ALICE");
+          expect(
+            yield* broker.renewTurnLease({ threadId: turn.threadId, turnId: activeRunId }),
+          ).toBe(true);
+        }
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        yield* broker.revokeTurnLease({ threadId, turnId: activeRunId });
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* share();
+        expect(yield* broker.resolveMcpCredential(input)).toBeNull();
+        expect((yield* broker.resolveMcpCredential(turns[1]!))?.token).toBe("PAT_ALICE");
+        yield* teams.memberSocketDisconnected(session.sessionId);
+        yield* teams.memberSocketConnected(session.sessionId);
+        yield* teams.connectMyGitHub({
+          sessionId: session.sessionId,
+          payload: { token: "PAT_BOB", apiBaseUrl: fake.baseUrl },
+        });
+        expect(yield* broker.resolveMcpCredential(turns[1]!)).toBeNull();
         activeRunId = null;
         expect(yield* broker.resolveMcpCredential(input)).toBeNull();
       }).pipe(

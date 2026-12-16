@@ -419,8 +419,35 @@ export interface TeamTurnInterruptEvent {
 
 export type TeamTurnInterruptHook = (event: TeamTurnInterruptEvent) => Effect.Effect<void>;
 
+export interface TeamGitHubShareChange {
+  readonly state: "disconnected" | "connected";
+  readonly fingerprint: NonNullable<
+    TeamGitHubRepository.StoredMemberGitHubRecord["shareFingerprint"]
+  >;
+  readonly updatedAt: string;
+}
+
+function memberGitHubChange(
+  record: TeamGitHubRepository.StoredMemberGitHubRecord,
+  state: TeamGitHubShareChange["state"],
+): TeamGitHubCredentialChangeEvent {
+  return {
+    kind: "member",
+    teamId: record.teamId,
+    memberId: record.memberId,
+    ...(record.shareFingerprint
+      ? { share: { state, fingerprint: record.shareFingerprint, updatedAt: record.updatedAt } }
+      : {}),
+  };
+}
+
 export type TeamGitHubCredentialChangeEvent =
-  | { readonly kind: "member"; readonly teamId: TeamId; readonly memberId: TeamMemberId }
+  | {
+      readonly kind: "member";
+      readonly teamId: TeamId;
+      readonly memberId: TeamMemberId;
+      readonly share?: TeamGitHubShareChange;
+    }
   | { readonly kind: "automation"; readonly teamId: TeamId }
   | {
       readonly kind: "environment";
@@ -15568,13 +15595,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.mapError(toInternalError),
           );
-        // Immediately invalidate prior active turn leases & recycle warm sessions on PAT rotation,
-        // then remove the superseded secret key after the DB commit has flipped to the new revision.
-        yield* notifyGitHubCredentialChanged({
-          kind: "member",
-          teamId: team.id,
-          memberId: actor.id,
-        });
+        yield* notifyGitHubCredentialChanged(memberGitHubChange(stored, "connected"));
         if (
           !singleAccountMode &&
           Option.isSome(existingOpt) &&
@@ -16560,11 +16581,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(githubRepositoryOption)) return;
     const records = yield* githubRepositoryOption.value.sessionDisconnected(sessionId);
     for (const record of records) {
-      yield* notifyGitHubCredentialChanged({
-        kind: "member",
-        teamId: record.teamId,
-        memberId: record.memberId,
-      });
+      yield* notifyGitHubCredentialChanged(memberGitHubChange(record, "disconnected"));
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         record.teamId,
         record.memberId,

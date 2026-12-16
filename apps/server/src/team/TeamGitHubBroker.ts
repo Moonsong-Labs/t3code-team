@@ -37,6 +37,8 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Redacted from "effect/Redacted";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -60,6 +62,7 @@ import * as TeamService from "./TeamService.ts";
 // Stay below macOS's 104-byte and Linux's 108-byte sockaddr_un limits, including NUL.
 const UNIX_SOCKET_PATH_BYTES = 100;
 const MAX_BROKER_REQUEST_BYTES = 16 * 1024;
+const SHARE_RECONNECT_MS = 60_000;
 const DEFAULT_TURN_LEASE_TTL_MS = 15 * 60 * 1000;
 const DEFAULT_REMOTE_LEASE_MAX_LIFETIME_MS = 4 * 60 * 60 * 1000;
 const MAX_REMOTE_LEASE_LIFETIME_MS = 4 * 60 * 60 * 1000;
@@ -748,7 +751,7 @@ const req = http.request(options, (res) => {
   });
 });
 
-req.setTimeout(10000, () => {
+req.setTimeout(${SHARE_RECONNECT_MS + 10_000}, () => {
   req.destroy();
   process.exit(1);
 });
@@ -986,7 +989,7 @@ function requestBroker() {
         }
       });
     });
-    req.setTimeout(10000, () => {
+    req.setTimeout(${SHARE_RECONNECT_MS + 10_000}, () => {
       req.destroy();
       reject(new Error("Broker request timed out."));
     });
@@ -1311,6 +1314,11 @@ type LocalTurnLeaseSource =
     };
 
 interface ActiveTurnLease {
+  readonly shareFingerprint?: Redacted.Redacted<string>;
+  readonly reconnect?: {
+    readonly deadline: number;
+    readonly ready: Deferred.Deferred<ActiveTurnLease | null>;
+  };
   readonly scheduledMemberTask?: { readonly id: ScheduledTaskId; readonly leaseVersion: string };
   readonly threadId: ThreadId;
   readonly turnId: string;
@@ -2004,6 +2012,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const awaitShare = Effect.fnUntraced(function* (lease: ActiveTurnLease) {
+    if (!lease.reconnect) return lease;
+    const remaining =
+      Math.min(lease.reconnect.deadline, lease.expiresAtMs) - (yield* Clock.currentTimeMillis);
+    if (remaining <= 0) return null;
+    const resumed = yield* Deferred.await(lease.reconnect.ready).pipe(
+      Effect.timeout(remaining),
+      Effect.orElseSucceed(() => null),
+    );
+    if (!resumed || resumed.expiresAtMs <= (yield* Clock.currentTimeMillis)) return null;
+    const current = (yield* Ref.get(activeTurnLeasesRef)).get(
+      turnLeaseKey(lease.threadId, lease.turnId),
+    );
+    return current?.source === resumed.source && !current.reconnect ? current : null;
+  });
+
   const resolveMcpCredential = Effect.fn("TeamGitHubBroker.resolveMcpCredential")(
     function* (input: {
       readonly threadId?: ThreadId;
@@ -2013,16 +2037,17 @@ const make = Effect.gen(function* () {
       const leases = yield* Ref.get(activeTurnLeasesRef);
       const now = yield* Clock.currentTimeMillis;
       // MCP credential IDs differ from provider session IDs; the immutable actor and thread bind this lease.
-      for (const lease of leases.values()) {
-        if (lease.threadId !== input.threadId) continue;
+      for (const candidate of leases.values()) {
+        if (candidate.threadId !== input.threadId) continue;
         if (
-          lease.authorKind !== input.authorKind ||
-          lease.authorMemberId !== input.authorMemberId ||
-          lease.revoked ||
-          lease.expiresAtMs <= now ||
-          !(yield* canUseScheduledMemberLease(lease))
+          candidate.authorKind !== input.authorKind ||
+          candidate.authorMemberId !== input.authorMemberId ||
+          candidate.revoked ||
+          candidate.expiresAtMs <= now
         )
           return null;
+        const lease = yield* awaitShare(candidate);
+        if (!lease || !(yield* canUseScheduledMemberLease(lease))) return null;
         return lease.source.kind === "remote"
           ? yield* resolveRemoteLeaseFromServer(lease)
           : yield* resolveLocalCredential({
@@ -2132,7 +2157,7 @@ const make = Effect.gen(function* () {
       ) {
         continue;
       }
-      matchedLease = candidate;
+      matchedLease = yield* awaitShare(candidate);
       break;
     }
     if (matchedLease === null || !(yield* canUseScheduledMemberLease(matchedLease))) return null;
@@ -2571,6 +2596,9 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
+    for (const lease of removedLeases) {
+      if (lease.reconnect) yield* Deferred.succeed(lease.reconnect.ready, null);
+    }
     yield* Ref.update(remoteLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
@@ -2599,18 +2627,60 @@ const make = Effect.gen(function* () {
 
   const revokeMemberLeases = Effect.fn("TeamGitHubBroker.revokeMemberLeases")(function* (
     memberId: TeamMemberId,
+    share?: TeamService.TeamGitHubShareChange,
   ) {
     yield* Ref.update(memberCredGenRef, (current) => {
       const next = new Map(current);
       next.set(memberId, (next.get(memberId) ?? 0) + 1);
       return next;
     });
+    const now = yield* Clock.currentTimeMillis;
+    const wake: Array<Effect.Effect<boolean>> = [];
     const removedLeases: Array<ActiveTurnLease> = [];
     yield* Ref.update(activeTurnLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
       for (const [key, lease] of next) {
         if (lease.authorKind === "member" && lease.authorMemberId === memberId) {
+          // A socket loss erases the secret immediately. Only the same verified desktop
+          // share can resume the original, still-live turn, without extending its TTL.
+          if (
+            share &&
+            lease.source.kind === "local" &&
+            lease.shareFingerprint &&
+            Redacted.value(lease.shareFingerprint) === Redacted.value(share.fingerprint) &&
+            lease.expiresAtMs > now &&
+            !lease.revoked &&
+            !lease.scheduledMemberTask
+          ) {
+            if (
+              share.state === "disconnected" &&
+              lease.source.credentialUpdatedAt === share.updatedAt &&
+              !lease.reconnect
+            ) {
+              next.set(key, {
+                ...lease,
+                reconnect: { deadline: now + SHARE_RECONNECT_MS, ready: Deferred.makeUnsafe() },
+              });
+              changed = true;
+              continue;
+            }
+            if (
+              share.state === "connected" &&
+              (!lease.reconnect || lease.reconnect.deadline > now)
+            ) {
+              const { reconnect, ...rest } = lease;
+              const resumed = {
+                ...rest,
+                source: { ...lease.source, credentialUpdatedAt: share.updatedAt },
+              };
+              next.set(key, resumed);
+              if (reconnect) wake.push(Deferred.succeed(reconnect.ready, resumed));
+              changed = true;
+              continue;
+            }
+          }
+          if (lease.reconnect) wake.push(Deferred.succeed(lease.reconnect.ready, null));
           next.delete(key);
           removedLeases.push(lease);
           changed = true;
@@ -2618,6 +2688,7 @@ const make = Effect.gen(function* () {
       }
       return changed ? next : current;
     });
+    yield* Effect.all(wake, { discard: true });
     yield* Ref.update(remoteLeasesRef, (current) => {
       let changed = false;
       const next = new Map(current);
@@ -2777,7 +2848,7 @@ const make = Effect.gen(function* () {
     const unregisterCredentialChange =
       yield* teamServiceOption.value.registerGitHubCredentialChangeHook((event) =>
         event.kind === "member"
-          ? revokeMemberLeases(event.memberId)
+          ? revokeMemberLeases(event.memberId, event.share)
           : event.kind === "automation"
             ? revokeAutomationLeases(event.teamId)
             : revokeEnvironmentLeases({
@@ -3160,6 +3231,7 @@ const make = Effect.gen(function* () {
       if (Option.isNone(workspaceOpt)) return;
       const teamId = workspaceOpt.value.id;
 
+      let shareFingerprint: Redacted.Redacted<string> | undefined;
       let credentialUpdatedAt: string | null = null;
       if (Option.isSome(githubRepoOption)) {
         if (input.authorKind === "team_automation") {
@@ -3195,6 +3267,8 @@ const make = Effect.gen(function* () {
             memberCredOpt.value.needsReconnect !== true
               ? memberCredOpt.value.updatedAt
               : null;
+          if (credentialUpdatedAt && Option.isSome(memberCredOpt))
+            shareFingerprint = memberCredOpt.value.shareFingerprint;
         }
       }
 
@@ -3209,6 +3283,7 @@ const make = Effect.gen(function* () {
       const nowMs = yield* Clock.currentTimeMillis;
       const ttlMs = Math.max(1_000, input.ttlMs ?? DEFAULT_TURN_LEASE_TTL_MS);
       const lease: ActiveTurnLease = {
+        ...(shareFingerprint ? { shareFingerprint } : {}),
         ...(input.scheduledTaskId !== undefined && leaseVersion !== null
           ? { scheduledMemberTask: { id: input.scheduledTaskId, leaseVersion } }
           : {}),
@@ -3343,8 +3418,9 @@ const make = Effect.gen(function* () {
     renewTurnLease: Effect.fn("TeamGitHubBroker.renewTurnLease")(function* (input) {
       const nowMs = yield* Clock.currentTimeMillis;
       const key = turnLeaseKey(input.threadId, input.turnId);
-      const lease = (yield* Ref.get(activeTurnLeasesRef)).get(key);
-      if (lease === undefined || lease.revoked || lease.expiresAtMs <= nowMs) {
+      const candidate = (yield* Ref.get(activeTurnLeasesRef)).get(key);
+      const lease = candidate ? yield* awaitShare(candidate) : null;
+      if (!lease || lease.revoked || lease.expiresAtMs <= nowMs) {
         return false;
       }
       if (lease.source.kind === "remote") {
@@ -3406,7 +3482,7 @@ const make = Effect.gen(function* () {
       });
       if (resolved === null) {
         yield* Ref.update(activeTurnLeasesRef, (current) => {
-          if (!current.has(key)) return current;
+          if (current.get(key) !== lease) return current;
           const next = new Map(current);
           next.delete(key);
           return next;
@@ -3435,6 +3511,7 @@ const make = Effect.gen(function* () {
         if (input.turnId != null && lease.turnId !== input.turnId) continue;
         if (
           !lease.revoked &&
+          !lease.reconnect &&
           lease.expiresAtMs > nowMs &&
           (yield* canUseScheduledMemberLease(lease))
         )
