@@ -15525,19 +15525,29 @@ const make = Effect.gen(function* () {
       githubOAuthFlowStore,
       actor.id,
     );
+    const trimmedToken = input.payload.token.trim();
     const existingCurrent =
       singleAccountMode && input.payload.optimisticVerify === true
         ? yield* githubRepo
             .getMemberCredential(actor.id)
             .pipe(Effect.orElseSucceed(() => Option.none()))
         : Option.none();
-    const otherSessionHasHealthyShare =
-      Option.isSome(existingCurrent) &&
-      existingCurrent.value.needsReconnect !== true &&
-      existingCurrent.value.shareSessionId !== input.sessionId;
+    let existingHealthyHasDifferentCredential = false;
+    if (Option.isSome(existingCurrent) && existingCurrent.value.needsReconnect !== true) {
+      if (existingCurrent.value.shareSessionId !== input.sessionId) {
+        existingHealthyHasDifferentCredential = true;
+      } else {
+        const existingSecret = yield* githubRepo.readEphemeralSecret(
+          existingCurrent.value.secretKey,
+        );
+        existingHealthyHasDifferentCredential =
+          existingSecret === null || existingSecret.accessToken !== trimmedToken;
+      }
+    }
     const optimisticVerify =
-      singleAccountMode && input.payload.optimisticVerify === true && !otherSessionHasHealthyShare;
-    const trimmedToken = input.payload.token.trim();
+      singleAccountMode &&
+      input.payload.optimisticVerify === true &&
+      !existingHealthyHasDifferentCredential;
     let verified: {
       readonly githubLogin: string;
       readonly githubName: string;
@@ -15689,21 +15699,33 @@ const make = Effect.gen(function* () {
       const provisionalLogin = verified.githubLogin;
       const provisionalName = verified.githubName;
       const provisionalEmail = verified.githubEmail;
-      yield* TeamGitHubRepository.verifyGitHubToken({
-        httpClient,
-        token: trimmedToken,
-        apiBaseUrl: input.payload.apiBaseUrl ?? null,
-        githubNameOverride: input.payload.githubName ?? null,
-        githubEmailOverride: input.payload.githubEmail ?? null,
-      }).pipe(
+      const verifyWhileShareActive = Effect.gen(function* () {
+        const liveSecret = yield* githubRepo.readEphemeralSecret(secretKey);
+        if (liveSecret === null) {
+          return Option.none();
+        }
+        const live = yield* TeamGitHubRepository.verifyGitHubToken({
+          httpClient,
+          token: liveSecret.accessToken,
+          apiBaseUrl: input.payload.apiBaseUrl ?? null,
+          githubNameOverride: input.payload.githubName ?? null,
+          githubEmailOverride: input.payload.githubEmail ?? null,
+        });
+        return Option.some(live);
+      });
+      yield* verifyWhileShareActive.pipe(
         Effect.retry({
           times: 2,
           while: (error) => !isDefinitiveRejection(error),
           schedule: Schedule.exponential("2 seconds"),
         }),
         Effect.matchEffect({
-          onSuccess: (verifiedLive) =>
-            TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
+          onSuccess: (verifiedLiveOpt) => {
+            if (Option.isNone(verifiedLiveOpt)) {
+              return Effect.void;
+            }
+            const verifiedLive = verifiedLiveOpt.value;
+            return TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
               team.id,
               actor.id,
               Effect.gen(function* () {
@@ -15757,7 +15779,8 @@ const make = Effect.gen(function* () {
                   });
                 }
               }),
-            ),
+            );
+          },
           onFailure: (error) =>
             isDefinitiveRejection(error)
               ? TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(

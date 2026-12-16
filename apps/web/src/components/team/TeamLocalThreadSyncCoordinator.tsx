@@ -745,6 +745,7 @@ export function TeamLocalThreadSyncCoordinator() {
     const releaseSubscriptionIfSettled = (
       syncKey: string,
       syncedDetail?: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null,
+      hasLiveDetail?: boolean,
     ) => {
       if (!subscriptionsByKeyRef.current.has(syncKey)) return;
       const latest = latestEntryByKeyRef.current.get(syncKey);
@@ -758,8 +759,10 @@ export function TeamLocalThreadSyncCoordinator() {
       }
       if (syncedShellFingerprintByKeyRef.current!.get(syncKey) !== latest.shellFingerprint) return;
       let detailToCheck: { readonly runs: TeamSyncLocalThreadInput["runs"] } | null;
-      if (syncedDetail !== undefined) {
+      let detailIsLive: boolean;
+      if (syncedDetail !== undefined && hasLiveDetail !== undefined) {
         detailToCheck = syncedDetail;
+        detailIsLive = hasLiveDetail;
       } else {
         const current = buildLocalSyncPayload({
           localEnvironmentId: latest.localEnvironmentId,
@@ -772,7 +775,9 @@ export function TeamLocalThreadSyncCoordinator() {
         const currentFingerprint = JSON.stringify({ ...current.payload, syncSeq: undefined });
         if (syncedPayloadFingerprintByKeyRef.current.get(syncKey) !== currentFingerprint) return;
         detailToCheck = current.hasLoadedDetail ? { runs: current.payload.runs } : null;
+        detailIsLive = current.hasLiveDetail;
       }
+      if (latest.shell.deletedAt === null && !detailIsLive) return;
       if (!isLocalSyncDetailSettledForShell(latest.shell, detailToCheck)) return;
       const unsubscribe = subscriptionsByKeyRef.current.get(syncKey);
       if (unsubscribe) {
@@ -822,7 +827,7 @@ export function TeamLocalThreadSyncCoordinator() {
           retryAttemptsByKeyRef.current.delete(syncKey);
           retryScheduledFingerprintByKeyRef.current.delete(syncKey);
         } else {
-          releaseSubscriptionIfSettled(syncKey, syncedDetail);
+          releaseSubscriptionIfSettled(syncKey, syncedDetail, hasLiveDetail);
         }
         return;
       }
@@ -912,7 +917,7 @@ export function TeamLocalThreadSyncCoordinator() {
             pendingRetryByKeyRef.current.delete(syncKey);
             scheduleSync(pending.syncKey);
           } else if (shouldRelease) {
-            releaseSubscriptionIfSettled(syncKey, syncedDetail);
+            releaseSubscriptionIfSettled(syncKey, syncedDetail, hasLiveDetail);
           }
         });
     };
