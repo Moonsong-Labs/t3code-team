@@ -785,7 +785,13 @@ export function TeamAntigravitySeatSection({
   const showPerMemberAutomationCard =
     antigravitySeatMode === "per_member" && singleAccountMode && isActiveMember;
 
-  if (!canManage && antigravitySeatMode === "disabled") {
+  if (
+    !canManage &&
+    !showSharedCard &&
+    !showPerMemberServerCard &&
+    !showPerMemberLocalCard &&
+    !showPerMemberAutomationCard
+  ) {
     return null;
   }
 

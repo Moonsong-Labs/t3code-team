@@ -2175,7 +2175,7 @@ const make = Effect.gen(function* () {
           teamName: input.teamName,
           teamType: input.teamType,
           teamServerUrl: input.teamServerUrl,
-          ...(input.memberId !== undefined ? { memberId: input.memberId } : {}),
+          memberId: nextMemberId,
           tokenSecretKey: effectiveSecretKey,
           allowMemberCodexLogin,
           codexSeatMode,
@@ -2475,9 +2475,19 @@ const make = Effect.gen(function* () {
       if (Option.isNone(memberCodexServiceOption)) {
         return { disconnected: false };
       }
-      const disconnected = yield* memberCodexServiceOption.value.disconnectLocalBinding({
-        teamId,
-      });
+      const disconnected = yield* memberCodexServiceOption.value
+        .disconnectLocalBinding({
+          teamId,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new TeamOperationError({
+                code: "internal",
+                message: cause.detail,
+              }),
+          ),
+        );
       yield* PubSub.publish(virtualChangesPubSub, undefined);
       return { disconnected };
     }),

@@ -860,7 +860,11 @@ export const AntigravityDriver: ProviderDriver<
               notifyOnAuthRequired &&
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
+                ? isTeamSeatProvider
+                  ? Effect.forkIn(provider.snapshot.refresh.pipe(Effect.ignore), driverScope).pipe(
+                      Effect.asVoid,
+                    )
+                  : provider.onAuthRequired
                 : Effect.void,
             ),
           ),
@@ -1451,10 +1455,14 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      probeUsage: usage.probe,
-      usageAccess,
-      clearUsage: usage.clear,
-      readAccountEmail: usage.accountEmail,
+      ...(isTeamSeatProvider
+        ? {}
+        : {
+            probeUsage: usage.probe,
+            usageAccess,
+            clearUsage: usage.clear,
+            readAccountEmail: usage.accountEmail,
+          }),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(isTeamProxyProvider || isTeamSeatProvider
         ? { teamManaged: true, discoverModels: discoverTeamModels }

@@ -843,13 +843,6 @@ const make = Effect.gen(function* () {
       return yield* lock.withPermits(1)(
         Effect.gen(function* () {
           yield* stopActiveFlow(input.scopeKey, false);
-          yield* materializeAtDir({
-            teamId: input.teamId,
-            profileDir: input.geminiHome,
-            skills: input.skills,
-            preprompts: input.preprompts,
-            assetsRevision: input.assetsRevision,
-          });
 
           const flowId = yield* random.uuidV4().pipe(
             Effect.mapError(
@@ -923,6 +916,20 @@ const make = Effect.gen(function* () {
                       operation: "startLogin",
                       detail:
                         "Could not create isolated staging directory for Antigravity sign-in.",
+                      cause,
+                    }),
+                ),
+              );
+            // Mark stagingHome as a team profile before prepareAntigravityProfile so host
+            // personal mcp_config.json / GEMINI.md / AGENTS.md / skills.json are never imported.
+            yield* fileSystem
+              .writeFileString(path.join(stagingHome, ".t3-team-profile.json"), "{}\n")
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new TeamAntigravitySeatError({
+                      operation: "startLogin",
+                      detail: "Could not mark isolated staging directory as a team profile.",
                       cause,
                     }),
                 ),
@@ -1133,66 +1140,80 @@ const make = Effect.gen(function* () {
               });
             }
             yield* getScopeLock(input.scopeKey).withPermits(1)(
-              Effect.gen(function* () {
-                const currentPurgeEpoch = yield* readTeamPurgeEpoch(input.teamId);
-                const stillAuthorized =
-                  currentPurgeEpoch === startedPurgeEpoch &&
-                  (input.validateStillAuthorized === undefined ||
-                    (yield* input
-                      .validateStillAuthorized()
-                      .pipe(Effect.orElseSucceed(() => false))));
-                if (!stillAuthorized) {
-                  return yield* new TeamAntigravitySeatError({
-                    operation: "startLogin",
-                    detail:
-                      "Antigravity seat sign-in was cancelled because team seat settings or membership changed.",
-                  });
-                }
-                yield* removeIsolatedDir(input.geminiHome);
-                yield* ensureIsolatedDir(NodePath.dirname(input.geminiHome));
-                yield* fileSystem.copy(stagingHome, input.geminiHome).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new TeamAntigravitySeatError({
-                        operation: "promoteStagedProfile",
-                        detail: "Could not save isolated Antigravity credentials.",
-                        cause,
-                      }),
-                  ),
-                );
-                if (hostPlatform !== "win32") {
-                  yield* Effect.promise(() =>
-                    NodeFSP.chmod(input.geminiHome, 0o700).catch(() => undefined),
+              Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const currentPurgeEpoch = yield* readTeamPurgeEpoch(input.teamId);
+                  const stillAuthorized =
+                    currentPurgeEpoch === startedPurgeEpoch &&
+                    (input.validateStillAuthorized === undefined ||
+                      (yield* input
+                        .validateStillAuthorized()
+                        .pipe(Effect.orElseSucceed(() => false))));
+                  if (!stillAuthorized) {
+                    return yield* new TeamAntigravitySeatError({
+                      operation: "startLogin",
+                      detail:
+                        "Antigravity seat sign-in was cancelled because team seat settings or membership changed.",
+                    });
+                  }
+                  yield* removeIsolatedDir(input.geminiHome);
+                  yield* ensureIsolatedDir(NodePath.dirname(input.geminiHome));
+                  yield* fileSystem.copy(stagingHome, input.geminiHome).pipe(
+                    Effect.tapError(() => removeIsolatedDir(input.geminiHome).pipe(Effect.ignore)),
+                    Effect.mapError(
+                      (cause) =>
+                        new TeamAntigravitySeatError({
+                          operation: "promoteStagedProfile",
+                          detail: "Could not save isolated Antigravity credentials.",
+                          cause,
+                        }),
+                    ),
                   );
-                }
-                yield* input
-                  .onAuthenticated(inspected.accountEmail)
-                  .pipe(
+                  if (hostPlatform !== "win32") {
+                    yield* Effect.promise(() =>
+                      NodeFSP.chmod(input.geminiHome, 0o700).catch(() => undefined),
+                    );
+                  }
+                  yield* materializeAtDir({
+                    teamId: input.teamId,
+                    profileDir: input.geminiHome,
+                    skills: input.skills,
+                    preprompts: input.preprompts,
+                    assetsRevision: input.assetsRevision,
+                  }).pipe(
                     Effect.tapError(() => removeIsolatedDir(input.geminiHome).pipe(Effect.ignore)),
                   );
-                yield* bumpGeneration(input.scopeKey);
-                yield* publishInvalidation({
-                  teamId: input.teamId,
-                  memberId:
-                    input.invalidationMemberId !== undefined
-                      ? input.invalidationMemberId
-                      : input.memberId,
-                });
-                if (input.onStatusChanged !== undefined) {
-                  yield* input.onStatusChanged().pipe(Effect.ignore);
-                }
-              }),
+                  yield* input
+                    .onAuthenticated(inspected.accountEmail)
+                    .pipe(
+                      Effect.tapError(() =>
+                        removeIsolatedDir(input.geminiHome).pipe(Effect.ignore),
+                      ),
+                    );
+                  yield* bumpGeneration(input.scopeKey);
+                  yield* publishInvalidation({
+                    teamId: input.teamId,
+                    memberId:
+                      input.invalidationMemberId !== undefined
+                        ? input.invalidationMemberId
+                        : input.memberId,
+                  });
+                  if (input.onStatusChanged !== undefined) {
+                    yield* input.onStatusChanged().pipe(Effect.ignore);
+                  }
+                  yield* updateFlow((current) => ({
+                    ...current,
+                    status: "completed",
+                    authorizationUrl: null,
+                    pendingAuth: null,
+                    submitCode: null,
+                    error: null,
+                    scope: null,
+                    fiber: null,
+                  }));
+                }),
+              ),
             );
-            yield* updateFlow((current) => ({
-              ...current,
-              status: "completed",
-              authorizationUrl: null,
-              pendingAuth: null,
-              submitCode: null,
-              error: null,
-              scope: null,
-              fiber: null,
-            }));
           }).pipe(
             Effect.provideService(Scope.Scope, flowScope),
             Effect.timeoutOrElse({
@@ -1470,7 +1491,8 @@ const make = Effect.gen(function* () {
     ),
 
     cancelMemberLogin: Effect.fn("TeamAntigravitySeatService.cancelMemberLogin")(function* (input) {
-      return yield* stopActiveFlow(memberScopeKey(input.teamId, input.memberId), true);
+      const key = memberScopeKey(input.teamId, input.memberId);
+      return yield* getScopeLock(key).withPermits(1)(stopActiveFlow(key, true));
     }),
 
     disconnectMember: Effect.fn("TeamAntigravitySeatService.disconnectMember")(function* (input) {
@@ -1600,7 +1622,8 @@ const make = Effect.gen(function* () {
     ),
 
     cancelSharedLogin: Effect.fn("TeamAntigravitySeatService.cancelSharedLogin")(function* (input) {
-      return yield* stopActiveFlow(sharedScopeKey(input.teamId), true);
+      const key = sharedScopeKey(input.teamId);
+      return yield* getScopeLock(key).withPermits(1)(stopActiveFlow(key, true));
     }),
 
     disconnectShared: Effect.fn("TeamAntigravitySeatService.disconnectShared")(function* (input) {
@@ -1648,21 +1671,38 @@ const make = Effect.gen(function* () {
         ...(input.memberIds ?? []),
         ...diskMemberIds,
       ]);
+      const failedMemberIds: Array<TeamMemberId> = [];
       for (const memberId of allMemberIds) {
         const geminiHome = resolveTeamMemberAntigravityHomePath({
           stateDir: config.stateDir,
           teamId: input.teamId,
           memberId,
         });
-        yield* removeIsolatedDir(geminiHome).pipe(Effect.ignore);
+        const removed = yield* removeIsolatedDir(geminiHome).pipe(Effect.result);
+        if (removed._tag === "Failure") {
+          failedMemberIds.push(memberId);
+          continue;
+        }
+        yield* runSql(
+          "deleteMemberAuth",
+          sql`DELETE FROM team_member_antigravity_auth WHERE member_id = ${memberId} AND team_id = ${input.teamId}`,
+        );
         yield* bumpGeneration(memberScopeKey(input.teamId, memberId));
       }
-      yield* runSql(
-        "deleteAllMemberAuthForTeam",
-        sql`DELETE FROM team_member_antigravity_auth WHERE team_id = ${input.teamId}`,
-      );
+      if (failedMemberIds.length === 0) {
+        yield* runSql(
+          "deleteAllMemberAuthForTeam",
+          sql`DELETE FROM team_member_antigravity_auth WHERE team_id = ${input.teamId}`,
+        );
+      }
       yield* bumpTeamGeneration(input.teamId);
       yield* publishInvalidation({ teamId: input.teamId, memberId: "*" });
+      if (failedMemberIds.length > 0) {
+        return yield* new TeamAntigravitySeatError({
+          operation: "disconnectAllMembersForTeam",
+          detail: `Could not remove isolated Antigravity credentials for ${failedMemberIds.length} member(s).`,
+        });
+      }
     }),
 
     disconnectAllForTeam: Effect.fn("TeamAntigravitySeatService.disconnectAllForTeam")(
@@ -1688,31 +1728,51 @@ const make = Effect.gen(function* () {
           ...(input.memberIds ?? []),
           ...diskMemberIds,
         ]);
+        const failedMemberIds: Array<TeamMemberId> = [];
         for (const memberId of allMemberIds) {
           const geminiHome = resolveTeamMemberAntigravityHomePath({
             stateDir: config.stateDir,
             teamId: input.teamId,
             memberId,
           });
-          yield* removeIsolatedDir(geminiHome).pipe(Effect.ignore);
+          const removed = yield* removeIsolatedDir(geminiHome).pipe(Effect.result);
+          if (removed._tag === "Failure") {
+            failedMemberIds.push(memberId);
+            continue;
+          }
+          yield* runSql(
+            "deleteMemberAuth",
+            sql`DELETE FROM team_member_antigravity_auth WHERE member_id = ${memberId} AND team_id = ${input.teamId}`,
+          );
           yield* bumpGeneration(memberScopeKey(input.teamId, memberId));
         }
         const sharedHome = resolveTeamSharedAntigravityHomePath({
           stateDir: config.stateDir,
           teamId: input.teamId,
         });
-        yield* removeIsolatedDir(sharedHome).pipe(Effect.ignore);
-        yield* bumpGeneration(sharedKey);
-        yield* runSql(
-          "deleteAllMemberAuthForTeam",
-          sql`DELETE FROM team_member_antigravity_auth WHERE team_id = ${input.teamId}`,
-        );
-        yield* runSql(
-          "deleteSharedAuth",
-          sql`DELETE FROM team_shared_antigravity_auth WHERE team_id = ${input.teamId}`,
-        );
+        const sharedRemoved = yield* removeIsolatedDir(sharedHome).pipe(Effect.result);
+        if (sharedRemoved._tag === "Success") {
+          yield* bumpGeneration(sharedKey);
+          yield* runSql(
+            "deleteSharedAuth",
+            sql`DELETE FROM team_shared_antigravity_auth WHERE team_id = ${input.teamId}`,
+          );
+        }
+        if (failedMemberIds.length === 0) {
+          yield* runSql(
+            "deleteAllMemberAuthForTeam",
+            sql`DELETE FROM team_member_antigravity_auth WHERE team_id = ${input.teamId}`,
+          );
+        }
         yield* bumpTeamGeneration(input.teamId);
         yield* publishInvalidation({ teamId: input.teamId, memberId: "*" });
+        if (failedMemberIds.length > 0 || sharedRemoved._tag === "Failure") {
+          return yield* new TeamAntigravitySeatError({
+            operation: "disconnectAllForTeam",
+            detail:
+              "Could not remove all isolated Antigravity credential directories for this team.",
+          });
+        }
       },
     ),
 
@@ -1798,7 +1858,8 @@ const make = Effect.gen(function* () {
 
     cancelLocalBindingLogin: Effect.fn("TeamAntigravitySeatService.cancelLocalBindingLogin")(
       function* (input) {
-        return yield* stopActiveFlow(localScopeKey(input.teamId), true);
+        const key = localScopeKey(input.teamId);
+        return yield* getScopeLock(key).withPermits(1)(stopActiveFlow(key, true));
       },
     ),
 

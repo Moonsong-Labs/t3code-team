@@ -331,7 +331,9 @@ export class TeamMemberCodexService extends Context.Service<
       readonly memberId: TeamMemberId;
     }) => Effect.Effect<boolean>;
     readonly disconnectAutomation: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
-    readonly disconnectLocalBinding: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
+    readonly disconnectLocalBinding: (input: {
+      readonly teamId: TeamId;
+    }) => Effect.Effect<boolean, TeamMemberCodexError>;
     readonly purgeTeamMembers: (teamId: TeamId) => Effect.Effect<void>;
     readonly prepareMemberCodexHomeForTurn: (input: {
       readonly teamId: TeamId;
@@ -1712,8 +1714,13 @@ const make = Effect.gen(function* () {
                   }
                   return exists;
                 },
-                catch: () => false,
-              }).pipe(Effect.orElseSucceed(() => false))
+                catch: (cause) =>
+                  new TeamMemberCodexError({
+                    operation: "disconnectLocalBinding",
+                    detail: "Could not remove isolated local Codex credentials.",
+                    cause,
+                  }),
+              })
             : false;
           yield* bumpAuthGeneration({ teamId: input.teamId, memberId: "*" });
           return hadRow || hadFiles;
