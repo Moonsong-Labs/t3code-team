@@ -1123,7 +1123,10 @@ const make = Effect.gen(function* () {
             const assetsRevision = input.assetsRevision ?? prev?.assets_revision ?? 0;
             const memberId =
               input.memberId !== undefined ? input.memberId : (prev?.member_id ?? null);
-            const tokenSecretKey = input.tokenSecretKey ?? prev?.token_secret_key ?? null;
+            const tokenSecretKey =
+              input.tokenSecretKey !== undefined
+                ? input.tokenSecretKey
+                : (prev?.token_secret_key ?? null);
             const codexSeatMode =
               input.teamType === "personal"
                 ? "disabled"

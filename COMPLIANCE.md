@@ -12,7 +12,7 @@ T3Code Team distinguishes between two collaboration modes, each with its own cap
 | Feature | Personal Teams | Professional Teams |
 |---|---|---|
 | Personal AI subscriptions | Supported* | Not allowed |
-| Authorized API-based providers | Supported | Required |
+| Authorized API-based providers or Team/Enterprise seats | Supported | Required |
 | Read-only thread sharing | Yes | Yes |
 | Cross-thread context sharing | Yes | Yes |
 | Cross-thread notes | Yes | Yes |

@@ -499,11 +499,14 @@ function TeamLocalDeviceAntigravityPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial local device Antigravity auth state on mount and syncs with binding updates
   useEffect(() => {
     mountedRef.current = true;
+    let receivedLiveSync = false;
     void runGetStatus({
       environmentId: localEnvironmentId,
       input: { teamId },
     }).then((result) => {
-      applyInitialStatus(result);
+      if (!receivedLiveSync) {
+        applyInitialStatus(result);
+      }
     });
     const handleBindingSynced = (event: Event) => {
       const detail = (
@@ -513,6 +516,7 @@ function TeamLocalDeviceAntigravityPanel({
         }>
       ).detail;
       if (detail?.teamId === teamId && mountedRef.current) {
+        receivedLiveSync = true;
         setLocalAuth(detail.localAntigravityAuth ?? null);
       }
     };

@@ -1364,6 +1364,7 @@ describe("TeamProviderManager compliance", () => {
           teamName: "Acme Local Agy",
           teamServerUrl: "https://team.acme.example",
           memberId: localMemberId,
+          memberToken: "t3teamsync_initial_token",
           providers: [],
           projects: [],
           assetsRevision: NonNegativeInt.make(0),
@@ -1373,6 +1374,24 @@ describe("TeamProviderManager compliance", () => {
         expect(syncedPerMember.synced).toBe(true);
         expect(syncedPerMember.localAntigravityAuth?.connected).toBe(true);
         expect(syncedPerMember.virtualInstanceIds).toContain(localSeatId);
+
+        // Rotating the sync token for the same verified member preserves local seat credentials.
+        const rotatedTokenSync = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId: localTeamId,
+          teamName: "Acme Local Agy",
+          teamServerUrl: "https://team.acme.example",
+          memberId: localMemberId,
+          memberToken: "t3teamsync_rotated_token",
+          providers: [],
+          projects: [],
+          assetsRevision: NonNegativeInt.make(0),
+          antigravitySeatMode: "per_member",
+          antigravityAuthMethod: "oauth-personal",
+        });
+        expect(rotatedTokenSync.synced).toBe(true);
+        expect(rotatedTokenSync.localAntigravityAuth?.connected).toBe(true);
+        expect(rotatedTokenSync.virtualInstanceIds).toContain(localSeatId);
 
         // Switching to shared mode (remote-only) purges local credentials and hides the local provider.
         const syncedShared = yield* manager.syncLocalTeamBinding({

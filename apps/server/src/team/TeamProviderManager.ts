@@ -2133,14 +2133,12 @@ const make = Effect.gen(function* () {
       const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
 
       // Fail closed when member ownership changes, is unknown (e.g. legacy client omitting
-      // memberId or migrated binding), the member token changes, or a new binding is created.
+      // memberId or migrated binding), or a new binding is created. Verified same-member
+      // token rotations preserve local seat credentials.
       const nextMemberId = input.memberId ?? null;
       const isNewBinding = Option.isNone(existingOpt);
       const memberIdentityChanged =
-        isNewBinding ||
-        nextMemberId === null ||
-        existingOpt.value.memberId !== nextMemberId ||
-        memberTokenChanged;
+        isNewBinding || nextMemberId === null || existingOpt.value.memberId !== nextMemberId;
       const prevAntigravityAuthChanged =
         Option.isSome(existingOpt) &&
         (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
@@ -2175,6 +2173,8 @@ const make = Effect.gen(function* () {
           .set(stagedSecretKey, textEncoder.encode(trimmedMemberToken))
           .pipe(Effect.orDie);
         effectiveSecretKey = stagedSecretKey;
+      } else if (memberIdentityChanged && trimmedMemberToken.length === 0) {
+        effectiveSecretKey = null;
       }
 
       const saved = yield* assetsRepo
@@ -2204,7 +2204,7 @@ const make = Effect.gen(function* () {
           ),
           Effect.orDie,
         );
-      if (stagedSecretKey && previousSecretKey && previousSecretKey !== stagedSecretKey) {
+      if (previousSecretKey && previousSecretKey !== effectiveSecretKey) {
         yield* secrets.remove(previousSecretKey).pipe(Effect.ignore);
       }
 
