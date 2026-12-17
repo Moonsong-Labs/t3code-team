@@ -460,23 +460,36 @@ const make = Effect.gen(function* () {
     Ref.get(teamPurgeEpochRef).pipe(Effect.map((m) => m.get(teamId) ?? 0));
 
   const scanDiskMemberIdsForTeam = (teamId: TeamId) =>
-    Effect.promise(async (): Promise<ReadonlyArray<TeamMemberId>> => {
-      const teamDir = assertContainedPath(
-        NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME),
-        NodePath.resolve(
-          config.stateDir,
-          TEAM_MEMBER_PROFILES_DIRNAME,
-          assertSafePathSegment("teamId", teamId),
-        ),
-      );
-      const entries = await NodeFSP.readdir(teamDir, { withFileTypes: true }).catch(() => []);
-      const ids: Array<TeamMemberId> = [];
-      for (const entry of entries) {
-        if (!entry.isDirectory() || !SAFE_SEGMENT_PATTERN.test(entry.name)) continue;
-        if (entry.name === "." || entry.name === "..") continue;
-        ids.push(TeamMemberId.make(entry.name));
-      }
-      return ids;
+    Effect.tryPromise({
+      try: async (): Promise<ReadonlyArray<TeamMemberId>> => {
+        const teamDir = assertContainedPath(
+          NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME),
+          NodePath.resolve(
+            config.stateDir,
+            TEAM_MEMBER_PROFILES_DIRNAME,
+            assertSafePathSegment("teamId", teamId),
+          ),
+        );
+        const entries = await NodeFSP.readdir(teamDir, { withFileTypes: true }).catch(
+          (err: NodeJS.ErrnoException) => {
+            if (err.code === "ENOENT") return [];
+            throw err;
+          },
+        );
+        const ids: Array<TeamMemberId> = [];
+        for (const entry of entries) {
+          if (!entry.isDirectory() || !SAFE_SEGMENT_PATTERN.test(entry.name)) continue;
+          if (entry.name === "." || entry.name === "..") continue;
+          ids.push(TeamMemberId.make(entry.name));
+        }
+        return ids;
+      },
+      catch: (cause) =>
+        new TeamAntigravitySeatError({
+          operation: "scanDiskMemberIdsForTeam",
+          detail: "Could not enumerate isolated member Antigravity profiles.",
+          cause,
+        }),
     });
 
   const memberScopeKey = (teamId: TeamId, memberId: TeamMemberId) => `member:${teamId}:${memberId}`;

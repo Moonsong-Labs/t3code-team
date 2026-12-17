@@ -2113,21 +2113,6 @@ const make = Effect.gen(function* () {
       let effectiveSecretKey = Option.isSome(existingOpt) ? existingOpt.value.tokenSecretKey : null;
       let memberTokenChanged = false;
       const trimmedMemberToken = input.memberToken?.trim() ?? "";
-      if (trimmedMemberToken.length > 0) {
-        const previousTokenBytes = yield* secrets
-          .get(tokenSecretKey)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        const previousToken = Option.isSome(previousTokenBytes)
-          ? textDecoder.decode(previousTokenBytes.value)
-          : null;
-        if (previousToken !== trimmedMemberToken) {
-          memberTokenChanged = true;
-          yield* secrets
-            .set(tokenSecretKey, textEncoder.encode(trimmedMemberToken))
-            .pipe(Effect.ignore);
-        }
-        effectiveSecretKey = tokenSecretKey;
-      }
 
       const nowIso = DateTime.formatIso(yield* DateTime.now);
       const antigravitySeatMode =
@@ -2147,8 +2132,8 @@ const make = Effect.gen(function* () {
           existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
           existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
 
-      // Purge local credentials before persisting the updated binding so cleanup failures
-      // cannot silently associate previous-member credentials with the new binding owner.
+      // Purge local credentials before updating the stored member token or binding so
+      // cleanup failures cannot leave a mismatched token or previous-member credentials.
       if (
         (!allowMemberCodexLogin || memberIdentityChanged) &&
         Option.isSome(memberCodexServiceOption)
@@ -2166,6 +2151,22 @@ const make = Effect.gen(function* () {
         yield* antigravitySeatServiceOption.value
           .disconnectLocalBinding({ teamId: input.teamId })
           .pipe(Effect.orDie);
+      }
+
+      if (trimmedMemberToken.length > 0) {
+        const previousTokenBytes = yield* secrets
+          .get(tokenSecretKey)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const previousToken = Option.isSome(previousTokenBytes)
+          ? textDecoder.decode(previousTokenBytes.value)
+          : null;
+        if (previousToken !== trimmedMemberToken) {
+          memberTokenChanged = true;
+          yield* secrets
+            .set(tokenSecretKey, textEncoder.encode(trimmedMemberToken))
+            .pipe(Effect.orDie);
+        }
+        effectiveSecretKey = tokenSecretKey;
       }
 
       const saved = yield* assetsRepo
@@ -2345,9 +2346,7 @@ const make = Effect.gen(function* () {
 
     removeLocalTeamBinding: Effect.fn("TeamProviderManager.removeLocalTeamBinding")(
       function* (teamId) {
-        const existingOpt = yield* assetsRepo
-          .getLocalBinding(teamId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const existingOpt = yield* assetsRepo.getLocalBinding(teamId).pipe(Effect.orDie);
         if (Option.isNone(existingOpt)) return false;
         const existing = existingOpt.value;
         if (Option.isSome(memberCodexServiceOption)) {
@@ -2427,6 +2426,7 @@ const make = Effect.gen(function* () {
           message: "Per-member Codex service is unavailable on this device.",
         });
       }
+      const expectedMemberId = bindingOpt.value.memberId;
       const memberCodexId = makeTeamMemberCodexInstanceId(input.teamId);
       return yield* memberCodexServiceOption.value
         .startLocalBindingLogin({
@@ -2438,7 +2438,8 @@ const make = Effect.gen(function* () {
                 (opt) =>
                   Option.isSome(opt) &&
                   opt.value.teamType === "professional" &&
-                  opt.value.allowMemberCodexLogin === true,
+                  opt.value.allowMemberCodexLogin === true &&
+                  opt.value.memberId === expectedMemberId,
               ),
               Effect.orElseSucceed(() => false),
             ),
@@ -2692,10 +2693,17 @@ const make = Effect.gen(function* () {
           fingerprintParts.push(`shared:${sharedGen}`);
         }
         if (seatMode === "per_member") {
+          const activeMembers = yield* teamRepo
+            .listMembers(parsed.teamId)
+            .pipe(Effect.orElseSucceed(() => [] as const));
+          const activeMemberIds = new Set(
+            activeMembers.filter((member) => member.status === "active").map((member) => member.id),
+          );
           const connectedMembers = yield* seatService
             .listConnectedMemberIds(parsed.teamId)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMemberId>));
           for (const memberId of [...connectedMembers].sort()) {
+            if (!activeMemberIds.has(memberId)) continue;
             const memberAuth = yield* seatService
               .getMemberAuthStatus({ teamId: parsed.teamId, memberId })
               .pipe(Effect.orElseSucceed(() => null));

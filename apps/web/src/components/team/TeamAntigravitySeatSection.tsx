@@ -1067,6 +1067,7 @@ export function TeamAntigravitySeatSection({
 
         {showPerMemberLocalCard ? (
           <TeamLocalDeviceAntigravityPanel
+            key={`${antigravityAuthMethod}:${antigravityGcpProject ?? ""}:${antigravityGcpLocation ?? ""}`}
             localEnvironmentId={primaryEnvironmentId}
             teamId={effectiveTeamId}
             authMethod={antigravityAuthMethod}

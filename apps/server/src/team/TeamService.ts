@@ -14304,6 +14304,25 @@ const make = Effect.gen(function* () {
           message: "Shared Codex seats are not available on a hub-only Team Server.",
         });
       }
+      // Purge credentials before persisting the updated seat mode so failed cleanup
+      // leaves the previous mode intact and retryable.
+      const members =
+        nextSeatMode === "disabled" || nextSeatMode === "shared"
+          ? yield* repository.listMembers(team.id).pipe(Effect.mapError(toInternalError))
+          : ([] as ReadonlyArray<TeamMember>);
+      if (Option.isSome(memberCodexServiceOption)) {
+        if (nextSeatMode === "disabled") {
+          yield* memberCodexServiceOption.value
+            .purgeTeamMembers(team.id)
+            .pipe(Effect.mapError(toInternalError));
+        } else if (nextSeatMode === "shared") {
+          for (const member of members) {
+            yield* memberCodexServiceOption.value
+              .disconnectMember({ teamId: team.id, memberId: member.id })
+              .pipe(Effect.mapError(toInternalError));
+          }
+        }
+      }
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* repository
         .setAllowMemberCodexLogin({
@@ -14314,12 +14333,6 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(toInternalError));
       if (nextSeatMode === "disabled") {
-        if (Option.isSome(memberCodexServiceOption)) {
-          yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
-        }
-        const members = yield* repository
-          .listMembers(team.id)
-          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
         for (const member of members) {
           yield* publish({
             version: 1,
@@ -14334,15 +14347,7 @@ const make = Effect.gen(function* () {
         });
         yield* publishAccessChange({ type: "workspace" });
       } else if (nextSeatMode === "shared") {
-        const members = yield* repository
-          .listMembers(team.id)
-          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
         for (const member of members) {
-          if (Option.isSome(memberCodexServiceOption)) {
-            yield* memberCodexServiceOption.value
-              .disconnectMember({ teamId: team.id, memberId: member.id })
-              .pipe(Effect.ignore);
-          }
           yield* publish({
             version: 1,
             type: "myCodexAuthUpdated",
@@ -14491,10 +14496,12 @@ const make = Effect.gen(function* () {
       });
     }
     const codexService = yield* requireMemberCodexService();
-    const disconnected = yield* codexService.disconnectMember({
-      teamId: team.id,
-      memberId: actor.id,
-    });
+    const disconnected = yield* codexService
+      .disconnectMember({
+        teamId: team.id,
+        memberId: actor.id,
+      })
+      .pipe(Effect.mapError(toInternalError));
     yield* publish({
       version: 1,
       type: "myCodexAuthUpdated",
