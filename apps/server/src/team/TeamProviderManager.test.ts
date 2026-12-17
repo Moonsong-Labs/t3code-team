@@ -1323,6 +1323,21 @@ describe("TeamProviderManager compliance", () => {
         const localSeatId = makeTeamAntigravitySeatInstanceId(localTeamId);
         const localHome = antigravitySeat.resolveLocalBindingAntigravityHome(localTeamId);
         const tokenDir = path.join(localHome, "antigravity-acp");
+
+        // Initial binding establishes ownership before local sign-in.
+        const initialBind = yield* manager.syncLocalTeamBinding({
+          teamType: "professional",
+          teamId: localTeamId,
+          teamName: "Acme Local Agy",
+          teamServerUrl: "https://team.acme.example",
+          providers: [],
+          projects: [],
+          assetsRevision: NonNegativeInt.make(0),
+          antigravitySeatMode: "per_member",
+          antigravityAuthMethod: "oauth-personal",
+        });
+        expect(initialBind.synced).toBe(true);
+
         yield* fs.makeDirectory(tokenDir, { recursive: true });
         yield* fs.writeFileString(
           path.join(tokenDir, "antigravity-oauth-token"),
