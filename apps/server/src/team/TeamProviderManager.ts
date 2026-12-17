@@ -154,9 +154,9 @@ export interface TeamActiveTurnAuthRecoveryResult {
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-function localBindingTokenSecretKey(teamId: TeamId): string {
+function nextLocalBindingTokenSecretKey(teamId: TeamId): string {
   const safeTeam = teamId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return `team-local-binding-token-${safeTeam}`;
+  return `team-local-binding-token-${safeTeam}-${NodeCrypto.randomUUID()}`;
 }
 
 function buildStrippedAmbientEnv(
@@ -2109,10 +2109,21 @@ const make = Effect.gen(function* () {
             (input.allowMemberCodexLogin === true ? "per_member" : "disabled"));
       const allowMemberCodexLogin = codexSeatMode === "per_member";
       const existingOpt = yield* assetsRepo.getLocalBinding(input.teamId).pipe(Effect.orDie);
-      const tokenSecretKey = localBindingTokenSecretKey(input.teamId);
-      let effectiveSecretKey = Option.isSome(existingOpt) ? existingOpt.value.tokenSecretKey : null;
-      let memberTokenChanged = false;
+      const previousSecretKey = Option.isSome(existingOpt)
+        ? existingOpt.value.tokenSecretKey
+        : null;
+      let effectiveSecretKey = previousSecretKey;
       const trimmedMemberToken = input.memberToken?.trim() ?? "";
+      let memberTokenChanged = false;
+      if (trimmedMemberToken.length > 0) {
+        const previousTokenBytes = previousSecretKey
+          ? yield* secrets.get(previousSecretKey).pipe(Effect.orElseSucceed(() => Option.none()))
+          : Option.none();
+        const previousToken = Option.isSome(previousTokenBytes)
+          ? textDecoder.decode(previousTokenBytes.value)
+          : null;
+        memberTokenChanged = previousToken !== trimmedMemberToken;
+      }
 
       const nowIso = DateTime.formatIso(yield* DateTime.now);
       const antigravitySeatMode =
@@ -2121,19 +2132,23 @@ const make = Effect.gen(function* () {
       const antigravityGcpProject = input.antigravityGcpProject ?? null;
       const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
 
-      // Fail closed when member ownership changes, was unknown (e.g. migrated legacy binding),
-      // or a brand-new binding is being created (which could otherwise inherit orphaned files).
+      // Fail closed when member ownership changes, is unknown (e.g. legacy client omitting
+      // memberId or migrated binding), the member token changes, or a new binding is created.
       const nextMemberId = input.memberId ?? null;
       const isNewBinding = Option.isNone(existingOpt);
-      const memberIdentityChanged = isNewBinding || existingOpt.value.memberId !== nextMemberId;
+      const memberIdentityChanged =
+        isNewBinding ||
+        nextMemberId === null ||
+        existingOpt.value.memberId !== nextMemberId ||
+        memberTokenChanged;
       const prevAntigravityAuthChanged =
         Option.isSome(existingOpt) &&
         (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
           existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
           existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
 
-      // Purge local credentials before updating the stored member token or binding so
-      // cleanup failures cannot leave a mismatched token or previous-member credentials.
+      // Purge local credentials before staging a replacement member token or updating the
+      // binding so cleanup failures cannot leave a mismatched token or previous-member files.
       if (
         (!allowMemberCodexLogin || memberIdentityChanged) &&
         Option.isSome(memberCodexServiceOption)
@@ -2153,20 +2168,13 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orDie);
       }
 
-      if (trimmedMemberToken.length > 0) {
-        const previousTokenBytes = yield* secrets
-          .get(tokenSecretKey)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        const previousToken = Option.isSome(previousTokenBytes)
-          ? textDecoder.decode(previousTokenBytes.value)
-          : null;
-        if (previousToken !== trimmedMemberToken) {
-          memberTokenChanged = true;
-          yield* secrets
-            .set(tokenSecretKey, textEncoder.encode(trimmedMemberToken))
-            .pipe(Effect.orDie);
-        }
-        effectiveSecretKey = tokenSecretKey;
+      let stagedSecretKey: string | null = null;
+      if (memberTokenChanged) {
+        stagedSecretKey = nextLocalBindingTokenSecretKey(input.teamId);
+        yield* secrets
+          .set(stagedSecretKey, textEncoder.encode(trimmedMemberToken))
+          .pipe(Effect.orDie);
+        effectiveSecretKey = stagedSecretKey;
       }
 
       const saved = yield* assetsRepo
@@ -2190,7 +2198,15 @@ const make = Effect.gen(function* () {
           projects: input.projects,
           updatedAt: nowIso,
         })
-        .pipe(Effect.orDie);
+        .pipe(
+          Effect.tapError(() =>
+            stagedSecretKey ? secrets.remove(stagedSecretKey).pipe(Effect.ignore) : Effect.void,
+          ),
+          Effect.orDie,
+        );
+      if (stagedSecretKey && previousSecretKey && previousSecretKey !== stagedSecretKey) {
+        yield* secrets.remove(previousSecretKey).pipe(Effect.ignore);
+      }
 
       const providersChanged =
         Option.isNone(existingOpt) ||
@@ -2359,9 +2375,7 @@ const make = Effect.gen(function* () {
             .disconnectLocalBinding({ teamId })
             .pipe(Effect.orDie);
         }
-        const deletedOpt = yield* assetsRepo
-          .deleteLocalBinding(teamId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const deletedOpt = yield* assetsRepo.deleteLocalBinding(teamId).pipe(Effect.orDie);
         if (Option.isNone(deletedOpt)) return false;
         if (existing.tokenSecretKey) {
           yield* secrets.remove(existing.tokenSecretKey).pipe(Effect.ignore);

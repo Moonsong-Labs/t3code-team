@@ -496,7 +496,7 @@ function TeamLocalDeviceAntigravityPanel({
     }
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial local device Antigravity auth state on mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial local device Antigravity auth state on mount and syncs with binding updates
   useEffect(() => {
     mountedRef.current = true;
     void runGetStatus({
@@ -505,8 +505,21 @@ function TeamLocalDeviceAntigravityPanel({
     }).then((result) => {
       applyInitialStatus(result);
     });
+    const handleBindingSynced = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          readonly teamId?: TeamId;
+          readonly localAntigravityAuth?: TeamMemberAntigravityAuthStatus | null;
+        }>
+      ).detail;
+      if (detail?.teamId === teamId && mountedRef.current) {
+        setLocalAuth(detail.localAntigravityAuth ?? null);
+      }
+    };
+    window.addEventListener("t3:team-local-binding-synced", handleBindingSynced);
     return () => {
       mountedRef.current = false;
+      window.removeEventListener("t3:team-local-binding-synced", handleBindingSynced);
     };
   }, [localEnvironmentId, runGetStatus, teamId]);
 

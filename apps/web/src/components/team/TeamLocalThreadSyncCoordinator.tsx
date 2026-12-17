@@ -1240,6 +1240,16 @@ export function TeamLocalThreadSyncCoordinator() {
           // Record what the server actually persisted so an A -> B -> A revert re-writes A.
           syncedBindingFingerprintByTeamIdRef.current.set(teamId, desired.fingerprint);
           syncedAssetsRevisionByTeamIdRef.current.set(teamId, synced.value.assetsRevision);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("t3:team-local-binding-synced", {
+                detail: {
+                  teamId,
+                  localAntigravityAuth: synced.value.localAntigravityAuth ?? null,
+                },
+              }),
+            );
+          }
           if (stillCurrent) {
             const latestDesired = bindingDesiredByTeamIdRef.current.get(teamId);
             if (

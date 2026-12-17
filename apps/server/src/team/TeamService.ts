@@ -3569,12 +3569,30 @@ const make = Effect.gen(function* () {
       if (Option.isSome(memberCodexServiceOption)) {
         yield* memberCodexServiceOption.value
           .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
-          .pipe(Effect.ignore);
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Failed to purge member Codex credentials after revocation", {
+                teamId: team.id,
+                memberId: updatedMember.id,
+                cause,
+              }),
+            ),
+            Effect.ignore,
+          );
       }
       if (Option.isSome(antigravitySeatServiceOption)) {
         yield* antigravitySeatServiceOption.value
           .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
-          .pipe(Effect.ignore);
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Failed to purge member Antigravity credentials after revocation", {
+                teamId: team.id,
+                memberId: updatedMember.id,
+                cause,
+              }),
+            ),
+            Effect.ignore,
+          );
       }
       yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
         team.id,
@@ -3781,12 +3799,30 @@ const make = Effect.gen(function* () {
           if (Option.isSome(memberCodexServiceOption)) {
             yield* memberCodexServiceOption.value
               .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
-              .pipe(Effect.ignore);
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to purge member Codex credentials on departure", {
+                    teamId: team.id,
+                    memberId: updatedMember.id,
+                    cause,
+                  }),
+                ),
+                Effect.ignore,
+              );
           }
           if (Option.isSome(antigravitySeatServiceOption)) {
             yield* antigravitySeatServiceOption.value
               .disconnectMember({ teamId: team.id, memberId: updatedMember.id })
-              .pipe(Effect.ignore);
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to purge member Antigravity credentials on departure", {
+                    teamId: team.id,
+                    memberId: updatedMember.id,
+                    cause,
+                  }),
+                ),
+                Effect.ignore,
+              );
           }
           yield* TeamGitHubOAuth.withMemberGitHubCredentialMutationLock(
             team.id,
@@ -4104,6 +4140,19 @@ const make = Effect.gen(function* () {
                     }
                   }
                 }
+                if (Option.isSome(memberCodexServiceOption)) {
+                  yield* memberCodexServiceOption.value
+                    .purgeTeamMembers(activeTeam.id)
+                    .pipe(Effect.mapError(toInternalError));
+                }
+                if (Option.isSome(antigravitySeatServiceOption)) {
+                  yield* antigravitySeatServiceOption.value
+                    .disconnectAllForTeam({
+                      teamId: activeTeam.id,
+                      memberIds: currentMembers.map((member) => member.id),
+                    })
+                    .pipe(Effect.mapError(toInternalError));
+                }
                 return yield* repository
                   .deleteTeam(activeTeam.id)
                   .pipe(Effect.mapError(toInternalError));
@@ -4140,17 +4189,6 @@ const make = Effect.gen(function* () {
             teamId: team.id,
             memberId: member.id,
           });
-        }
-        if (Option.isSome(memberCodexServiceOption)) {
-          yield* memberCodexServiceOption.value.purgeTeamMembers(team.id).pipe(Effect.ignore);
-        }
-        if (Option.isSome(antigravitySeatServiceOption)) {
-          yield* antigravitySeatServiceOption.value
-            .disconnectAllForTeam({
-              teamId: team.id,
-              memberIds: members.map((member) => member.id),
-            })
-            .pipe(Effect.ignore);
         }
         yield* notifyGitHubCredentialChanged({
           kind: "automation",

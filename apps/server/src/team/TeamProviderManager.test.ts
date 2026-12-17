@@ -1320,6 +1320,7 @@ describe("TeamProviderManager compliance", () => {
         const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
 
         const localTeamId = TeamId.make("team-agy-local");
+        const localMemberId = TeamMemberId.make("member-alice");
         const localSeatId = makeTeamAntigravitySeatInstanceId(localTeamId);
         const localHome = antigravitySeat.resolveLocalBindingAntigravityHome(localTeamId);
         const tokenDir = path.join(localHome, "antigravity-acp");
@@ -1330,6 +1331,7 @@ describe("TeamProviderManager compliance", () => {
           teamId: localTeamId,
           teamName: "Acme Local Agy",
           teamServerUrl: "https://team.acme.example",
+          memberId: localMemberId,
           providers: [],
           projects: [],
           assetsRevision: NonNegativeInt.make(0),
@@ -1361,6 +1363,7 @@ describe("TeamProviderManager compliance", () => {
           teamId: localTeamId,
           teamName: "Acme Local Agy",
           teamServerUrl: "https://team.acme.example",
+          memberId: localMemberId,
           providers: [],
           projects: [],
           assetsRevision: NonNegativeInt.make(0),
@@ -1377,6 +1380,7 @@ describe("TeamProviderManager compliance", () => {
           teamId: localTeamId,
           teamName: "Acme Local Agy",
           teamServerUrl: "https://team.acme.example",
+          memberId: localMemberId,
           providers: [],
           projects: [],
           assetsRevision: NonNegativeInt.make(0),

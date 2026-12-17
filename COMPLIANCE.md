@@ -65,7 +65,7 @@ Approval does not grant the sender any additional permissions over the recipient
 
 Professional Teams are intended for advanced collaborative and multi-agent workflows, including commercial projects.
 
-Unlike Personal Teams, Professional Teams require authorized API-based providers whose applicable terms permit the intended automated, multi-user, and orchestration use cases.
+Unlike Personal Teams, Professional Teams require authorized API-based providers or organization-licensed Team/Enterprise seats whose applicable terms permit the intended automated, multi-user, and orchestration use cases.
 
 Depending on provider capabilities and contractual permissions, Professional Teams may support:
 
@@ -78,18 +78,17 @@ Depending on provider capabilities and contractual permissions, Professional Tea
 
 Personal consumer subscriptions cannot be used to power Professional Team orchestration.
 
-An API-based integration does not automatically authorize every feature. Available capabilities remain subject to the applicable provider's terms, permissions, and usage policies.
+An API-based integration or Team/Enterprise seat does not automatically authorize every feature. Available capabilities remain subject to the applicable provider's terms, permissions, and usage policies.
 
-#### Per-Member Isolated ChatGPT Enterprise Login for Codex (Single-Account Professional Teams)
+#### ChatGPT Team / Enterprise & Google Gemini / Antigravity Team / Enterprise Seats (Professional Teams)
 
-On a **Single-Account (Trusted Team)** Professional Team server, a team owner or admin may optionally opt in to **Per-member Codex (ChatGPT Enterprise)** (`allowMemberCodexLogin`, disabled by default). This feature strictly preserves the **"share knowledge, not subscriptions"** invariant:
+On a **Professional Team** server, a team owner or admin may optionally opt in to **ChatGPT Codex seats** (`codexSeatMode`) and/or **Google Antigravity seats** (`antigravitySeatMode`, supporting Google Workspace / Gemini Team and Gemini Enterprise via GCP project + location). Both are disabled by default and support two modes:
 
-- **Individual accounts only:** Each participating teammate signs in with their **own** ChatGPT Enterprise account into a dedicated per-member isolated `CODEX_HOME` (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`).
-- **Zero credential sharing or proxying:** Member Codex OAuth tokens are never shared across teammates, never proxied or leased to colleagues, attached runners, or local environments, and never fall back to host-ambient `~/.codex/auth.json`.
-- **Strict acting-member binding (fail closed):** Every Codex turn and MCP delegation binds execution exclusively to the acting `memberId`'s own isolated Codex profile and fails closed if that member has not signed in. One teammate can never trigger Codex inference on another teammate's or thread creator's ChatGPT account.
-- **Dedicated team automation account for team scheduled threads:** Team-owned scheduled tasks (`owner_kind = 'team'`) never use any teammate's personal Codex profile. When an owner or admin configures a dedicated **Team scheduled threads Codex account** (stored separately in `<stateDir>/team-automation-profiles/<teamId>/codex/`), team-owned scheduled threads on the shared server run strictly against that dedicated automation profile, and interactive human turns can never access or fall back to it. If no team automation Codex account is connected, team-owned scheduled tasks fail closed on Codex and must use an authorized API-based Team Provider.
-- **Graceful partial adoption:** Members without a ChatGPT Enterprise account continue using all configured API-based Team Providers (`antigravity` via Gemini API key proxy, `claudeAgent`, `codex` API proxy, `opencode`, `pi`) without friction.
-- **Immediate credential purge:** Disconnecting Codex, suspending or removing a member, leaving the team, disabling the setting, or deleting the team immediately cancels any pending sign-in flow and purges the affected isolated Codex profile(s) (including the team automation Codex profile when the setting is disabled or the team is deleted).
+- **One seat per member (`per_member`):** Each participating teammate signs in with their **own** account into a dedicated per-member isolated profile (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/` or `antigravity/`). Member OAuth tokens are never shared across teammates or proxied to colleagues, and interactive turns bind strictly to the acting `memberId` (failing closed if that member has not signed in). Team-owned scheduled threads (`owner_kind = 'team'`) never use a member's personal seat; they require a separate dedicated **Team scheduled threads** seat stored under `<stateDir>/team-automation-profiles/<teamId>/`, which interactive human turns cannot access in `per_member` mode.
+- **One shared seat for the whole team (`shared`, Single-Account Professional Team Server only):** Available only on a trusted Single-Account Team Server (never on a hub-only server). An owner or admin signs in once to a dedicated team-owned profile under `<stateDir>/team-automation-profiles/<teamId>/`, and active team members plus team-owned scheduled threads share that team seat strictly on the Team Server without proxying credentials to local devices. Administrators are responsible for ensuring their organization's provider plan permits shared-seat usage.
+- **Zero host-ambient fallback:** Isolated team seat profiles never fall back to host-ambient `~/.codex/auth.json` or host Antigravity credentials.
+- **Graceful partial adoption:** Members without an individual seat continue using all configured API-based Team Providers (`antigravity` via Gemini API key proxy, `claudeAgent`, `codex` API proxy, `opencode`, `pi`) without friction.
+- **Immediate credential purge:** Disconnecting a seat, suspending or removing a member, leaving the team, changing seat mode or authentication method, disabling the setting, or deleting the team immediately cancels any pending sign-in flow and purges the affected isolated profile(s) before committing configuration transitions or team deletion.
 
 ### Supported Provider Integrations
 
