@@ -330,7 +330,9 @@ export class TeamMemberCodexService extends Context.Service<
       readonly teamId: TeamId;
       readonly memberId: TeamMemberId;
     }) => Effect.Effect<boolean>;
-    readonly disconnectAutomation: (input: { readonly teamId: TeamId }) => Effect.Effect<boolean>;
+    readonly disconnectAutomation: (input: {
+      readonly teamId: TeamId;
+    }) => Effect.Effect<boolean, TeamMemberCodexError>;
     readonly disconnectLocalBinding: (input: {
       readonly teamId: TeamId;
     }) => Effect.Effect<boolean, TeamMemberCodexError>;
@@ -1628,43 +1630,48 @@ const make = Effect.gen(function* () {
       return yield* getFlowLock(key).withPermits(1)(
         Effect.gen(function* () {
           yield* cancelAutomationLogin(input);
+          const teamDir = yield* Effect.try({
+            try: () => {
+              const profilesRoot = NodePath.resolve(
+                config.stateDir,
+                TEAM_AUTOMATION_PROFILES_DIRNAME,
+              );
+              const safeTeam = assertSafePathSegment("teamId", input.teamId);
+              return assertContainedPath(
+                profilesRoot,
+                NodePath.join(profilesRoot, safeTeam, CODEX_DIRNAME),
+              );
+            },
+            catch: (cause) =>
+              new TeamMemberCodexError({
+                operation: "disconnectAutomation",
+                detail: "Invalid team identifier for isolated automation Codex profile.",
+                cause,
+              }),
+          });
+          const hadFiles = yield* Effect.tryPromise({
+            try: async () => {
+              const exists = await NodeFSP.lstat(teamDir).then(
+                () => true,
+                (err: NodeJS.ErrnoException) => {
+                  if (err.code === "ENOENT") return false;
+                  throw err;
+                },
+              );
+              if (exists) {
+                await NodeFSP.rm(teamDir, { recursive: true, force: true });
+              }
+              return exists;
+            },
+            catch: (cause) =>
+              new TeamMemberCodexError({
+                operation: "disconnectAutomation",
+                detail: "Could not remove isolated automation Codex credentials.",
+                cause,
+              }),
+          });
           const hadRow = Option.isSome(yield* readAutomationAuthRow(input.teamId));
           yield* deleteAutomationAuthRow(input.teamId);
-          const teamDirOption = yield* Effect.option(
-            Effect.try({
-              try: () => {
-                const profilesRoot = NodePath.resolve(
-                  config.stateDir,
-                  TEAM_AUTOMATION_PROFILES_DIRNAME,
-                );
-                const safeTeam = assertSafePathSegment("teamId", input.teamId);
-                return assertContainedPath(
-                  profilesRoot,
-                  NodePath.join(profilesRoot, safeTeam, CODEX_DIRNAME),
-                );
-              },
-              catch: (cause) =>
-                new TeamMemberCodexError({
-                  operation: "disconnectAutomation",
-                  detail: "Invalid team identifier for isolated automation Codex profile.",
-                  cause,
-                }),
-            }),
-          );
-          const hadFiles = Option.isSome(teamDirOption)
-            ? yield* Effect.tryPromise({
-                try: async () => {
-                  const exists = await NodeFSP.lstat(teamDirOption.value)
-                    .then(() => true)
-                    .catch(() => false);
-                  if (exists) {
-                    await NodeFSP.rm(teamDirOption.value, { recursive: true, force: true });
-                  }
-                  return exists;
-                },
-                catch: () => false,
-              }).pipe(Effect.orElseSucceed(() => false))
-            : false;
           yield* bumpAuthGeneration({ teamId: input.teamId, memberId: null });
           return hadRow || hadFiles;
         }),

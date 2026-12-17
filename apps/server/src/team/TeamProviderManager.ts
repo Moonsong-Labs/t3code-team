@@ -2108,9 +2108,7 @@ const make = Effect.gen(function* () {
           : (input.codexSeatMode ??
             (input.allowMemberCodexLogin === true ? "per_member" : "disabled"));
       const allowMemberCodexLogin = codexSeatMode === "per_member";
-      const existingOpt = yield* assetsRepo
-        .getLocalBinding(input.teamId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const existingOpt = yield* assetsRepo.getLocalBinding(input.teamId).pipe(Effect.orDie);
       const tokenSecretKey = localBindingTokenSecretKey(input.teamId);
       let effectiveSecretKey = Option.isSome(existingOpt) ? existingOpt.value.tokenSecretKey : null;
       let memberTokenChanged = false;

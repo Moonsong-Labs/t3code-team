@@ -14631,7 +14631,9 @@ const make = Effect.gen(function* () {
       });
     }
     const codexService = yield* requireMemberCodexService();
-    const disconnected = yield* codexService.disconnectAutomation({ teamId: team.id });
+    const disconnected = yield* codexService
+      .disconnectAutomation({ teamId: team.id })
+      .pipe(Effect.mapError(toInternalError));
     yield* publish({
       version: 1,
       type: "automationCodexAuthUpdated",
@@ -14716,6 +14718,29 @@ const make = Effect.gen(function* () {
           message: "Shared Antigravity seats are not available on a hub-only Team Server.",
         });
       }
+      const shouldDisconnectAll = seatMode === "disabled" || prevAuthChanged;
+      const shouldDisconnectMembers =
+        !shouldDisconnectAll && prevMode === "per_member" && seatMode === "shared";
+      const shouldInvalidateShared =
+        !shouldDisconnectAll &&
+        !shouldDisconnectMembers &&
+        prevMode === "shared" &&
+        seatMode === "per_member";
+
+      // Purge credentials before persisting the updated configuration so failed cleanup
+      // leaves the previous settings intact and retryable.
+      if (Option.isSome(antigravitySeatServiceOption)) {
+        if (shouldDisconnectAll) {
+          yield* antigravitySeatServiceOption.value
+            .disconnectAllForTeam({ teamId: team.id })
+            .pipe(Effect.mapError(toInternalError));
+        } else if (shouldDisconnectMembers) {
+          yield* antigravitySeatServiceOption.value
+            .disconnectAllMembersForTeam({ teamId: team.id })
+            .pipe(Effect.mapError(toInternalError));
+        }
+      }
+
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* repository
         .setAntigravitySeatConfig({
@@ -14729,10 +14754,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(toInternalError));
 
       if (Option.isSome(antigravitySeatServiceOption)) {
-        if (seatMode === "disabled" || prevAuthChanged) {
-          yield* antigravitySeatServiceOption.value
-            .disconnectAllForTeam({ teamId: team.id })
-            .pipe(Effect.mapError(toInternalError));
+        if (shouldDisconnectAll) {
           const members = yield* repository
             .listMembers(team.id)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
@@ -14749,10 +14771,7 @@ const make = Effect.gen(function* () {
             payload: null,
           });
           yield* publishAccessChange({ type: "workspace" });
-        } else if (prevMode === "per_member" && seatMode === "shared") {
-          yield* antigravitySeatServiceOption.value
-            .disconnectAllMembersForTeam({ teamId: team.id })
-            .pipe(Effect.mapError(toInternalError));
+        } else if (shouldDisconnectMembers) {
           const members = yield* repository
             .listMembers(team.id)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
@@ -14764,7 +14783,7 @@ const make = Effect.gen(function* () {
             });
           }
           yield* publishAccessChange({ type: "workspace" });
-        } else if (prevMode === "shared" && seatMode === "per_member") {
+        } else if (shouldInvalidateShared) {
           yield* antigravitySeatServiceOption.value
             .invalidateTeamSessions(team.id)
             .pipe(Effect.ignore);
@@ -14802,14 +14821,17 @@ const make = Effect.gen(function* () {
     }
     const seatService = yield* requireAntigravitySeatService();
     const [skills, preprompts, assetsRevision] = yield* loadTeamSkillsAndPreprompts(team.id);
+    const expectedAuthMethod = team.antigravityAuthMethod ?? "oauth-personal";
+    const expectedGcpProject = team.antigravityGcpProject ?? null;
+    const expectedGcpLocation = team.antigravityGcpLocation ?? null;
     const result = yield* seatService
       .startMemberLogin({
         teamId: team.id,
         memberId: actor.id,
         authConfig: {
-          authMethod: team.antigravityAuthMethod ?? "oauth-personal",
-          gcpProject: team.antigravityGcpProject ?? null,
-          gcpLocation: team.antigravityGcpLocation ?? null,
+          authMethod: expectedAuthMethod,
+          gcpProject: expectedGcpProject,
+          gcpLocation: expectedGcpLocation,
         },
         skills,
         preprompts,
@@ -14824,6 +14846,10 @@ const make = Effect.gen(function* () {
               latestTeamOpt.value.id !== team.id ||
               latestTeamOpt.value.teamType !== "professional" ||
               latestTeamOpt.value.antigravitySeatMode !== "per_member" ||
+              (latestTeamOpt.value.antigravityAuthMethod ?? "oauth-personal") !==
+                expectedAuthMethod ||
+              (latestTeamOpt.value.antigravityGcpProject ?? null) !== expectedGcpProject ||
+              (latestTeamOpt.value.antigravityGcpLocation ?? null) !== expectedGcpLocation ||
               !singleAccountMode
             ) {
               return false;
@@ -15002,14 +15028,17 @@ const make = Effect.gen(function* () {
       }
       const seatService = yield* requireAntigravitySeatService();
       const [skills, preprompts, assetsRevision] = yield* loadTeamSkillsAndPreprompts(team.id);
+      const expectedAuthMethod = team.antigravityAuthMethod ?? "oauth-personal";
+      const expectedGcpProject = team.antigravityGcpProject ?? null;
+      const expectedGcpLocation = team.antigravityGcpLocation ?? null;
       const result = yield* seatService
         .startSharedLogin({
           teamId: team.id,
           updatedByMemberId: actor.id,
           authConfig: {
-            authMethod: team.antigravityAuthMethod ?? "oauth-personal",
-            gcpProject: team.antigravityGcpProject ?? null,
-            gcpLocation: team.antigravityGcpLocation ?? null,
+            authMethod: expectedAuthMethod,
+            gcpProject: expectedGcpProject,
+            gcpLocation: expectedGcpLocation,
           },
           skills,
           preprompts,
@@ -15026,6 +15055,10 @@ const make = Effect.gen(function* () {
               latestTeamOpt.value.teamType !== "professional" ||
               (latestTeamOpt.value.antigravitySeatMode !== "shared" &&
                 latestTeamOpt.value.antigravitySeatMode !== "per_member") ||
+              (latestTeamOpt.value.antigravityAuthMethod ?? "oauth-personal") !==
+                expectedAuthMethod ||
+              (latestTeamOpt.value.antigravityGcpProject ?? null) !== expectedGcpProject ||
+              (latestTeamOpt.value.antigravityGcpLocation ?? null) !== expectedGcpLocation ||
               !singleAccountMode
             ) {
               return false;
