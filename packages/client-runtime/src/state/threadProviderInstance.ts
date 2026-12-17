@@ -23,7 +23,7 @@ export interface ThreadRowProviderInstance {
 /** Scope by environment; default instance ids name different accounts on different servers. */
 export function resolveThreadProviderInstance(
   providers: ReadonlyArray<ThreadListProvider> | undefined,
-  thread: EnvironmentThreadShell,
+  thread: Pick<EnvironmentThreadShell, "runtime" | "modelSelection">,
 ): ThreadRowProviderInstance | null {
   if (providers === undefined) return null;
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -38,7 +38,11 @@ export function resolveThreadProviderInstance(
     ...entry,
     showBadge: shouldShowInstanceBadge(
       { ...entry, instanceId: snapshot.instanceId, enabled: snapshot.enabled },
-      providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
+      providers.map((provider) => ({
+        instanceId: provider.instanceId,
+        driverKind: provider.driver,
+        enabled: provider.enabled,
+      })),
     ),
   };
 }
