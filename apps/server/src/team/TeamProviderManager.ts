@@ -2138,10 +2138,11 @@ const make = Effect.gen(function* () {
       const antigravityGcpProject = input.antigravityGcpProject ?? null;
       const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
 
-      // Fail closed when member ownership changes or was unknown (e.g. migrated legacy binding).
+      // Fail closed when member ownership changes, was unknown (e.g. migrated legacy binding),
+      // or a brand-new binding is being created (which could otherwise inherit orphaned files).
       const nextMemberId = input.memberId ?? null;
-      const memberIdentityChanged =
-        Option.isSome(existingOpt) && existingOpt.value.memberId !== nextMemberId;
+      const isNewBinding = Option.isNone(existingOpt);
+      const memberIdentityChanged = isNewBinding || existingOpt.value.memberId !== nextMemberId;
       const prevAntigravityAuthChanged =
         Option.isSome(existingOpt) &&
         (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
@@ -2346,15 +2347,29 @@ const make = Effect.gen(function* () {
 
     removeLocalTeamBinding: Effect.fn("TeamProviderManager.removeLocalTeamBinding")(
       function* (teamId) {
+        const existingOpt = yield* assetsRepo
+          .getLocalBinding(teamId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (Option.isNone(existingOpt)) return false;
+        const existing = existingOpt.value;
+        if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value
+            .disconnectLocalBinding({ teamId })
+            .pipe(Effect.orDie);
+        }
+        if (Option.isSome(antigravitySeatServiceOption)) {
+          yield* antigravitySeatServiceOption.value
+            .disconnectLocalBinding({ teamId })
+            .pipe(Effect.orDie);
+        }
         const deletedOpt = yield* assetsRepo
           .deleteLocalBinding(teamId)
           .pipe(Effect.orElseSucceed(() => Option.none()));
         if (Option.isNone(deletedOpt)) return false;
-        const deleted = deletedOpt.value;
-        if (deleted.tokenSecretKey) {
-          yield* secrets.remove(deleted.tokenSecretKey).pipe(Effect.ignore);
+        if (existing.tokenSecretKey) {
+          yield* secrets.remove(existing.tokenSecretKey).pipe(Effect.ignore);
         }
-        for (const provider of deleted.providers) {
+        for (const provider of existing.providers) {
           const virtualId = makeTeamProviderInstanceId(teamId, provider.providerInstanceId);
           yield* purgeTeamProfileDirectory({
             stateDir: config.stateDir,
@@ -2365,16 +2380,6 @@ const make = Effect.gen(function* () {
             Effect.provideService(Digest.Digest, digest),
             Effect.provideService(Path.Path, path),
           );
-        }
-        if (Option.isSome(memberCodexServiceOption)) {
-          yield* memberCodexServiceOption.value
-            .disconnectLocalBinding({ teamId })
-            .pipe(Effect.ignore);
-        }
-        if (Option.isSome(antigravitySeatServiceOption)) {
-          yield* antigravitySeatServiceOption.value
-            .disconnectLocalBinding({ teamId })
-            .pipe(Effect.ignore);
         }
         yield* PubSub.publish(virtualChangesPubSub, undefined);
         return true;

@@ -14732,7 +14732,7 @@ const make = Effect.gen(function* () {
         if (seatMode === "disabled" || prevAuthChanged) {
           yield* antigravitySeatServiceOption.value
             .disconnectAllForTeam({ teamId: team.id })
-            .pipe(Effect.ignore);
+            .pipe(Effect.mapError(toInternalError));
           const members = yield* repository
             .listMembers(team.id)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));
@@ -14752,7 +14752,7 @@ const make = Effect.gen(function* () {
         } else if (prevMode === "per_member" && seatMode === "shared") {
           yield* antigravitySeatServiceOption.value
             .disconnectAllMembersForTeam({ teamId: team.id })
-            .pipe(Effect.ignore);
+            .pipe(Effect.mapError(toInternalError));
           const members = yield* repository
             .listMembers(team.id)
             .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<TeamMember>));

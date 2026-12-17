@@ -298,7 +298,7 @@ export function TeamProvidersSettingsSection({
       const confirmed = await confirmTeamDestructiveAction(
         [
           gt`Switch Codex to a single shared team seat?`,
-          gt`Every teammate's isolated Codex login on this server and local devices will be signed out and deleted immediately. The shared team account runs on the Team Server only.`,
+          gt`Every teammate's isolated Codex login on this server will be signed out and deleted immediately, and local device credentials will be cleared on their next sync. The shared team account runs on the Team Server only.`,
         ].join("\n"),
       );
       if (!confirmed) return;

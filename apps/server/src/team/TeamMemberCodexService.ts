@@ -1679,8 +1679,6 @@ const make = Effect.gen(function* () {
       return yield* getFlowLock(key).withPermits(1)(
         Effect.gen(function* () {
           yield* cancelLocalBindingLogin(input);
-          const hadRow = Option.isSome(yield* readLocalAuthRow(input.teamId));
-          yield* deleteLocalAuthRow(input.teamId);
           const localDirOption = yield* Effect.option(
             Effect.try({
               try: () => {
@@ -1706,9 +1704,13 @@ const make = Effect.gen(function* () {
           const hadFiles = Option.isSome(localDirOption)
             ? yield* Effect.tryPromise({
                 try: async () => {
-                  const exists = await NodeFSP.lstat(localDirOption.value)
-                    .then(() => true)
-                    .catch(() => false);
+                  const exists = await NodeFSP.lstat(localDirOption.value).then(
+                    () => true,
+                    (err: NodeJS.ErrnoException) => {
+                      if (err.code === "ENOENT") return false;
+                      throw err;
+                    },
+                  );
                   if (exists) {
                     await NodeFSP.rm(localDirOption.value, { recursive: true, force: true });
                   }
@@ -1722,6 +1724,8 @@ const make = Effect.gen(function* () {
                   }),
               })
             : false;
+          const hadRow = Option.isSome(yield* readLocalAuthRow(input.teamId));
+          yield* deleteLocalAuthRow(input.teamId);
           yield* bumpAuthGeneration({ teamId: input.teamId, memberId: "*" });
           return hadRow || hadFiles;
         }),

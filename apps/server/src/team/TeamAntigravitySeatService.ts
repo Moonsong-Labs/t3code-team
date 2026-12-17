@@ -561,6 +561,13 @@ const make = Effect.gen(function* () {
   ) {
     const existing = (yield* Ref.get(flowsRef)).get(scopeKey);
     if (!existing) return false;
+    const wasActive =
+      existing.status === "starting" ||
+      existing.status === "waiting" ||
+      existing.status === "verifying";
+    if (markCancelled && !wasActive) {
+      return false;
+    }
     if (markCancelled) {
       yield* Ref.update(flowsRef, (current) => {
         const next = new Map(current);
@@ -589,11 +596,7 @@ const make = Effect.gen(function* () {
     if (existing.scope) {
       yield* Scope.close(existing.scope, Exit.void).pipe(Effect.ignore);
     }
-    return (
-      existing.status === "starting" ||
-      existing.status === "waiting" ||
-      existing.status === "verifying"
-    );
+    return wasActive;
   });
 
   yield* Effect.addFinalizer(() =>

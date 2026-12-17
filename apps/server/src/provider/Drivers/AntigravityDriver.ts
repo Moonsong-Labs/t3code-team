@@ -861,7 +861,12 @@ export const AntigravityDriver: ProviderDriver<
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
                 ? isTeamSeatProvider
-                  ? Effect.forkIn(provider.snapshot.refresh.pipe(Effect.ignore), driverScope).pipe(
+                  ? Effect.sync(() => {
+                      lastDiscoveryState = undefined;
+                    }).pipe(
+                      Effect.andThen(
+                        Effect.forkIn(provider.snapshot.refresh.pipe(Effect.ignore), driverScope),
+                      ),
                       Effect.asVoid,
                     )
                   : provider.onAuthRequired

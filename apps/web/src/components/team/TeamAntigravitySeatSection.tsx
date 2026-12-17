@@ -735,7 +735,7 @@ export function TeamAntigravitySeatSection({
       const confirmed = await confirmTeamDestructiveAction(
         [
           gt`Change Google Antigravity account settings?`,
-          gt`All stored Antigravity credentials on this Team Server and local devices will be signed out and deleted immediately.`,
+          gt`All stored Antigravity credentials on this Team Server will be signed out and deleted immediately, and local device credentials will be cleared on their next sync.`,
         ].join("\n"),
       );
       if (!confirmed) return;
