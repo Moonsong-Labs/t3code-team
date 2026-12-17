@@ -91,6 +91,22 @@ function isBuiltInTeamSeatInstanceId(instanceId: string): boolean {
   return isTeamAntigravitySeatInstanceId(instanceId) || isTeamMemberCodexInstanceId(instanceId);
 }
 
+function isUnlabelledTeamDefaultDisplayName(
+  displayName: string | undefined,
+  driverKind: ProviderDriverKind,
+  sourceInstanceId: string,
+): boolean {
+  const name = displayName?.trim();
+  if (!name) return true;
+  const label = driverLabel(driverKind);
+  return (
+    name === label ||
+    name === sourceInstanceId ||
+    name.endsWith(` · ${sourceInstanceId}`) ||
+    name.endsWith(` · ${label}`)
+  );
+}
+
 function providerBadgeScope(instanceId: string): string | null {
   return parseTeamProviderInstanceId(instanceId)?.teamId ?? null;
 }
@@ -112,17 +128,23 @@ export function shouldShowInstanceBadge(
   }>,
 ): boolean {
   if (normalizeProviderAccentColor(entry.accentColor)) return true;
-  // Built-in team seats use team-prefixed labels; their initials belong to the team, not an account.
-  if (isBuiltInTeamSeatInstanceId(entry.instanceId)) return false;
-  // The unlabelled team default already has its driver's logo. Named accounts keep their badges.
-  if (
-    parseTeamProviderInstanceId(entry.instanceId)?.sourceInstanceId ===
-    defaultInstanceIdForDriver(entry.driverKind)
-  ) {
-    const name = entry.displayName?.trim();
-    if (!name || name === driverLabel(entry.driverKind)) return false;
+  const parsedEntry = parseTeamProviderInstanceId(entry.instanceId);
+  if (parsedEntry !== null) {
+    // Built-in team seats use team-prefixed labels; their initials belong to the team, not an account.
+    if (isBuiltInTeamSeatInstanceId(entry.instanceId)) return false;
+    // Unlabelled team defaults (including "<Team> · <defaultId>" fallbacks) already have their driver's logo.
+    if (
+      parsedEntry.sourceInstanceId === defaultInstanceIdForDriver(entry.driverKind) &&
+      isUnlabelledTeamDefaultDisplayName(
+        entry.displayName,
+        entry.driverKind,
+        parsedEntry.sourceInstanceId,
+      )
+    ) {
+      return false;
+    }
   }
-  const entryScope = providerBadgeScope(entry.instanceId);
+  const entryScope = parsedEntry?.teamId ?? null;
   let sharedProviderCount = 0;
   for (const candidate of entries) {
     if (candidate.driverKind !== entry.driverKind) continue;
