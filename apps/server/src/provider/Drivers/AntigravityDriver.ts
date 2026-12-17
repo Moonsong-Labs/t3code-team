@@ -1234,7 +1234,8 @@ export const AntigravityDriver: ProviderDriver<
           // shared virtual provider globally unauthenticated and block other members.
           return {
             status: "failed" as const,
-            message: TEAM_AUTH_REJECTED,
+            message:
+              "The team Antigravity seat credentials are missing or expired. Reconnect the seat in Team Settings.",
             authRejected: context.seatMode === "shared",
           };
         }

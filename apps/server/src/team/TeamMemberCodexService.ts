@@ -945,6 +945,16 @@ const make = Effect.gen(function* () {
 
           const flowId = yield* random.uuidV4();
           const flowScope = yield* Scope.fork(serviceScope);
+          const stagingCodexHome = NodePath.join(
+            NodePath.dirname(input.codexHome),
+            `.${CODEX_DIRNAME}.staging-${flowId}`,
+          );
+          yield* Scope.addFinalizer(
+            flowScope,
+            Effect.promise(() =>
+              NodeFSP.rm(stagingCodexHome, { recursive: true, force: true }).catch(() => undefined),
+            ),
+          );
           const reservation: ActiveLoginFlow = {
             flowId,
             teamId: input.teamId,
@@ -974,15 +984,15 @@ const make = Effect.gen(function* () {
           const mkdirResult = yield* Effect.result(
             Effect.tryPromise({
               try: async () => {
-                await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
+                await NodeFSP.mkdir(stagingCodexHome, { recursive: true, mode: 0o700 });
                 if (platform !== "win32") {
-                  await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
+                  await NodeFSP.chmod(stagingCodexHome, 0o700).catch(() => undefined);
                 }
               },
               catch: (cause) =>
                 new TeamMemberCodexError({
                   operation: input.operation,
-                  detail: "Could not create isolated Codex directory.",
+                  detail: "Could not create isolated Codex staging directory.",
                   cause,
                 }),
             }),
@@ -1004,11 +1014,14 @@ const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
             Effect.orElseSucceed(() => hostEnv),
           );
-          const isolatedEnv = buildIsolatedCodexLoginEnvironment(envWithVendorCli, input.codexHome);
+          const isolatedEnv = buildIsolatedCodexLoginEnvironment(
+            envWithVendorCli,
+            stagingCodexHome,
+          );
           const clientHandleResult = yield* Effect.result(
             withCodexAppServerClient({
               binaryPath: "codex",
-              homePath: input.codexHome,
+              homePath: stagingCodexHome,
               cwd: config.stateDir,
               environment: isolatedEnv,
             }).pipe(
@@ -1222,7 +1235,7 @@ const make = Effect.gen(function* () {
               }
 
               const inspected = yield* Effect.tryPromise({
-                try: () => inspectMemberCodexAuthFile(input.codexHome),
+                try: () => inspectMemberCodexAuthFile(stagingCodexHome),
                 catch: () => ({ connected: false, accountLabel: null, planType: null }),
               }).pipe(
                 Effect.orElseSucceed((): InspectedCodexAuthFile => ({
@@ -1239,6 +1252,7 @@ const make = Effect.gen(function* () {
               }
 
               // Serialize completion with any concurrent cancel / disconnect / suspend / purge.
+              // Promote staged auth.json into the live codexHome only after authorization succeeds.
               yield* lock.withPermits(1)(
                 Effect.gen(function* () {
                   const staleNow = yield* isStale();
@@ -1249,11 +1263,6 @@ const make = Effect.gen(function* () {
                         .validateStillAuthorized()
                         .pipe(Effect.orElseSucceed(() => false))));
                   if (!stillAuthorized) {
-                    yield* Effect.tryPromise({
-                      try: () =>
-                        NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
-                      catch: () => undefined,
-                    }).pipe(Effect.ignore);
                     yield* updateFlow({
                       status: "cancelled",
                       error: null,
@@ -1263,11 +1272,36 @@ const make = Effect.gen(function* () {
                     return;
                   }
 
-                  if (platform !== "win32") {
-                    yield* Effect.tryPromise({
-                      try: () => NodeFSP.chmod(NodePath.join(input.codexHome, "auth.json"), 0o600),
-                      catch: () => undefined,
-                    }).pipe(Effect.ignore);
+                  const stagedAuthPath = NodePath.join(stagingCodexHome, "auth.json");
+                  const targetAuthPath = NodePath.join(input.codexHome, "auth.json");
+                  const promoted = yield* Effect.result(
+                    Effect.tryPromise({
+                      try: async () => {
+                        await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
+                        if (platform !== "win32") {
+                          await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
+                        }
+                        await NodeFSP.copyFile(stagedAuthPath, targetAuthPath);
+                        if (platform !== "win32") {
+                          await NodeFSP.chmod(targetAuthPath, 0o600).catch(() => undefined);
+                        }
+                      },
+                      catch: (cause) =>
+                        new TeamMemberCodexError({
+                          operation: input.operation,
+                          detail: "Could not save isolated Codex credentials.",
+                          cause,
+                        }),
+                    }),
+                  );
+                  if (promoted._tag === "Failure") {
+                    yield* updateFlow({
+                      status: "failed",
+                      error: "Could not save isolated Codex credentials.",
+                      scope: null,
+                      fiber: null,
+                    });
+                    return;
                   }
 
                   const nowIso = DateTime.formatIso(yield* DateTime.now);

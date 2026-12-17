@@ -584,9 +584,10 @@ function TeamLocalDeviceAntigravityPanel({
           input: { teamId },
         });
         if (result._tag === "Success") {
-          if (liveSyncGenerationRef.current === gen) {
-            setLocalAuth(result.value.antigravityAuth ?? null);
+          if (liveSyncGenerationRef.current !== gen) {
+            return null;
           }
+          setLocalAuth(result.value.antigravityAuth ?? null);
           return result.value;
         }
         return null;

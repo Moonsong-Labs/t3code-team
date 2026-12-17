@@ -44,6 +44,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
@@ -482,6 +483,16 @@ const make = Effect.gen(function* () {
           Effect.map((opt) => (Option.isSome(opt) ? textDecoder.decode(opt.value) : null)),
           Effect.orElseSucceed(() => null),
         );
+
+  const localBindingLocks = new Map<TeamId, Semaphore.Semaphore>();
+  const getLocalBindingLock = (teamId: TeamId): Semaphore.Semaphore => {
+    let lock = localBindingLocks.get(teamId);
+    if (!lock) {
+      lock = Semaphore.makeUnsafe(1);
+      localBindingLocks.set(teamId, lock);
+    }
+    return lock;
+  };
 
   const purgeRevokedLocalTeam = Effect.fn("TeamProviderManager.purgeRevokedLocalTeam")(function* (
     teamId: TeamId,
@@ -976,16 +987,24 @@ const make = Effect.gen(function* () {
       return binding.assetsRevision;
     }
     if (response.status === 403) {
-      const latestBindingOpt = yield* assetsRepo
-        .getLocalBinding(teamId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      if (
-        Option.isNone(latestBindingOpt) ||
-        latestBindingOpt.value.tokenSecretKey !== binding.tokenSecretKey
-      ) {
+      const purged = yield* getLocalBindingLock(teamId).withPermits(1)(
+        Effect.gen(function* () {
+          const latestBindingOpt = yield* assetsRepo
+            .getLocalBinding(teamId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (
+            Option.isNone(latestBindingOpt) ||
+            latestBindingOpt.value.tokenSecretKey !== binding.tokenSecretKey
+          ) {
+            return false;
+          }
+          yield* purgeRevokedLocalTeam(teamId);
+          return true;
+        }),
+      );
+      if (!purged) {
         return binding.assetsRevision;
       }
-      yield* purgeRevokedLocalTeam(teamId);
       return yield* new TeamProviderAccessRevokedError({
         teamId,
         instanceId: ProviderInstanceId.make(`team:${teamId}:revoked`),
@@ -2110,299 +2129,313 @@ const make = Effect.gen(function* () {
         } satisfies TeamSyncLocalBindingResult;
       }
 
-      const providers = input.teamType === "personal" ? [] : input.providers;
-      const codexSeatMode =
-        input.teamType === "personal"
-          ? "disabled"
-          : (input.codexSeatMode ??
-            (input.allowMemberCodexLogin === true ? "per_member" : "disabled"));
-      const allowMemberCodexLogin = codexSeatMode === "per_member";
-      const existingOpt = yield* assetsRepo.getLocalBinding(input.teamId).pipe(Effect.orDie);
-      const previousSecretKey = Option.isSome(existingOpt)
-        ? existingOpt.value.tokenSecretKey
-        : null;
-      let effectiveSecretKey = previousSecretKey;
-      const trimmedMemberToken = input.memberToken?.trim() ?? "";
-      let memberTokenChanged = false;
-      if (trimmedMemberToken.length > 0) {
-        const previousTokenBytes = previousSecretKey
-          ? yield* secrets.get(previousSecretKey).pipe(Effect.orElseSucceed(() => Option.none()))
-          : Option.none();
-        const previousToken = Option.isSome(previousTokenBytes)
-          ? textDecoder.decode(previousTokenBytes.value)
-          : null;
-        memberTokenChanged = previousToken !== trimmedMemberToken;
-      }
-
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const antigravitySeatMode =
-        input.teamType === "personal" ? "disabled" : (input.antigravitySeatMode ?? "disabled");
-      const antigravityAuthMethod = input.antigravityAuthMethod ?? "oauth-personal";
-      const antigravityGcpProject = input.antigravityGcpProject ?? null;
-      const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
-
-      // Fail closed when member ownership changes, is unknown (e.g. legacy client omitting
-      // memberId or migrated binding), or a new binding is created. Verified same-member
-      // token rotations preserve local seat credentials.
-      const nextMemberId = input.memberId ?? null;
-      const isNewBinding = Option.isNone(existingOpt);
-      const memberIdentityChanged =
-        isNewBinding || nextMemberId === null || existingOpt.value.memberId !== nextMemberId;
-      const prevAntigravityAuthChanged =
-        Option.isSome(existingOpt) &&
-        (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
-          existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
-          existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
-
-      // Purge local credentials before staging a replacement member token or updating the
-      // binding so cleanup failures cannot leave a mismatched token or previous-member files.
-      if (
-        (!allowMemberCodexLogin || memberIdentityChanged) &&
-        Option.isSome(memberCodexServiceOption)
-      ) {
-        yield* memberCodexServiceOption.value
-          .disconnectLocalBinding({ teamId: input.teamId })
-          .pipe(Effect.orDie);
-      }
-      if (
-        (antigravitySeatMode !== "per_member" ||
-          prevAntigravityAuthChanged ||
-          memberIdentityChanged) &&
-        Option.isSome(antigravitySeatServiceOption)
-      ) {
-        yield* antigravitySeatServiceOption.value
-          .disconnectLocalBinding({ teamId: input.teamId })
-          .pipe(Effect.orDie);
-      }
-
-      let stagedSecretKey: string | null = null;
-      if (memberTokenChanged) {
-        stagedSecretKey = nextLocalBindingTokenSecretKey(input.teamId);
-        yield* secrets
-          .set(stagedSecretKey, textEncoder.encode(trimmedMemberToken))
-          .pipe(Effect.orDie);
-        effectiveSecretKey = stagedSecretKey;
-      } else if (memberIdentityChanged && trimmedMemberToken.length === 0) {
-        effectiveSecretKey = null;
-      }
-
-      const saved = yield* assetsRepo
-        .upsertLocalBinding({
-          teamId: input.teamId,
-          teamName: input.teamName,
-          teamType: input.teamType,
-          teamServerUrl: input.teamServerUrl,
-          memberId: nextMemberId,
-          tokenSecretKey: effectiveSecretKey,
-          allowMemberCodexLogin,
-          codexSeatMode,
-          antigravitySeatMode,
-          antigravityAuthMethod,
-          antigravityGcpProject,
-          antigravityGcpLocation,
-          providers: providers,
-          ...(input.teamType === "personal"
-            ? { skills: [], preprompts: [], assetsRevision: 0 }
-            : {}),
-          projects: input.projects,
-          updatedAt: nowIso,
-        })
-        .pipe(
-          Effect.tapError(() =>
-            stagedSecretKey ? secrets.remove(stagedSecretKey).pipe(Effect.ignore) : Effect.void,
-          ),
-          Effect.orDie,
-        );
-      if (previousSecretKey && previousSecretKey !== effectiveSecretKey) {
-        yield* secrets.remove(previousSecretKey).pipe(Effect.ignore);
-      }
-
-      const providersChanged =
-        Option.isNone(existingOpt) ||
-        existingOpt.value.providers.length !== providers.length ||
-        existingOpt.value.providers.some((prev, index) => {
-          const next = providers[index];
-          return (
-            next === undefined ||
-            prev.providerInstanceId !== next.providerInstanceId ||
-            prev.driver !== next.driver ||
-            prev.displayName !== next.displayName ||
-            prev.enabled !== next.enabled ||
-            prev.deliveryStrategy !== next.deliveryStrategy ||
-            prev.apiKeyPrefix !== next.apiKeyPrefix ||
-            prev.updatedAt !== next.updatedAt
-          );
-        });
-      const bindingMetadataChanged =
-        Option.isNone(existingOpt) ||
-        existingOpt.value.teamName !== input.teamName ||
-        existingOpt.value.teamType !== input.teamType ||
-        existingOpt.value.teamServerUrl !== input.teamServerUrl ||
-        existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
-        existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
-        existingOpt.value.codexSeatMode !== codexSeatMode ||
-        existingOpt.value.antigravitySeatMode !== antigravitySeatMode ||
-        existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
-        existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
-        existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation ||
-        memberTokenChanged ||
-        providersChanged;
-
-      // Purge any isolated profiles belonging to providers that were removed or disabled.
-      if (Option.isSome(existingOpt)) {
-        const nextIds = new Set(
-          providers
-            .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
-            .map((p) => p.providerInstanceId),
-        );
-        for (const prev of existingOpt.value.providers) {
-          if (!nextIds.has(prev.providerInstanceId)) {
-            const virtualId = makeTeamProviderInstanceId(input.teamId, prev.providerInstanceId);
-            yield* purgeTeamProfileDirectory({
-              stateDir: config.stateDir,
-              teamId: input.teamId,
-              virtualInstanceId: virtualId,
-              driver: prev.driver,
-            }).pipe(
-              Effect.provideService(Digest.Digest, digest),
-              Effect.provideService(Path.Path, path),
-            );
+      return yield* getLocalBindingLock(input.teamId).withPermits(1)(
+        Effect.gen(function* () {
+          const providers = input.teamType === "personal" ? [] : input.providers;
+          const codexSeatMode =
+            input.teamType === "personal"
+              ? "disabled"
+              : (input.codexSeatMode ??
+                (input.allowMemberCodexLogin === true ? "per_member" : "disabled"));
+          const allowMemberCodexLogin = codexSeatMode === "per_member";
+          const existingOpt = yield* assetsRepo.getLocalBinding(input.teamId).pipe(Effect.orDie);
+          const previousSecretKey = Option.isSome(existingOpt)
+            ? existingOpt.value.tokenSecretKey
+            : null;
+          let effectiveSecretKey = previousSecretKey;
+          const trimmedMemberToken = input.memberToken?.trim() ?? "";
+          let memberTokenChanged = false;
+          if (trimmedMemberToken.length > 0) {
+            const previousTokenBytes = previousSecretKey
+              ? yield* secrets
+                  .get(previousSecretKey)
+                  .pipe(Effect.orElseSucceed(() => Option.none()))
+              : Option.none();
+            const previousToken = Option.isSome(previousTokenBytes)
+              ? textDecoder.decode(previousTokenBytes.value)
+              : null;
+            memberTokenChanged = previousToken !== trimmedMemberToken;
           }
-        }
-      }
 
-      // Sync skills & preprompts delta whenever Team Server revision is ahead (or initial sync).
-      let syncedRevision = saved.assetsRevision;
-      let assetsOrProfilesChanged = false;
-      if (
-        input.teamType !== "personal" &&
-        (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt))
-      ) {
-        syncedRevision = yield* syncLocalAssetsDelta(input.teamId, {
-          targetRevision: input.assetsRevision,
-          forceFull: Option.isNone(existingOpt),
-        }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
-        assetsOrProfilesChanged = true;
-      } else {
-        // Ensure profiles are materialized for newly added or re-enabled providers without
-        // re-materializing unchanged providers or triggering a redundant login-shell refresh.
-        const existingEnabledKeys = new Set(
-          (Option.isSome(existingOpt) ? existingOpt.value.providers : [])
-            .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
-            .map((p) => `${p.providerInstanceId}\0${p.driver}`),
-        );
-        for (const provider of providers) {
-          const virtualId = makeTeamProviderInstanceId(input.teamId, provider.providerInstanceId);
-          if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
-          if (existingEnabledKeys.has(`${provider.providerInstanceId}\0${provider.driver}`))
-            continue;
-          assetsOrProfilesChanged = true;
-          yield* materializeTeamProfileAssets({
-            stateDir: config.stateDir,
-            teamId: input.teamId,
-            virtualInstanceId: virtualId,
-            driver: provider.driver,
-            skills: saved.skills,
-            preprompts: saved.preprompts,
-            revision: saved.assetsRevision,
-          }).pipe(
-            Effect.provideService(Digest.Digest, digest),
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
-        }
-      }
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          const antigravitySeatMode =
+            input.teamType === "personal" ? "disabled" : (input.antigravitySeatMode ?? "disabled");
+          const antigravityAuthMethod = input.antigravityAuthMethod ?? "oauth-personal";
+          const antigravityGcpProject = input.antigravityGcpProject ?? null;
+          const antigravityGcpLocation = input.antigravityGcpLocation ?? null;
 
-      const virtualInstanceIds: Array<ProviderInstanceId> = providers
-        .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
-        .map((p) => makeTeamProviderInstanceId(input.teamId, p.providerInstanceId));
+          // Fail closed when member ownership changes, is unknown (e.g. legacy client omitting
+          // memberId or migrated binding), or a new binding is created. Verified same-member
+          // token rotations preserve local seat credentials.
+          const nextMemberId = input.memberId ?? null;
+          const isNewBinding = Option.isNone(existingOpt);
+          const memberIdentityChanged =
+            isNewBinding || nextMemberId === null || existingOpt.value.memberId !== nextMemberId;
+          const prevAntigravityAuthChanged =
+            Option.isSome(existingOpt) &&
+            (existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
+              existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
+              existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation);
 
-      let localCodexAuth: TeamSyncLocalBindingResult["localCodexAuth"] = null;
-      if (allowMemberCodexLogin && Option.isSome(memberCodexServiceOption)) {
-        localCodexAuth = yield* memberCodexServiceOption.value
-          .getLocalBindingCodexStatus(input.teamId)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (localCodexAuth?.connected === true) {
-          const prevAllowedMemberCodex =
-            Option.isSome(existingOpt) && existingOpt.value.allowMemberCodexLogin;
-          if (assetsOrProfilesChanged || !prevAllowedMemberCodex) {
-            assetsOrProfilesChanged = true;
+          // Purge local credentials before staging a replacement member token or updating the
+          // binding so cleanup failures cannot leave a mismatched token or previous-member files.
+          if (
+            (!allowMemberCodexLogin || memberIdentityChanged) &&
+            Option.isSome(memberCodexServiceOption)
+          ) {
             yield* memberCodexServiceOption.value
-              .rematerializeLocalBindingForTeam(input.teamId)
-              .pipe(Effect.ignore);
+              .disconnectLocalBinding({ teamId: input.teamId })
+              .pipe(Effect.orDie);
           }
-          virtualInstanceIds.push(makeTeamMemberCodexInstanceId(input.teamId));
-        }
-      }
-
-      let localAntigravityAuth: TeamSyncLocalBindingResult["localAntigravityAuth"] = null;
-      if (antigravitySeatMode === "per_member" && Option.isSome(antigravitySeatServiceOption)) {
-        localAntigravityAuth = yield* antigravitySeatServiceOption.value
-          .getLocalBindingAuthStatus({ teamId: input.teamId })
-          .pipe(Effect.orElseSucceed(() => null));
-        if (localAntigravityAuth?.connected === true) {
-          const prevAllowedAntigravity =
-            Option.isSome(existingOpt) && existingOpt.value.antigravitySeatMode === "per_member";
-          if (assetsOrProfilesChanged || !prevAllowedAntigravity) {
-            assetsOrProfilesChanged = true;
+          if (
+            (antigravitySeatMode !== "per_member" ||
+              prevAntigravityAuthChanged ||
+              memberIdentityChanged) &&
+            Option.isSome(antigravitySeatServiceOption)
+          ) {
             yield* antigravitySeatServiceOption.value
-              .rematerializeLocalBindingForTeam(input.teamId)
-              .pipe(Effect.ignore);
+              .disconnectLocalBinding({ teamId: input.teamId })
+              .pipe(Effect.orDie);
           }
-          virtualInstanceIds.push(makeTeamAntigravitySeatInstanceId(input.teamId));
-        }
-      }
 
-      if (bindingMetadataChanged || assetsOrProfilesChanged) {
-        yield* PubSub.publish(virtualChangesPubSub, undefined);
-      }
-      if (assetsOrProfilesChanged && virtualInstanceIds.length > 0) {
-        yield* PubSub.publish(skillRefreshPubSub, virtualInstanceIds);
-      }
+          let stagedSecretKey: string | null = null;
+          if (memberTokenChanged) {
+            stagedSecretKey = nextLocalBindingTokenSecretKey(input.teamId);
+            yield* secrets
+              .set(stagedSecretKey, textEncoder.encode(trimmedMemberToken))
+              .pipe(Effect.orDie);
+            effectiveSecretKey = stagedSecretKey;
+          } else if (memberIdentityChanged && trimmedMemberToken.length === 0) {
+            effectiveSecretKey = null;
+          }
 
-      return {
-        synced: true,
-        virtualInstanceIds,
-        assetsRevision: NonNegativeInt.make(syncedRevision),
-        localCodexAuth,
-        localAntigravityAuth,
-      } satisfies TeamSyncLocalBindingResult;
+          const saved = yield* assetsRepo
+            .upsertLocalBinding({
+              teamId: input.teamId,
+              teamName: input.teamName,
+              teamType: input.teamType,
+              teamServerUrl: input.teamServerUrl,
+              memberId: nextMemberId,
+              tokenSecretKey: effectiveSecretKey,
+              allowMemberCodexLogin,
+              codexSeatMode,
+              antigravitySeatMode,
+              antigravityAuthMethod,
+              antigravityGcpProject,
+              antigravityGcpLocation,
+              providers: providers,
+              ...(input.teamType === "personal"
+                ? { skills: [], preprompts: [], assetsRevision: 0 }
+                : {}),
+              projects: input.projects,
+              updatedAt: nowIso,
+            })
+            .pipe(
+              Effect.tapError(() =>
+                stagedSecretKey ? secrets.remove(stagedSecretKey).pipe(Effect.ignore) : Effect.void,
+              ),
+              Effect.orDie,
+            );
+          if (previousSecretKey && previousSecretKey !== effectiveSecretKey) {
+            yield* secrets.remove(previousSecretKey).pipe(Effect.ignore);
+          }
+
+          const providersChanged =
+            Option.isNone(existingOpt) ||
+            existingOpt.value.providers.length !== providers.length ||
+            existingOpt.value.providers.some((prev, index) => {
+              const next = providers[index];
+              return (
+                next === undefined ||
+                prev.providerInstanceId !== next.providerInstanceId ||
+                prev.driver !== next.driver ||
+                prev.displayName !== next.displayName ||
+                prev.enabled !== next.enabled ||
+                prev.deliveryStrategy !== next.deliveryStrategy ||
+                prev.apiKeyPrefix !== next.apiKeyPrefix ||
+                prev.updatedAt !== next.updatedAt
+              );
+            });
+          const bindingMetadataChanged =
+            Option.isNone(existingOpt) ||
+            existingOpt.value.teamName !== input.teamName ||
+            existingOpt.value.teamType !== input.teamType ||
+            existingOpt.value.teamServerUrl !== input.teamServerUrl ||
+            existingOpt.value.tokenSecretKey !== effectiveSecretKey ||
+            existingOpt.value.allowMemberCodexLogin !== allowMemberCodexLogin ||
+            existingOpt.value.codexSeatMode !== codexSeatMode ||
+            existingOpt.value.antigravitySeatMode !== antigravitySeatMode ||
+            existingOpt.value.antigravityAuthMethod !== antigravityAuthMethod ||
+            existingOpt.value.antigravityGcpProject !== antigravityGcpProject ||
+            existingOpt.value.antigravityGcpLocation !== antigravityGcpLocation ||
+            memberTokenChanged ||
+            providersChanged;
+
+          // Purge any isolated profiles belonging to providers that were removed or disabled.
+          if (Option.isSome(existingOpt)) {
+            const nextIds = new Set(
+              providers
+                .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
+                .map((p) => p.providerInstanceId),
+            );
+            for (const prev of existingOpt.value.providers) {
+              if (!nextIds.has(prev.providerInstanceId)) {
+                const virtualId = makeTeamProviderInstanceId(input.teamId, prev.providerInstanceId);
+                yield* purgeTeamProfileDirectory({
+                  stateDir: config.stateDir,
+                  teamId: input.teamId,
+                  virtualInstanceId: virtualId,
+                  driver: prev.driver,
+                }).pipe(
+                  Effect.provideService(Digest.Digest, digest),
+                  Effect.provideService(Path.Path, path),
+                );
+              }
+            }
+          }
+
+          // Sync skills & preprompts delta whenever Team Server revision is ahead (or initial sync).
+          let syncedRevision = saved.assetsRevision;
+          let assetsOrProfilesChanged = false;
+          if (
+            input.teamType !== "personal" &&
+            (input.assetsRevision > saved.assetsRevision || Option.isNone(existingOpt))
+          ) {
+            syncedRevision = yield* syncLocalAssetsDelta(input.teamId, {
+              targetRevision: input.assetsRevision,
+              forceFull: Option.isNone(existingOpt),
+            }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
+            assetsOrProfilesChanged = true;
+          } else {
+            // Ensure profiles are materialized for newly added or re-enabled providers without
+            // re-materializing unchanged providers or triggering a redundant login-shell refresh.
+            const existingEnabledKeys = new Set(
+              (Option.isSome(existingOpt) ? existingOpt.value.providers : [])
+                .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
+                .map((p) => `${p.providerInstanceId}\0${p.driver}`),
+            );
+            for (const provider of providers) {
+              const virtualId = makeTeamProviderInstanceId(
+                input.teamId,
+                provider.providerInstanceId,
+              );
+              if (!provider.enabled || provider.deliveryStrategy === "remote-only") continue;
+              if (existingEnabledKeys.has(`${provider.providerInstanceId}\0${provider.driver}`))
+                continue;
+              assetsOrProfilesChanged = true;
+              yield* materializeTeamProfileAssets({
+                stateDir: config.stateDir,
+                teamId: input.teamId,
+                virtualInstanceId: virtualId,
+                driver: provider.driver,
+                skills: saved.skills,
+                preprompts: saved.preprompts,
+                revision: saved.assetsRevision,
+              }).pipe(
+                Effect.provideService(Digest.Digest, digest),
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              );
+            }
+          }
+
+          const virtualInstanceIds: Array<ProviderInstanceId> = providers
+            .filter((p) => p.enabled && p.deliveryStrategy !== "remote-only")
+            .map((p) => makeTeamProviderInstanceId(input.teamId, p.providerInstanceId));
+
+          let localCodexAuth: TeamSyncLocalBindingResult["localCodexAuth"] = null;
+          if (allowMemberCodexLogin && Option.isSome(memberCodexServiceOption)) {
+            localCodexAuth = yield* memberCodexServiceOption.value
+              .getLocalBindingCodexStatus(input.teamId)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (localCodexAuth?.connected === true) {
+              const prevAllowedMemberCodex =
+                Option.isSome(existingOpt) && existingOpt.value.allowMemberCodexLogin;
+              if (assetsOrProfilesChanged || !prevAllowedMemberCodex) {
+                assetsOrProfilesChanged = true;
+                yield* memberCodexServiceOption.value
+                  .rematerializeLocalBindingForTeam(input.teamId)
+                  .pipe(Effect.ignore);
+              }
+              virtualInstanceIds.push(makeTeamMemberCodexInstanceId(input.teamId));
+            }
+          }
+
+          let localAntigravityAuth: TeamSyncLocalBindingResult["localAntigravityAuth"] = null;
+          if (antigravitySeatMode === "per_member" && Option.isSome(antigravitySeatServiceOption)) {
+            localAntigravityAuth = yield* antigravitySeatServiceOption.value
+              .getLocalBindingAuthStatus({ teamId: input.teamId })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (localAntigravityAuth?.connected === true) {
+              const prevAllowedAntigravity =
+                Option.isSome(existingOpt) &&
+                existingOpt.value.antigravitySeatMode === "per_member";
+              if (assetsOrProfilesChanged || !prevAllowedAntigravity) {
+                assetsOrProfilesChanged = true;
+                yield* antigravitySeatServiceOption.value
+                  .rematerializeLocalBindingForTeam(input.teamId)
+                  .pipe(Effect.ignore);
+              }
+              virtualInstanceIds.push(makeTeamAntigravitySeatInstanceId(input.teamId));
+            }
+          }
+
+          if (bindingMetadataChanged || assetsOrProfilesChanged) {
+            yield* PubSub.publish(virtualChangesPubSub, undefined);
+          }
+          if (assetsOrProfilesChanged && virtualInstanceIds.length > 0) {
+            yield* PubSub.publish(skillRefreshPubSub, virtualInstanceIds);
+          }
+
+          return {
+            synced: true,
+            virtualInstanceIds,
+            assetsRevision: NonNegativeInt.make(syncedRevision),
+            localCodexAuth,
+            localAntigravityAuth,
+          } satisfies TeamSyncLocalBindingResult;
+        }),
+      );
     }),
 
     removeLocalTeamBinding: Effect.fn("TeamProviderManager.removeLocalTeamBinding")(
       function* (teamId) {
-        const existingOpt = yield* assetsRepo.getLocalBinding(teamId).pipe(Effect.orDie);
-        if (Option.isNone(existingOpt)) return false;
-        const existing = existingOpt.value;
-        if (Option.isSome(memberCodexServiceOption)) {
-          yield* memberCodexServiceOption.value
-            .disconnectLocalBinding({ teamId })
-            .pipe(Effect.orDie);
-        }
-        if (Option.isSome(antigravitySeatServiceOption)) {
-          yield* antigravitySeatServiceOption.value
-            .disconnectLocalBinding({ teamId })
-            .pipe(Effect.orDie);
-        }
-        const deletedOpt = yield* assetsRepo.deleteLocalBinding(teamId).pipe(Effect.orDie);
-        if (Option.isNone(deletedOpt)) return false;
-        if (existing.tokenSecretKey) {
-          yield* secrets.remove(existing.tokenSecretKey).pipe(Effect.ignore);
-        }
-        for (const provider of existing.providers) {
-          const virtualId = makeTeamProviderInstanceId(teamId, provider.providerInstanceId);
-          yield* purgeTeamProfileDirectory({
-            stateDir: config.stateDir,
-            teamId,
-            virtualInstanceId: virtualId,
-            driver: provider.driver,
-          }).pipe(
-            Effect.provideService(Digest.Digest, digest),
-            Effect.provideService(Path.Path, path),
-          );
-        }
-        yield* PubSub.publish(virtualChangesPubSub, undefined);
-        return true;
+        return yield* getLocalBindingLock(teamId).withPermits(1)(
+          Effect.gen(function* () {
+            const existingOpt = yield* assetsRepo.getLocalBinding(teamId).pipe(Effect.orDie);
+            if (Option.isNone(existingOpt)) return false;
+            const existing = existingOpt.value;
+            if (Option.isSome(memberCodexServiceOption)) {
+              yield* memberCodexServiceOption.value
+                .disconnectLocalBinding({ teamId })
+                .pipe(Effect.orDie);
+            }
+            if (Option.isSome(antigravitySeatServiceOption)) {
+              yield* antigravitySeatServiceOption.value
+                .disconnectLocalBinding({ teamId })
+                .pipe(Effect.orDie);
+            }
+            const deletedOpt = yield* assetsRepo.deleteLocalBinding(teamId).pipe(Effect.orDie);
+            if (Option.isNone(deletedOpt)) return false;
+            if (existing.tokenSecretKey) {
+              yield* secrets.remove(existing.tokenSecretKey).pipe(Effect.ignore);
+            }
+            for (const provider of existing.providers) {
+              const virtualId = makeTeamProviderInstanceId(teamId, provider.providerInstanceId);
+              yield* purgeTeamProfileDirectory({
+                stateDir: config.stateDir,
+                teamId,
+                virtualInstanceId: virtualId,
+                driver: provider.driver,
+              }).pipe(
+                Effect.provideService(Digest.Digest, digest),
+                Effect.provideService(Path.Path, path),
+              );
+            }
+            yield* PubSub.publish(virtualChangesPubSub, undefined);
+            return true;
+          }),
+        );
       },
     ),
 
