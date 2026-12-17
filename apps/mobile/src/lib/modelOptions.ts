@@ -439,6 +439,7 @@ function computeModelOptions(
         : undefined;
   };
   const badgeEntries = (config?.providers ?? []).map((provider) => ({
+    instanceId: provider.instanceId,
     driverKind: provider.driver,
     enabled: provider.enabled,
     acpRegistryAgentId: registryAgentId(provider.instanceId),
@@ -451,16 +452,19 @@ function computeModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const displayName = resolveProviderInstanceDisplayName({
+      instanceId,
+      driver,
+      displayName: snapshot?.displayName ?? instance?.displayName,
+    });
     return {
-      displayName: resolveProviderInstanceDisplayName({
-        instanceId,
-        driver,
-        displayName: snapshot?.displayName ?? instance?.displayName,
-      }),
+      displayName,
       ...(accentColor ? { accentColor } : {}),
       showBadge: shouldShowInstanceBadge(
         {
+          instanceId,
           driverKind: driver,
+          displayName,
           accentColor,
           acpRegistryAgentId: registryAgentId(instanceId),
           enabled: snapshot?.enabled ?? instance?.enabled ?? false,

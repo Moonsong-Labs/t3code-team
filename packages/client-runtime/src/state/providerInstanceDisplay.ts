@@ -1,5 +1,7 @@
 import {
   defaultInstanceIdForDriver,
+  isTeamAntigravitySeatInstanceId,
+  isTeamMemberCodexInstanceId,
   parseTeamProviderInstanceId,
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
@@ -85,10 +87,18 @@ export function providerAccentForegroundColor(accentColor: string) {
   return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
 }
 
+function isBuiltInTeamSeatInstanceId(instanceId: string): boolean {
+  return isTeamAntigravitySeatInstanceId(instanceId) || isTeamMemberCodexInstanceId(instanceId);
+}
+
+function providerBadgeScope(instanceId: string): string | null {
+  return parseTeamProviderInstanceId(instanceId)?.teamId ?? null;
+}
+
 export function shouldShowInstanceBadge(
   entry: {
     readonly driverKind: ProviderDriverKind;
-    readonly instanceId?: string;
+    readonly instanceId: string;
     readonly displayName?: string | undefined;
     readonly accentColor?: string | undefined;
     readonly acpRegistryAgentId?: string | undefined;
@@ -96,23 +106,27 @@ export function shouldShowInstanceBadge(
   },
   entries: Iterable<{
     readonly driverKind: ProviderDriverKind;
+    readonly instanceId: string;
     readonly acpRegistryAgentId?: string | undefined;
     readonly enabled: boolean;
   }>,
 ): boolean {
   if (normalizeProviderAccentColor(entry.accentColor)) return true;
+  // Built-in team seats use team-prefixed labels; their initials belong to the team, not an account.
+  if (isBuiltInTeamSeatInstanceId(entry.instanceId)) return false;
   // The unlabelled team default already has its driver's logo. Named accounts keep their badges.
   if (
-    entry.instanceId &&
     parseTeamProviderInstanceId(entry.instanceId)?.sourceInstanceId ===
-      defaultInstanceIdForDriver(entry.driverKind)
+    defaultInstanceIdForDriver(entry.driverKind)
   ) {
     const name = entry.displayName?.trim();
     if (!name || name === driverLabel(entry.driverKind)) return false;
   }
+  const entryScope = providerBadgeScope(entry.instanceId);
   let sharedProviderCount = 0;
   for (const candidate of entries) {
     if (candidate.driverKind !== entry.driverKind) continue;
+    if (providerBadgeScope(candidate.instanceId) !== entryScope) continue;
     // Historical threads still need to distinguish accounts that are all disabled.
     if (entry.enabled && !candidate.enabled) continue;
     if (
