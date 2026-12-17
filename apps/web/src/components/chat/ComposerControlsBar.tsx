@@ -84,6 +84,7 @@ export function ComposerControlsBar(props: {
   providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   remoteOnlyTeamProviders?: ReadonlyArray<TeamProvider>;
   memberCodexConnectAvailable?: boolean;
+  antigravitySeatConnectAvailable?: boolean;
   keybindings: ChatComposerProps["keybindings"];
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>;
   terminalOpen: boolean;
@@ -131,6 +132,7 @@ export function ComposerControlsBar(props: {
     providerInstanceEntries,
     remoteOnlyTeamProviders = [],
     memberCodexConnectAvailable = false,
+    antigravitySeatConnectAvailable = false,
     keybindings,
     modelOptionsByInstance,
     terminalOpen,
@@ -278,9 +280,11 @@ export function ComposerControlsBar(props: {
           }}): run on Team Server`
         : memberCodexConnectAvailable
           ? gt`Connect your ChatGPT account in Team Settings → Providers to use Codex`
-          : providerSetupInstanceId
-            ? gt`Open provider settings`
-            : gt`No provider available`}
+          : antigravitySeatConnectAvailable
+            ? gt`Connect your Google Antigravity seat in Team Settings → Providers`
+            : providerSetupInstanceId
+              ? gt`Open provider settings`
+              : gt`No provider available`}
     </ComposerControl>
   ) : (
     <>

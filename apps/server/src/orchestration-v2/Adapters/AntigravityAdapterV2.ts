@@ -12,11 +12,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { ProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
 import { pullRequestLinkingInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -165,6 +167,9 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterV2Options & AntigravityFlavorServices,
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
+  const profileDirectoryBySessionId = new Map<string, string>();
+  const resolveSessionProfileDirectory = (sessionId: string): string | undefined =>
+    profileDirectoryBySessionId.get(sessionId) ?? profileDirectory;
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -173,11 +178,37 @@ export function makeAntigravityAcpAdapterFlavor(
   const makeRuntime = Effect.fn("AntigravityAdapterV2.makeRuntime")(
     function* (input: AcpAdapterV2RuntimeInput) {
       const scope = yield* Scope.fork(yield* Effect.scope);
+      const sessionOverrideOpt = yield* Effect.serviceOption(ProviderSessionEnvironmentOverride);
+      const overrideGeminiHome =
+        Option.isSome(sessionOverrideOpt) &&
+        typeof sessionOverrideOpt.value.GEMINI_HOME === "string" &&
+        sessionOverrideOpt.value.GEMINI_HOME.trim().length > 0
+          ? sessionOverrideOpt.value.GEMINI_HOME.trim()
+          : undefined;
+      const effectiveProfileDirectory = overrideGeminiHome ?? profileDirectory;
+      const registeredSessionIds = new Set<string>();
+      const registerSessionProfile = (sessionId: string) => {
+        if (effectiveProfileDirectory !== undefined) {
+          registeredSessionIds.add(sessionId);
+          profileDirectoryBySessionId.set(sessionId, effectiveProfileDirectory);
+        }
+      };
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          for (const sessionId of registeredSessionIds) {
+            if (profileDirectoryBySessionId.get(sessionId) === effectiveProfileDirectory) {
+              profileDirectoryBySessionId.delete(sessionId);
+            }
+          }
+          registeredSessionIds.clear();
+        }),
+      );
       const profileMcpLogFile =
-        profileDirectory === undefined
+        effectiveProfileDirectory === undefined
           ? undefined
           : options.path.join(
-              profileDirectory,
+              effectiveProfileDirectory,
               "antigravity-acp",
               "log",
               `acp-server-t3-${yield* options.random.uuidV4()}.log`,
@@ -232,13 +263,13 @@ export function makeAntigravityAcpAdapterFlavor(
         ) {
           if (
             !profileMcpChecked &&
-            profileDirectory !== undefined &&
+            effectiveProfileDirectory !== undefined &&
             profileMcpLogFile !== undefined
           ) {
             const stopped = yield* Deferred.make<void>();
             stopProfileMcpWait = stopped;
             const ready = yield* waitForAntigravityProfileMcpServers(
-              profileDirectory,
+              effectiveProfileDirectory,
               profileMcpLogFile,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, options.fileSystem),
@@ -273,15 +304,41 @@ export function makeAntigravityAcpAdapterFlavor(
         },
         start: () =>
           runtime.start().pipe(
-            Effect.tap(
-              (started) =>
+            Effect.tap((started) => {
+              registerSessionProfile(started.sessionId);
+              return (
                 options.onSessionStarted?.(started, input.cwd, {
                   resumed:
                     input.resumeSessionId !== undefined &&
                     started.sessionId === input.resumeSessionId,
-                }) ?? Effect.void,
-            ),
+                }) ?? Effect.void
+              );
+            }),
           ),
+        newSession: (activationOptions) =>
+          runtime
+            .newSession(activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        loadSession: (sessionId, activationOptions) =>
+          runtime
+            .loadSession(sessionId, activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        resumeSession: (sessionId, activationOptions) =>
+          runtime
+            .resumeSession(sessionId, activationOptions)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
+        forkSession: (sessionId, activationOptions, meta) =>
+          runtime
+            .forkSession(sessionId, activationOptions, meta)
+            .pipe(
+              Effect.tap((started) => Effect.sync(() => registerSessionProfile(started.sessionId))),
+            ),
       } satisfies typeof runtime;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
@@ -396,17 +453,24 @@ export function makeAntigravityAcpAdapterFlavor(
           // Verify silent prompts shortly after usage_update closes a reply instead of waiting 15m.
           unsettledReplyVerifyGrace: "10 seconds",
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            watchAntigravityPromptOutcome(
+              resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
+              sessionId,
+              turnStart,
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
-              profileDirectory,
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
               rootSessionId: sessionId,
               toolCallIds: nativeTaskIds,
               ...(childSessionIds === undefined ? {} : { childSessionIds }),
             }),
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
-            readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
+            readAntigravityDetachedChildrenAtWork({
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
+              rootSessionId: sessionId,
+            }),
           readSubagentTranscript: ({
             sessionId,
             nativeTaskId,
@@ -416,7 +480,7 @@ export function makeAntigravityAcpAdapterFlavor(
             finalize,
           }) =>
             readAntigravitySubagentTranscript({
-              profileDirectory,
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
               rootSessionId: sessionId,
               nativeTaskId,
               childSessionId,
@@ -426,17 +490,20 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
-              profileDirectory,
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
               sessionId,
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({
-              profileDirectory,
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
               rootSessionId: sessionId,
               agentStartedAt,
             }),
           executedModel: (sessionId: string) =>
-            readAntigravityExecutedModel({ profileDirectory, sessionId }),
+            readAntigravityExecutedModel({
+              profileDirectory: resolveSessionProfileDirectory(sessionId) ?? profileDirectory,
+              sessionId,
+            }),
         }),
   };
 }

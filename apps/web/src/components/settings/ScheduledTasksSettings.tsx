@@ -5,8 +5,10 @@ import {
 } from "../team/TeamScheduledTaskControls";
 import { scheduledTaskEnvironment, taskRunsOnEnvironment } from "../team/scheduledTaskEnvironment";
 import {
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceIdForTeam,
+  resolveTeamCodexSeatMode,
   type TeamThreadOwnerKind,
 } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1979,19 +1981,31 @@ function ScheduledTaskEditorForm({
     ? resolveProjectTeamAssignment({ project: selectedProject, teamStates })
     : null;
   const teamId = teamState?.team?.id;
+  const codexSeatMode = teamState?.team ? resolveTeamCodexSeatMode(teamState.team) : "disabled";
   const allowTeamScheduledCodex =
-    teamState?.team?.allowMemberCodexLogin === true &&
+    codexSeatMode !== "disabled" &&
     singleAccountMode &&
     rpcEnvironmentId === environmentId &&
-    (ownerKind === "team"
-      ? teamState.automationCodexAuth?.connected === true
-      : teamState.myCodexAuth?.connected === true);
+    (ownerKind === "team" || codexSeatMode === "shared"
+      ? teamState?.automationCodexAuth?.connected === true
+      : teamState?.myCodexAuth?.connected === true);
+  const antigravitySeatMode = teamState?.team?.antigravitySeatMode ?? "disabled";
+  const allowTeamScheduledAntigravity =
+    antigravitySeatMode !== "disabled" &&
+    singleAccountMode &&
+    rpcEnvironmentId === environmentId &&
+    (ownerKind === "team" || antigravitySeatMode === "shared"
+      ? teamState?.sharedAntigravityAuth?.connected === true
+      : teamState?.myAntigravityAuth?.connected === true);
   const providers =
     teamId && (singleAccountMode || ownerKind === "member" || rpcEnvironmentId !== environmentId)
       ? allProviders.filter(
           ({ instanceId }) =>
             isTeamProviderInstanceIdForTeam(instanceId, teamId) &&
-            !(isTeamMemberCodexInstanceId(instanceId, teamId) && !allowTeamScheduledCodex),
+            !(isTeamMemberCodexInstanceId(instanceId, teamId) && !allowTeamScheduledCodex) &&
+            !(
+              isTeamAntigravitySeatInstanceId(instanceId, teamId) && !allowTeamScheduledAntigravity
+            ),
         )
       : filterProviderEntriesForTeamProject({
           entries: allProviders,
@@ -2002,6 +2016,11 @@ function ScheduledTaskEditorForm({
               teamId &&
               isTeamMemberCodexInstanceId(instanceId, teamId) &&
               !allowTeamScheduledCodex
+            ) &&
+            !(
+              teamId &&
+              isTeamAntigravitySeatInstanceId(instanceId, teamId) &&
+              !allowTeamScheduledAntigravity
             ),
         );
   const automaticBaseRef =

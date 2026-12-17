@@ -1035,7 +1035,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
           yield* sql`
             INSERT INTO team_workspaces (
               id, singleton, name, team_type, creator_member_id, default_view_id,
-              allow_member_codex_login, created_at, updated_at
+              allow_member_codex_login, codex_seat_mode, created_at, updated_at
             )
             VALUES (
               ${teamId},
@@ -1045,6 +1045,7 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
               ${creatorOwnerId},
               ${defaultViewId},
               ${config.team.allowMemberCodexLogin === true ? 1 : 0},
+              ${config.team.allowMemberCodexLogin === true ? "per_member" : "disabled"},
               ${nowIso},
               ${nowIso}
             )
@@ -1093,8 +1094,13 @@ export const migrateUpstreamToTeam = Effect.fn("Team.migrateUpstreamToTeam")(fun
           yield* sql`
             UPDATE team_workspaces
             SET allow_member_codex_login = ${config.team.allowMemberCodexLogin ? 1 : 0},
+                codex_seat_mode = ${config.team.allowMemberCodexLogin ? "per_member" : "disabled"},
                 updated_at = ${nowIso}
-            WHERE id = ${teamId} AND allow_member_codex_login <> ${config.team.allowMemberCodexLogin ? 1 : 0}
+            WHERE id = ${teamId}
+              AND (
+                allow_member_codex_login <> ${config.team.allowMemberCodexLogin ? 1 : 0}
+                OR codex_seat_mode <> ${config.team.allowMemberCodexLogin ? "per_member" : "disabled"}
+              )
           `;
         }
 

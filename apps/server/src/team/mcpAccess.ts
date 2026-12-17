@@ -1,4 +1,9 @@
-import { canMemberReadTeamView, isTeamMemberCodexInstanceId } from "@t3tools/contracts";
+import {
+  canMemberReadTeamView,
+  isTeamAntigravitySeatInstanceId,
+  isTeamMemberCodexInstanceId,
+  resolveTeamCodexSeatMode,
+} from "@t3tools/contracts";
 import {
   AuthSessionId,
   OrchestratorMcpFailure,
@@ -22,6 +27,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as TeamService from "./TeamService.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import { TeamRepository } from "./TeamRepository.ts";
+import * as TeamAntigravitySeatService from "./TeamAntigravitySeatService.ts";
 import * as TeamMemberCodexService from "./TeamMemberCodexService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as RunnerBinding from "./RunnerBinding.ts";
@@ -401,8 +407,24 @@ const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCaller
         .isLocalBindingCodexConnected(teamId)
         .pipe(Effect.orElseSucceed(() => false));
     }
+    const teamRepoOpt = yield* Effect.serviceOption(TeamRepository);
+    if (Option.isNone(teamRepoOpt)) return false;
+    const workspaceOpt = yield* teamRepoOpt.value
+      .getWorkspace()
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(workspaceOpt) || workspaceOpt.value.id !== teamId) return false;
+    const codexSeatMode = resolveTeamCodexSeatMode(workspaceOpt.value);
+    if (codexSeatMode === "disabled") return false;
     const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
     if (Option.isNone(callerOpt)) return false;
+    if (codexSeatMode === "shared") {
+      if (callerOpt.value.teamAutomation === null && callerOpt.value.memberId === null) {
+        return false;
+      }
+      return yield* codexOpt.value
+        .isAutomationCodexConnected(teamId)
+        .pipe(Effect.orElseSucceed(() => false));
+    }
     if (callerOpt.value.teamAutomation !== null) {
       return yield* codexOpt.value
         .isAutomationCodexConnected(teamId)
@@ -417,19 +439,110 @@ const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCaller
   },
 );
 
+const canTeamMcpCallerUseAntigravitySeat = Effect.fn(
+  "TeamMcpAccess.canTeamMcpCallerUseAntigravitySeat",
+)(function* (teamId: import("@t3tools/contracts").TeamId) {
+  const seatOpt = yield* Effect.serviceOption(
+    TeamAntigravitySeatService.TeamAntigravitySeatService,
+  );
+  if (Option.isNone(seatOpt)) return false;
+  const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
+  const isTeamServerConfigured = Option.isSome(teamServiceOpt)
+    ? yield* teamServiceOpt.value.isTeamConfigured().pipe(Effect.orElseSucceed(() => false))
+    : false;
+  if (!isTeamServerConfigured) {
+    const context = Option.getOrUndefined(
+      yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+    );
+    const isRunnerTurn = yield* runnerMcpScope().pipe(
+      Effect.map((scope) => scope !== null),
+      Effect.orElseSucceed(() => true),
+    );
+    if (
+      context?.thread?.actingMemberId != null ||
+      context?.thread?.teamAutomation != null ||
+      isRunnerTurn
+    ) {
+      return false;
+    }
+    const assetsRepoOpt = yield* Effect.serviceOption(TeamAssetsRepository.TeamAssetsRepository);
+    if (Option.isNone(assetsRepoOpt)) return false;
+    const bindingOpt = yield* assetsRepoOpt.value
+      .getLocalBinding(teamId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (
+      Option.isNone(bindingOpt) ||
+      bindingOpt.value.teamType !== "professional" ||
+      bindingOpt.value.antigravitySeatMode !== "per_member"
+    ) {
+      return false;
+    }
+    return yield* seatOpt.value
+      .isLocalBindingAntigravityConnected(teamId)
+      .pipe(Effect.orElseSucceed(() => false));
+  }
+  const teamRepoOpt = yield* Effect.serviceOption(TeamRepository);
+  if (Option.isNone(teamRepoOpt)) return false;
+  const workspaceOpt = yield* teamRepoOpt.value
+    .getWorkspace()
+    .pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isNone(workspaceOpt) || workspaceOpt.value.id !== teamId) return false;
+  const seatMode = workspaceOpt.value.antigravitySeatMode ?? "disabled";
+  if (seatMode === "disabled") return false;
+  const callerOpt = yield* resolveTeamMcpCaller().pipe(Effect.orElseSucceed(() => Option.none()));
+  if (Option.isNone(callerOpt)) return false;
+  if (seatMode === "shared") {
+    if (callerOpt.value.teamAutomation === null && callerOpt.value.memberId === null) {
+      return false;
+    }
+    const shared = yield* seatOpt.value
+      .getSharedAuthStatus({ teamId })
+      .pipe(Effect.orElseSucceed(() => null));
+    return shared?.connected === true;
+  }
+  if (callerOpt.value.teamAutomation !== null) {
+    const shared = yield* seatOpt.value
+      .getSharedAuthStatus({ teamId })
+      .pipe(Effect.orElseSucceed(() => null));
+    return shared?.connected === true;
+  }
+  if (callerOpt.value.memberId === null) return false;
+  const memberAuth = yield* seatOpt.value
+    .getMemberAuthStatus({ teamId, memberId: callerOpt.value.memberId })
+    .pipe(Effect.orElseSucceed(() => null));
+  return memberAuth?.connected === true;
+});
+
 export const filterTeamProvidersForMcpCaller = Effect.fn(
   "TeamMcpAccess.filterTeamProvidersForMcpCaller",
 )(function* <T extends { readonly instanceId: import("@t3tools/contracts").ProviderInstanceId }>(
   teamId: import("@t3tools/contracts").TeamId,
   providers: ReadonlyArray<T>,
 ): Effect.fn.Return<ReadonlyArray<T>> {
-  const hasMemberCodex = providers.some((provider) =>
+  let result = providers;
+  const hasMemberCodex = result.some((provider) =>
     isTeamMemberCodexInstanceId(provider.instanceId, teamId),
   );
-  if (!hasMemberCodex) return providers;
-  const allowed = yield* canTeamMcpCallerUseMemberCodex(teamId);
-  if (allowed) return providers;
-  return providers.filter((provider) => !isTeamMemberCodexInstanceId(provider.instanceId, teamId));
+  if (hasMemberCodex) {
+    const allowed = yield* canTeamMcpCallerUseMemberCodex(teamId);
+    if (!allowed) {
+      result = result.filter(
+        (provider) => !isTeamMemberCodexInstanceId(provider.instanceId, teamId),
+      );
+    }
+  }
+  const hasAntigravitySeat = result.some((provider) =>
+    isTeamAntigravitySeatInstanceId(provider.instanceId, teamId),
+  );
+  if (hasAntigravitySeat) {
+    const allowed = yield* canTeamMcpCallerUseAntigravitySeat(teamId);
+    if (!allowed) {
+      result = result.filter(
+        (provider) => !isTeamAntigravitySeatInstanceId(provider.instanceId, teamId),
+      );
+    }
+  }
+  return result;
 });
 
 const runnerMcpScope = Effect.fn("TeamMcpAccess.runnerMcpScope")(function* () {

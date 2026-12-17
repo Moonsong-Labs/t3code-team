@@ -280,6 +280,7 @@ import * as RunnerScheduledTaskHttp from "./team/runnerScheduledTaskHttp.ts";
 import * as TeamGitHubRepository from "./team/TeamGitHubRepository.ts";
 import * as TeamHttp from "./team/http.ts";
 import * as TeamProviderManager from "./team/TeamProviderManager.ts";
+import * as TeamAntigravitySeatService from "./team/TeamAntigravitySeatService.ts";
 import * as TeamMemberCodexService from "./team/TeamMemberCodexService.ts";
 import * as TeamProviderProxyHttp from "./team/providerProxyHttp.ts";
 import * as TeamRepository from "./team/TeamRepository.ts";
@@ -786,6 +787,12 @@ const layerServerRestart = Layer.effect(
   }),
 );
 
+const layerModelManifest = ModelManifest.layer;
+const layerAntigravityInstallation = AntigravityInstallation.AntigravityInstallation.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(layerModelManifest),
+);
+
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
@@ -877,9 +884,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(layerPortScanner),
   Layer.provideMerge(
     Layer.mergeAll(
-      AntigravityInstallation.AntigravityInstallation.layer.pipe(
-        Layer.provide(layerServerSettings),
-      ),
+      layerAntigravityInstallation,
       CodexInstallation.CodexInstallation.layer,
       VendorCliInstallation.layer,
     ),
@@ -892,7 +897,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       layerProviderEventLoggers,
-      ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
+      ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(layerModelManifest)),
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
@@ -925,6 +930,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
     TeamService.layer.pipe(Layer.provide(layerServerEnvironment), Layer.provide(layerPersistence)),
   ),
   Layer.provideMerge(TeamProviderManager.layer),
+  Layer.provideMerge(
+    TeamAntigravitySeatService.TeamAntigravitySeatServiceLive.pipe(
+      Layer.provide(layerPersistence),
+      Layer.provide(layerAntigravityInstallation),
+    ),
+  ),
   Layer.provideMerge(TeamMemberCodexService.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provideMerge(
     Layer.mergeAll(

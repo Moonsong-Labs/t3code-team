@@ -159,16 +159,23 @@ Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Pr
 - **Antigravity (`gemini-api-key` proxy):** Select the **Antigravity (Gemini)** driver with `proxy` delivery (`https://generativelanguage.googleapis.com`, header `x-goog-api-key`, empty prefix). Each session receives a short-lived ephemeral proxy token via `GEMINI_API_KEY`; the real upstream Gemini API key stays on the Team Server.
 - **Claude Code (`claudeAgent`) enterprise gateways:** Point **Upstream base URL** at your organization's Anthropic-compatible gateway (for example `https://train.msldev.io`) and set **Auth header** / **Header prefix** as required (`Authorization` + `Bearer `, or `x-api-key` + empty prefix). Ambient `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_API_KEY` are stripped from isolated team profiles.
 
-### 3.1 _(Optional, Single-Account mode)_ Per-Member ChatGPT Login for Codex
+### 3.1 _(Optional)_ ChatGPT Codex & Google Antigravity Team / Enterprise Seats
 
-In **Single-Account (Trusted Team)** mode, owners and admins can optionally enable **Allow teammates to sign in with their own ChatGPT Enterprise account** under **Settings → Teams → Providers & GitHub → Team providers** (off by default):
+For Professional Teams, owners and admins can configure subscription-backed **ChatGPT Codex** and **Google Gemini / Antigravity** seats under **Settings → Teams → Providers & GitHub → Team providers** (both default to **Disabled**):
 
-- Each teammate with a ChatGPT Business (including Business Premium), Team, Enterprise, or Edu plan connects their **own** account via Device Code sign-in (works from both Desktop SSH and Web SSH tunnels) into a dedicated per-member `CODEX_HOME` on the Team Server (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`).
-- For **team-owned scheduled threads (`owner_kind = 'team'`)** running on the shared server, an owner or admin can also connect a dedicated **Team scheduled threads Codex account** stored separately in `<stateDir>/team-automation-profiles/<teamId>/codex/`. Team-owned scheduled threads never use any teammate's personal Codex login, and interactive member chats can never use or fall back to the team automation Codex account.
-- Credentials are never shared across teammates, never proxied to local environments or remote runners (`--team-hub-only` hubs do not enable this setting), and never fall back to host `~/.codex/auth.json`.
-- Personal plans, unknown plans, and API keys are ineligible for this login. Teammates without an eligible plan can still use other Team Providers such as `antigravity` and `claudeAgent`.
-- Team `codex` skills and `AGENTS.md` pre-prompts materialize automatically into each connected member's isolated Codex profile and into the team automation Codex profile.
-- Disconnecting, suspending/removing a member, disabling the setting, or deleting the team immediately purges the isolated Codex credentials (including the team automation Codex profile when the setting is disabled or the team is deleted).
+#### ChatGPT Codex seats (`disabled` | `shared` | `per_member`)
+
+- **Seat per team member (`per_member`):** Each teammate with an eligible ChatGPT Business (including Business Premium), Team, Enterprise, or Edu plan connects their **own** account via Device Code sign-in into a dedicated per-member `CODEX_HOME` on the Team Server (`<stateDir>/team-member-profiles/<teamId>/<memberId>/codex/`) and, optionally, on their own local device for local team threads. In **Single-Account** mode, an owner or admin can also connect an optional **Team scheduled threads Codex account** (`<stateDir>/team-automation-profiles/<teamId>/codex/`) used exclusively by team-owned scheduled threads (`owner_kind = 'team'`).
+- **Shared seat for the whole team (`shared`, Single-Account mode only):** An owner or admin connects one eligible ChatGPT account on the Team Server (`<stateDir>/team-automation-profiles/<teamId>/codex/`). All active team members and team-owned scheduled threads share that server-side Codex seat. Shared credentials never leave the Team Server and are never proxied to local devices or `--team-hub-only` hubs.
+- Personal plans, unknown plans, and API keys are ineligible for Codex seat login.
+- Switching from `per_member` to `shared` immediately signs out and purges every member's isolated Codex credentials on the Team Server, and purges local device credentials on their next binding sync. Disabling Codex seats or deleting the team purges all member and shared/automation Codex credentials.
+
+#### Google Gemini / Antigravity Team & Enterprise seats (`disabled` | `shared` | `per_member`)
+
+- **Seat per team member (`per_member`):** Each teammate connects their own Google account into an isolated per-member `GEMINI_HOME` on the Team Server (`<stateDir>/team-member-profiles/<teamId>/<memberId>/antigravity/`) and optionally on their own local device for local team threads. In **Single-Account** mode, an owner or admin can also connect an optional **Team scheduled threads Antigravity seat** (`<stateDir>/team-automation-profiles/<teamId>/antigravity/`).
+- **Shared seat for the whole team (`shared`, Single-Account mode only):** An owner or admin connects one Google account on the Team Server (`<stateDir>/team-automation-profiles/<teamId>/antigravity/`) shared by all active members and team-owned scheduled threads on the Team Server (never distributed to local devices or `--team-hub-only` hubs).
+- **Sign-in methods:** Choose **Google OAuth (`oauth-personal`)** or **Gemini Enterprise / Google Cloud (`oauth-business`)** (requires both a Google Cloud Project ID and a Location; the UI defaults Location to `global`). Changing the sign-in method or Google Cloud settings, switching modes, suspending/removing a member, or deleting the team immediately purges affected isolated `GEMINI_HOME` credentials on the Team Server and purges local device credentials on their next binding sync.
+- Team skills and pre-prompts materialize automatically into each connected isolated Codex and Antigravity seat profile.
 
 ### 3.2 Migrating an Existing Shared Upstream Server to a Professional Team
 

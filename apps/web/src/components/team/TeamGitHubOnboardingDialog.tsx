@@ -1,4 +1,5 @@
 import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
+import { resolveTeamCodexSeatMode } from "@t3tools/contracts";
 import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
@@ -34,7 +35,8 @@ export function TeamGitHubOnboardingDialog() {
     state.myGitHubIdentity === null || state.myGitHubIdentity.needsReconnect === true;
   const codexOnboardingOptional =
     state.singleAccountMode === true &&
-    state.team?.allowMemberCodexLogin === true &&
+    state.team !== null &&
+    resolveTeamCodexSeatMode(state.team) === "per_member" &&
     state.myCodexAuth?.connected !== true;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending join request once GitHub and optional Codex onboarding are both complete
   useEffect(() => {

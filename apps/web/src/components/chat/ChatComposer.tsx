@@ -34,6 +34,7 @@ import {
   useQuestionAttachmentPreparation,
 } from "../../questionAttachments";
 import {
+  makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   type KeybindingCommand,
   AssistantCitation,
@@ -1178,6 +1179,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     providerInstanceEntries,
     remoteOnlyTeamProviders,
     memberCodexConnectAvailable,
+    antigravitySeatConnectAvailable,
     selectedProviderEntry,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
@@ -1219,6 +1221,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? (unavailableProviderInstanceId ??
       (memberCodexConnectAvailable && activeProjectTeamAssignment !== null
         ? makeTeamMemberCodexInstanceId(activeProjectTeamAssignment.team.id)
+        : undefined) ??
+      (antigravitySeatConnectAvailable && activeProjectTeamAssignment !== null
+        ? makeTeamAntigravitySeatInstanceId(activeProjectTeamAssignment.team.id)
         : undefined) ??
       (lockedProvider === null
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
@@ -3240,6 +3245,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerInstanceEntries={providerInstanceEntries}
         remoteOnlyTeamProviders={remoteOnlyTeamProviders}
         memberCodexConnectAvailable={memberCodexConnectAvailable}
+        antigravitySeatConnectAvailable={antigravitySeatConnectAvailable}
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}

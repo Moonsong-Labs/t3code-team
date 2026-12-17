@@ -19,6 +19,7 @@ import {
   TeamThreadNoteId,
   TeamViewId,
   ThreadId,
+  makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   type TeamMember,
@@ -51,8 +52,10 @@ import {
   filterProviderEntriesForTeamProject,
   formatTeamThreadTitle,
   hasActiveTeamEnvironment,
+  isAntigravitySeatConnectAvailable,
   isDuplicateMirroredLocalTeamThread,
   isFollowingTeamThread,
+  isMemberCodexConnectAvailable,
   isTeamColleagueThread,
   isTeamHubOnlyServerConfig,
   isTeamOwnedThread,
@@ -1628,6 +1631,45 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toEqual([teamProxyEntry]);
 
+    // In shared Codex seat mode: exposed on Team Server when automationCodexAuth is connected,
+    // hidden on local execution, and never offers personal member-codex connect.
+    const sharedCodexAssignment = {
+      ...teamAssignment,
+      team: {
+        ...teamAssignment.team,
+        allowMemberCodexLogin: false,
+        codexSeatMode: "shared" as const,
+      },
+      teamState: {
+        ...teamAssignment.teamState,
+        automationCodexAuth: {
+          connected: true,
+          accountLabel: "team@acme.example",
+          planType: "team",
+          connectedAt: teamAssignment.team.createdAt,
+          updatedAt: teamAssignment.team.updatedAt,
+          updatedByMemberId: teamAssignment.team.creatorMemberId,
+        },
+      },
+    };
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries: [personalEntry, teamProxyEntry, memberCodexEntry, otherTeamEntry],
+        teamAssignment: sharedCodexAssignment,
+      }),
+    ).toEqual([teamProxyEntry, memberCodexEntry]);
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries: [personalEntry, teamProxyEntry, memberCodexEntry, otherTeamEntry],
+        teamAssignment: sharedCodexAssignment,
+        isLocalExecution: true,
+      }),
+    ).toEqual([teamProxyEntry]);
+    expect(isMemberCodexConnectAvailable(sharedCodexAssignment)).toBe(false);
+    expect(isMemberCodexConnectAvailable(sharedCodexAssignment, { isLocalExecution: true })).toBe(
+      false,
+    );
+
     expect(
       filterProviderEntriesForTeamProject({
         entries: [personalEntry, teamProxyEntry, otherTeamEntry],
@@ -3181,5 +3223,126 @@ describe("team client-runtime state and presentation", () => {
         runId: "run-q-1",
       }),
     ).toBeNull();
+  });
+
+  it("filters Antigravity team seat entries and connect prompts across shared and per_member modes", () => {
+    const teamId = TeamId.make("team-agy");
+    const teamEnvId = EnvironmentId.make("env-team-agy");
+    const seatId = makeTeamAntigravitySeatInstanceId(teamId);
+    const personalId = ProviderInstanceId.make("antigravity");
+    const entries = [
+      { instanceId: seatId, driverKind: ProviderDriverKind.make("antigravity") },
+      { instanceId: personalId, driverKind: ProviderDriverKind.make("antigravity") },
+    ];
+    const baseTeam: TeamWorkspace = {
+      id: teamId,
+      name: "Agy Team",
+      teamType: "professional",
+      creatorMemberId: TeamMemberId.make("member-owner"),
+      defaultViewId: TeamViewId.make("view-default"),
+      createdAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+    };
+    const makeAssignment = (
+      seatMode: "disabled" | "shared" | "per_member",
+      opts: {
+        readonly sharedConnected?: boolean;
+        readonly memberConnected?: boolean;
+        readonly singleAccountMode?: boolean;
+      } = {},
+    ) => ({
+      team: { ...baseTeam, antigravitySeatMode: seatMode },
+      teamEnvironmentId: teamEnvId,
+      teamState: {
+        ...EMPTY_TEAM_ENVIRONMENT_STATE,
+        team: { ...baseTeam, antigravitySeatMode: seatMode },
+        singleAccountMode: opts.singleAccountMode ?? true,
+        sharedAntigravityAuth: opts.sharedConnected
+          ? {
+              connected: true,
+              accountEmail: "team@acme.example",
+              updatedByMemberId: null,
+              connectedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+              updatedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+            }
+          : null,
+        myAntigravityAuth: opts.memberConnected
+          ? {
+              connected: true,
+              accountEmail: "alice@acme.example",
+              connectedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+              updatedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+            }
+          : null,
+      },
+      assignment: {
+        projectId: ProjectId.make("proj-agy"),
+        teamId,
+        defaultViewId: TeamViewId.make("view-default"),
+        repoIdentityKey: "github.com/acme/agy",
+        assignedByMemberId: TeamMemberId.make("member-owner"),
+        createdAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+        updatedAt: IsoDateTime.make("2026-01-01T00:00:00.000Z"),
+      },
+    });
+
+    // Shared mode: visible on Team Server when connected, never on local execution.
+    const sharedConnected = makeAssignment("shared", { sharedConnected: true });
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries,
+        teamAssignment: sharedConnected,
+        isLocalExecution: false,
+      }).map((entry) => entry.instanceId),
+    ).toEqual([seatId]);
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries,
+        teamAssignment: sharedConnected,
+        isLocalExecution: true,
+      }),
+    ).toEqual([]);
+    expect(
+      isAntigravitySeatConnectAvailable(makeAssignment("shared", { sharedConnected: false }), {
+        isLocalExecution: false,
+      }),
+    ).toBe(false);
+
+    // Per-member mode: visible on Team Server only when member is connected; prompts when not.
+    const perMemberDisconnected = makeAssignment("per_member", { memberConnected: false });
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries,
+        teamAssignment: perMemberDisconnected,
+        isLocalExecution: false,
+      }),
+    ).toEqual([]);
+    expect(
+      isAntigravitySeatConnectAvailable(perMemberDisconnected, { isLocalExecution: false }),
+    ).toBe(true);
+    expect(
+      isAntigravitySeatConnectAvailable(perMemberDisconnected, {
+        isLocalExecution: true,
+        localAntigravityConnected: false,
+      }),
+    ).toBe(true);
+    expect(
+      isAntigravitySeatConnectAvailable(perMemberDisconnected, {
+        isLocalExecution: true,
+        localAntigravityConnected: true,
+      }),
+    ).toBe(false);
+
+    const perMemberConnected = makeAssignment("per_member", { memberConnected: true });
+    expect(
+      filterProviderEntriesForTeamProject({
+        entries,
+        teamAssignment: perMemberConnected,
+        isLocalExecution: false,
+      }).map((entry) => entry.instanceId),
+    ).toEqual([seatId]);
+    expect(isAntigravitySeatConnectAvailable(perMemberConnected, { isLocalExecution: false })).toBe(
+      false,
+    );
   });
 });

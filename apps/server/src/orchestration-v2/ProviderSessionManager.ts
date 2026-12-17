@@ -5,6 +5,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
+  isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   isTeamProviderInstanceId,
   ModelSelection,
@@ -106,6 +107,7 @@ import {
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as TeamGitHubBroker from "../team/TeamGitHubBroker.ts";
+import * as TeamAntigravitySeatService from "../team/TeamAntigravitySeatService.ts";
 import * as TeamMemberCodexService from "../team/TeamMemberCodexService.ts";
 import * as TeamProviderManager from "../team/TeamProviderManager.ts";
 import * as TeamService from "../team/TeamService.ts";
@@ -427,6 +429,10 @@ interface LiveSessionEntry {
   readonly remoteGitHubIdentityKey: string | null;
   /** Tracks per-principal Codex auth generation so disconnects and account switches never reuse warm processes. */
   readonly memberCodexAuthGeneration: number | null;
+  /** Tracks per-principal Antigravity seat auth generation so disconnects and account switches never reuse warm processes. */
+  readonly antigravitySeatAuthGeneration: number | null;
+  /** True when this session's Codex or Antigravity home points to the team-wide shared/automation profile. */
+  readonly usesSharedTeamSeatProfile: boolean;
   readonly supportsMultipleProviderThreads: boolean;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -748,6 +754,9 @@ export const layerWithOptions = (
       );
       const teamMemberCodexOption = yield* Effect.serviceOption(
         TeamMemberCodexService.TeamMemberCodexService,
+      );
+      const teamAntigravitySeatOption = yield* Effect.serviceOption(
+        TeamAntigravitySeatService.TeamAntigravitySeatService,
       );
       const teamGitHubBrokerOption = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
       const teamServiceOption = yield* Effect.serviceOption(TeamService.TeamService);
@@ -3770,11 +3779,10 @@ export const layerWithOptions = (
                 }
                 const matchesPrincipal =
                   event.memberId === "*" ||
-                  (event.memberId === null
-                    ? entry.ownerTeamAutomationKey !== null ||
-                      [...entry.teamAutomationKeyByThread.values()].some((val) => val !== null)
-                    : entry.ownerActingMemberId === event.memberId ||
-                      [...entry.actingMemberIdByThread.values()].includes(event.memberId));
+                  (event.memberId === null && entry.usesSharedTeamSeatProfile) ||
+                  (event.memberId !== null &&
+                    (entry.ownerActingMemberId === event.memberId ||
+                      [...entry.actingMemberIdByThread.values()].includes(event.memberId)));
                 if (matchesPrincipal) {
                   matchingIds.push(entry.runtime.providerSessionId);
                 }
@@ -3785,6 +3793,41 @@ export const layerWithOptions = (
                   reason: "manual_shutdown",
                   detail:
                     "Codex credentials changed or were disconnected; terminating warm provider session.",
+                }).pipe(logReleaseFailure(id));
+              }
+            }),
+          ),
+          Effect.ignoreCause,
+          Effect.forkIn(layerScope),
+        );
+      }
+
+      if (Option.isSome(teamAntigravitySeatOption)) {
+        yield* teamAntigravitySeatOption.value.streamInvalidations.pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              const snapshot = yield* Ref.get(sessions);
+              const matchingIds: Array<ProviderSessionId> = [];
+              for (const entry of snapshot.values()) {
+                if (!isTeamAntigravitySeatInstanceId(entry.runtime.instanceId, event.teamId)) {
+                  continue;
+                }
+                const matchesPrincipal =
+                  event.memberId === "*" ||
+                  (event.memberId === null && entry.usesSharedTeamSeatProfile) ||
+                  (event.memberId !== null &&
+                    (entry.ownerActingMemberId === event.memberId ||
+                      [...entry.actingMemberIdByThread.values()].includes(event.memberId)));
+                if (matchesPrincipal) {
+                  matchingIds.push(entry.runtime.providerSessionId);
+                }
+              }
+              for (const id of matchingIds) {
+                yield* releaseEntry({
+                  providerSessionId: id,
+                  reason: "manual_shutdown",
+                  detail:
+                    "Antigravity seat credentials changed or were disconnected; terminating warm provider session.",
                 }).pipe(logReleaseFailure(id));
               }
             }),
@@ -3995,15 +4038,19 @@ export const layerWithOptions = (
               const isMemberCodexSession = isTeamMemberCodexInstanceId(
                 input.modelSelection.instanceId,
               );
+              const isAntigravitySeatSession = isTeamAntigravitySeatInstanceId(
+                input.modelSelection.instanceId,
+              );
               // Isolate multi-thread sessions per thread when bwrap sandboxing is active (each
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
-              // Per-member Codex sessions ALWAYS isolate by principal so two members never share a CODEX_HOME process.
+              // Per-member Codex and Antigravity seat sessions ALWAYS isolate by principal so two members never share a profile process.
               let effectiveProviderSessionId =
                 teamBwrapSandbox || processSandbox.enabled
                   ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
                   : principalSessionId !== undefined &&
                       (isMemberCodexSession ||
+                        isAntigravitySeatSession ||
                         existingPrincipalEntry !== undefined ||
                         baseOccupiedByOtherMember)
                     ? principalSessionId
@@ -4100,6 +4147,57 @@ export const layerWithOptions = (
                     providerSessionId: effectiveProviderSessionId,
                     reason: "manual_shutdown",
                     detail: "Codex account changed; recycling warm provider session.",
+                    preserveTeamEphemeralTokens: true,
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  existingAfterCwdCheck = undefined;
+                }
+              }
+              if (existingAfterCwdCheck !== undefined && isAntigravitySeatSession) {
+                if (Option.isNone(teamProviderManagerOption)) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Team Antigravity seat authorization service unavailable; closing session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause:
+                      "Team Antigravity seat authorization service is unavailable on this server.",
+                  });
+                }
+                const recheckResult = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveAntigravitySeatSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (recheckResult._tag === "Failure") {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Antigravity seat credentials revoked or disconnected; closing warm session.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause: recheckResult.failure,
+                  });
+                }
+                const liveAntigravityGen =
+                  yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                if (liveAntigravityGen !== existingAfterCwdCheck.antigravitySeatAuthGeneration) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail: "Antigravity seat account changed; recycling warm provider session.",
                     preserveTeamEphemeralTokens: true,
                   }).pipe(logReleaseFailure(effectiveProviderSessionId));
                   existingAfterCwdCheck = undefined;
@@ -4236,12 +4334,86 @@ export const layerWithOptions = (
                         ),
                       )
                     : null;
+              const antigravitySeatSessionEnv =
+                isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value
+                      .resolveAntigravitySeatSessionEnvironment({
+                        virtualInstanceId: input.modelSelection.instanceId,
+                        actingMemberId: input.actingMemberId ?? null,
+                        ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                      })
+                      .pipe(
+                        Effect.onError(() =>
+                          dropReservation.pipe(
+                            Effect.andThen(
+                              prepared.issued
+                                ? clearMcpSession(input.threadId, mcpCredentialId)
+                                : Effect.void,
+                            ),
+                            Effect.ensuring(
+                              closeScopeWithin(sessionScope, {
+                                providerSessionId: effectiveProviderSessionId,
+                                reason: "open_failed",
+                              }),
+                            ),
+                          ),
+                        ),
+                        Effect.mapError(
+                          (cause) =>
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause,
+                            }),
+                        ),
+                      )
+                  : isAntigravitySeatSession
+                    ? yield* dropReservation.pipe(
+                        Effect.andThen(
+                          prepared.issued
+                            ? clearMcpSession(input.threadId, mcpCredentialId)
+                            : Effect.void,
+                        ),
+                        Effect.ensuring(
+                          closeScopeWithin(sessionScope, {
+                            providerSessionId: effectiveProviderSessionId,
+                            reason: "open_failed",
+                          }),
+                        ),
+                        Effect.andThen(
+                          Effect.fail(
+                            new ProviderSessionOpenError({
+                              instanceId: input.modelSelection.instanceId,
+                              providerSessionId: effectiveProviderSessionId,
+                              cause: new Error(
+                                "Team Antigravity seat authorization service is unavailable on this server.",
+                              ),
+                            }),
+                          ),
+                        ),
+                      )
+                    : null;
+              const antigravitySeatAuthGeneration =
+                isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)
+                  ? yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
+                      virtualInstanceId: input.modelSelection.instanceId,
+                      actingMemberId: input.actingMemberId ?? null,
+                      ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                    })
+                  : null;
+              const usesSharedTeamSeatProfile =
+                nextAutomationKey !== null ||
+                (memberCodexSessionEnv?.CODEX_HOME?.includes("team-automation-profiles") ??
+                  false) ||
+                (antigravitySeatSessionEnv?.GEMINI_HOME?.includes("team-automation-profiles") ??
+                  false);
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
                   : Option.isSome(teamProviderManagerOption) &&
                       isTeamProviderInstanceId(input.modelSelection.instanceId) &&
-                      !isMemberCodexSession
+                      !isMemberCodexSession &&
+                      !isAntigravitySeatSession
                     ? yield* teamProviderManagerOption.value
                         .issueInternalProxySessionToken({
                           virtualInstanceId: input.modelSelection.instanceId,
@@ -4305,12 +4477,14 @@ export const layerWithOptions = (
               const mergedSessionEnvOverride: Readonly<Record<string, string>> | null =
                 teamProxySessionEnv === null &&
                 teamGitHubSessionEnv === null &&
-                memberCodexSessionEnv === null
+                memberCodexSessionEnv === null &&
+                antigravitySeatSessionEnv === null
                   ? null
                   : Object.assign(
                       {} as Record<string, string>,
                       teamProxySessionEnv,
                       memberCodexSessionEnv,
+                      antigravitySeatSessionEnv,
                       teamGitHubSessionEnv,
                     );
               const runtime = yield* installationGate
@@ -4410,6 +4584,8 @@ export const layerWithOptions = (
                 openedCwd: cwd,
                 remoteGitHubIdentityKey: nextRemoteIdentityKey,
                 memberCodexAuthGeneration,
+                antigravitySeatAuthGeneration,
+                usesSharedTeamSeatProfile,
                 supportsMultipleProviderThreads:
                   runtime.providerSession.capabilities.sessions
                     .supportsMultipleProviderThreadsPerSession,
@@ -4439,6 +4615,42 @@ export const layerWithOptions = (
               yield* dropReservation;
               // Post-registration recheck closes any TOCTOU window where Codex credentials were
               // disconnected or replaced while adapter.openSession was still spawning.
+              if (isAntigravitySeatSession && Option.isSome(teamProviderManagerOption)) {
+                const postOpenGen =
+                  yield* teamProviderManagerOption.value.getAntigravitySeatAuthGeneration({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  });
+                const postOpenAuth = yield* Effect.result(
+                  teamProviderManagerOption.value.resolveAntigravitySeatSessionEnvironment({
+                    virtualInstanceId: input.modelSelection.instanceId,
+                    actingMemberId: input.actingMemberId ?? null,
+                    ...(isTeamAutomationTurn ? { isTeamAutomation: true } : {}),
+                  }),
+                );
+                if (
+                  postOpenGen !== antigravitySeatAuthGeneration ||
+                  postOpenAuth._tag === "Failure"
+                ) {
+                  yield* releaseEntry({
+                    providerSessionId: effectiveProviderSessionId,
+                    reason: "manual_shutdown",
+                    detail:
+                      "Antigravity seat credentials changed or were disconnected while the session was opening.",
+                  }).pipe(logReleaseFailure(effectiveProviderSessionId));
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: effectiveProviderSessionId,
+                    cause:
+                      postOpenAuth._tag === "Failure"
+                        ? postOpenAuth.failure
+                        : new Error(
+                            "Antigravity seat credentials changed while the session was opening.",
+                          ),
+                  });
+                }
+              }
               if (isMemberCodexSession && Option.isSome(teamProviderManagerOption)) {
                 const postOpenGen =
                   yield* teamProviderManagerOption.value.getMemberCodexAuthGeneration({

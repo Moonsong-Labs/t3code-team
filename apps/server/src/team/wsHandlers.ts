@@ -297,6 +297,31 @@ export function makeTeamWsRpcHandlers(
       teamService.cancelAutomationCodexLogin(sessionId),
     [TEAM_WS_METHODS.teamDisconnectAutomationCodex]: () =>
       teamService.disconnectAutomationCodex(sessionId),
+    [TEAM_WS_METHODS.teamSetAntigravitySeatConfig]: (
+      payload: Parameters<typeof teamService.setAntigravitySeatConfig>[0]["payload"],
+    ) => teamService.setAntigravitySeatConfig({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamStartMyAntigravityLogin]: () =>
+      teamService.startMyAntigravityLogin(sessionId),
+    [TEAM_WS_METHODS.teamSubmitMyAntigravityLogin]: (
+      payload: Parameters<typeof teamService.submitMyAntigravityLogin>[0]["payload"],
+    ) => teamService.submitMyAntigravityLogin({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamGetMyAntigravityLoginStatus]: () =>
+      teamService.getMyAntigravityLoginStatus(sessionId),
+    [TEAM_WS_METHODS.teamCancelMyAntigravityLogin]: () =>
+      teamService.cancelMyAntigravityLogin(sessionId),
+    [TEAM_WS_METHODS.teamDisconnectMyAntigravity]: () =>
+      teamService.disconnectMyAntigravity(sessionId),
+    [TEAM_WS_METHODS.teamStartSharedAntigravityLogin]: () =>
+      teamService.startSharedAntigravityLogin(sessionId),
+    [TEAM_WS_METHODS.teamSubmitSharedAntigravityLogin]: (
+      payload: Parameters<typeof teamService.submitSharedAntigravityLogin>[0]["payload"],
+    ) => teamService.submitSharedAntigravityLogin({ sessionId, payload }),
+    [TEAM_WS_METHODS.teamGetSharedAntigravityLoginStatus]: () =>
+      teamService.getSharedAntigravityLoginStatus(sessionId),
+    [TEAM_WS_METHODS.teamCancelSharedAntigravityLogin]: () =>
+      teamService.cancelSharedAntigravityLogin(sessionId),
+    [TEAM_WS_METHODS.teamDisconnectSharedAntigravity]: () =>
+      teamService.disconnectSharedAntigravity(sessionId),
     [TEAM_WS_METHODS.teamUpsertSkill]: (
       payload: Parameters<typeof teamService.upsertSkill>[0]["payload"],
     ) => teamService.upsertSkill({ sessionId, payload }),
@@ -424,6 +449,88 @@ export function makeTeamWsRpcHandlers(
           Effect.andThen(
             deps?.teamProviderManager !== undefined
               ? deps.teamProviderManager.disconnectLocalCodex(payload.teamId)
+              : Effect.succeed({ disconnected: false }),
+          ),
+        ),
+    [TEAM_WS_METHODS.teamGetLocalAntigravityStatus]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["getLocalAntigravityStatus"]
+      >[0];
+    }) =>
+      teamService.assertLocalBindingHostAllowed().pipe(
+        Effect.andThen(
+          deps?.teamProviderManager !== undefined
+            ? deps.teamProviderManager.getLocalAntigravityStatus(payload.teamId)
+            : Effect.succeed({
+                flowId: null,
+                status: "idle" as const,
+                authMethod: null,
+                responseKind: null,
+                authorizationUrl: null,
+                error: null,
+                antigravityAuth: null,
+              }),
+        ),
+      ),
+    [TEAM_WS_METHODS.teamStartLocalAntigravityLogin]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["startLocalAntigravityLogin"]
+      >[0];
+    }) =>
+      teamService.assertLocalBindingHostAllowed().pipe(
+        Effect.andThen(
+          deps?.teamProviderManager !== undefined
+            ? deps.teamProviderManager.startLocalAntigravityLogin(payload.teamId)
+            : Effect.fail(
+                new TeamOperationError({
+                  code: "internal",
+                  message: "Team provider manager is unavailable on this device.",
+                }),
+              ),
+        ),
+      ),
+    [TEAM_WS_METHODS.teamSubmitLocalAntigravityLogin]: (
+      payload: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["submitLocalAntigravityLogin"]
+      >[0],
+    ) =>
+      teamService.assertLocalBindingHostAllowed().pipe(
+        Effect.andThen(
+          deps?.teamProviderManager !== undefined
+            ? deps.teamProviderManager.submitLocalAntigravityLogin(payload)
+            : Effect.fail(
+                new TeamOperationError({
+                  code: "internal",
+                  message: "Team provider manager is unavailable on this device.",
+                }),
+              ),
+        ),
+      ),
+    [TEAM_WS_METHODS.teamCancelLocalAntigravityLogin]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["cancelLocalAntigravityLogin"]
+      >[0];
+    }) =>
+      teamService
+        .assertLocalBindingHostAllowed()
+        .pipe(
+          Effect.andThen(
+            deps?.teamProviderManager !== undefined
+              ? deps.teamProviderManager.cancelLocalAntigravityLogin(payload.teamId)
+              : Effect.succeed({ cancelled: false }),
+          ),
+        ),
+    [TEAM_WS_METHODS.teamDisconnectLocalAntigravity]: (payload: {
+      readonly teamId: Parameters<
+        TeamProviderManager.TeamProviderManager["Service"]["disconnectLocalAntigravity"]
+      >[0];
+    }) =>
+      teamService
+        .assertLocalBindingHostAllowed()
+        .pipe(
+          Effect.andThen(
+            deps?.teamProviderManager !== undefined
+              ? deps.teamProviderManager.disconnectLocalAntigravity(payload.teamId)
               : Effect.succeed({ disconnected: false }),
           ),
         ),

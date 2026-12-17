@@ -39,7 +39,10 @@ import {
 } from "@t3tools/contracts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId, ProcessSandbox } from "@t3tools/shared/AgentScope";
-import { applyProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  applyProviderSessionEnvironmentOverride,
+  ProviderSessionEnvironmentOverride,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -9992,6 +9995,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.provideService(AgentScope, agentScope),
               Effect.provideService(ProcessSandbox, processSandbox),
               Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
+              (effect) =>
+                input.sessionEnvironmentOverride === undefined
+                  ? effect
+                  : Effect.provideService(
+                      effect,
+                      ProviderSessionEnvironmentOverride,
+                      input.sessionEnvironmentOverride,
+                    ),
             );
         });
 
@@ -10078,6 +10089,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Effect.provideService(AgentScope, agentScope),
                 Effect.provideService(ProcessSandbox, processSandbox),
                 Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
+                (effect) =>
+                  input.sessionEnvironmentOverride === undefined
+                    ? effect
+                    : Effect.provideService(
+                        effect,
+                        ProviderSessionEnvironmentOverride,
+                        input.sessionEnvironmentOverride,
+                      ),
               );
             yield* replacementRuntime.handleSessionUpdate((notification) =>
               Effect.suspend(() => handleCandidateSessionUpdate(notification)),
