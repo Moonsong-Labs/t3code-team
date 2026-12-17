@@ -59,6 +59,29 @@ const layerConcurrentCreateSecretStore = () =>
     Layer.provideMerge(layerConcurrentReadMissFileSystem),
   );
 
+const layerSecretFileModeFallback = (mode: number) =>
+  Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fileSystem): FileSystem.FileSystem => ({
+      ...fileSystem,
+      chmod: (path, requestedMode) =>
+        path.endsWith(".tmp")
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "chmod",
+                pathOrDescriptor: path,
+              }),
+            )
+          : fileSystem.chmod(path, requestedMode),
+      stat: (path) =>
+        fileSystem
+          .stat(path)
+          .pipe(Effect.map((info) => (path.endsWith(".tmp") ? { ...info, mode } : info))),
+    })),
+  );
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStore.layer", (it) => {
   it.effect("reuses an existing secret instead of regenerating it", () =>
     Effect.gen(function* () {
@@ -87,6 +110,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       }
       assert.isTrue(Option.isNone(yield* secretStore.get("session-signing-key")));
     }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("writes a secret after the secrets directory was removed", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = secretStore.directory;
+      assert.equal(typeof directory, "string");
+      if (typeof directory !== "string") return;
+      yield* fileSystem.remove(directory, { recursive: true });
+
+      const value = new TextEncoder().encode("local-pat");
+      yield* secretStore.set("local-team-github-share-team", value);
+
+      const persisted = yield* secretStore.get("local-team-github-share-team");
+      assert.deepEqual(Array.from(Option.getOrThrow(persisted)), Array.from(value));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect.each([
+    { mode: 0o600, expected: "Success" },
+    { mode: 0o644, expected: "Failure" },
+  ])("returns $expected when chmod fails and the file mode is $mode", ({ mode, expected }) =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const value = new TextEncoder().encode("local-pat");
+
+      const result = yield* Effect.result(secretStore.set("local-team-github-share-team", value));
+      assert.equal(result._tag, expected);
+      assert.deepEqual(
+        yield* secretStore.get("local-team-github-share-team"),
+        expected === "Success" ? Option.some(value) : Option.none(),
+      );
+    }).pipe(
+      Effect.provide(Layer.provide(layerServerSecretStore(), layerSecretFileModeFallback(mode))),
+    ),
   );
 
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
