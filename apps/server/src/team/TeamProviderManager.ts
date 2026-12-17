@@ -952,7 +952,11 @@ const make = Effect.gen(function* () {
 
   const syncLocalAssetsDelta = Effect.fn("TeamProviderManager.syncLocalAssetsDelta")(function* (
     teamId: TeamId,
-    options?: { readonly targetRevision?: number; readonly forceFull?: boolean },
+    options?: {
+      readonly targetRevision?: number;
+      readonly forceFull?: boolean;
+      readonly holdingLocalBindingLock?: boolean;
+    },
   ): Effect.fn.Return<number, TeamProviderAccessRevokedError> {
     const bindingOpt = yield* assetsRepo
       .getLocalBinding(teamId)
@@ -987,23 +991,28 @@ const make = Effect.gen(function* () {
       return binding.assetsRevision;
     }
     if (response.status === 403) {
-      const purged = yield* getLocalBindingLock(teamId).withPermits(1)(
-        Effect.gen(function* () {
-          const latestBindingOpt = yield* assetsRepo
-            .getLocalBinding(teamId)
-            .pipe(Effect.orElseSucceed(() => Option.none()));
-          if (
-            Option.isNone(latestBindingOpt) ||
-            latestBindingOpt.value.tokenSecretKey !== binding.tokenSecretKey
-          ) {
-            return false;
-          }
-          yield* purgeRevokedLocalTeam(teamId);
-          return true;
-        }),
-      );
-      if (!purged) {
-        return binding.assetsRevision;
+      const checkAndPurge = Effect.gen(function* () {
+        const latestBindingOpt = yield* assetsRepo
+          .getLocalBinding(teamId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isNone(latestBindingOpt) ||
+          latestBindingOpt.value.tokenSecretKey !== binding.tokenSecretKey
+        ) {
+          return {
+            purged: false as const,
+            revision: Option.isSome(latestBindingOpt) ? latestBindingOpt.value.assetsRevision : 0,
+          };
+        }
+        yield* purgeRevokedLocalTeam(teamId);
+        return { purged: true as const, revision: 0 };
+      });
+      const outcome =
+        options?.holdingLocalBindingLock === true
+          ? yield* checkAndPurge
+          : yield* getLocalBindingLock(teamId).withPermits(1)(checkAndPurge);
+      if (!outcome.purged) {
+        return outcome.revision;
       }
       return yield* new TeamProviderAccessRevokedError({
         teamId,
@@ -2304,6 +2313,7 @@ const make = Effect.gen(function* () {
             syncedRevision = yield* syncLocalAssetsDelta(input.teamId, {
               targetRevision: input.assetsRevision,
               forceFull: Option.isNone(existingOpt),
+              holdingLocalBindingLock: true,
             }).pipe(Effect.orElseSucceed(() => saved.assetsRevision));
             assetsOrProfilesChanged = true;
           } else {

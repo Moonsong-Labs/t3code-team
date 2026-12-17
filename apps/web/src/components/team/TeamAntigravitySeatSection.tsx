@@ -578,17 +578,19 @@ function TeamLocalDeviceAntigravityPanel({
         return null;
       }}
       onPollStatus={async () => {
-        const gen = liveSyncGenerationRef.current;
-        const result = await runGetStatus({
-          environmentId: localEnvironmentId,
-          input: { teamId },
-        });
-        if (result._tag === "Success") {
-          if (liveSyncGenerationRef.current !== gen) {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const gen = liveSyncGenerationRef.current;
+          const result = await runGetStatus({
+            environmentId: localEnvironmentId,
+            input: { teamId },
+          });
+          if (result._tag !== "Success") {
             return null;
           }
-          setLocalAuth(result.value.antigravityAuth ?? null);
-          return result.value;
+          if (liveSyncGenerationRef.current === gen) {
+            setLocalAuth(result.value.antigravityAuth ?? null);
+            return result.value;
+          }
         }
         return null;
       }}

@@ -894,19 +894,22 @@ const make = Effect.gen(function* () {
 
   const cancelMemberLogin = Effect.fn("TeamMemberCodexService.cancelMemberLogin")(
     function* (input: { readonly teamId: TeamId; readonly memberId: TeamMemberId }) {
-      return yield* cancelFlowByKey(memberFlowKey(input.teamId, input.memberId));
+      const key = memberFlowKey(input.teamId, input.memberId);
+      return yield* getFlowLock(key).withPermits(1)(cancelFlowByKey(key));
     },
   );
 
   const cancelAutomationLogin = Effect.fn("TeamMemberCodexService.cancelAutomationLogin")(
     function* (input: { readonly teamId: TeamId }) {
-      return yield* cancelFlowByKey(automationFlowKey(input.teamId));
+      const key = automationFlowKey(input.teamId);
+      return yield* getFlowLock(key).withPermits(1)(cancelFlowByKey(key));
     },
   );
 
   const cancelLocalBindingLogin = Effect.fn("TeamMemberCodexService.cancelLocalBindingLogin")(
     function* (input: { readonly teamId: TeamId }) {
-      return yield* cancelFlowByKey(localBindingFlowKey(input.teamId));
+      const key = localBindingFlowKey(input.teamId);
+      return yield* getFlowLock(key).withPermits(1)(cancelFlowByKey(key));
     },
   );
 
@@ -1202,21 +1205,6 @@ const make = Effect.gen(function* () {
                     if (yield* isStale()) {
                       return;
                     }
-                    yield* Effect.tryPromise({
-                      try: () =>
-                        NodeFSP.rm(NodePath.join(input.codexHome, "auth.json"), { force: true }),
-                      catch: () => undefined,
-                    }).pipe(Effect.ignore);
-                    if (input.onRejectedClear) {
-                      yield* input.onRejectedClear().pipe(Effect.ignore);
-                    }
-                    yield* bumpAuthGeneration({
-                      teamId: input.teamId,
-                      memberId:
-                        input.invalidationMemberId !== undefined
-                          ? input.invalidationMemberId
-                          : input.memberId,
-                    });
                     yield* updateFlow({
                       status: "failed",
                       error: errorMessage,
@@ -1254,77 +1242,79 @@ const make = Effect.gen(function* () {
               // Serialize completion with any concurrent cancel / disconnect / suspend / purge.
               // Promote staged auth.json into the live codexHome only after authorization succeeds.
               yield* lock.withPermits(1)(
-                Effect.gen(function* () {
-                  const staleNow = yield* isStale();
-                  const stillAuthorized =
-                    !staleNow &&
-                    (input.validateStillAuthorized === undefined ||
-                      (yield* input
-                        .validateStillAuthorized()
-                        .pipe(Effect.orElseSucceed(() => false))));
-                  if (!stillAuthorized) {
+                Effect.uninterruptible(
+                  Effect.gen(function* () {
+                    const staleNow = yield* isStale();
+                    const stillAuthorized =
+                      !staleNow &&
+                      (input.validateStillAuthorized === undefined ||
+                        (yield* input
+                          .validateStillAuthorized()
+                          .pipe(Effect.orElseSucceed(() => false))));
+                    if (!stillAuthorized) {
+                      yield* updateFlow({
+                        status: "cancelled",
+                        error: null,
+                        scope: null,
+                        fiber: null,
+                      });
+                      return;
+                    }
+
+                    const stagedAuthPath = NodePath.join(stagingCodexHome, "auth.json");
+                    const targetAuthPath = NodePath.join(input.codexHome, "auth.json");
+                    const promoted = yield* Effect.result(
+                      Effect.tryPromise({
+                        try: async () => {
+                          await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
+                          if (platform !== "win32") {
+                            await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
+                          }
+                          if (platform !== "win32") {
+                            await NodeFSP.chmod(stagedAuthPath, 0o600).catch(() => undefined);
+                          }
+                          await NodeFSP.rename(stagedAuthPath, targetAuthPath);
+                        },
+                        catch: (cause) =>
+                          new TeamMemberCodexError({
+                            operation: input.operation,
+                            detail: "Could not save isolated Codex credentials.",
+                            cause,
+                          }),
+                      }),
+                    );
+                    if (promoted._tag === "Failure") {
+                      yield* updateFlow({
+                        status: "failed",
+                        error: "Could not save isolated Codex credentials.",
+                        scope: null,
+                        fiber: null,
+                      });
+                      return;
+                    }
+
+                    const nowIso = DateTime.formatIso(yield* DateTime.now);
+                    yield* materializeAssetsIntoCodexHome(
+                      input.teamId,
+                      input.codexHome,
+                      input.assetSource ?? "workspace",
+                    );
+                    yield* input.onAuthenticated({ accountLabel, planType, nowIso });
+                    yield* bumpAuthGeneration({
+                      teamId: input.teamId,
+                      memberId:
+                        input.invalidationMemberId !== undefined
+                          ? input.invalidationMemberId
+                          : input.memberId,
+                    });
                     yield* updateFlow({
-                      status: "cancelled",
+                      status: "completed",
                       error: null,
                       scope: null,
                       fiber: null,
                     });
-                    return;
-                  }
-
-                  const stagedAuthPath = NodePath.join(stagingCodexHome, "auth.json");
-                  const targetAuthPath = NodePath.join(input.codexHome, "auth.json");
-                  const promoted = yield* Effect.result(
-                    Effect.tryPromise({
-                      try: async () => {
-                        await NodeFSP.mkdir(input.codexHome, { recursive: true, mode: 0o700 });
-                        if (platform !== "win32") {
-                          await NodeFSP.chmod(input.codexHome, 0o700).catch(() => undefined);
-                        }
-                        await NodeFSP.copyFile(stagedAuthPath, targetAuthPath);
-                        if (platform !== "win32") {
-                          await NodeFSP.chmod(targetAuthPath, 0o600).catch(() => undefined);
-                        }
-                      },
-                      catch: (cause) =>
-                        new TeamMemberCodexError({
-                          operation: input.operation,
-                          detail: "Could not save isolated Codex credentials.",
-                          cause,
-                        }),
-                    }),
-                  );
-                  if (promoted._tag === "Failure") {
-                    yield* updateFlow({
-                      status: "failed",
-                      error: "Could not save isolated Codex credentials.",
-                      scope: null,
-                      fiber: null,
-                    });
-                    return;
-                  }
-
-                  const nowIso = DateTime.formatIso(yield* DateTime.now);
-                  yield* materializeAssetsIntoCodexHome(
-                    input.teamId,
-                    input.codexHome,
-                    input.assetSource ?? "workspace",
-                  );
-                  yield* input.onAuthenticated({ accountLabel, planType, nowIso });
-                  yield* bumpAuthGeneration({
-                    teamId: input.teamId,
-                    memberId:
-                      input.invalidationMemberId !== undefined
-                        ? input.invalidationMemberId
-                        : input.memberId,
-                  });
-                  yield* updateFlow({
-                    status: "completed",
-                    error: null,
-                    scope: null,
-                    fiber: null,
-                  });
-                }),
+                  }),
+                ),
               );
             }).pipe(
               Effect.ensuring(Scope.close(flowScope, Exit.void).pipe(Effect.ignore)),
@@ -1615,7 +1605,7 @@ const make = Effect.gen(function* () {
     yield* bumpFlowEpoch(key);
     return yield* getFlowLock(key).withPermits(1)(
       Effect.gen(function* () {
-        yield* cancelMemberLogin(input);
+        yield* cancelFlowByKey(key);
         const memberDir = yield* Effect.try({
           try: () => {
             const profilesRoot = NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME);
@@ -1668,7 +1658,7 @@ const make = Effect.gen(function* () {
       yield* bumpFlowEpoch(key);
       return yield* getFlowLock(key).withPermits(1)(
         Effect.gen(function* () {
-          yield* cancelAutomationLogin(input);
+          yield* cancelFlowByKey(key);
           const teamDir = yield* Effect.try({
             try: () => {
               const profilesRoot = NodePath.resolve(
@@ -1724,7 +1714,7 @@ const make = Effect.gen(function* () {
       yield* bumpFlowEpoch(key);
       return yield* getFlowLock(key).withPermits(1)(
         Effect.gen(function* () {
-          yield* cancelLocalBindingLogin(input);
+          yield* cancelFlowByKey(key);
           const localDir = yield* Effect.try({
             try: () => {
               const profilesRoot = NodePath.resolve(config.stateDir, TEAM_MEMBER_PROFILES_DIRNAME);
