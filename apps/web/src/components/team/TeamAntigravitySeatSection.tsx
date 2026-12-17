@@ -480,6 +480,7 @@ function TeamLocalDeviceAntigravityPanel({
 
   const [localAuth, setLocalAuth] = useState<TeamMemberAntigravityAuthStatus | null>(null);
   const mountedRef = useRef(true);
+  const liveSyncGenerationRef = useRef(0);
 
   const reportError = (title: string, error: unknown) => {
     toastManager.add({
@@ -499,12 +500,12 @@ function TeamLocalDeviceAntigravityPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads initial local device Antigravity auth state on mount and syncs with binding updates
   useEffect(() => {
     mountedRef.current = true;
-    let receivedLiveSync = false;
+    const gen = liveSyncGenerationRef.current;
     void runGetStatus({
       environmentId: localEnvironmentId,
       input: { teamId },
     }).then((result) => {
-      if (!receivedLiveSync) {
+      if (liveSyncGenerationRef.current === gen) {
         applyInitialStatus(result);
       }
     });
@@ -516,13 +517,14 @@ function TeamLocalDeviceAntigravityPanel({
         }>
       ).detail;
       if (detail?.teamId === teamId && mountedRef.current) {
-        receivedLiveSync = true;
+        liveSyncGenerationRef.current += 1;
         setLocalAuth(detail.localAntigravityAuth ?? null);
       }
     };
     window.addEventListener("t3:team-local-binding-synced", handleBindingSynced);
     return () => {
       mountedRef.current = false;
+      liveSyncGenerationRef.current += 1;
       window.removeEventListener("t3:team-local-binding-synced", handleBindingSynced);
     };
   }, [localEnvironmentId, runGetStatus, teamId]);
@@ -576,12 +578,15 @@ function TeamLocalDeviceAntigravityPanel({
         return null;
       }}
       onPollStatus={async () => {
+        const gen = liveSyncGenerationRef.current;
         const result = await runGetStatus({
           environmentId: localEnvironmentId,
           input: { teamId },
         });
         if (result._tag === "Success") {
-          setLocalAuth(result.value.antigravityAuth ?? null);
+          if (liveSyncGenerationRef.current === gen) {
+            setLocalAuth(result.value.antigravityAuth ?? null);
+          }
           return result.value;
         }
         return null;

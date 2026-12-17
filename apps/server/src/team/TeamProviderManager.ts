@@ -976,6 +976,15 @@ const make = Effect.gen(function* () {
       return binding.assetsRevision;
     }
     if (response.status === 403) {
+      const latestBindingOpt = yield* assetsRepo
+        .getLocalBinding(teamId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (
+        Option.isNone(latestBindingOpt) ||
+        latestBindingOpt.value.tokenSecretKey !== binding.tokenSecretKey
+      ) {
+        return binding.assetsRevision;
+      }
       yield* purgeRevokedLocalTeam(teamId);
       return yield* new TeamProviderAccessRevokedError({
         teamId,

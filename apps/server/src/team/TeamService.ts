@@ -14354,6 +14354,9 @@ const make = Effect.gen(function* () {
             .purgeTeamMembers(team.id)
             .pipe(Effect.mapError(toInternalError));
         } else if (nextSeatMode === "shared") {
+          yield* memberCodexServiceOption.value
+            .cancelAutomationLogin({ teamId: team.id })
+            .pipe(Effect.ignore);
           for (const member of members) {
             yield* memberCodexServiceOption.value
               .disconnectMember({ teamId: team.id, memberId: member.id })
@@ -14395,6 +14398,9 @@ const make = Effect.gen(function* () {
         yield* publishAccessChange({ type: "workspace" });
       } else if (prevSeatMode === "shared" && nextSeatMode === "per_member") {
         if (Option.isSome(memberCodexServiceOption)) {
+          yield* memberCodexServiceOption.value
+            .cancelAutomationLogin({ teamId: team.id })
+            .pipe(Effect.ignore);
           yield* memberCodexServiceOption.value.invalidateTeamSessions(team.id).pipe(Effect.ignore);
         }
         yield* publishAccessChange({ type: "workspace" });
@@ -14572,6 +14578,7 @@ const make = Effect.gen(function* () {
           message: "Only team owners and admins can configure the team Codex account.",
         });
       }
+      const expectedSeatMode = resolveTeamCodexSeatMode(team);
       const codexService = yield* requireMemberCodexService();
       return yield* codexService
         .startAutomationLogin({
@@ -14588,7 +14595,7 @@ const make = Effect.gen(function* () {
                   Option.isSome(wsOpt) &&
                   wsOpt.value.id === team.id &&
                   wsOpt.value.teamType === "professional" &&
-                  resolveTeamCodexSeatMode(wsOpt.value) !== "disabled" &&
+                  resolveTeamCodexSeatMode(wsOpt.value) === expectedSeatMode &&
                   Option.isSome(memberOpt) &&
                   memberOpt.value.teamId === team.id &&
                   memberOpt.value.status === "active" &&
@@ -14781,8 +14788,15 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(toInternalError));
         } else if (shouldDisconnectMembers) {
           yield* antigravitySeatServiceOption.value
+            .cancelSharedLogin({ teamId: team.id })
+            .pipe(Effect.ignore);
+          yield* antigravitySeatServiceOption.value
             .disconnectAllMembersForTeam({ teamId: team.id })
             .pipe(Effect.mapError(toInternalError));
+        } else if (shouldInvalidateShared) {
+          yield* antigravitySeatServiceOption.value
+            .cancelSharedLogin({ teamId: team.id })
+            .pipe(Effect.ignore);
         }
       }
 
@@ -15073,6 +15087,7 @@ const make = Effect.gen(function* () {
       }
       const seatService = yield* requireAntigravitySeatService();
       const [skills, preprompts, assetsRevision] = yield* loadTeamSkillsAndPreprompts(team.id);
+      const expectedSeatMode = team.antigravitySeatMode ?? "disabled";
       const expectedAuthMethod = team.antigravityAuthMethod ?? "oauth-personal";
       const expectedGcpProject = team.antigravityGcpProject ?? null;
       const expectedGcpLocation = team.antigravityGcpLocation ?? null;
@@ -15098,8 +15113,7 @@ const make = Effect.gen(function* () {
               Option.isNone(latestTeamOpt) ||
               latestTeamOpt.value.id !== team.id ||
               latestTeamOpt.value.teamType !== "professional" ||
-              (latestTeamOpt.value.antigravitySeatMode !== "shared" &&
-                latestTeamOpt.value.antigravitySeatMode !== "per_member") ||
+              (latestTeamOpt.value.antigravitySeatMode ?? "disabled") !== expectedSeatMode ||
               (latestTeamOpt.value.antigravityAuthMethod ?? "oauth-personal") !==
                 expectedAuthMethod ||
               (latestTeamOpt.value.antigravityGcpProject ?? null) !== expectedGcpProject ||
