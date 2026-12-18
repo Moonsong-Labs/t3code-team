@@ -899,7 +899,8 @@ try {
     process.exit(1);
   }
   process.kill(pid, 0);
-  process.stdout.write(\`\${pid} \${port} \${host}\`);
+  const flavor = runtime.runtimeFlavor === "t3code-team" ? " t3code-team" : "";
+  process.stdout.write(\`\${pid} \${port} \${host}\${flavor}\`);
 } catch {
   process.exit(1);
 }
@@ -929,8 +930,20 @@ REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 # The loopback address the server listens on: 127.0.0.1, or ::1 for an adopted server.
 REMOTE_HOST="127.0.0.1"
+require_team_server() {
+  [ "$DEFAULT_TEAM_SERVER" = 1 ] && [ "$DEFAULT_RUNTIME_PID" = "$1" ] && return 0
+  printf 'The running server in %s could not be identified as T3 Code Team. It was left running. If it is a service, run \`t3 service install\` with the updated Team CLI on the host. Otherwise restart it with T3 Code Team and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
+  exit 1
+}
 adopt_default_server() {
 DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
+DEFAULT_TEAM_SERVER=0
+case "$DEFAULT_RUNTIME_INFO" in
+  *" t3code-team")
+    DEFAULT_TEAM_SERVER=1
+    DEFAULT_RUNTIME_INFO="\${DEFAULT_RUNTIME_INFO% *}"
+    ;;
+esac
 DEFAULT_RUNTIME_PID=""
 DEFAULT_REMOTE_PORT=""
 DEFAULT_REMOTE_HOST="127.0.0.1"
@@ -960,6 +973,7 @@ if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEF
 elif [ -n "$DEFAULT_REMOTE_PORT" ]; then
   REMOTE_PORT="$DEFAULT_REMOTE_PORT"
   if wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+    require_team_server "$DEFAULT_RUNTIME_PID"
     ADOPTED_PID="$DEFAULT_RUNTIME_PID"
     if [ "$REMOTE_MANAGED" = "managed" ]; then
       if managed_server_running "$REMOTE_PID"; then
@@ -1052,7 +1066,10 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     printf 'Remote T3 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
+    require_team_server "$REMOTE_PID"
     REMOTE_MANAGED="external"
+  elif [ "$T3_ARCHIVE_MODE" = 1 ] || [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ]; then
+    require_team_server "$REMOTE_PID"
   fi
 else
   REMOTE_PID=""
@@ -1069,10 +1086,11 @@ if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
     REMOTE_PORT="$(cat "$SIBLING_DIR/port" 2>/dev/null || true)"
     REMOTE_HOST="127.0.0.1"
     if [ -n "$REMOTE_PORT" ] && wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
-      REMOTE_MANAGED="external"
-      rm -f "$PID_FILE"
-      printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
-      printf 'external\\n' >"$MANAGED_FILE"
+      # An alias's launch record alone cannot prove which build is listening.
+      if ! adopt_default_server; then
+        printf 'Another T3 server is starting in %s. Retry after it publishes its Team runtime record.\\n' "$DEFAULT_SERVER_HOME" >&2
+        exit 1
+      fi
     else
       REMOTE_PORT=""
     fi

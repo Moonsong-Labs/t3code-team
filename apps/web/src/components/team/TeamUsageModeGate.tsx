@@ -135,6 +135,7 @@ function TeamUsageModeGateContent({
         personalWorkspaceEnabled,
         usageModeConfiguredAt: new Date().toISOString(),
       });
+      if (personalWorkspaceEnabled) setSwitching(false);
     } catch {
       setError(gt`Could not save your choice. Please try again.`);
     }
@@ -142,10 +143,13 @@ function TeamUsageModeGateContent({
   };
   if (directTeamWeb || !hydrated || !isReady) return null;
   const unconfigured = settings.usageModeConfiguredAt === null;
-  if (!unconfigured && !joining && (settings.personalWorkspaceEnabled || teams.length > 0)) {
-    if (switching) setSwitching(false);
+  if (
+    !unconfigured &&
+    !joining &&
+    !switching &&
+    (settings.personalWorkspaceEnabled || teams.length > 0)
+  )
     return null;
-  }
 
   const pending = environments.filter(
     ({ connection, entry, environmentId }) =>
@@ -277,6 +281,7 @@ function TeamUsageModeGateContent({
                     initialPseudo={invite?.prefilledPseudo ?? null}
                     onSubmittingChange={setJoining}
                     onJoined={() => {
+                      setSwitching(false);
                       closeTeamJoinDialog();
                       void navigate({ to: "/" });
                     }}
@@ -291,6 +296,7 @@ function TeamUsageModeGateContent({
                     onboarding
                     onInitializingChange={setJoining}
                     onInitialized={() => {
+                      setSwitching(false);
                       closeTeamJoinDialog();
                       void navigate({ to: "/" });
                     }}
@@ -315,7 +321,7 @@ function TeamUsageModeGateContent({
               </Button>
             </div>
           )}
-          {switching && savedTeam && !joining ? (
+          {switching && !joining ? (
             <Button variant="outline" onClick={() => setSwitching(false)}>{gt`Back`}</Button>
           ) : null}
           {error ? (

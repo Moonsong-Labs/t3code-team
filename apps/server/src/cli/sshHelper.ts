@@ -106,7 +106,7 @@ const waitReady = Command.make("wait-ready", {
   ),
 );
 
-/** Prints `<pid> <port> <loopback host>` for a live default-home server, or exits 1. */
+/** Prints `<pid> <port> <loopback host> [t3code-team]` for a live default-home server, or exits 1. */
 const runtimePort = Command.make("runtime-port", {
   runtimeFile: Argument.String("runtime-file"),
 }).pipe(
@@ -118,6 +118,7 @@ const runtimePort = Command.make("runtime-port", {
           pid?: unknown;
           port?: unknown;
           origin?: unknown;
+          runtimeFlavor?: unknown;
         };
         const pid = Number(runtime.pid);
         const port = Number(runtime.port);
@@ -137,7 +138,8 @@ const runtimePort = Command.make("runtime-port", {
           return;
         }
         process.kill(pid, 0);
-        process.stdout.write(`${pid} ${port} ${host}`);
+        const flavor = runtime.runtimeFlavor === "t3code-team" ? " t3code-team" : "";
+        process.stdout.write(`${pid} ${port} ${host}${flavor}`);
       } catch {
         process.exitCode = 1;
       }

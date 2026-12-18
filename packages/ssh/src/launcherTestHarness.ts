@@ -137,18 +137,18 @@ case "\${2:-}" in
     fi
     if [ -e "$HOME/started-server" ]; then
       printf 'record %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
-      printf '%s 5999' "$(cat "$HOME/started-server")"
+      printf '%s 5999 127.0.0.1 t3code-team' "$(cat "$HOME/started-server")"
       exit 0
     fi
     NOW="$(cat "$HOME/clock")"
     printf 'runtime %s\\n' "$NOW" >> "$HOME/events"
-    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s' "$TEST_SERVER_PID" 4888
+    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" 4888
     elif [ "$TEST_PUBLISH_AFTER_FIRST_READ" = 1 ]; then
       mkdir -p "\${2%/*}"
       printf '{}' > "$2"
       rm -f "$HOME/.t3/runtime/desktop-update-in-progress"
       exit 1
-    elif [ -n "$TEST_INITIAL_PORT" ]; then printf '%s %s' "$TEST_SERVER_PID" "$TEST_INITIAL_PORT"
+    elif [ -n "$TEST_INITIAL_PORT" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" "$TEST_INITIAL_PORT"
     else exit 1; fi ;;
   */port)
     printf 'start %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
