@@ -107,23 +107,23 @@ async function install(dir, key) {
     fs.rmSync(file);
     const validate = spawnSync(
       path.join(staging, process.platform === "win32" ? "t3.exe" : "t3"),
-      ["--version"],
+      ["__ssh-helper", "team-version"],
       {
-        stdio: ["ignore", "ignore", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
         encoding: "utf8",
         timeout: 30_000,
         killSignal: "SIGKILL",
       },
     );
-    if (validate.status !== 0) {
+    if (validate.status !== 0 || validate.stdout?.trim() !== `t3code-team v${version}`) {
       throw executableError(
         key,
         validate.error?.message ||
           validate.stderr?.trim() ||
-          `--version exited with ${validate.signal || validate.status}`,
+          `the downloaded executable could not confirm it is T3 Code Team v${version}`,
       );
     }
-    fs.writeFileSync(path.join(staging, ".install-complete"), `${version}\n`);
+    fs.writeFileSync(path.join(staging, ".t3code-team-install-complete"), `${version}\n`);
     publish(staging, dir);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
@@ -132,7 +132,10 @@ async function install(dir, key) {
 
 const isComplete = (dir) => {
   try {
-    return fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version;
+    return (
+      fs.readFileSync(path.join(dir, ".t3code-team-install-complete"), "utf8").trim() === version &&
+      fs.existsSync(path.join(dir, process.platform === "win32" ? "t3.exe" : "t3"))
+    );
   } catch {
     return false;
   }
@@ -183,7 +186,7 @@ async function main() {
         "The desktop app is at https://github.com/Moonsong-Labs/t3code-team/releases",
     );
   }
-  const dir = path.join(t3Home(), "runtime", "versions", version);
+  const dir = path.join(t3Home(), "runtime", "team-versions", version);
   if (!isComplete(dir)) await install(dir, key);
 
   // Service IPC and signals must reach the child; terminal Ctrl-C already does, so do not forward SIGINT twice.

@@ -73,7 +73,7 @@ it.each([
       BootService.renderBootServiceTask(plan, windowsTaskOptions),
   ],
 ] as const)("reads the launcher back out of %s", (_, baseDir, render) => {
-  const program = `${baseDir}/runtime/versions/1.2.3/t3`;
+  const program = `${baseDir}/runtime/team-versions/1.2.3/t3`;
   expect(
     BootService.bootServiceProgramOf(
       render({ program: [program, "__service-launcher"], baseDir, logPath: "/log", unitPath: "" }),
@@ -236,8 +236,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   "/etc/systemd/user",
                 ],
               })
-            : input.args[0] === "--version"
-              ? `t3 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
+            : input.args[1] === "team-version"
+              ? `t3code-team v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -378,7 +378,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect(error.message).toContain("last login session ends");
         expect(yield* fs.exists(before.unitPath)).toBe(false);
         expect(yield* fs.exists(statePath)).toBe(false);
-        expect(commands.some((command) => command.includes("--version"))).toBe(false);
+        expect(commands.some((command) => command.includes("team-version"))).toBe(false);
         expect(
           commands.some(
             (command) => command.includes("daemon-reload") || command.includes("restart"),
@@ -386,6 +386,25 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         ).toBe(false);
         expect(yield* fs.readFileString(before.logPath)).toContain("[linger-disabled]");
       }),
+  );
+
+  it.effect("repairs an existing same-version legacy service without changing its home", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, runtime } = yield* makeHarness();
+      const plan = yield* service.install();
+      const unit = yield* fs.readFileString(plan.unitPath);
+      const state = yield* fs.readFileString(statePath);
+      yield* fs.writeFileString(
+        plan.unitPath,
+        unit.replace("runtime/team-versions/", "runtime/versions/"),
+      );
+      expect(yield* service.status).toMatchObject({ current: false, problems: ["shared-runtime"] });
+      yield* service.install();
+      expect(BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath))).toBe(
+        runtime.entryPath,
+      );
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+    }),
   );
 
   it.effect("enables lingering before installing and repairs stopped or disabled services", () =>

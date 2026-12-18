@@ -121,7 +121,12 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
         const result =
           options.preflight === "blocked"
             ? { status: "blocked", version: "1.1.0", reason: "local update required" }
-            : { status: "ready", version: "1.1.0", launcherProtocol: Number(named) };
+            : {
+                status: "ready",
+                teamRuntimeIsolation: true,
+                version: "1.1.0",
+                launcherProtocol: Number(named),
+              };
         return {
           stdout: JSON.stringify(result),
           stderr: "",
@@ -211,7 +216,7 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect(order).toEqual([]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions"))).toEqual([]);
+        expect(yield* fs.readDirectory(path.join(baseDir, "runtime", "team-versions"))).toEqual([]);
         failDownload = false;
         expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
         expect(order).toEqual(["extract", "preflight", "accept"]);
@@ -422,13 +427,13 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
     const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prune-on-start-" });
     const realHome = path.join(tempDir, "home");
     const baseDir = input.symlinkedHome ? path.join(tempDir, "linked-home") : realHome;
-    const versionsDir = path.join(baseDir, "runtime", "versions");
+    const versionsDir = path.join(baseDir, "runtime", "team-versions");
     yield* TestClock.setTime(24 * 60 * 60 * 1000);
     for (const version of [staleVersion, packageJson.version]) {
-      const directory = path.join(realHome, "runtime", "versions", version);
+      const directory = path.join(realHome, "runtime", "team-versions", version);
       yield* fs.makeDirectory(directory, { recursive: true });
       yield* fs.writeFileString(path.join(directory, "t3"), "");
-      const sentinel = path.join(directory, ".install-complete");
+      const sentinel = path.join(directory, ".t3code-team-install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
       yield* fs.utimes(sentinel, 0, 0);
     }
@@ -441,7 +446,13 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
         ? path.join(tempDir, "alias-home")
         : baseDir;
       if (input.servicePlistThroughLink) yield* fs.symlink(realHome, programHome);
-      const program = path.join(programHome, "runtime", "versions", input.servicePlistStarts, "t3");
+      const program = path.join(
+        programHome,
+        "runtime",
+        "team-versions",
+        input.servicePlistStarts,
+        "t3",
+      );
       yield* fs.writeFileString(
         path.join(agentsDir, "com.t3tools.t3code.service.plist"),
         `<plist><dict>\n<key>ProgramArguments</key>\n<array>\n<string>${program}</string>\n<string>__service-launcher</string>\n</array>\n</dict></plist>\n`,

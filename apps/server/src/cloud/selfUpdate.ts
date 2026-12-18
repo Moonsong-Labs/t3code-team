@@ -196,6 +196,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
+    if (launcher.managed && launcherProtocol === undefined) {
+      return yield* failWith(
+        "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
+      );
+    }
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
         "Remote updates require the T3 Code background service. Run `t3 service install` on the server machine.",

@@ -37,7 +37,11 @@ const descriptor = (protocol: number | undefined, serverVersion: string) =>
     platform: { os: "darwin", arch: "arm64" },
     serverVersion,
     ...(protocol === undefined ? {} : { orchestrationProtocolVersion: protocol }),
-    capabilities: { repositoryIdentity: true, serverSelfUpdate: "boot-service" },
+    capabilities: {
+      repositoryIdentity: true,
+      serverSelfUpdate: "boot-service",
+      teamRuntimeIsolation: true,
+    },
   }) satisfies ExecutionEnvironmentDescriptor;
 
 const RpcRequest = Schema.TaggedStruct("Request", {
@@ -249,6 +253,7 @@ describe("updateOutdatedHost", () => {
         capabilities: {
           repositoryIdentity: true,
           serverSelfUpdate: "boot-service",
+          teamRuntimeIsolation: true,
           serverSelfUpdateProgress: true,
         },
       };

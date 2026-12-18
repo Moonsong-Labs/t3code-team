@@ -210,8 +210,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const home = path.join(root, "home");
       const alias = path.join(root, "home-link");
       const baseDir = symlinked ? alias : home;
-      const oldExe = path.join(home, "runtime/versions/1.0.0/t3");
-      const newExe = path.join(baseDir, "runtime/versions/2.0.0/t3");
+      const oldExe = path.join(home, "runtime/team-versions/1.0.0/t3");
+      const newExe = path.join(baseDir, "runtime/team-versions/2.0.0/t3");
       const launcher = path.join(root, "bin/t3");
       yield* fs.makeDirectory(home);
       if (symlinked) yield* fs.symlink(home, alias);
@@ -248,8 +248,8 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const baseDir = path.join(root, "home");
       const runtimeDir = path.join(baseDir, "runtime");
       const launcher = path.join(root, "custom bin", "t3.cmd");
-      const launchedAs = path.join(runtimeDir, "versions", "1.0.0", "t3.exe");
-      const targetEntryPath = path.join(runtimeDir, "versions", "2.0.0", "t3.exe");
+      const launchedAs = path.join(runtimeDir, "team-versions", "1.0.0", "t3.exe");
+      const targetEntryPath = path.join(runtimeDir, "team-versions", "2.0.0", "t3.exe");
       yield* fs.makeDirectory(runtimeDir, { recursive: true });
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.writeFileString(launcher, `@echo off\r\n"${launchedAs}" %*`);
@@ -287,11 +287,17 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
         const physicalHome = path.join(root, "physical");
         const linkedHome = path.join(root, "linked");
-        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        const physicalVersions = path.join(physicalHome, "runtime", "team-versions");
         yield* fs.makeDirectory(physicalVersions, { recursive: true });
         yield* fs.symlink(physicalHome, linkedHome);
         const launchedAs = path.join(physicalVersions, "1.0.0", "t3.exe");
-        const targetEntryPath = path.join(linkedHome, "runtime", "versions", "2.0.0", "t3.exe");
+        const targetEntryPath = path.join(
+          linkedHome,
+          "runtime",
+          "team-versions",
+          "2.0.0",
+          "t3.exe",
+        );
         const shim = path.join(root, "bin", "t3.cmd");
         yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
         yield* fs.writeFileString(shim, `@echo off\r\n"${launchedAs}" %*`);
@@ -319,7 +325,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         );
         // A quote and a space in the home path exercise the script's quoting.
         const home = path.join(root, "it's home");
-        const entry = (version: string) => path.join(home, "runtime/versions", version, "t3");
+        const entry = (version: string) => path.join(home, "runtime/team-versions", version, "t3");
         for (const version of ["1.0.0", "2.0.0"]) {
           yield* fs.makeDirectory(path.dirname(entry(version)), { recursive: true });
           yield* fs.writeFileString(entry(version), '#!/bin/sh\nprintf \'[%s]\\n\' "$0" "$@"\n', {
@@ -403,24 +409,27 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
       yield* TestClock.setTime(Duration.toMillis(Duration.days(1)));
       for (const version of ["1.0.0", "2.0.0"]) {
-        const directory = path.join(root, "runtime/versions", version);
+        const directory = path.join(root, "runtime/team-versions", version);
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "t3"), "");
-        yield* fs.writeFileString(path.join(directory, ".install-complete"), `${version}\n`);
-        yield* fs.utimes(path.join(directory, ".install-complete"), 0, 0);
+        yield* fs.writeFileString(
+          path.join(directory, ".t3code-team-install-complete"),
+          `${version}\n`,
+        );
+        yield* fs.utimes(path.join(directory, ".t3code-team-install-complete"), 0, 0);
       }
       if (recorded !== undefined) {
         yield* fs.writeFileString(path.join(root, "runtime/launchers"), recorded);
       }
       // A launcher in the T3 home itself, which neither PATH nor the default bin dir reaches.
       const launcher = path.join(root, "t3");
-      yield* fs.symlink(path.join(root, "runtime/versions/1.0.0/t3"), launcher);
+      yield* fs.symlink(path.join(root, "runtime/team-versions/1.0.0/t3"), launcher);
 
       const launchersFile = path.join(root, "runtime/launchers");
       yield* repointLauncher({
         launchedAs: launcher,
         baseDir: root,
-        targetEntryPath: path.join(root, "runtime/versions/2.0.0/t3"),
+        targetEntryPath: path.join(root, "runtime/team-versions/2.0.0/t3"),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
@@ -447,7 +456,7 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       assert.deepStrictEqual(removed, ["1.0.0"]);
       assert.equal(
         yield* readPosixLauncherTarget(launcher),
-        path.join(root, "runtime/versions/2.0.0/t3"),
+        path.join(root, "runtime/team-versions/2.0.0/t3"),
       );
     }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
@@ -457,11 +466,11 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
-      const newExe = path.join(root, "runtime/versions/2.0.0/t3");
+      const newExe = path.join(root, "runtime/team-versions/2.0.0/t3");
       const copy = path.join(root, "copy/t3");
       const foreign = path.join(root, "foreign/t3");
       const elsewhere = path.join(root, "elsewhere/t3");
-      const otherHome = path.join(root, "other/runtime/versions/1.0.0/t3");
+      const otherHome = path.join(root, "other/runtime/team-versions/1.0.0/t3");
       const otherLauncher = path.join(root, "other/bin/t3");
       for (const file of [newExe, copy, elsewhere, otherHome]) {
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
@@ -539,9 +548,23 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       targetVersion: "0.0.43",
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "ready", version: "0.0.43", launcherProtocol: 3 }),
+        JSON.stringify({
+          status: "ready",
+          teamRuntimeIsolation: true,
+          version: "0.0.43",
+          launcherProtocol: 3,
+        }),
       ),
       failure: undefined,
+    },
+    {
+      name: "refuses a matching upstream target even when it reports ready",
+      targetVersion: "0.0.43",
+      launcherProtocol: 3,
+      preflight: preflightOutput(
+        JSON.stringify({ status: "ready", version: "0.0.43", launcherProtocol: 3 }),
+      ),
+      failure: "Pinned runtime install failed while verifying the staged service preflight.",
     },
     {
       name: "refuses an older target the database is too new for",
@@ -568,6 +591,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       preflight: preflightOutput(
         JSON.stringify({
           status: "ready",
+          teamRuntimeIsolation: true,
           version: "99.0.0",
           launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
         }),

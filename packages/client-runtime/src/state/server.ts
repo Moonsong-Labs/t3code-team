@@ -1462,6 +1462,12 @@ export function createServerEnvironmentAtoms<R, E>(
             // Only launcher updates carry an updateId. Read before the request so a ready from
             // after it can never pose as the accepting process.
             if (currentConfig?.environment.capabilities.serverSelfUpdate === "boot-service") {
+              if (currentConfig.environment.capabilities.teamRuntimeIsolation !== true) {
+                return yield* new ServerSelfUpdateError({
+                  reason:
+                    "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
+                });
+              }
               accepting = yield* environmentRegistry
                 .followStream(
                   target.environmentId,

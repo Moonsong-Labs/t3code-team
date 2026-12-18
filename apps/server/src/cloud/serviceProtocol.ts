@@ -129,6 +129,7 @@ export interface ServiceState {
 export interface ServiceLauncherContext {
   readonly protocol: SupportedLauncherProtocol;
   readonly childVersion: string;
+  readonly teamRuntimeIsolation?: true;
   readonly update?: ServiceUpdateRecord;
 }
 
@@ -353,6 +354,7 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
   return {
     protocol: parsed.protocol,
     childVersion: parsed.childVersion,
+    ...(parsed.teamRuntimeIsolation === true ? { teamRuntimeIsolation: true } : {}),
     ...(update === undefined ? {} : { update }),
   };
 }

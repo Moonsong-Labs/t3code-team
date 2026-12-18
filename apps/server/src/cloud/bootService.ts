@@ -46,6 +46,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitProgramOf,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -666,6 +667,7 @@ const BootServiceProblem = Schema.Literals([
   "service-disabled",
   "service-stopped",
   "restart-pending",
+  "shared-runtime",
 ]);
 type BootServiceProblem = typeof BootServiceProblem.Type;
 
@@ -687,6 +689,8 @@ export function formatBootServiceProblem(
       return `The service is not enabled to start automatically. Run \`${commands.install}\` to repair it.`;
     case "service-stopped":
       return `The service is not running. Check the service log (on Linux, also \`systemctl --user status t3code.service\`), then run \`${commands.install}\`.`;
+    case "shared-runtime":
+      return `The service still uses the shared runtime cache. Run \`${commands.install}\` with the T3 Code Team CLI to migrate it.`;
     case "restart-pending":
       return `A newer version is installed but the service is still running the previous one. Run \`${commands.restart}\` to switch.`;
   }
@@ -1369,7 +1373,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         runner
           .run({
             command: pinnedRuntimeCommand(runtime).command,
-            args: [...pinnedRuntimeCommand(runtime).args, "--version"],
+            args: [...pinnedRuntimeCommand(runtime).args, "__ssh-helper", "team-version"],
             timeout: Duration.seconds(30),
           })
           .pipe(
@@ -1381,8 +1385,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 }),
             ),
             Effect.flatMap((result) => {
-              const reportedVersion = /\bv(\S+)\s*$/.exec(result.stdout)?.[1];
-              return result.code === 0 && reportedVersion === input.cliVersion
+              return result.code === 0 &&
+                result.stdout.trim() === `t3code-team v${input.cliVersion}`
                 ? Effect.void
                 : Effect.fail(
                     new PinnedRuntimeInstallError({
@@ -1686,6 +1690,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? [...(yield* readSchtasksProblems(Option.some(unit)))]
           : [...(yield* readLaunchdProblems())];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
+    if (/[\\/]runtime[\\/]versions[\\/]/.test(serviceUnitProgramOf(unit) ?? ""))
+      problems.push("shared-runtime");
     return {
       supported: true,
       installed: true,

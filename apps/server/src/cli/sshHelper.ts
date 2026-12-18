@@ -146,10 +146,16 @@ const runtimePort = Command.make("runtime-port", {
 );
 
 const decodeRunningServer = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, serverVersion: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Number,
+      serverVersion: Schema.String,
+      runtimeFlavor: Schema.Literal("t3code-team"),
+    }),
+  ),
 );
 
-/** True when the runtime file names `pid` and a server version at or above `ownVersion`. */
+/** True when the runtime file names `pid` and a Team server version at or above `ownVersion`. */
 export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
     onNone: () => false,
@@ -205,6 +211,13 @@ const homeOwned = Command.make("home-owned", {
 export const sshHelperCommand = Command.make("__ssh-helper").pipe(
   Command.unlisted,
   Command.withSubcommands([
+    Command.make("team-version").pipe(
+      Command.withHandler(() =>
+        Effect.sync(() => {
+          process.stdout.write(`t3code-team v${packageJson.version}`);
+        }),
+      ),
+    ),
     pickPort,
     waitReady,
     runtimePort,

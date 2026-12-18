@@ -63,7 +63,7 @@ export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
 }
 
 export function pinnedRuntimeVersionsDir(path: Path.Path, baseDir: string): string {
-  return path.join(baseDir, PINNED_RUNTIME_DIR, "versions");
+  return path.join(baseDir, PINNED_RUNTIME_DIR, "team-versions");
 }
 
 export function pinnedRuntimePaths(
@@ -76,7 +76,7 @@ export function pinnedRuntimePaths(
   return {
     versionDir,
     entryPath: path.join(versionDir, platform === "win32" ? "t3.exe" : "t3"),
-    sentinelPath: path.join(versionDir, ".install-complete"),
+    sentinelPath: path.join(versionDir, ".t3code-team-install-complete"),
   };
 }
 
@@ -635,7 +635,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const stagingPaths: PinnedRuntimePaths = {
     versionDir: stagingDir,
     entryPath: input.path.join(stagingDir, input.path.relative(paths.versionDir, paths.entryPath)),
-    sentinelPath: input.path.join(stagingDir, ".install-complete"),
+    sentinelPath: input.path.join(stagingDir, ".t3code-team-install-complete"),
   };
 
   return yield* Effect.gen(function* () {
@@ -841,7 +841,7 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 
 /**
  * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
- * into this home's runtime/versions it was run through, if any, then, since a script execs the
+ * into this home's runtime/team-versions it was run through, if any, then, since a script execs the
  * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.
  */
 export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
@@ -1085,7 +1085,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     }
     if (!isExactServiceVersion(version)) continue;
     const versionDir = path.join(versionsDir, version);
-    const sentinelPath = path.join(versionDir, ".install-complete");
+    const sentinelPath = path.join(versionDir, ".t3code-team-install-complete");
     const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
     const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
     const completedAt = yield* fs.stat(sentinelPath).pipe(

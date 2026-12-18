@@ -174,6 +174,7 @@ describe("accepted server update recovery", () => {
     { loss: "track_mismatch", method: "desktop-managed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", unary: true, resumes: false },
     { loss: "no_progress", resumes: false },
+    { loss: "shared_cache", resumes: false },
     { loss: "cancel", resumes: false },
     { loss: "socket", method: "respawn", resumes: true },
     { loss: "socket", method: "desktop-managed", resumes: false },
@@ -198,6 +199,7 @@ describe("accepted server update recovery", () => {
           serverVersion: "0.0.30",
           capabilities: {
             serverSelfUpdate: method,
+            ...(loss === "shared_cache" ? {} : { teamRuntimeIsolation: true }),
             serverSelfUpdateProgress: !("unary" in scenario),
           },
         },
@@ -324,6 +326,10 @@ describe("accepted server update recovery", () => {
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
+        if (loss === "shared_cache") {
+          expect(requested).toBe(false);
+          expect(failed).toMatchObject({ message: expect.stringContaining("t3 service install") });
+        }
         if (
           loss === "track_mismatch" &&
           AsyncResult.isFailure(failure) &&
@@ -923,7 +929,11 @@ describe("launcher update resume", () => {
     ...CONFIG,
     environment: {
       serverVersion: "0.0.30",
-      capabilities: { serverSelfUpdate: "boot-service", serverSelfUpdateProgress: true },
+      capabilities: {
+        serverSelfUpdate: "boot-service",
+        teamRuntimeIsolation: true,
+        serverSelfUpdateProgress: true,
+      },
     },
   } as unknown as ServerConfig;
 

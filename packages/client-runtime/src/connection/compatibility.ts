@@ -35,10 +35,12 @@ export function orchestrationProtocolCompatibilityError(
       });
 }
 
-function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
+export function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
   const { serverSelfUpdate, desktopAppUpdate } = descriptor.capabilities;
   return (
     serverSelfUpdate !== undefined &&
+    (serverSelfUpdate !== "boot-service" ||
+      descriptor.capabilities.teamRuntimeIsolation === true) &&
     (serverSelfUpdate !== "desktop-managed" || desktopAppUpdate === true)
   );
 }

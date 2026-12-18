@@ -157,8 +157,8 @@ const resolveStartup = Effect.fn("cloud.service_launcher_client.resolve_startup"
 
 export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_client.resolve_mode")(
   function* () {
-    const { managed } = yield* resolveStartup();
-    return { managed };
+    const { managed, context } = yield* resolveStartup();
+    return { managed, teamRuntimeIsolation: context?.teamRuntimeIsolation === true };
   },
 );
 
@@ -495,7 +495,8 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
 
   return ServiceLauncherClient.of({
     managed,
-    protocol: context?.protocol,
+    // Older launchers select by semver from the shared upstream cache, even after a Team child stages elsewhere.
+    protocol: context?.teamRuntimeIsolation ? context.protocol : undefined,
     requestUpdate,
     prepareTrial,
   });

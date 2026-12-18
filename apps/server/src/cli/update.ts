@@ -208,7 +208,7 @@ export const resolveMirrorVersion = Effect.fn("cli.update.resolve_mirror")(funct
 });
 
 /**
- * Only a launcher that already points into this home's `runtime/versions` tree is touched; a
+ * Only a launcher that already points into this home's `runtime/team-versions` tree is touched; a
  * plain copy of the executable, or a launcher for some other install, is left alone. It is
  * recorded before it moves, so prune never meets a repointed launcher it does not know about.
  */

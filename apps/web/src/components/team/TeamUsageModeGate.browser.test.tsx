@@ -1,4 +1,10 @@
 import { UpstreamMigrationSettings } from "./UpstreamSetup";
+import {
+  SshConnectionProfile,
+  SshConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 import { RegistryContext } from "@effect/atom-react";
 import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -20,7 +26,12 @@ let primaryTeamPending = false;
 let teamStates = new Map<EnvironmentId, TeamEnvironmentState>();
 let environments: Array<{
   environmentId: EnvironmentId;
-  connection: { phase: "connected" | "connecting" };
+  label?: string;
+  entry?: ConnectionCatalogEntry;
+  connection: {
+    phase: "connected" | "connecting" | "reconnecting" | "error";
+    error?: string | null;
+  };
 }> = [];
 const save = vi.fn(async (patch) => {
   settings = { ...settings, ...patch };
@@ -44,8 +55,17 @@ vi.mock("./TeamWorkspaceBar", () => ({
     [...teamStates.values()].flatMap((state) => (state.team ? [state.team] : [])),
 }));
 vi.mock("~/state/environments", () => ({
-  useEnvironments: () => ({ environments, isReady: catalogReady }),
+  useEnvironments: () => ({
+    environments: environments.map((environment) => ({
+      entry: { enabled: true, profile: Option.none() },
+      ...environment,
+    })),
+    isReady: catalogReady,
+  }),
 }));
+const retry = vi.fn();
+vi.mock("~/connection/catalog", () => ({ environmentCatalog: { retryNow: "retry" } }));
+vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => retry }));
 vi.mock("./TeamsSettings", () => ({
   TeamsSettings: (props: {
     onInitializingChange?: (initializing: boolean) => void;
@@ -152,6 +172,54 @@ describe("TeamUsageModeGate", () => {
     expect(page.getByTestId("team-company-gate").query()).toBeNull();
     teamStates = new Map([[env, EMPTY_TEAM_ENVIRONMENT_STATE]]);
     await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
+  });
+
+  it("keeps a saved SSH team recoverable through cold startup, transport failure and retry", async () => {
+    using _settings = resetSettings();
+    settings = {
+      ...settings,
+      personalWorkspaceEnabled: false,
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    };
+    const environmentId = EnvironmentId.make("saved-team");
+    const route = { environmentId, label: "build-server", connectionId: "ssh:team" };
+    const server = {
+      ...route,
+      entry: {
+        enabled: true,
+        target: new SshConnectionTarget(route),
+        profile: Option.some(
+          new SshConnectionProfile({
+            ...route,
+            teamMember: true,
+            target: { alias: route.label, hostname: "203.0.113.10", username: null, port: null },
+          }),
+        ),
+      },
+    };
+    environments = [{ ...server, connection: { phase: "connecting", error: null } }];
+    await using screen = await render(fixture(true));
+    const gate = page.getByTestId("team-connection-gate");
+    await expect.element(gate.getByText(route.label)).toBeVisible();
+    for (const phase of ["reconnecting", "error"] as const) {
+      environments = [{ ...server, connection: { phase, error: "Transport error" } }];
+      await screen.rerender(fixture(true));
+      await expect.element(gate.getByRole("alert")).toHaveTextContent("Transport error");
+      expect(page.getByTestId("team-company-gate").query()).toBeNull();
+    }
+    await page.getByRole("button", { name: "Retry" }).click();
+    expect(retry).toHaveBeenCalledWith(environmentId);
+    await page.getByRole("button", { name: "Join another team" }).click();
+    await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect.element(gate).toBeVisible();
+    environments = [{ ...server, connection: { phase: "connected" } }];
+    await screen.rerender(fixture(true));
+    await expect.element(gate).not.toBeInTheDocument();
+    expect(page.getByTestId("team-company-gate").query()).toBeNull();
+    teamStates = new Map([[environmentId, EMPTY_TEAM_ENVIRONMENT_STATE]]);
+    await screen.rerender(fixture(true));
     await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
   });
 

@@ -1648,6 +1648,7 @@ export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.re
         connectionId,
         environmentId: descriptor.environmentId,
         label,
+        teamMember: true,
         httpBaseUrl,
         wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
       }),

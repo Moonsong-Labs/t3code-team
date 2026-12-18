@@ -3,7 +3,15 @@ import { useDirectTeamWeb, usePrimaryTeamWebPending } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { parseTeamJoinLink } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import {
+  connectionErrorText,
+  connectionRoutes,
+  connectionStatusTitle,
+} from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
+import { useGT, useMessages } from "gt-react";
+import { environmentCatalog } from "~/connection/catalog";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useState } from "react";
 import {
   useClientSettings,
@@ -11,11 +19,12 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { useTeamStatesByEnvironment } from "~/state/team";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironments, type EnvironmentPresentation } from "~/state/environments";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
   Dialog,
+  DialogAction,
   DialogPopup,
   DialogHeader,
   DialogTitle,
@@ -31,6 +40,48 @@ import {
   teamJoinDialogRequestAtom,
   type TeamJoinDialogRequest,
 } from "./teamJoinDialogState";
+
+function TeamConnectionDialog({
+  environment,
+  onSwitch,
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly onSwitch: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const retry = useAtomCommand(environmentCatalog.retryNow);
+  const { connection, label, environmentId } = environment;
+  const detail = connectionErrorText(connection, messages);
+  return (
+    <Dialog open disablePointerDismissal onOpenChange={() => {}}>
+      <DialogPopup showCloseButton={false} className="max-w-md" data-testid="team-connection-gate">
+        <DialogHeader>
+          <DialogTitle>
+            <span className="wrap-anywhere">{label}</span>
+          </DialogTitle>
+          <DialogDescription>
+            <span role="status">{connectionStatusTitle(connection, messages)}</span>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          {detail ? (
+            <p
+              className="mb-4 max-h-40 overflow-auto wrap-anywhere text-sm text-muted-foreground"
+              role="alert"
+            >
+              {detail}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={onSwitch}>{gt`Join another team`}</Button>
+            <DialogAction onClick={() => void retry(environmentId)}>{gt`Retry`}</DialogAction>
+          </div>
+        </DialogPanel>
+      </DialogPopup>
+    </Dialog>
+  );
+}
 
 function TeamUsageModeGateContent({
   inviteRequest,
@@ -75,6 +126,7 @@ function TeamUsageModeGateContent({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const choose = async (personalWorkspaceEnabled: boolean) => {
     setError(null);
     setSaving(true);
@@ -88,41 +140,65 @@ function TeamUsageModeGateContent({
     }
     setSaving(false);
   };
-  if (
-    directTeamWeb ||
-    primaryTeamPending ||
-    !hydrated ||
-    (requireConnectedEnvironment &&
-      !environments.some((environment) => environment.connection.phase === "connected"))
-  )
-    return null;
+  if (directTeamWeb || !hydrated || !isReady) return null;
   const unconfigured = settings.usageModeConfiguredAt === null;
-  const loadingTeamConnections =
-    !isReady ||
-    environments.some(
-      (environment) =>
-        !knownTeams.resolvedEnvironmentIds.has(environment.environmentId) &&
-        (environment.connection.phase === "connecting" ||
-          (environment.connection.phase === "reconnecting" &&
-            (environment.connection.error === null ||
-              environment.connection.awaitingApproval === true)) ||
-          (environment.connection.phase === "connected" &&
-            !teamStates.has(environment.environmentId))),
-    );
-  const reconnectingTeam = environments.some(
-    (environment) =>
-      knownTeams.environmentIds.has(environment.environmentId) &&
-      (environment.connection.phase !== "connected" || !teamStates.has(environment.environmentId)),
-  );
-  if (
-    !unconfigured &&
-    !joining &&
-    (settings.personalWorkspaceEnabled ||
-      teams.length > 0 ||
-      reconnectingTeam ||
-      loadingTeamConnections)
-  )
+  if (!unconfigured && !joining && (settings.personalWorkspaceEnabled || teams.length > 0)) {
+    if (switching) setSwitching(false);
     return null;
+  }
+
+  const pending = environments.filter(
+    ({ connection, entry, environmentId }) =>
+      connection.phase !== "connected" &&
+      entry.enabled &&
+      (knownTeams.environmentIds.has(environmentId) ||
+        !knownTeams.resolvedEnvironmentIds.has(environmentId)),
+  );
+  const savedTeam =
+    pending.find(
+      ({ entry, environmentId, serverConfig, connection }) =>
+        knownTeams.environmentIds.has(environmentId) ||
+        serverConfig?.environment.teamConfigured === true ||
+        connection.teamSignInRequired ||
+        connectionRoutes(entry).some(
+          ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
+        ),
+    ) ??
+    (!unconfigured
+      ? pending.find(({ entry }) =>
+          // Older company-only catalogs did not distinguish URL invites from ordinary saved routes.
+          connectionRoutes(entry).some(
+            ({ profile }) =>
+              Option.isSome(profile) &&
+              (profile.value._tag === "SshConnectionProfile" ||
+                (!profile.value.learned && !profile.value.authorization)),
+          ),
+        )
+      : undefined);
+  const requestedSetup =
+    switching || inviteRequest !== undefined || pendingInvite !== null || joining;
+  if (!requestedSetup) {
+    if (savedTeam && teams.length === 0) {
+      return <TeamConnectionDialog environment={savedTeam} onSwitch={() => setSwitching(true)} />;
+    }
+    if (primaryTeamPending) return null;
+    if (
+      requireConnectedEnvironment &&
+      !environments.some(({ connection }) => connection.phase === "connected")
+    )
+      return null;
+    const loading = environments.some(({ entry, environmentId, connection }) => {
+      if (!entry.enabled || teamStates.has(environmentId)) return false;
+      if (knownTeams.resolvedEnvironmentIds.has(environmentId))
+        return knownTeams.environmentIds.has(environmentId);
+      return (
+        connection.phase === "connected" ||
+        connection.phase === "connecting" ||
+        (connection.phase === "reconnecting" && (!connection.error || connection.awaitingApproval))
+      );
+    });
+    if (!unconfigured && loading) return null;
+  }
   const parsed = parseTeamJoinLink(inviteLink);
   const invite = inviteRequest ?? pendingInvite ?? parsed;
   return (
@@ -239,6 +315,9 @@ function TeamUsageModeGateContent({
               </Button>
             </div>
           )}
+          {switching && savedTeam && !joining ? (
+            <Button variant="outline" onClick={() => setSwitching(false)}>{gt`Back`}</Button>
+          ) : null}
           {error ? (
             <p className="mt-3 text-sm text-destructive" role="alert">
               {error}

@@ -26,6 +26,7 @@ const decodePreflightJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Sch
 export type ServicePreflightResult =
   | {
       readonly status: "ready";
+      readonly teamRuntimeIsolation: true;
       readonly version: string;
       /** The launcher protocol the server named; it accepts no other in reply. */
       readonly launcherProtocol: SupportedLauncherProtocol;
@@ -40,9 +41,19 @@ export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  readonly executablePath?: string;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
+  // An old updater would commit this build to the shared cache, leaving the next boot without a Team runtime.
+  if (/[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/.test(input.executablePath ?? "")) {
+    return {
+      status: "blocked",
+      version,
+      reason:
+        "Install the new T3 Code Team CLI and run `t3 service install` on the server to migrate its shared runtime cache.",
+    };
+  }
   if (!isSupportedLauncherProtocol(launcherProtocol)) {
     return {
       status: "blocked",
@@ -51,7 +62,7 @@ export function runServicePreflight(input: {
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
         `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh\`.`,
+        `On the server machine, install this exact CLI: \`curl -fsSL https://raw.githubusercontent.com/Moonsong-Labs/t3code-team/v${version}/scripts/install.sh | T3CODE_VERSION=${version} sh\`.`,
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
@@ -89,7 +100,7 @@ export function runServicePreflight(input: {
     };
   }
 
-  return { status: "ready", version, launcherProtocol };
+  return { status: "ready", version, launcherProtocol, teamRuntimeIsolation: true };
 }
 
 function decodeServicePreflightResult(
@@ -102,10 +113,16 @@ function decodeServicePreflightResult(
   const record = value as Record<string, unknown>;
   if (
     record.status === "ready" &&
+    record.teamRuntimeIsolation === true &&
     record.launcherProtocol === launcherProtocol &&
     typeof record.version === "string"
   ) {
-    return { status: "ready", version: record.version, launcherProtocol };
+    return {
+      status: "ready",
+      version: record.version,
+      launcherProtocol,
+      teamRuntimeIsolation: true,
+    };
   }
   if (
     record.status === "blocked" &&

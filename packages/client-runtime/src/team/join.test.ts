@@ -132,6 +132,7 @@ it.effect.each(cases)(
         _tag: "BearerConnectionRegistration",
         profile: {
           _tag: "BearerConnectionProfile",
+          teamMember: true,
           httpBaseUrl: "https://personal.example.com/",
           wsBaseUrl: "wss://personal.example.com/",
         },
