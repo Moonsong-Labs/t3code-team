@@ -1,11 +1,13 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
+import {
+  parseTeamProviderInstanceId,
+  ProviderDriverKind,
+  type ModelSelection,
+  type OrchestrationV2ModelSwitch,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -115,6 +117,18 @@ function handoffEndpointChangesModel(
 /** Whether a context handoff changes models; same-model handoffs stay hidden in the timeline. */
 export function handoffChangesModel(endpoints: HandoffEndpoints): boolean {
   return endpoints.from.some((endpoint) => handoffEndpointChangesModel(endpoint, endpoints.to));
+}
+
+/**
+ * Driver kind for a handoff endpoint missing from the provider list. Team instance ids
+ * (`team:<teamId>:<id>`) are not valid driver kinds, so read their source instance id.
+ */
+export function handoffEndpointFallbackDriverKind(
+  instanceId: ProviderInstanceId,
+): ProviderDriverKind {
+  return ProviderDriverKind.make(
+    parseTeamProviderInstanceId(instanceId)?.sourceInstanceId ?? instanceId,
+  );
 }
 
 export function resolveVisibleHandoffEndpoints(

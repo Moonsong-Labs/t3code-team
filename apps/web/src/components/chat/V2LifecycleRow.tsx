@@ -19,6 +19,7 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  handoffEndpointFallbackDriverKind,
   resolveVisibleHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -29,7 +30,7 @@ import {
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
-  ProviderDriverKind,
+  type ProviderDriverKind,
   type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
@@ -778,9 +779,8 @@ function HandoffEndpoint(props: {
       : model !== undefined && model.length > 0
         ? model
         : (entry?.displayName ?? props.instanceId);
-  const labelColor = providerTextColor(
-    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
-  );
+  const driverKind = entry?.driverKind ?? handoffEndpointFallbackDriverKind(props.instanceId);
+  const labelColor = providerTextColor(driverKind);
   return (
     <SharedTooltipTrigger
       render={
@@ -789,7 +789,7 @@ function HandoffEndpoint(props: {
           className="inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <ProviderInstanceIcon
-            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
+            driverKind={driverKind}
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}

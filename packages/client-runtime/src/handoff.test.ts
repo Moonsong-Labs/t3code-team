@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffChangesModel,
+  handoffEndpointFallbackDriverKind,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   resolveVisibleHandoffEndpoints,
@@ -246,6 +247,13 @@ describe("visible context handoff", () => {
         [],
       ),
     ).toBeNull();
+  });
+
+  it("names a driver for endpoints missing from the provider list, team instances included", () => {
+    expect(handoffEndpointFallbackDriverKind(from)).toBe("codex_personal");
+    expect(
+      handoffEndpointFallbackDriverKind(ProviderInstanceId.make("team:team_123:claudeAgent")),
+    ).toBe("claudeAgent");
   });
 });
 
