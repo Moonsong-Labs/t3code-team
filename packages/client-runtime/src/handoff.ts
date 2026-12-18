@@ -1,11 +1,17 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ModelSwitch,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderModel,
+import {
+  isProviderDriverKind,
+  isTeamAntigravitySeatInstanceId,
+  isTeamMemberCodexInstanceId,
+  parseTeamProviderInstanceId,
+  PROVIDER_DISPLAY_NAMES,
+  ProviderDriverKind,
+  type ModelSelection,
+  type OrchestrationV2ModelSwitch,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
@@ -115,6 +121,43 @@ function handoffEndpointChangesModel(
 /** Whether a context handoff changes models; same-model handoffs stay hidden in the timeline. */
 export function handoffChangesModel(endpoints: HandoffEndpoints): boolean {
   return endpoints.from.some((endpoint) => handoffEndpointChangesModel(endpoint, endpoints.to));
+}
+
+const ANTIGRAVITY_DRIVER_KIND = ProviderDriverKind.make("antigravity");
+const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
+const UNKNOWN_DRIVER_KIND = ProviderDriverKind.make("unknown");
+
+function humanizeProviderSlug(slug: string): string {
+  return slug
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+/**
+ * Driver kind for a handoff endpoint missing from the provider list. Team instance ids
+ * (`team:<teamId>:<id>`) are not valid driver kinds, so map reserved seats and read their source id.
+ */
+export function handoffEndpointFallbackDriverKind(
+  instanceId: ProviderInstanceId,
+): ProviderDriverKind {
+  if (isTeamAntigravitySeatInstanceId(instanceId)) return ANTIGRAVITY_DRIVER_KIND;
+  if (isTeamMemberCodexInstanceId(instanceId)) return CODEX_DRIVER_KIND;
+  const candidate = parseTeamProviderInstanceId(instanceId)?.sourceInstanceId ?? instanceId;
+  return isProviderDriverKind(candidate) ? candidate : UNKNOWN_DRIVER_KIND;
+}
+
+export function handoffEndpointFallbackDisplayName(
+  instanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+): string {
+  if (Object.hasOwn(PROVIDER_DISPLAY_NAMES, driverKind)) {
+    const knownName = PROVIDER_DISPLAY_NAMES[driverKind];
+    if (knownName !== undefined) return knownName;
+  }
+  const sourceId = parseTeamProviderInstanceId(instanceId)?.sourceInstanceId ?? instanceId;
+  return humanizeProviderSlug(sourceId) || sourceId;
 }
 
 export function resolveVisibleHandoffEndpoints(

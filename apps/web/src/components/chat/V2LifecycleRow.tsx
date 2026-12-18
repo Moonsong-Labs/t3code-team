@@ -19,6 +19,8 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  handoffEndpointFallbackDisplayName,
+  handoffEndpointFallbackDriverKind,
   resolveVisibleHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -29,7 +31,7 @@ import {
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
-  ProviderDriverKind,
+  type ProviderDriverKind,
   type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Notification,
@@ -772,15 +774,16 @@ function HandoffEndpoint(props: {
     model === undefined || model.length === 0
       ? undefined
       : entry?.models.find((candidate) => candidate.slug === model);
+  const driverKind = entry?.driverKind ?? handoffEndpointFallbackDriverKind(props.instanceId);
+  const displayName =
+    entry?.displayName ?? handoffEndpointFallbackDisplayName(props.instanceId, driverKind);
   const label =
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
         ? model
-        : (entry?.displayName ?? props.instanceId);
-  const labelColor = providerTextColor(
-    entry?.driverKind ?? ProviderDriverKind.make(props.instanceId),
-  );
+        : displayName;
+  const labelColor = providerTextColor(driverKind);
   return (
     <SharedTooltipTrigger
       render={
@@ -789,8 +792,8 @@ function HandoffEndpoint(props: {
           className="inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <ProviderInstanceIcon
-            driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
-            displayName={entry?.displayName ?? props.instanceId}
+            driverKind={driverKind}
+            displayName={displayName}
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
@@ -808,9 +811,13 @@ function HandoffEndpoint(props: {
         </span>
       }
       label={
-        <>
-          {entry?.displayName ?? props.instanceId} · {label}
-        </>
+        displayName === label ? (
+          displayName
+        ) : (
+          <>
+            {displayName} · {label}
+          </>
+        )
       }
     />
   );

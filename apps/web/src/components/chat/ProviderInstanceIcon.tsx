@@ -27,37 +27,37 @@ import {
   resolveOfficialAcpRegistryIconUrl,
 } from "../settings/AcpRegistryIcon";
 
-const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
-  [ProviderDriverKind.make("codex")]: OpenAI,
-  [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
-  [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
+const PROVIDER_ICON_BY_PROVIDER: ReadonlyMap<ProviderDriverKind, Icon> = new Map([
+  [ProviderDriverKind.make("codex"), OpenAI],
+  [ProviderDriverKind.make("claudeAgent"), ClaudeAI],
+  [ProviderDriverKind.make("antigravity"), AntigravityIcon],
   // Text generators, by the service they reach (see textGeneratorBrand).
-  [ProviderDriverKind.make("openai")]: OpenAI,
-  [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
-  [ProviderDriverKind.make("openrouter")]: OpenRouterIcon,
-  [ProviderDriverKind.make("ollama")]: OllamaIcon,
-};
+  [ProviderDriverKind.make("openai"), OpenAI],
+  [ProviderDriverKind.make("anthropic"), AnthropicIcon],
+  [ProviderDriverKind.make("openrouter"), OpenRouterIcon],
+  [ProviderDriverKind.make("ollama"), OllamaIcon],
+]);
 
-const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("codex")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("claudeAgent")]: "text-[#d97757]",
-  [ProviderDriverKind.make("antigravity")]: "text-[#5b87bf]",
-  [ProviderDriverKind.make("openai")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("anthropic")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("openrouter")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("ollama")]: "text-black dark:text-white",
-};
+const PROVIDER_TEXT_COLOR_BY_PROVIDER: ReadonlyMap<ProviderDriverKind, string> = new Map([
+  [ProviderDriverKind.make("codex"), "text-black dark:text-white"],
+  [ProviderDriverKind.make("claudeAgent"), "text-[#d97757]"],
+  [ProviderDriverKind.make("antigravity"), "text-[#5b87bf]"],
+  [ProviderDriverKind.make("openai"), "text-black dark:text-white"],
+  [ProviderDriverKind.make("anthropic"), "text-black dark:text-white"],
+  [ProviderDriverKind.make("openrouter"), "text-black dark:text-white"],
+  [ProviderDriverKind.make("ollama"), "text-black dark:text-white"],
+]);
 
-const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("claudeAgent")]: "#d97757",
-  [ProviderDriverKind.make("antigravity")]: "#5b87bf",
-};
+const BUNDLED_LOGO_COLOR_BY_PROVIDER: ReadonlyMap<ProviderDriverKind, string> = new Map([
+  [ProviderDriverKind.make("claudeAgent"), "#d97757"],
+  [ProviderDriverKind.make("antigravity"), "#5b87bf"],
+]);
 
 /** The logo's own color, or null for logos that swap between black and white per theme. */
 export function providerLogoColor(driverKind: ProviderDriverKind): string | null {
   const fill = providerClients.get(driverKind)?.icon?.fill;
   if (fill) return fill.light === fill.dark ? fill.light : null;
-  return BUNDLED_LOGO_COLOR_BY_PROVIDER[driverKind] ?? null;
+  return BUNDLED_LOGO_COLOR_BY_PROVIDER.get(driverKind) ?? null;
 }
 
 export function providerTextColor(driverKind: ProviderDriverKind): {
@@ -71,7 +71,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
       style: { "--icon-light": icon.fill.light, "--icon-dark": icon.fill.dark } as CSSProperties,
     };
   }
-  const className = PROVIDER_TEXT_COLOR_BY_PROVIDER[driverKind];
+  const className = PROVIDER_TEXT_COLOR_BY_PROVIDER.get(driverKind);
   return className ? { className } : {};
 }
 
@@ -101,7 +101,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
-  const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
+  const Icon = PROVIDER_ICON_BY_PROVIDER.get(props.driverKind) ?? null;
   const packageIcon = providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);

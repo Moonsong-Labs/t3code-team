@@ -3369,6 +3369,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
                 },
                 text: "Polish the file",
               },
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("team:team_123:antigravity"),
+                  model: "gemini-4-neon",
+                },
+                text: "Verify with retired team antigravity",
+              },
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("team:team_123:member-codex"),
+                  model: "gpt-6.2-sol",
+                },
+                text: "Review with team codex seat",
+              },
+              {
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("team:team_123:constructor"),
+                  model: "custom-model",
+                },
+                text: "Check custom removed team provider",
+              },
             ],
           }),
         threadId,
@@ -3377,6 +3398,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(prompt).toContain("Add the thread model file");
       expect(prompt).toContain('- model "claude-opus-5-5", harness Claude\n');
       expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
+      expect(prompt).toContain('- model "gemini-4-neon", harness Antigravity\n');
+      expect(prompt).toContain('- model "gpt-6.2-sol", harness Codex\n');
+      expect(prompt).toContain('- model "custom-model", harness unknown\n');
       expect(prompt).not.toContain("Work account");
       expect(prompt).not.toContain("claude_removed");
       expect(prompt).not.toContain("claude-haiku-5-5");
