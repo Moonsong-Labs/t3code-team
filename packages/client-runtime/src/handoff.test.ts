@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffChangesModel,
+  handoffEndpointFallbackDisplayName,
   handoffEndpointFallbackDriverKind,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -249,11 +250,51 @@ describe("visible context handoff", () => {
     ).toBeNull();
   });
 
-  it("names a driver for endpoints missing from the provider list, team instances included", () => {
+  it("names a driver and display label for endpoints missing from the provider list", () => {
+    const teamClaude = ProviderInstanceId.make("team:team_123:claudeAgent");
+    const teamRetiredAntigravity = ProviderInstanceId.make("team:team_123:antigravity");
+    const teamAntigravitySeat = ProviderInstanceId.make("team:team_123:seat-antigravity");
+    const teamMemberCodex = ProviderInstanceId.make("team:team_123:member-codex");
+    const teamCustom = ProviderInstanceId.make("team:team_123:company-api");
+    const teamProtoKey = ProviderInstanceId.make("team:team_123:constructor");
+
     expect(handoffEndpointFallbackDriverKind(from)).toBe("codex_personal");
+    expect(handoffEndpointFallbackDriverKind(teamClaude)).toBe("claudeAgent");
+    expect(handoffEndpointFallbackDriverKind(teamRetiredAntigravity)).toBe("antigravity");
+    expect(handoffEndpointFallbackDriverKind(teamAntigravitySeat)).toBe("antigravity");
+    expect(handoffEndpointFallbackDriverKind(teamMemberCodex)).toBe("codex");
+    expect(handoffEndpointFallbackDriverKind(teamCustom)).toBe("company-api");
+    expect(handoffEndpointFallbackDriverKind("bad:legacy:id" as ProviderInstanceId)).toBe(
+      "unknown",
+    );
+
     expect(
-      handoffEndpointFallbackDriverKind(ProviderInstanceId.make("team:team_123:claudeAgent")),
-    ).toBe("claudeAgent");
+      handoffEndpointFallbackDisplayName(
+        teamRetiredAntigravity,
+        handoffEndpointFallbackDriverKind(teamRetiredAntigravity),
+      ),
+    ).toBe("Antigravity");
+    expect(
+      handoffEndpointFallbackDisplayName(
+        teamAntigravitySeat,
+        handoffEndpointFallbackDriverKind(teamAntigravitySeat),
+      ),
+    ).toBe("Antigravity");
+    expect(
+      handoffEndpointFallbackDisplayName(
+        teamMemberCodex,
+        handoffEndpointFallbackDriverKind(teamMemberCodex),
+      ),
+    ).toBe("Codex");
+    expect(
+      handoffEndpointFallbackDisplayName(teamCustom, handoffEndpointFallbackDriverKind(teamCustom)),
+    ).toBe("Company Api");
+    expect(
+      handoffEndpointFallbackDisplayName(
+        teamProtoKey,
+        handoffEndpointFallbackDriverKind(teamProtoKey),
+      ),
+    ).toBe("Constructor");
   });
 });
 

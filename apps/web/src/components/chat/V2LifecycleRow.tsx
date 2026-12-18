@@ -19,6 +19,7 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  handoffEndpointFallbackDisplayName,
   handoffEndpointFallbackDriverKind,
   resolveVisibleHandoffEndpoints,
   type HandoffEndpoints,
@@ -773,13 +774,15 @@ function HandoffEndpoint(props: {
     model === undefined || model.length === 0
       ? undefined
       : entry?.models.find((candidate) => candidate.slug === model);
+  const driverKind = entry?.driverKind ?? handoffEndpointFallbackDriverKind(props.instanceId);
+  const displayName =
+    entry?.displayName ?? handoffEndpointFallbackDisplayName(props.instanceId, driverKind);
   const label =
     providerModel !== undefined
       ? getTriggerDisplayModelName(providerModel, entry?.driverKind)
       : model !== undefined && model.length > 0
         ? model
-        : (entry?.displayName ?? props.instanceId);
-  const driverKind = entry?.driverKind ?? handoffEndpointFallbackDriverKind(props.instanceId);
+        : displayName;
   const labelColor = providerTextColor(driverKind);
   return (
     <SharedTooltipTrigger
@@ -790,7 +793,7 @@ function HandoffEndpoint(props: {
         >
           <ProviderInstanceIcon
             driverKind={driverKind}
-            displayName={entry?.displayName ?? props.instanceId}
+            displayName={displayName}
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
             acpRegistryIconUrl={entry?.acpRegistryIconUrl}
@@ -808,9 +811,13 @@ function HandoffEndpoint(props: {
         </span>
       }
       label={
-        <>
-          {entry?.displayName ?? props.instanceId} · {label}
-        </>
+        displayName === label ? (
+          displayName
+        ) : (
+          <>
+            {displayName} · {label}
+          </>
+        )
       }
     />
   );

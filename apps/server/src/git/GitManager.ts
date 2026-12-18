@@ -40,6 +40,10 @@ import {
   type ProjectId,
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
+  isProviderDriverKind,
+  isTeamAntigravitySeatInstanceId,
+  isTeamMemberCodexInstanceId,
+  parseTeamProviderInstanceId,
   type PullRequestDetail,
   type PullRequestRef,
   SourceControlProviderError,
@@ -1004,11 +1008,21 @@ export const make = Effect.gen(function* () {
           ({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
+            const driver =
+              providers.find((provider) => provider.instanceId === instanceId)?.driver ??
+              (isTeamAntigravitySeatInstanceId(instanceId)
+                ? ProviderDriverKind.make("antigravity")
+                : isTeamMemberCodexInstanceId(instanceId)
+                  ? ProviderDriverKind.make("codex")
+                  : (() => {
+                      const candidate =
+                        parseTeamProviderInstanceId(instanceId)?.sourceInstanceId ?? instanceId;
+                      return isProviderDriverKind(candidate) ? candidate : undefined;
+                    })());
             const harness =
-              PROVIDER_DISPLAY_NAMES[
-                providers.find((provider) => provider.instanceId === instanceId)?.driver ??
-                  ProviderDriverKind.make(instanceId)
-              ];
+              driver !== undefined && Object.hasOwn(PROVIDER_DISPLAY_NAMES, driver)
+                ? PROVIDER_DISPLAY_NAMES[driver]
+                : undefined;
             return harness === undefined ? { model } : { model, harness };
           },
         ),
