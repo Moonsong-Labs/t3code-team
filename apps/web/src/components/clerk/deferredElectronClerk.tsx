@@ -64,17 +64,6 @@ export function useDeferredElectronClerk(): DeferredElectronClerkState {
   return useContext(DeferredElectronClerkContext);
 }
 
-export function shouldDeferElectronClerkMount(input: {
-  readonly isElectron: boolean;
-  readonly hasPersistedClerkTokens?: (() => boolean) | undefined;
-}): boolean {
-  return (
-    input.isElectron &&
-    typeof input.hasPersistedClerkTokens === "function" &&
-    !input.hasPersistedClerkTokens()
-  );
-}
-
 function loadElectronManagedAuthShell(): Promise<ComponentType<ElectronManagedAuthShellProps>> {
   return import("./ElectronManagedAuthShell").then((module) => module.default);
 }

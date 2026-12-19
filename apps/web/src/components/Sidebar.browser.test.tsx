@@ -58,7 +58,7 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShells,
-  useThreadShell,
+  useQuietThreadShell,
   useServerConfigs,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
@@ -349,11 +349,11 @@ it.each(["professional", "personal"] as const)(
     using _team = vi.spyOn(teamEnvironment, "state").mockReturnValue(state);
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
-    vi.mocked(useThreadShell).mockReturnValue(thread);
+    vi.mocked(useQuietThreadShell).mockReturnValue(thread);
     stack.defer(() => {
       vi.mocked(useProjects).mockReset();
       vi.mocked(useQuietThreadShells).mockReset();
-      vi.mocked(useThreadShell).mockReset();
+      vi.mocked(useQuietThreadShell).mockReset();
     });
     await using screen = await render(
       <RegistryContext value={registry}>

@@ -10,7 +10,7 @@ import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicCo
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
-import { shouldDeferElectronClerkMount } from "./components/clerk/deferredElectronClerk";
+import { shouldDeferElectronClerkMount } from "./components/clerk/shouldDeferElectronClerkMount";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
