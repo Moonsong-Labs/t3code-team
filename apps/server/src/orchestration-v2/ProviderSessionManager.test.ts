@@ -3861,6 +3861,38 @@ it.effect(
         assert.notStrictEqual(aliceRuntime.providerSessionId, alicePrivate.providerSessionId);
         assert.strictEqual(ordinary.providerSessionId, alicePrivate.providerSessionId);
         assert.include(detached, threadAlice);
+        const previous = makeProviderThread({
+          idAllocator,
+          threadId: threadAlice,
+          providerSessionId: baseSessionId,
+          now,
+        });
+        for (const running of [true, false]) {
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId: threadAlice }),
+                type: "provider-thread.updated",
+                threadId: threadAlice,
+                driver: CODEX_DRIVER,
+                occurredAt: now,
+                payload: {
+                  ...previous,
+                  pendingBackgroundTasks: running
+                    ? [{ taskId: "retained", kind: "command", description: "build" }]
+                    : [],
+                },
+              },
+            ],
+          });
+          assert.deepStrictEqual(
+            yield* manager.otherWorkingThreads({
+              providerSessionId: baseSessionId,
+              threadId: sibling,
+            }),
+            running ? [threadAlice] : [],
+          );
+        }
         yield* manager.release({
           providerSessionId: alicePrivate.providerSessionId,
           threadId: threadAlice,

@@ -642,6 +642,10 @@ export const layerWithOptions = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
+      const processThreadIds = (entry: LiveSessionEntry) =>
+        entry.supersededByPrivateTurn === undefined
+          ? entry.attachedThreadIds
+          : new Set([...entry.attachedThreadIds, ...entry.supersededByPrivateTurn]);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
           ? Effect.succeed(false)
@@ -2218,11 +2222,7 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(
-                entry.supersededByPrivateTurn === undefined
-                  ? entry.attachedThreadIds
-                  : new Set([...entry.attachedThreadIds, ...entry.supersededByPrivateTurn]),
-              );
+            : yield* hasListeningAgentServerFor(processThreadIds(entry));
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
@@ -5280,11 +5280,33 @@ export const layerWithOptions = (
             const entry = (yield* Ref.get(sessions)).get(sessionKey(effectiveSessionId));
             if (entry === undefined || !entry.supportsMultipleProviderThreads) return [];
             return yield* Effect.filter(
-              [...entry.attachedThreadIds].filter((threadId) => threadId !== input.threadId),
-              (threadId) =>
+              [...processThreadIds(entry)].filter((threadId) => threadId !== input.threadId),
+              (threadId) => {
+                // A private turn moved the conversation, but its old process can still own commands.
+                if (!entry.attachedThreadIds.has(threadId)) {
+                  return Effect.gen(function* () {
+                    const { providerThreads } = yield* projectionStore.getThreadRecords(threadId, [
+                      "providerThreads",
+                    ]);
+                    for (const thread of providerThreads) {
+                      if (
+                        thread.providerSessionId === effectiveSessionId &&
+                        (thread.pendingBackgroundTasks?.length ?? 0) > 0
+                      )
+                        return true;
+                      // The projection can already point at the replacement session.
+                      if (
+                        entry.runtime.hasPendingBackgroundWorkForThread &&
+                        (yield* entry.runtime.hasPendingBackgroundWorkForThread(thread))
+                      )
+                        return true;
+                    }
+                    return yield* hasListeningAgentServerFor(new Set([threadId]));
+                  }).pipe(Effect.orElseSucceed(() => true));
+                }
                 // Runs, not the shell's activeRunId: the shell omits silent runs such as idle
                 // compaction. Background work outlives its run and still needs the process.
-                Effect.zipWith(
+                return Effect.zipWith(
                   projectionStore.getThreadRecords(threadId, ["runs"]),
                   projectionStore.getThreadShell(threadId),
                   ({ runs }, shell) =>
@@ -5293,7 +5315,8 @@ export const layerWithOptions = (
                 ).pipe(
                   // An unreadable thread may still be working; never kill it unseen.
                   Effect.orElseSucceed(() => true),
-                ),
+                );
+              },
             );
           },
         ),
@@ -5392,7 +5415,7 @@ export const layerWithOptions = (
                 ? mcpGateway.value.revokeCredential(credential)
                 : Effect.void;
             };
-            const detachResult = yield* Ref.modify(sessions, (current) => {
+            const removeAttachment = Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
                 return [
@@ -5456,6 +5479,27 @@ export const layerWithOptions = (
                 }),
                 updated,
               ] as const;
+            });
+            const detachResult = yield* Effect.acquireRelease(removeAttachment, (result) => {
+              if (Option.isNone(result) || !result.value.entry.supportsMultipleProviderThreads)
+                return Effect.void;
+              const detached = result.value.entry;
+              const attachment = {
+                providerSessionId: effectiveSessionId,
+                threadId: input.threadId,
+              };
+              return threadAttachment.withLock(
+                threadAttachmentKey(attachment),
+                Effect.gen(function* () {
+                  const live = (yield* Ref.get(sessions)).get(key);
+                  if (
+                    live?.runtime === detached.runtime &&
+                    !live.attachedThreadIds.has(input.threadId)
+                  ) {
+                    yield* detachBrokerThread(attachment);
+                  }
+                }),
+              );
             }).pipe(Effect.tap(revokeDetached), Effect.uninterruptible);
             if (Option.isSome(detachResult)) {
               yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
@@ -5483,22 +5527,6 @@ export const layerWithOptions = (
               return;
             }
             if (detached.supportsMultipleProviderThreads) {
-              const attachment = {
-                providerSessionId: effectiveSessionId,
-                threadId: input.threadId,
-              };
-              const syncBroker = threadAttachment.withLock(
-                threadAttachmentKey(attachment),
-                Effect.gen(function* () {
-                  const live = (yield* Ref.get(sessions)).get(key);
-                  if (
-                    live?.runtime === detached.runtime &&
-                    !live.attachedThreadIds.has(input.threadId)
-                  ) {
-                    yield* detachBrokerThread(attachment);
-                  }
-                }),
-              );
               yield* unloadUnattachedProviderThreads({
                 providerSessionId: effectiveSessionId,
                 threadId: input.threadId,
@@ -5508,12 +5536,13 @@ export const layerWithOptions = (
                   (providerThread) => providerThread.id !== handoff?.id,
                 ),
                 keepWithPendingWork: handoff !== undefined,
-              }).pipe(Effect.ensuring(syncBroker));
+              });
             }
             yield* scheduleIdleRelease(effectiveSessionId);
           },
           (effect, input) =>
             effect.pipe(
+              Effect.scoped,
               Effect.catchCause((cause) =>
                 Effect.fail(
                   new ProviderSessionReleaseError({
