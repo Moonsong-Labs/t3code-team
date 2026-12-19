@@ -111,8 +111,16 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const entry = (version: string) =>
           path.join(baseDir, "runtime/team-versions", version, "t3");
         const upstream = path.join(baseDir, "runtime/versions/0.1.0/t3");
+        const fixedLauncher = path.join(baseDir, "runtime/team-launcher/t3");
+        const upstreamLauncher = path.join(baseDir, "runtime/launcher/t3");
         const installed = entry("0.1.0");
-        for (const executable of [installed, entry(packageJson.version), upstream]) {
+        for (const executable of [
+          installed,
+          entry(packageJson.version),
+          upstream,
+          fixedLauncher,
+          upstreamLauncher,
+        ]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
@@ -135,7 +143,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           ),
         );
 
-        yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
+        const uninstall = Command.runWith(uninstallCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--yes",
@@ -148,9 +156,20 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
         );
 
+        yield* uninstall;
+        assert.isFalse(yield* fs.exists(fixedLauncher));
+        assert.isTrue(yield* fs.exists(upstreamLauncher));
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime/team-versions")));
         assert.isTrue(yield* fs.exists(upstream));
         assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
+
+        // A fixed upstream launcher can outlive all its downloaded versions.
+        yield* fs.remove(path.join(baseDir, "runtime/versions"), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(fixedLauncher), { recursive: true });
+        yield* fs.writeFileString(fixedLauncher, "");
+        yield* uninstall;
+        assert.isFalse(yield* fs.exists(fixedLauncher));
+        assert.isTrue(yield* fs.exists(upstreamLauncher));
       }),
   );
 });
