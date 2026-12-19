@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
 
@@ -117,8 +118,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = secretStore.directory;
-      assert.equal(typeof directory, "string");
-      if (typeof directory !== "string") return;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
       yield* fileSystem.remove(directory, { recursive: true });
 
       const value = new TextEncoder().encode("local-pat");
@@ -137,11 +137,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       const secretStore = yield* ServerSecretStore.ServerSecretStore;
       const value = new TextEncoder().encode("local-pat");
 
-      const result = yield* Effect.result(secretStore.set("local-team-github-share-team", value));
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = secretStore.directory;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
+      const key = "local-team-github-share-team";
+      const previous = new TextEncoder().encode("previous-pat");
+      yield* fileSystem.writeFile(path.join(directory, `${key}.bin`), previous, { mode: 0o600 });
+
+      const result = yield* Effect.result(secretStore.set(key, value));
       assert.equal(result._tag, expected);
       assert.deepEqual(
-        yield* secretStore.get("local-team-github-share-team"),
-        expected === "Success" ? Option.some(value) : Option.none(),
+        yield* secretStore.get(key),
+        Option.some(expected === "Success" ? value : previous),
       );
     }).pipe(
       Effect.provide(Layer.provide(layerServerSecretStore(), layerSecretFileModeFallback(mode))),

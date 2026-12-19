@@ -17607,13 +17607,13 @@ const make = Effect.gen(function* () {
     sessionId: AuthSessionId,
     teamId: string,
   ) {
-    const caller = (yield* logAndMapInternalError("localShareStore")(
-      sessionStore.listActive(),
-    )).find((session) => session.sessionId === sessionId);
+    const caller = (yield* sessionStore.listActive().pipe(Effect.mapError(toInternalError))).find(
+      (session) => session.sessionId === sessionId,
+    );
     if (
       caller?.subject !== "desktop-bootstrap" ||
       Option.getOrUndefined(serverConfigOption)?.mode !== "desktop" ||
-      Option.isSome(yield* logAndMapInternalError("localShareStore")(repository.getWorkspace())) ||
+      Option.isSome(yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError))) ||
       Option.isNone(secretStoreOption)
     ) {
       return yield* new TeamOperationError({
@@ -17634,10 +17634,10 @@ const make = Effect.gen(function* () {
     teamId: string,
   ) {
     const { secrets, key } = yield* localShareStore(sessionId, teamId);
-    const stored = yield* logAndMapInternalError("readLocalGitHubShare")(secrets.get(key));
+    const stored = yield* secrets.get(key).pipe(Effect.mapError(toInternalError));
     if (Option.isNone(stored)) return null;
-    return yield* logAndMapInternalError("readLocalGitHubShare")(
-      decodeLocalGitHubShare(new TextDecoder().decode(stored.value)),
+    return yield* decodeLocalGitHubShare(new TextDecoder().decode(stored.value)).pipe(
+      Effect.mapError(toInternalError),
     );
   });
   const saveLocalGitHubShare = Effect.fn("TeamService.saveLocalGitHubShare")(function* (
@@ -17646,19 +17646,21 @@ const make = Effect.gen(function* () {
     credential: TeamConnectMyGitHubInput,
   ) {
     const { secrets, key } = yield* localShareStore(sessionId, teamId);
-    const encoded = yield* logAndMapInternalError("saveLocalGitHubShare")(
-      encodeLocalGitHubShare(credential),
-    );
-    yield* logAndMapInternalError("saveLocalGitHubShare")(
-      secrets.set(key, new TextEncoder().encode(encoded)),
-    );
+    yield* secrets
+      .set(
+        key,
+        new TextEncoder().encode(
+          yield* encodeLocalGitHubShare(credential).pipe(Effect.mapError(toInternalError)),
+        ),
+      )
+      .pipe(Effect.mapError(toInternalError));
   });
   const clearLocalGitHubShare = Effect.fn("TeamService.clearLocalGitHubShare")(function* (
     sessionId: AuthSessionId,
     teamId: string,
   ) {
     const { secrets, key } = yield* localShareStore(sessionId, teamId);
-    yield* logAndMapInternalError("clearLocalGitHubShare")(secrets.remove(key));
+    yield* secrets.remove(key).pipe(Effect.mapError(toInternalError));
   });
 
   const memberSocketConnected = (sessionId: AuthSessionId) =>
