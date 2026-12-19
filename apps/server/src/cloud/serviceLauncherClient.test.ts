@@ -290,7 +290,7 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       const home = path.join(root, "home");
       const alias = path.join(root, "alias");
       const exe = (dir: string, version: string) =>
-        path.join(dir, "runtime", "versions", version, "t3.exe");
+        path.join(dir, "runtime", "team-versions", version, "t3.exe");
       for (const version of ["1.0.0", "2.0.0"]) {
         const file = exe(home, version);
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });

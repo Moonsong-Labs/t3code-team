@@ -761,6 +761,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly actingMemberId?: TeamMemberId | null;
   /** Recycles the warm provider session after a mid-turn team OAuth lease refresh. */
   readonly recycleSession?: () => Effect.Effect<void>;
+  readonly closeTurnSecrets?: Effect.Effect<void>;
   readonly onTurnClosed?: Effect.Effect<void>;
 }
 
@@ -1357,6 +1358,7 @@ export const layer: Layer.Layer<
           ),
         );
         if (responseStreamingMode === null) {
+          if (input.onTurnClosed) yield* input.onTurnClosed;
           if (Option.isSome(teamGitHubBrokerOption)) {
             yield* teamGitHubBrokerOption.value
               .revokeTurnLease({
@@ -1475,6 +1477,8 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
+          // A background command can keep the event consumer alive across later turns.
+          if (input.closeTurnSecrets) yield* input.closeTurnSecrets;
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(

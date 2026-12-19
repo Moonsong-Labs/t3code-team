@@ -3866,6 +3866,7 @@ export const layer: Layer.Layer<
           (flags) => flags.homeWidgets,
         );
       let onTurnClosed = onRunnerTurnClosed;
+      let closeTurnSecrets: Effect.Effect<void> | undefined;
       let resolvePaste: Effect.Effect<(text: string) => string, SecretRequestError> | undefined;
       if (
         isTeamConfigured &&
@@ -3874,9 +3875,8 @@ export const layer: Layer.Layer<
         Option.isSome(teamGitHubBrokerOption)
       ) {
         const scope = yield* Scope.make();
-        onTurnClosed = Scope.close(scope, Exit.void).pipe(
-          Effect.ensuring(onRunnerTurnClosed ?? Effect.void),
-        );
+        closeTurnSecrets = Scope.close(scope, Exit.void);
+        onTurnClosed = closeTurnSecrets.pipe(Effect.ensuring(onRunnerTurnClosed ?? Effect.void));
         setRunnerTurnCleanup(onTurnClosed);
         const turn = { memberId: actingMemberId, threadId: projection.thread.id, runId: run.id };
         yield* teamPastes.value
@@ -4337,6 +4337,7 @@ export const layer: Layer.Layer<
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
               ...(actingMemberId === undefined ? {} : { actingMemberId }),
+              ...(closeTurnSecrets === undefined ? {} : { closeTurnSecrets }),
               ...(onTurnClosed === undefined ? {} : { onTurnClosed }),
               recycleSession: () =>
                 providerSessions

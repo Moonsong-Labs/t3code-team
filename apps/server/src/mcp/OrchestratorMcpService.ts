@@ -3145,16 +3145,15 @@ const make = Effect.gen(function* () {
             "Secret files require an isolated member turn on the Team server.",
           );
         }
-        const turnDirectory = yield* teamPastes.value
-          .directoryFor({ memberId, threadId, runId: run.id })
-          .pipe(
-            Effect.mapError(() =>
-              failure(
-                "capability_denied",
-                "This turn cannot receive a private file. Secure the key in the composer for a new turn.",
-              ),
+        const turnDirectory = teamPastes.value.directoryFor({ memberId, threadId, runId: run.id });
+        yield* turnDirectory.pipe(
+          Effect.mapError(() =>
+            failure(
+              "capability_denied",
+              "This turn cannot receive a private file. Secure the key in the composer for a new turn.",
             ),
-          );
+          ),
+        );
         return { turnDirectory };
       });
       // A secret the user already pasted needs no card: it goes straight to a file.
@@ -3178,7 +3177,7 @@ const make = Effect.gen(function* () {
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
         return { status: "saved" as const, file };
       }
-      if (delivery === "file") yield* fileOptions;
+      const destination = delivery === "file" ? yield* fileOptions : {};
       const runId = run.id;
       const nodeId = run.rootNodeId;
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
@@ -3312,7 +3311,7 @@ const make = Effect.gen(function* () {
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests
-          .saveToFile({ threadId, turnItemId, ...(yield* fileOptions) })
+          .saveToFile({ threadId, turnItemId, ...destination })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         return { status, ...saved };
       }

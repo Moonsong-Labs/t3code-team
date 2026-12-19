@@ -18,6 +18,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   SecretRef,
+  SecretRequestError,
   TeamMemberId,
   ThreadId,
   TurnItemId,
@@ -668,6 +669,30 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("a Team file answer is discarded if its turn loses the private directory", () =>
+  withService(
+    ({ service, storedValues }) =>
+      Effect.gen(function* () {
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "save", secret: "temporary" },
+        });
+        assert.isNotEmpty(yield* storedValues);
+        const failure = yield* Effect.flip(
+          service.saveToFile({
+            threadId,
+            turnItemId,
+            turnDirectory: Effect.fail(new SecretRequestError({ reason: "ref_unavailable" })),
+          }),
+        );
+        assert.equal(failure.reason, "ref_unavailable");
+        assert.deepEqual(yield* storedValues, []);
+      }),
+    { delivery: "file" },
+  ),
 );
 
 it.effect("a fields request keeps each value apart and delivers one file per field", () =>

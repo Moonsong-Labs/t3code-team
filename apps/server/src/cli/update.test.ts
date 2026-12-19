@@ -373,11 +373,11 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
         const physicalHome = path.join(root, "physical");
         const linkedHome = path.join(root, "linked");
-        const physicalVersions = path.join(physicalHome, "runtime", "versions");
+        const physicalVersions = path.join(physicalHome, "runtime", "team-versions");
         yield* fs.makeDirectory(path.join(physicalVersions, "1.0.0"), { recursive: true });
         yield* fs.writeFileString(path.join(physicalVersions, "1.0.0", "t3.exe"), "");
         yield* fs.symlink(physicalHome, linkedHome);
-        const launchedAs = path.join(linkedHome, "runtime", "versions", "1.0.0", "t3.exe");
+        const launchedAs = path.join(linkedHome, "runtime", "team-versions", "1.0.0", "t3.exe");
         const targetEntryPath = path.join(physicalVersions, "2.0.0", "t3.exe");
         const shim = path.join(root, "bin", "t3.cmd");
         yield* fs.makeDirectory(path.dirname(shim), { recursive: true });

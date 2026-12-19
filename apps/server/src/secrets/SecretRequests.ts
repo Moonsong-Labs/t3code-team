@@ -88,7 +88,7 @@ export class SecretRequests extends Context.Service<
     }) => Effect.Effect<string, SecretRequestError>;
     /** Moves a saved `file` request's values to owner-only files, one per field. */
     readonly saveToFile: (input: {
-      readonly turnDirectory?: string;
+      readonly turnDirectory?: Effect.Effect<string, SecretRequestError>;
       readonly threadId: ThreadId;
       readonly turnItemId: string;
     }) => Effect.Effect<
@@ -97,7 +97,7 @@ export class SecretRequests extends Context.Service<
     >;
     /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
     readonly savePasted: (input: {
-      readonly turnDirectory?: string;
+      readonly turnDirectory?: Effect.Effect<string, SecretRequestError>;
       readonly threadId: ThreadId;
       /** The provider session's namespace, so two sessions' keys never share a file. */
       readonly requestNamespace: string;
@@ -367,29 +367,30 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new SecretRequestError({ reason: "not_a_file_request" });
     }
-    const destination = input.turnDirectory ?? filesDir;
-    if (destination === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
-    const projectId = records.thread.projectId;
-    const deliver = Effect.fn("SecretRequests.deliverFile")(function* (field: FieldName) {
-      const ref = yield* refFor(input.threadId, item.id, field);
-      const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
-      // One use: the file counts as delivered only once the stored copy is gone. A retry with the
-      // same clientRequestId gets the file the first call wrote and finishes that removal.
-      const removeStored = removeLogged(storeName(ref)).pipe(
-        Effect.flatMap((removed) =>
-          removed ? Effect.succeed(file) : new SecretRequestError({ reason: "consume_failed" }),
-        ),
-      );
-      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+    const writeFiles = Effect.gen(function* () {
+      const destination = input.turnDirectory ? yield* input.turnDirectory : filesDir;
+      if (destination === undefined)
+        return yield* new SecretRequestError({ reason: "store_failed" });
+      const projectId = records.thread.projectId;
+      const deliver = Effect.fn("SecretRequests.deliverFile")(function* (field: FieldName) {
+        const ref = yield* refFor(input.threadId, item.id, field);
+        const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
+        // One use: the file counts as delivered only once the stored copy is gone. A retry with the
+        // same clientRequestId gets the file the first call wrote and finishes that removal.
+        const removeStored = removeLogged(storeName(ref)).pipe(
+          Effect.flatMap((removed) =>
+            removed ? Effect.succeed(file) : new SecretRequestError({ reason: "consume_failed" }),
+          ),
+        );
+        if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+          return yield* removeStored;
+        }
+        // The stored value goes only after the file is complete, so a failed write can retry.
+        const value = yield* readRef({ ref, projectId });
+        yield* writeSecretFile(destination, file, value, input.turnDirectory !== undefined);
         return yield* removeStored;
-      }
-      // The stored value goes only after the file is complete, so a failed write can retry.
-      const value = yield* readRef({ ref, projectId });
-      yield* writeSecretFile(destination, file, value, input.turnDirectory !== undefined);
-      return yield* removeStored;
-    });
-    const { fields } = item;
-    return yield* Effect.gen(function* () {
+      });
+      const { fields } = item;
       if (fields === undefined) return { file: yield* deliver(undefined) };
       const files: Record<string, string> = {};
       for (const field of fields) {
@@ -403,13 +404,20 @@ const make = Effect.gen(function* () {
         if (file !== undefined) files[field.name] = file;
       }
       return { files };
-    }).pipe(consumeLock.withPermits(1));
+    });
+    // The session may have lost its private directory while the card was open.
+    return yield* writeFiles.pipe(
+      Effect.onError(() =>
+        input.turnDirectory ? removeAnswered(input.threadId, item) : Effect.void,
+      ),
+      consumeLock.withPermits(1),
+    );
   });
 
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
     "SecretRequests.savePasted",
   )(function* (input) {
-    const destination = input.turnDirectory ?? filesDir;
+    const destination = input.turnDirectory ? yield* input.turnDirectory : filesDir;
     if (destination === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const ref = yield* refFor(
       input.threadId,
