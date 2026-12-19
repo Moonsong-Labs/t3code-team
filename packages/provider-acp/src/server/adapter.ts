@@ -3212,6 +3212,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
+        // Keep the requested selection for reuse checks and the resolved model for the running turn.
+        const configuredModel = yield* Ref.make<string | undefined>(undefined);
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
@@ -10962,6 +10964,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* recordAppliedModel(requestedModel);
             return true;
           });
+          let appliedModel: string | undefined;
           let modelPending = false;
           if (flavor.applyModelSelection !== undefined) {
             const applied = yield* flavor
@@ -10971,6 +10974,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 modelSelection,
               })
               .pipe(Effect.mapError(rejectedModel));
+            appliedModel = applied;
             if (applied !== undefined) yield* recordAppliedModel(applied);
           } else if (requestedModel.length > 0 && !(yield* applyCatalogModel())) {
             // The catalog can follow another picked option (a provider switch), so retry the
@@ -11184,6 +11188,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           }
           yield* validateModelSelection(modelSelection);
+          yield* Ref.set(
+            configuredModel,
+            appliedModel ??
+              (requestedModel === "default" || requestedModel === "auto" || !requestedModel
+                ? (findModelConfigOption(effectiveConfigOptions)?.currentValue ??
+                  startResult.sessionSetupResult.models?.currentModelId)
+                : requestedModel),
+          );
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
@@ -12308,6 +12320,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const resolvePromptParts = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           sessionId: string,
+          model: string,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
           const toolExposure = mcpToolExposureMode(flavor.deferMcpTools);
@@ -12361,7 +12374,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
             harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
+            model,
             runtimePolicy: turnInput.runtimePolicy,
             pullRequestLinking:
               sessionSetup === null ||
@@ -12904,9 +12917,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return wasRequested;
               }),
             );
+            const model = yield* Ref.get(configuredModel);
             const promptParts = isContinuationTurn
               ? null
-              : yield* resolvePromptParts(turnInput, requestedSessionId);
+              : yield* resolvePromptParts(
+                  turnInput,
+                  requestedSessionId,
+                  model ?? turnInput.modelSelection.model,
+                );
             if (!isContinuationTurn) {
               const freshlyResumed = yield* Ref.modify(
                 resumedSessionAwaitingFirstPrompt,
@@ -13065,7 +13083,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               type: "provider_turn.updated",
               driver,
               threadId: turnInput.threadId,
-              providerTurn: runningTurn,
+              providerTurn:
+                model && model !== turnInput.modelSelection.model
+                  ? { ...runningTurn, model }
+                  : runningTurn,
             });
             // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
             const goalCommand =

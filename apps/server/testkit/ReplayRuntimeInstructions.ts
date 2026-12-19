@@ -147,6 +147,24 @@ export function materializeReplayTranscriptRuntimeInstructions(
           }
           return entry;
         }
+        if (
+          (runtime.driver === "acpRegistry" || runtime.driver === "fx") &&
+          (runtime.model === "default" || runtime.model === "auto") &&
+          frame?.kind === "response" &&
+          frame.method === "session/new" &&
+          isRecord(frame.result)
+        ) {
+          const { configOptions, models, sessionId } = frame.result;
+          const option = Array.isArray(configOptions)
+            ? configOptions.find((entry: unknown) => isRecord(entry) && entry.id === "model")
+            : undefined;
+          const model = isRecord(option)
+            ? option.currentValue
+            : isRecord(models)
+              ? models.currentModelId
+              : undefined;
+          if (typeof model === "string") sessionModels.set(sessionId, model);
+        }
         if (frame?.kind === "response" && frame.method === "session/prompt" && pendingPrompt) {
           const stopReason = isRecord(frame.result) ? frame.result.stopReason : undefined;
           const delivered =

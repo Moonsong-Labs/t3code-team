@@ -46,7 +46,8 @@ export function githubBody(body: string, model: string | undefined): string {
         if (inPre) return line;
         if (!marker) {
           const slug = /^[\p{L}\p{N}._:@/+[\]-]+(?: [\p{Lu}\p{N}][\p{L}\p{N}._:@/+[\]-]*)*$/u;
-          return fence || (previous !== name && !slug.test(previous)) ? line : "";
+          const prior = previous.trim();
+          return fence || (prior !== name && !slug.test(prior)) ? line : "";
         }
         if (!fence) {
           if (marker.startsWith("~") || !rest.includes("`")) fence = marker;

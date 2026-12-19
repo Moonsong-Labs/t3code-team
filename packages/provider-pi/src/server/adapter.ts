@@ -4553,6 +4553,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ? {}
                 : { nativeThreadRef: state.providerThread.nativeThreadRef }),
               ordinal: turnInput.providerTurnOrdinal,
+              ...(turnInput.modelSelection.model === PI_INHERIT_MODEL_SLUG && baselineModel !== null
+                ? { model: `${baselineModel.provider}/${baselineModel.modelId}` }
+                : {}),
               status: "running",
               startedAt,
               completedAt: null,
