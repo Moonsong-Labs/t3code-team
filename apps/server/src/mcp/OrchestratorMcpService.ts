@@ -182,6 +182,8 @@ import {
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import { TeamPastedSecrets } from "../team/TeamPastedSecrets.ts";
+import { makeTeamExecutionProtection } from "../team/teamExecutionProtection.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -1728,6 +1730,8 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  const teamPastes = yield* Effect.serviceOption(TeamPastedSecrets);
+  const isProtectedExecution = yield* makeTeamExecutionProtection();
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3131,6 +3135,28 @@ const make = Effect.gen(function* () {
         );
       }
       const delivery = input.fields === undefined ? input.delivery : "file";
+      const fileOptions = Effect.gen(function* () {
+        const memberId = threadScope.thread.actingMemberId;
+        if (!memberId && !threadScope.thread.teamAutomation && !(yield* isProtectedExecution()))
+          return {};
+        if (!memberId || threadScope.thread.teamAutomation || Option.isNone(teamPastes)) {
+          return yield* failure(
+            "capability_denied",
+            "Secret files require an isolated member turn on the Team server.",
+          );
+        }
+        const turnDirectory = yield* teamPastes.value
+          .directoryFor({ memberId, threadId, runId: run.id })
+          .pipe(
+            Effect.mapError(() =>
+              failure(
+                "capability_denied",
+                "This turn cannot receive a private file. Secure the key in the composer for a new turn.",
+              ),
+            ),
+          );
+        return { turnDirectory };
+      });
       // A secret the user already pasted needs no card: it goes straight to a file.
       if (input.value !== undefined) {
         if (input.delivery === "secretRef") {
@@ -3141,6 +3167,7 @@ const make = Effect.gen(function* () {
         }
         const file = yield* secretRequests
           .savePasted({
+            ...(yield* fileOptions),
             threadId,
             requestNamespace: scope.requestNamespace,
             requestKey: yield* requestKey(input.clientRequestId),
@@ -3151,6 +3178,7 @@ const make = Effect.gen(function* () {
         yield* Metrics.increment(Metrics.secretRequestsTotal, { status: "saved_pasted" });
         return { status: "saved" as const, file };
       }
+      if (delivery === "file") yield* fileOptions;
       const runId = run.id;
       const nodeId = run.rootNodeId;
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
@@ -3284,7 +3312,7 @@ const make = Effect.gen(function* () {
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests
-          .saveToFile({ threadId, turnItemId })
+          .saveToFile({ threadId, turnItemId, ...(yield* fileOptions) })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         return { status, ...saved };
       }

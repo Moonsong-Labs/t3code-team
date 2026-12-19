@@ -246,7 +246,11 @@ function PendingSecretRequestForm(props: {
   };
 
   const reason = secretRequestReasonParts(item);
-  const privacyNote = secretRequestPrivacyNote(item, messages);
+  const teamConfigured = useAtomValue(
+    serverEnvironment.configValueAtom(props.environmentId),
+    (config) => config?.environment.teamConfigured === true,
+  );
+  const privacyNote = secretRequestPrivacyNote(item, messages, teamConfigured);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -307,7 +311,9 @@ function PendingSecretRequestForm(props: {
           >
             <span className="flex min-h-6 cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground hover:text-foreground">
               <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-              <span className="truncate">{secretRequestPrivacyLabel(item, messages)}</span>
+              <span className="truncate">
+                {secretRequestPrivacyLabel(item, messages, teamConfigured)}
+              </span>
             </span>
           </PopoverTrigger>
           <PopoverPopup

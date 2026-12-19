@@ -47,6 +47,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1176,6 +1177,27 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         { action: "accept", content: {} },
       ]);
 
+      const alice = { teamApprovalMemberId: "alice", runtimePolicy: { teamProtected: true } };
+      const grant = yield* second.thread.startTurn("Delegate as Alice.", alice);
+      const grantRequest = yield* grant.awaitRequest();
+      yield* grant.respond({ requestId: grantRequest.id, decision: "acceptAlways" });
+      yield* grant.awaitTerminal();
+      const savedAlice = { ...saved, teamMemberId: "alice" };
+      assert.deepEqual((yield* serverSettings.getSettings).codexMcpToolApprovals, [
+        saved,
+        savedAlice,
+      ]);
+      const bob = yield* second.thread.startTurn("Delegate as Bob.", {
+        ...alice,
+        teamApprovalMemberId: "bob",
+      });
+      const bobRequest = yield* bob.awaitRequest();
+      yield* bob.respond({ requestId: bobRequest.id, decision: "cancel" });
+      yield* bob.awaitTerminal();
+      yield* second.thread.turn("Delegate again as Alice.", alice);
+      assert.deepEqual(responses.at(-1), { action: "accept", content: {} });
+      yield* serverSettings.updateSettings({ revokeCodexMcpToolApprovals: [savedAlice] });
+
       toolName = "t3_thread_wait";
       const otherTool = yield* second.thread.startTurn("Wait for a thread.");
       const waitRequest = yield* otherTool.awaitRequest();
@@ -1726,6 +1748,21 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("never forwards host forge tokens to a Team Codex shell", () =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({
+        runtimePolicy: {
+          teamProtected: true,
+          environment: { GH_TOKEN: Redacted.make("host-token") },
+        },
+      });
+      const startParams = controller.requests().find((request) => request.method === "thread/start")
+        ?.params as { readonly config?: Record<string, unknown> };
+      assert.isDefined(startParams?.config?.[T3_THREAD_ENV_KEY]);
+      assert.isUndefined(startParams.config?.["shell_environment_policy.set.GH_TOKEN"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

@@ -195,6 +195,7 @@ import {
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import { hasTeamPastedSecret } from "../team/TeamPastedSecrets.ts";
 import * as TeamService from "../team/TeamService.ts";
 import {
   decideGuestMessageSend,
@@ -8874,7 +8875,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const output = outputSchema === undefined ? {} : { outputSchema };
     if (
-      (freshContext || command.outputSchema !== undefined) &&
+      (freshContext || command.outputSchema !== undefined || hasTeamPastedSecret(command.text)) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       dispatchMode = { type: "queue_after_active" };
@@ -9034,6 +9035,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.notification.source.pullRequest !== undefined));
     if (
       !freshContext &&
+      !hasTeamPastedSecret(command.text) &&
       // A steer follow-up was declined by the active turn; steering it again loses it.
       command.steerFollowUpOfRunId === undefined &&
       // Steering refuses a command, so a notice that reads like one stays queued.
@@ -13292,7 +13294,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         approvalTurnItem.options?.some(
           (option) => option.decision === "acceptAlways" && option.scope === "project",
         ) &&
-        !(yield* CanRememberProjectApproval)
+        !(yield* (yield* CanRememberProjectApproval)(command.threadId, context.node?.runId ?? null))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -13824,6 +13826,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Queued run ${queuedRun.id} is missing message or execution state.`,
+      });
+    }
+    if (hasTeamPastedSecret(queuedMessage.text)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "A secured Team key needs its own turn.",
       });
     }
     if (

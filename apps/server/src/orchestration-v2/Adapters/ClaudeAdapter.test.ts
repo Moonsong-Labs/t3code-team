@@ -2174,13 +2174,14 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           readonly environment?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
           readonly browserAccess?: boolean;
+          readonly teamProtected?: boolean;
         }) =>
           Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness({
                 environment: opts?.environment ?? sharedEnv,
                 settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: opts?.launchArgs ?? "" },
-                runtimePolicy: { cwd },
+                runtimePolicy: { cwd, teamProtected: opts?.teamProtected ?? false },
               }).pipe(
                 Effect.provideService(HostProcess.HomeDirectory, home),
                 Effect.provideService(HostProcess.Platform, "linux"),
@@ -2215,6 +2216,14 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+        const isolated = yield* opened({
+          teamProtected: true,
+          environment: { CLAUDE_CODE_ENABLE_CFC: "1", Claude_Code_Enable_Cfc: "1" },
+          launchArgs: "--chrome",
+        });
+        assert.equal(isolated.env?.CLAUDE_CODE_ENABLE_CFC, "0");
+        assert.isUndefined(isolated.env?.Claude_Code_Enable_Cfc);
+        assert.isNull(isolated.extraArgs["no-chrome"]);
         assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
         const optedOut = yield* opened({ launchArgs: "--no-chrome" });
         assert.isUndefined(optedOut.env?.CLAUDE_CODE_ENABLE_CFC);

@@ -74,7 +74,10 @@ function answerValues(
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
-    readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly answer: (
+      input: SecretRequestAnswerInput,
+      ownsTurn?: (threadId: ThreadId, runId: string) => Effect.Effect<boolean>,
+    ) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -85,6 +88,7 @@ export class SecretRequests extends Context.Service<
     }) => Effect.Effect<string, SecretRequestError>;
     /** Moves a saved `file` request's values to owner-only files, one per field. */
     readonly saveToFile: (input: {
+      readonly turnDirectory?: string;
       readonly threadId: ThreadId;
       readonly turnItemId: string;
     }) => Effect.Effect<
@@ -93,6 +97,7 @@ export class SecretRequests extends Context.Service<
     >;
     /** Writes a secret the user pasted in chat to an owner-only file and returns its path. */
     readonly savePasted: (input: {
+      readonly turnDirectory?: string;
       readonly threadId: ThreadId;
       /** The provider session's namespace, so two sessions' keys never share a file. */
       readonly requestNamespace: string;
@@ -158,6 +163,7 @@ const make = Effect.gen(function* () {
   const answerLock = yield* Semaphore.make(1);
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
     input,
+    ownsTurn,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
@@ -171,6 +177,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
     const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
     if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) {
+      return yield* new SecretRequestError({ reason: "not_found" });
+    }
+    if (item.delivery === "file" && ownsTurn && !(yield* ownsTurn(input.threadId, item.runId))) {
       return yield* new SecretRequestError({ reason: "not_found" });
     }
     if (item.secretStatus !== "pending") {
@@ -318,10 +327,15 @@ const make = Effect.gen(function* () {
     return value;
   });
 
-  const writeSecretFile = (dir: string, file: string, value: string) => {
+  const writeSecretFile = (dir: string, file: string, value: string, scoped: boolean) => {
     const partial = `${file}.partial`;
-    return fileSystem.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(
-      Effect.andThen(fileSystem.chmod(dir, 0o700)),
+    // A turn may have closed during delivery. Never recreate its deleted directory.
+    const ensureDir = scoped
+      ? Effect.void
+      : fileSystem
+          .makeDirectory(dir, { recursive: true, mode: 0o700 })
+          .pipe(Effect.andThen(fileSystem.chmod(dir, 0o700)));
+    return ensureDir.pipe(
       Effect.andThen(fileSystem.remove(partial, { force: true })),
       // `wx` never follows or replaces an existing path.
       Effect.andThen(
@@ -353,11 +367,12 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new SecretRequestError({ reason: "not_a_file_request" });
     }
-    if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
+    const destination = input.turnDirectory ?? filesDir;
+    if (destination === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const projectId = records.thread.projectId;
     const deliver = Effect.fn("SecretRequests.deliverFile")(function* (field: FieldName) {
       const ref = yield* refFor(input.threadId, item.id, field);
-      const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));
+      const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
       // One use: the file counts as delivered only once the stored copy is gone. A retry with the
       // same clientRequestId gets the file the first call wrote and finishes that removal.
       const removeStored = removeLogged(storeName(ref)).pipe(
@@ -370,7 +385,7 @@ const make = Effect.gen(function* () {
       }
       // The stored value goes only after the file is complete, so a failed write can retry.
       const value = yield* readRef({ ref, projectId });
-      yield* writeSecretFile(filesDir, file, value);
+      yield* writeSecretFile(destination, file, value, input.turnDirectory !== undefined);
       return yield* removeStored;
     });
     const { fields } = item;
@@ -394,17 +409,18 @@ const make = Effect.gen(function* () {
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
     "SecretRequests.savePasted",
   )(function* (input) {
-    if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
+    const destination = input.turnDirectory ?? filesDir;
+    if (destination === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const ref = yield* refFor(
       input.threadId,
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,
     );
-    const file = path.join(filesDir, ref.slice(SECRET_REF_PREFIX.length));
+    const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
-      yield* writeSecretFile(filesDir, file, input.value);
+      yield* writeSecretFile(destination, file, input.value, input.turnDirectory !== undefined);
       return file;
     }).pipe(consumeLock.withPermits(1));
   });

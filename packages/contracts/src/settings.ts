@@ -1485,6 +1485,7 @@ export const CloudSpeechCredentials = Schema.Struct({
 });
 
 export const CodexMcpToolApproval = Schema.Struct({
+  teamMemberId: Schema.optionalKey(TrimmedNonEmptyString),
   projectId: ProjectId,
   instanceId: ProviderInstanceId,
   server: Schema.Literals(["t3-code", "t3-code-direct"]),
@@ -1493,7 +1494,13 @@ export const CodexMcpToolApproval = Schema.Struct({
 export type CodexMcpToolApproval = typeof CodexMcpToolApproval.Type;
 
 export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string {
-  return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
+  return JSON.stringify([
+    approval.projectId,
+    approval.instanceId,
+    approval.server,
+    approval.tool,
+    approval.teamMemberId,
+  ]);
 }
 
 export const ServerSettings = Schema.Struct({

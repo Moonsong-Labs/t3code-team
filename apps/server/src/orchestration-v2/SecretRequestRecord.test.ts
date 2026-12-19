@@ -500,3 +500,37 @@ it.effect(
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
     }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "a secured Team key waits for a new turn even through direct steer and promotion commands",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, runId } = yield* seedRunningTurn("team-secured-steer", true);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("key-steer"),
+        threadId,
+        messageId: MessageId.make("message:key-steer"),
+        text: "Use /t3-team/secrets/files/" + "a".repeat(32),
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "queued",
+      )!;
+      assert.isDefined(queued);
+      const rejected = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("key-promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: runId,
+        }),
+      );
+      assert.include(String(rejected.cause), "needs its own turn");
+    }).pipe(Effect.provide(layerTest)),
+);

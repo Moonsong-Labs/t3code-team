@@ -195,6 +195,7 @@ export interface OpenHarnessOptions {
 }
 
 export interface StartTurnOptions {
+  readonly teamApprovalMemberId?: string | null;
   readonly runId?: RunId;
   readonly attemptId?: RunAttemptId;
   readonly rootNodeId?: NodeId;
@@ -756,6 +757,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           }),
           modelSelection: turnModel,
           runtimePolicy: turnPolicy,
+          ...(turnOptions.teamApprovalMemberId === undefined
+            ? {}
+            : { teamApprovalMemberId: turnOptions.teamApprovalMemberId }),
           ...(turnOptions.appContext === undefined ? {} : { appContext: turnOptions.appContext }),
           ...(turnOptions.inlineContextLength === undefined
             ? {}

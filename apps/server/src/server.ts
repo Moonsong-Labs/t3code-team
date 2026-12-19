@@ -907,11 +907,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.merge(
       EnvironmentTheme.layer,
-      Layer.unwrap(
-        Effect.map(TeamService.TeamService, (team) =>
-          HomeWidgets.layerWithTeamPolicy(team.isTeamConfigured()),
-        ),
-      ),
+      Layer.unwrap(Effect.map(TeamService.TeamService, HomeWidgets.layerWithTeamPolicy)),
     ),
   ),
   Layer.provideMerge(layerServerSettings),

@@ -29,7 +29,7 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
-import { makeScheduledTaskProtection } from "../team/scheduledTaskProtection.ts";
+import { makeTeamExecutionProtection } from "../team/teamExecutionProtection.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -342,7 +342,7 @@ export const make = Effect.gen(function* () {
   // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
-  const isTeamProtected = yield* makeScheduledTaskProtection();
+  const isTeamProtected = yield* makeTeamExecutionProtection();
   const readRuntimeFields = Effect.all({
     scheduledTaskSendMode: isTeamProtected().pipe(Effect.map((protectedTask) => !protectedTask)),
     agentActivityPublishing: readAgentActivityPublishingActive(secrets),

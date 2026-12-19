@@ -79,6 +79,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterRuntimeWorkspace),
+  /** Team and runner processes must not inherit the host's accounts or browser. */
+  teamProtected: Schema.optional(Schema.Boolean),
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
@@ -650,6 +652,8 @@ export interface ProviderAdapterEnsureThreadInput {
 
 export interface ProviderAdapterTurnInput {
   readonly homeWidgetsAvailable?: boolean;
+  /** Only the server-resolved author of a Team turn may reuse its project approvals. */
+  readonly teamApprovalMemberId?: string | null;
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;

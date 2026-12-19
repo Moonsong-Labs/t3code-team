@@ -3785,6 +3785,24 @@ it.effect(
         assert.strictEqual(preparedPrincipals[1]?.authorKind, "team_automation");
         assert.isNull(preparedPrincipals[1]?.authorMemberId);
 
+        // A non-secret turn can leave a private session warm but no longer active.
+        const openPrivate = (actingMemberId: TeamMemberId, isolateThread: boolean) =>
+          manager.open({
+            threadId: threadAlice,
+            providerSessionId: baseSessionId,
+            modelSelection,
+            runtimePolicy,
+            actingMemberId,
+            isolateThread,
+          });
+        const alicePrivate = yield* openPrivate(aliceId, true);
+        const ordinary = yield* openPrivate(aliceId, false);
+        assert.notStrictEqual(ordinary.providerSessionId, alicePrivate.providerSessionId);
+        const bobId = TeamMemberId.make("member-bob-private");
+        const bobPrivate = yield* openPrivate(bobId, true);
+        assert.notStrictEqual(bobPrivate.providerSessionId, alicePrivate.providerSessionId);
+        assert.strictEqual(preparedPrincipals.at(-1)?.authorMemberId, bobId);
+
         // If the GitHub broker fails to initialize, team session open MUST fail closed!
         failBrokerPrepare = true;
         const threadFail = ThreadId.make("thread-broker-fail");

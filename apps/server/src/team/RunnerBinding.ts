@@ -80,6 +80,10 @@ export const decodeBindingRequest = Schema.decodeUnknownOption(Schema.fromJsonSt
 const requestJson = Schema.fromJsonString(request);
 type BindingRequest = typeof request.Type;
 
+// A malformed binding still denotes a runner for host credential isolation.
+export const hasRunnerBinding = (store: ServerSecretStore.ServerSecretStore["Service"]) =>
+  store.get(storageKey).pipe(Effect.map(Option.isSome));
+
 export const readRunnerBinding = Effect.fn("RunnerBinding.read")(function* (
   store: ServerSecretStore.ServerSecretStore["Service"],
 ) {

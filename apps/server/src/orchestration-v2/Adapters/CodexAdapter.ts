@@ -174,6 +174,7 @@ import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEve
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
   applyProviderSessionEnvironmentOverride,
+  shouldSanitizeTeamGitHubEnv,
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
 } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -1872,7 +1873,8 @@ function codexThreadRuntimeParams(input: {
     (name === "PATH" ||
       name.startsWith("T3_TEAM_GH_") ||
       name.startsWith("GIT_") ||
-      name.startsWith("GH_"));
+      name === "GH_CONFIG_DIR" ||
+      name === "GH_PROMPT_DISABLED");
   const sessionShellEnvConfig =
     input.sessionEnvironmentOverride === undefined
       ? {}
@@ -1927,9 +1929,12 @@ function codexThreadRuntimeParams(input: {
             // The workspace's own variables, such as the GitHub login for its repository. Protocol
             // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
             ...Object.fromEntries(
-              Object.entries(ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy)).map(
-                ([name, value]) => [`shell_environment_policy.set.${name}`, value],
-              ),
+              Object.entries(
+                input.runtimePolicy?.teamProtected ||
+                  shouldSanitizeTeamGitHubEnv(input.sessionEnvironmentOverride)
+                  ? {}
+                  : ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+              ).map(([name, value]) => [`shell_environment_policy.set.${name}`, value]),
             ),
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
@@ -7399,7 +7404,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const described = describeMcpElicitation(payload);
             const tool = persistableCodexMcpTool(payload);
             const server = payload.serverName;
+            const member = context.input.teamApprovalMemberId;
             const projectApproval: CodexMcpToolApproval | undefined =
+              member !== null &&
+              (member !== undefined || !context.input.runtimePolicy.teamProtected) &&
               ownRequest === undefined &&
               loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
@@ -7407,6 +7415,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               resolveT3McpToolId(tool) === tool
                 ? {
                     projectId: context.input.appThread.projectId,
+                    ...(member === undefined ? {} : { teamMemberId: member }),
                     instanceId: adapterOptions.instanceId,
                     server,
                     tool,

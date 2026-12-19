@@ -178,6 +178,10 @@ function PendingSecretRequest(props: {
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const teamConfigured = useAtomValue(
+    configAtom,
+    (config) => config?.environment.teamConfigured === true,
+  );
   const supportsReferences = useAtomValue(
     configAtom,
     (config) => config?.secretRequestReferences === true,
@@ -200,8 +204,8 @@ function PendingSecretRequest(props: {
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
-  const privacyLabel = secretRequestPrivacyLabel(item, m);
-  const privacyNote = secretRequestPrivacyNote(item, m);
+  const privacyLabel = secretRequestPrivacyLabel(item, m, teamConfigured);
+  const privacyNote = secretRequestPrivacyNote(item, m, teamConfigured);
   const link = secretRequestLink(item);
 
   const send = async (reply: SecretRequestReply) => {

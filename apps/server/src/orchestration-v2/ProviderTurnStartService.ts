@@ -3867,38 +3867,35 @@ export const layer: Layer.Layer<
         );
       let onTurnClosed = onRunnerTurnClosed;
       let resolvePaste: Effect.Effect<(text: string) => string, SecretRequestError> | undefined;
-      if (hasTeamPaste) {
+      if (
+        isTeamConfigured &&
+        actingMemberId !== undefined &&
+        Option.isSome(teamPastes) &&
+        Option.isSome(teamGitHubBrokerOption)
+      ) {
         const scope = yield* Scope.make();
         onTurnClosed = Scope.close(scope, Exit.void).pipe(
           Effect.ensuring(onRunnerTurnClosed ?? Effect.void),
         );
         setRunnerTurnCleanup(onTurnClosed);
-        resolvePaste = yield* Effect.cached(
-          Effect.gen(function* () {
-            if (
-              !isTeamConfigured ||
-              actingMemberId === undefined ||
-              Option.isNone(teamPastes) ||
-              Option.isNone(teamGitHubBrokerOption)
-            ) {
-              return yield* new SecretRequestError({ reason: "ref_unavailable" });
-            }
-            const directory = yield* teamGitHubBrokerOption.value.sessionSecretDirectory(
+        const turn = { memberId: actingMemberId, threadId: projection.thread.id, runId: run.id };
+        yield* teamPastes.value
+          .bindTurn(
+            turn,
+            teamGitHubBrokerOption.value.sessionSecretDirectory(
               activeProviderSessionId,
               actingMemberId,
               projection.thread.id,
-            );
-            if (!directory) return yield* new SecretRequestError({ reason: "ref_unavailable" });
-            return yield* teamPastes.value
-              .deliver({
-                directory,
-                memberId: actingMemberId,
-                threadId: projection.thread.id,
-                text: providerMessage.text,
-              })
-              .pipe(Scope.provide(scope));
-          }),
-        );
+            ),
+          )
+          .pipe(Scope.provide(scope));
+        if (hasTeamPaste) {
+          resolvePaste = yield* Effect.cached(
+            teamPastes.value.deliver({ ...turn, text: providerMessage.text }),
+          );
+        }
+      } else if (hasTeamPaste) {
+        resolvePaste = Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
       }
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
@@ -3983,6 +3980,9 @@ export const layer: Layer.Layer<
           const startInput = {
             ...(noteContinuation ? promptedInput : turnInput),
             homeWidgetsAvailable,
+            ...(isTeamConfigured || matchedRemoteTeamBinding
+              ? { teamApprovalMemberId: isTeamConfigured ? (actingMemberId ?? null) : null }
+              : {}),
           };
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
@@ -4217,7 +4217,11 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession =
-        carriesPendingContext || carriesTeamTurnInstructions || homeWidgetsAvailable || hasTeamPaste
+        carriesPendingContext ||
+        carriesTeamTurnInstructions ||
+        homeWidgetsAvailable ||
+        isTeamConfigured ||
+        matchedRemoteTeamBinding
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       const activateGitHubTurnLease =

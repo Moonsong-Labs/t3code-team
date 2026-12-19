@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as PubSub from "effect/PubSub";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -124,15 +126,33 @@ it.layer(layer)("HomeWidgetService", (it) => {
 it.effect("a configured Team cannot see or change existing private Home Screen widgets", () =>
   Effect.gen(function* () {
     let configured = false;
-    const widgets = yield* HomeWidgets.HomeWidgetService.pipe(
-      Effect.provide(HomeWidgets.layerWithTeamPolicy(Effect.sync(() => configured))),
+    const changes = yield* PubSub.unbounded<{ type: "workspace" }>();
+    const context = yield* Layer.build(
+      HomeWidgets.layerWithTeamPolicy({
+        isTeamConfigured: () => Effect.sync(() => configured),
+        openAccessChangeSubscription: () =>
+          PubSub.subscribe(changes).pipe(
+            Effect.map((subscription) => Stream.fromSubscription(subscription)),
+          ),
+      }),
     );
+    const widgets = Context.get(context, HomeWidgets.HomeWidgetService);
     const content = {
       title: "Private",
       elements: [{ type: "counter", label: "Count", value: 1 }],
     } as const;
     const created = yield* widgets.set({ content, threadId: ThreadId.make("private-thread") });
+    const subscribed = yield* Deferred.make<void>();
+    const live = yield* widgets.subscribeList().pipe(
+      Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Deferred.await(subscribed);
     configured = true;
+    yield* PubSub.publish(changes, { type: "workspace" } as const);
+    assert.deepStrictEqual(yield* Fiber.join(live), [{ widgets: [created] }, { widgets: [] }]);
     assert.isFalse(yield* widgets.enabled);
     assert.deepStrictEqual((yield* widgets.list()).widgets, []);
     assert.deepStrictEqual(yield* widgets.subscribeList().pipe(Stream.take(1), Stream.runCollect), [

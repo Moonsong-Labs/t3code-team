@@ -14,6 +14,7 @@ import { fromRunner } from "@t3tools/provider-core/server/textGenerationOperatio
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { assert, it } from "@effect/vitest";
 import {
+  TeamMemberId,
   AuthAccessReadScope,
   AuthEnvironmentScope,
   AuthOrchestrationReadScope,
@@ -5201,16 +5202,29 @@ it.effect(
 );
 
 it.effect.each([false, true])(
-  "restricts Team environmentName updates via serverUpdateSettings to admins (isAdmin=%s)",
+  "restricts global Team settings to admins and scopes project approvals to their member (isAdmin=%s)",
   (isAdmin) =>
     Effect.gen(function* () {
-      const scopes = [AuthSettingsWriteScope];
-      const updateSettingsRpcs = pickWsRpcs([WS_METHODS.serverUpdateSettings]);
+      const scopes = [AuthSettingsWriteScope, AuthOrchestrationReadScope];
+      const approval = {
+        projectId: ProjectId.make("same-project"),
+        instanceId: ProviderInstanceId.make("codex"),
+        server: "t3-code-direct",
+        tool: "delegate_task",
+      } as const;
+      const alice = { ...approval, teamMemberId: "alice" };
+      const approvals = [approval, alice, { ...approval, teamMemberId: "bob" }];
+      let revoked: typeof DEFAULT_SERVER_SETTINGS.codexMcpToolApprovals = [];
+      const updateSettingsRpcs = pickWsRpcs([
+        WS_METHODS.serverUpdateSettings,
+        WS_METHODS.serverGetSettings,
+      ]);
       let updatedName: string | undefined;
       const services = Layer.mergeAll(
         layerServerConfigRpcServices("team-rename-test"),
         Layer.mock(TeamService.TeamService)({
           isTeamConfigured: () => Effect.succeed(true),
+          resolveMemberIdForSession: () => Effect.succeedSome(TeamMemberId.make("alice")),
           assertCanAccessLocalEnvironment: () => Effect.void,
           assertActorIsAdmin: () =>
             isAdmin
@@ -5224,11 +5238,17 @@ it.effect.each([false, true])(
                 ),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            codexMcpToolApprovals: approvals,
+          }),
           updateSettings: (patch) =>
             Effect.sync(() => {
               updatedName = patch.environmentName;
+              if (patch.revokeCodexMcpToolApprovals) revoked = patch.revokeCodexMcpToolApprovals;
               return {
                 ...DEFAULT_SERVER_SETTINGS,
+                codexMcpToolApprovals: approvals,
                 ...(patch.environmentName === undefined
                   ? {}
                   : { environmentName: patch.environmentName }),
@@ -5245,6 +5265,20 @@ it.effect.each([false, true])(
         ),
       );
 
+      const visible = yield* client[WS_METHODS.serverGetSettings]({});
+      assert.deepEqual(visible.codexMcpToolApprovals, [alice]);
+      const updated = yield* client[WS_METHODS.serverUpdateSettings]({
+        patch: { revokeCodexMcpToolApprovals: approvals },
+      });
+      assert.deepEqual(revoked, [alice]);
+      assert.deepEqual(updated.codexMcpToolApprovals, [alice]);
+      for (const patch of [
+        { setAgentMcpServerOff: { name: "server", off: true } },
+        { mcpGatewayEnabled: true },
+      ]) {
+        const result = yield* Effect.result(client[WS_METHODS.serverUpdateSettings]({ patch }));
+        assert.equal(result._tag, isAdmin ? "Success" : "Failure");
+      }
       const outcome = yield* Effect.result(
         client[WS_METHODS.serverUpdateSettings]({
           patch: { environmentName: "Production Team Box" },

@@ -1,5 +1,8 @@
 import { AgentScope, ProcessSandbox } from "@t3tools/shared/AgentScope";
-import { ProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  ProviderSessionEnvironmentOverride,
+  TEAM_GITHUB_SANITIZE_ENV,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -427,6 +430,7 @@ interface LiveSessionEntry {
   readonly openedCwd: string | null;
   /** Tracks remote team GitHub identity revision for warm-session recycle on attached remote runners. */
   readonly remoteGitHubIdentityKey: string | null;
+  readonly teamProtected: boolean;
   /** Tracks per-principal Codex auth generation so disconnects and account switches never reuse warm processes. */
   readonly memberCodexAuthGeneration: number | null;
   /** Tracks per-principal Antigravity seat auth generation so disconnects and account switches never reuse warm processes. */
@@ -814,9 +818,7 @@ export const layerWithOptions = (
         base: ProviderSessionId,
         threadId: ThreadId,
       ): ProviderSessionId =>
-        ProviderSessionId.make(
-          `${canonicalBaseSessionId(base)}${SANDBOX_THREAD_SESSION_SEPARATOR}${threadId}`,
-        );
+        ProviderSessionId.make(`${base}${SANDBOX_THREAD_SESSION_SEPARATOR}${threadId}`);
       const teamAutomationPrincipalKey = (
         principal: McpTeamAutomationPrincipal | null | undefined,
       ): string | null =>
@@ -4093,6 +4095,14 @@ export const layerWithOptions = (
               const teamConfiguredForSession =
                 Option.isSome(teamServiceOption) &&
                 (yield* teamServiceOption.value.isTeamConfigured());
+              const teamProtected =
+                teamConfiguredForSession ||
+                input.runtimePolicy.teamProtected === true ||
+                isTeamProviderInstanceId(input.modelSelection.instanceId) ||
+                input.teamGitHubRemoteContext !== undefined ||
+                input.runnerProviderProxyToken !== undefined ||
+                teamBwrapSandbox ||
+                processSandbox.enabled;
               const nextAuthor = input.actingMemberId ?? null;
               const nextAutomationKey = teamAutomationPrincipalKey(input.teamAutomation);
               const hasExplicitTeamPrincipal =
@@ -4114,7 +4124,10 @@ export const layerWithOptions = (
                   candidateSessionId: ProviderSessionId,
                   candidateEntry: LiveSessionEntry,
                 ) {
-                  if (candidateEntry.remoteGitHubIdentityKey !== nextRemoteIdentityKey) {
+                  if (
+                    candidateEntry.teamProtected !== teamProtected ||
+                    candidateEntry.remoteGitHubIdentityKey !== nextRemoteIdentityKey
+                  ) {
                     return true;
                   }
                   if (teamConfiguredForSession && Option.isSome(teamGitHubBrokerOption)) {
@@ -4217,7 +4230,7 @@ export const layerWithOptions = (
               const isolateThread =
                 teamBwrapSandbox || processSandbox.enabled || input.isolateThread === true;
               let effectiveProviderSessionId = isolateThread
-                ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
+                ? sandboxThreadScopedSessionId(principalSessionId ?? baseSessionId, input.threadId)
                 : principalSessionId !== undefined &&
                     (isMemberCodexSession ||
                       isAntigravitySeatSession ||
@@ -4654,13 +4667,14 @@ export const layerWithOptions = (
                       )
                   : null;
               const mergedSessionEnvOverride: Readonly<Record<string, string>> | null =
+                !teamProtected &&
                 teamProxySessionEnv === null &&
                 teamGitHubSessionEnv === null &&
                 memberCodexSessionEnv === null &&
                 antigravitySeatSessionEnv === null
                   ? null
                   : Object.assign(
-                      {} as Record<string, string>,
+                      teamProtected ? { [TEAM_GITHUB_SANITIZE_ENV]: "1" } : {},
                       teamProxySessionEnv,
                       memberCodexSessionEnv,
                       antigravitySeatSessionEnv,
@@ -4790,6 +4804,7 @@ export const layerWithOptions = (
                 teamAutomationKeyByThread: new Map([[input.threadId, nextAutomationKey]]),
                 openedCwd: cwd,
                 remoteGitHubIdentityKey: nextRemoteIdentityKey,
+                teamProtected,
                 memberCodexAuthGeneration,
                 antigravitySeatAuthGeneration,
                 usesSharedTeamSeatProfile,

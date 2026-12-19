@@ -74,7 +74,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as TeamService from "../team/TeamService.ts";
 import { isBwrapSandboxPathError } from "../team/bwrapSandbox.ts";
-import { makeScheduledTaskProtection } from "../team/scheduledTaskProtection.ts";
+import { makeTeamExecutionProtection } from "../team/teamExecutionProtection.ts";
 import * as RunnerBinding from "../team/RunnerBinding.ts";
 import { syncRunnerProvider } from "../team/RunnerProviderSetup.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -584,7 +584,7 @@ export const layer = Layer.effect(
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamBwrapSandbox === true;
     const teamHubOnly =
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true;
-    const isTeamProtected = yield* makeScheduledTaskProtection(
+    const isTeamProtected = yield* makeTeamExecutionProtection(
       Option.isSome(teamServiceOption) ? teamServiceOption.value.isTeamConfigured() : undefined,
     );
     const validateExistingWorktreePath = Effect.fn(

@@ -19,6 +19,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import type { TeamService } from "./team/TeamService.ts";
 
 /** Enough for any real Home Screen; stops a looping agent from filling the table. */
 const MAX_HOME_WIDGETS = 50;
@@ -118,9 +119,13 @@ const nextUpdatedAt = (previous: string | undefined, now: string): string => {
 const fail = (message: string, extra?: { widgetId?: HomeWidgetId; cause?: unknown }) =>
   new HomeWidgetError({ message, ...extra });
 
-const make = Effect.fn("HomeWidgetService.make")(function* (isTeam: Effect.Effect<boolean>) {
+type TeamPolicy = Pick<TeamService["Service"], "isTeamConfigured" | "openAccessChangeSubscription">;
+
+const make = Effect.fn("HomeWidgetService.make")(function* (team?: TeamPolicy) {
   // Widgets can contain private thread text, but the store is shared by the entire environment.
-  const enabled = Effect.map(isTeam, (configured) => !configured);
+  const enabled = team
+    ? Effect.map(team.isTeamConfigured(), (configured) => !configured)
+    : Effect.succeed(true);
   const requireEnabled = enabled.pipe(
     Effect.flatMap((allowed) =>
       allowed
@@ -133,6 +138,15 @@ const make = Effect.fn("HomeWidgetService.make")(function* (isTeam: Effect.Effec
   // Every change re-emits the whole list, so slow subscribers need only the newest signal.
   const changes = yield* PubSub.sliding<void>(1);
   const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
+
+  if (team) {
+    const accessChanges = yield* team.openAccessChangeSubscription();
+    yield* accessChanges.pipe(
+      Stream.filter((change) => change.type === "workspace"),
+      Stream.runForEach(() => notifyChanged),
+      Effect.forkScoped,
+    );
+  }
 
   const list = Effect.fn("HomeWidgetService.list")(function* () {
     if (!(yield* enabled)) return { widgets: [] };
@@ -148,7 +162,8 @@ const make = Effect.fn("HomeWidgetService.make")(function* (isTeam: Effect.Effec
     const widgets = yield* decodeRows(rows).pipe(
       Effect.mapError((cause) => fail("Stored Home Screen widgets are unreadable.", { cause })),
     );
-    return { widgets: widgets.map(toWidget) };
+    // A Team may have been created while the read was in flight.
+    return { widgets: (yield* enabled) ? widgets.map(toWidget) : [] };
   });
 
   const subscribeList: HomeWidgetService["Service"]["subscribeList"] = () =>
@@ -296,7 +311,7 @@ const make = Effect.fn("HomeWidgetService.make")(function* (isTeam: Effect.Effec
   return HomeWidgetService.of({ enabled, list, subscribeList, set, delete: remove, applyEdits });
 });
 
-export const layerWithTeamPolicy = (teamConfigured: Effect.Effect<boolean>) =>
-  Layer.effect(HomeWidgetService, make(teamConfigured));
+export const layerWithTeamPolicy = (team: TeamPolicy) =>
+  Layer.effect(HomeWidgetService, make(team));
 
-export const layer = layerWithTeamPolicy(Effect.succeed(false));
+export const layer = Layer.effect(HomeWidgetService, make());

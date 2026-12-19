@@ -621,6 +621,19 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
     const file = yield* withService(
       ({ service, storedValues, dispatched }) =>
         Effect.gen(function* () {
+          const denied = yield* Effect.flip(
+            service.answer(
+              {
+                threadId,
+                turnItemId,
+                answer: { type: "save", secret: "other-member" },
+              },
+              () => Effect.succeed(false),
+            ),
+          );
+          assert.equal(denied.reason, "not_found");
+          assert.deepEqual(yield* storedValues, []);
+          assert.isEmpty(dispatched);
           yield* service.answer({
             threadId,
             turnItemId,
@@ -820,18 +833,21 @@ it.effect("only the staging member's thread can claim pasted Team keys for one t
     const memberId = TeamMemberId.make("alice");
     const value = "fixture-secret";
     const text = yield* service.stage({ memberId, threadId, value });
-    const input = { directory, memberId, threadId, text };
+    const turn = { memberId, threadId, runId: RunId.make("isolated-run") };
+    const input = { ...turn, text };
     assert.isFalse(text.includes(value));
     assert.deepEqual(yield* fs.readDirectory(directory), []);
-    for (const invalid of [
-      { ...input, memberId: TeamMemberId.make("bob") },
-      { ...input, threadId: ThreadId.make("other") },
-      { ...input, text: text + " /t3-team/secrets/files/" + "0".repeat(32) },
-    ]) {
-      assert.equal((yield* Effect.flip(service.deliver(invalid))).reason, "ref_unavailable");
-    }
     const file = yield* Effect.scoped(
       Effect.gen(function* () {
+        yield* service.bindTurn(turn, Effect.succeed(directory));
+        for (const invalid of [
+          { ...input, memberId: TeamMemberId.make("bob") },
+          { ...input, threadId: ThreadId.make("other") },
+          { ...input, runId: RunId.make("other") },
+          { ...input, text: text + " /t3-team/secrets/files/" + "0".repeat(32) },
+        ]) {
+          assert.equal((yield* Effect.flip(service.deliver(invalid))).reason, "ref_unavailable");
+        }
         const resolve = yield* service.deliver(input);
         const path = resolve(text);
         assert.notEqual(path, text);
@@ -842,6 +858,8 @@ it.effect("only the staging member's thread can claim pasted Team keys for one t
       }),
     );
     assert.isFalse(yield* fs.exists(file));
+    assert.equal((yield* Effect.flip(service.directoryFor(turn))).reason, "ref_unavailable");
+    yield* service.bindTurn(turn, Effect.succeed(directory));
     const expired = yield* service.stage({ memberId, threadId, value });
     yield* TestClock.adjust("25 hours");
     assert.equal(

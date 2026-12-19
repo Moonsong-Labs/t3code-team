@@ -5,9 +5,11 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import {
   annotateEnvironmentRequest,
   failEnvironmentInternal,
+  failEnvironmentOperationForbidden,
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { canOperateThreadPreview } from "./access.ts";
 import * as ThreadBrowser from "./ThreadBrowser.ts";
 
 export const layer = HttpApiBuilder.group(
@@ -19,7 +21,10 @@ export const layer = HttpApiBuilder.group(
       "open",
       Effect.fn("environment.preview.open")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
-        yield* requireEnvironmentScope(AuthPreviewOperateScope);
+        const session = yield* requireEnvironmentScope(AuthPreviewOperateScope);
+        if (!(yield* canOperateThreadPreview(session.sessionId, args.payload.threadId))) {
+          return yield* failEnvironmentOperationForbidden("team_thread_access_denied");
+        }
         return yield* threadBrowser.open(args.payload).pipe(
           Effect.map((target) => ({ target })),
           traceLocalHandlerWork,

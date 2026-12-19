@@ -37,6 +37,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as TeamPastedSecrets from "../team/TeamPastedSecrets.ts";
 import * as TeamService from "../team/TeamService.ts";
 import * as TeamRepository from "../team/TeamRepository.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -1252,6 +1253,42 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         yield* Effect.gen(function* () {
           const fileSystem = yield* FileSystem.FileSystem;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const turnFiles = yield* TeamPastedSecrets.TeamPastedSecrets;
+          const scope = makeScope();
+          const memberId = TeamMemberId.make("alice");
+          const teamScope = { ...scope, thread: { ...scope.thread!, actingMemberId: memberId } };
+          const inline = {
+            label: "Key",
+            reason: "Fixture",
+            value: "test-key",
+            clientRequestId: "inline-1",
+          };
+          const isolatedFile = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const parent = yield* fileSystem.makeTempDirectoryScoped();
+              const turn = { memberId, threadId: parentThreadId, runId: activeRunId };
+              yield* turnFiles.bindTurn(turn, Effect.succeed(parent));
+              const reply = yield* service.requestSecret(teamScope, inline);
+              if (!("file" in reply) || !reply.file) return yield* Effect.die("Missing Team file");
+              expect(reply.file.startsWith(yield* turnFiles.directoryFor(turn))).toBe(true);
+              expect(yield* fileSystem.readFileString(reply.file)).toBe(inline.value);
+              const mismatch = yield* Effect.flip(
+                service.requestSecret(
+                  {
+                    ...teamScope,
+                    thread: { ...teamScope.thread, actingMemberId: TeamMemberId.make("bob") },
+                  },
+                  inline,
+                ),
+              );
+              expect(mismatch.code).toBe("capability_denied");
+              return reply.file;
+            }),
+          );
+          expect(yield* fileSystem.exists(isolatedFile)).toBe(false);
+          expect((yield* Effect.flip(service.requestSecret(teamScope, inline))).code).toBe(
+            "capability_denied",
+          );
           const pasted = yield* service.requestSecret(makeScope(), {
             label: "Pixel PIN",
             reason: "Unlocks the test phone.",
@@ -1301,7 +1338,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             delivery: "file",
             fields,
           });
-        }).pipe(Effect.provide(layer));
+        }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(TeamPastedSecrets.layer))));
       }),
   );
 

@@ -1,4 +1,9 @@
-import { SecretRequestError, type TeamMemberId, type ThreadId } from "@t3tools/contracts";
+import {
+  SecretRequestError,
+  type RunId,
+  type TeamMemberId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,13 +12,14 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 const prefix = "/t3-team/secrets/files/";
 const reference = /\/t3-team\/secrets\/files\/[0-9a-f]{32}\b/g;
 const lifetime = 24 * 60 * 60 * 1000;
 type Owner = { readonly memberId: TeamMemberId; readonly threadId: ThreadId };
+type Turn = Owner & { readonly runId: RunId };
 type Pending = Owner & { readonly value: Redacted.Redacted<string>; readonly expires: number };
 
 export const hasTeamPastedSecret = (text: string) =>
@@ -22,12 +28,17 @@ export const hasTeamPastedSecret = (text: string) =>
 export class TeamPastedSecrets extends Context.Service<
   TeamPastedSecrets,
   {
+    readonly bindTurn: (
+      turn: Turn,
+      directory: Effect.Effect<string | null>,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly directoryFor: (turn: Turn) => Effect.Effect<string, SecretRequestError>;
     readonly stage: (
       input: Owner & { readonly value: string },
     ) => Effect.Effect<string, SecretRequestError>;
     readonly deliver: (
-      input: Owner & { readonly directory: string; readonly text: string },
-    ) => Effect.Effect<(text: string) => string, SecretRequestError, Scope.Scope>;
+      input: Turn & { readonly text: string },
+    ) => Effect.Effect<(text: string) => string, SecretRequestError>;
   }
 >()("t3/team/TeamPastedSecrets") {}
 
@@ -37,6 +48,50 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const turns = new Map<
+      RunId,
+      Owner & { directory: Effect.Effect<string, SecretRequestError> }
+    >();
+    const bindTurn = Effect.fn("TeamPastedSecrets.bindTurn")(function* (
+      turn: Turn,
+      resolve: Effect.Effect<string | null>,
+    ) {
+      const scope = yield* Effect.scope;
+      const directory = yield* Effect.cached(
+        Effect.gen(function* () {
+          const parent = yield* resolve;
+          if (!parent) return yield* new SecretRequestError({ reason: "ref_unavailable" });
+          return yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: "turn-" }).pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+          );
+        }),
+      );
+      const entry = {
+        ...turn,
+        directory: Effect.gen(function* () {
+          const dir = yield* directory;
+          if ((yield* resolve) !== path.dirname(dir))
+            return yield* new SecretRequestError({ reason: "ref_unavailable" });
+          return dir;
+        }),
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          turns.set(turn.runId, entry);
+        }),
+        () =>
+          Effect.sync(() => {
+            if (turns.get(turn.runId) === entry) turns.delete(turn.runId);
+          }),
+      );
+    });
+    const directoryFor = Effect.fn("TeamPastedSecrets.directoryFor")(function* (turn: Turn) {
+      const entry = turns.get(turn.runId);
+      if (!entry || entry.memberId !== turn.memberId || entry.threadId !== turn.threadId)
+        return yield* new SecretRequestError({ reason: "ref_unavailable" });
+      return yield* entry.directory;
+    });
     // Drafts have no thread ACL yet. Keep only a non-redeemable placeholder in the transcript.
     const pending = new Map<string, Pending>();
     const sweep = Clock.currentTimeMillis.pipe(
@@ -68,6 +123,7 @@ export const layer = Layer.effect(
     });
     const deliver: TeamPastedSecrets["Service"]["deliver"] = Effect.fn("TeamPastedSecrets.deliver")(
       function* (input) {
+        const directory = yield* directoryFor(input);
         const keys = new Set(input.text.match(reference));
         const now = yield* Clock.currentTimeMillis;
         const values = new Map<string, Pending>();
@@ -84,11 +140,6 @@ export const layer = Layer.effect(
           values.set(key, entry);
         }
         for (const key of keys) pending.delete(key);
-        const directory = yield* fs
-          .makeTempDirectoryScoped({ directory: input.directory, prefix: "turn-" })
-          .pipe(
-            Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
-          );
         const paths = new Map<string, string>();
         for (const [key, entry] of values) {
           const file = path.join(directory, String(paths.size));
@@ -102,6 +153,6 @@ export const layer = Layer.effect(
         return (text: string) => text.replace(reference, (key) => paths.get(key) ?? key);
       },
     );
-    return TeamPastedSecrets.of({ stage, deliver });
+    return TeamPastedSecrets.of({ stage, deliver, bindTurn, directoryFor });
   }),
 );

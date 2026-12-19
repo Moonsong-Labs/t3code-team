@@ -939,7 +939,11 @@ class EnvironmentPreviewHttpApi extends HttpApiGroup.make("preview").add(
     headers: OptionalBearerHeaders,
     payload: EnvironmentPreviewOpenRequest,
     success: EnvironmentPreviewOpenResult,
-    error: [EnvironmentScopeRequiredError, EnvironmentInternalError],
+    error: [
+      EnvironmentScopeRequiredError,
+      EnvironmentOperationForbiddenError,
+      EnvironmentInternalError,
+    ],
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 

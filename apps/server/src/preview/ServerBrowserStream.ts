@@ -27,6 +27,7 @@ import * as Socket from "effect/socket/Socket";
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
+import { canOperateThreadPreview } from "./access.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
@@ -122,7 +123,6 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const teamAccessChanges = Option.isSome(maybeTeam)
         ? yield* maybeTeam.value.openAccessChangeSubscription()
         : null;
-      let canOperate = requestedInteractive;
       if (Option.isSome(maybeTeam)) {
         const readable = yield* Effect.result(
           maybeTeam.value.assertCanReadThreadExecution(session.sessionId, brandedThreadId),
@@ -130,10 +130,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         if (readable._tag === "Failure") {
           return HttpServerResponse.text("Forbidden", { status: 403 });
         }
-        if (canOperate) {
-          canOperate = yield* maybeTeam.value.canPostInThread(session.sessionId, brandedThreadId);
-        }
       }
+      const canOperate =
+        requestedInteractive &&
+        (yield* canOperateThreadPreview(session.sessionId, brandedThreadId));
       const sessions = yield* SessionStore.SessionStore;
       const stream = Effect.scoped(
         Effect.gen(function* () {
@@ -350,11 +350,11 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
                     );
                   if (!stillReadable) return true;
                   if (canOperate) {
-                    const stillPostable = yield* maybeTeam.value.canPostInThread(
+                    const stillOperable = yield* canOperateThreadPreview(
                       session.sessionId,
                       brandedThreadId,
                     );
-                    if (!stillPostable) return true;
+                    if (!stillOperable) return true;
                   }
                   return false;
                 }),
@@ -448,14 +448,11 @@ const receiveUpload = Effect.fnUntraced(
   function* (browser: ServerBrowser.ServerBrowser["Service"], params: URLSearchParams) {
     const session = yield* authenticateMediaRequest(AuthPreviewOperateScope);
     const threadId = params.get("threadId") ?? "";
-    const maybeTeam = yield* Effect.serviceOption(TeamService.TeamService);
-    if (Option.isSome(maybeTeam)) {
-      if (
-        threadId.length === 0 ||
-        !(yield* maybeTeam.value.canPostInThread(session.sessionId, ThreadId.make(threadId)))
-      ) {
-        return HttpServerResponse.text("Forbidden", { status: 403 });
-      }
+    if (
+      threadId.length === 0 ||
+      !(yield* canOperateThreadPreview(session.sessionId, ThreadId.make(threadId)))
+    ) {
+      return HttpServerResponse.text("Forbidden", { status: 403 });
     }
     const request = yield* HttpServerRequest.HttpServerRequest;
     const fs = yield* FileSystem.FileSystem;

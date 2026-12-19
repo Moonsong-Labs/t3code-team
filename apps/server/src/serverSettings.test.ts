@@ -123,19 +123,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         server: "t3-code-direct",
         tool: "delegate_task",
       } as const;
-      const other = { ...approval, projectId: ProjectId.make("project-other") };
+      const other = { ...approval, teamMemberId: "bob" };
+      const alice = { ...approval, teamMemberId: "alice" };
       yield* Effect.all(
         [
           service.updateSettings({ rememberCodexMcpToolApproval: approval }),
           service.updateSettings({ rememberCodexMcpToolApproval: other }),
+          service.updateSettings({ rememberCodexMcpToolApproval: alice }),
         ],
         { concurrency: "unbounded" },
       );
       const saved = yield* decodeServerSettingsJson(yield* fs.readFileString(config.settingsPath));
-      assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other]);
+      assert.sameDeepMembers([...saved.codexMcpToolApprovals], [approval, other, alice]);
       const secondTool = { ...approval, tool: "t3_thread_wait" };
       yield* service.updateSettings({ rememberCodexMcpToolApproval: secondTool });
-      yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool] });
+      yield* service.updateSettings({ revokeCodexMcpToolApprovals: [approval, secondTool, alice] });
       const revoked = yield* decodeServerSettingsJson(
         yield* fs.readFileString(config.settingsPath),
       );

@@ -307,6 +307,7 @@ Members can optionally override their **Git author name** and **Git author email
 Team-owned scheduled tasks (`scheduled: <title>`, created by `owner`/`admin`) **never** borrow a human member's GitHub credentials.
 
 - If your team-owned scheduled tasks need GitHub access (e.g. triaging issues or opening automated PRs), configure a dedicated bot/service account fine-grained PAT under **Team Automation GitHub Account** in **Settings → Teams → Providers & GitHub**.
+- Only Team-owned tasks running on the Team server use the bot account. The server handles authorized GitHub API calls, including issues, reviews, CI and pull requests for published branches. Shell commands and remote runners never receive the bot token. Use a member account for authenticated Git fetches and pushes.
 - If you leave it unconfigured, team-owned scheduled tasks still run cleanly with **no GitHub credentials** (ideal for read-only analysis, checks, or reporting).
 - In Split Hub/Runner mode, member-owned scheduled tasks (`<pseudo> (scheduled): <title>`) automatically use the creator's own GitHub connection (auto-refreshed offline via the GitHub App `refresh_token`).
 

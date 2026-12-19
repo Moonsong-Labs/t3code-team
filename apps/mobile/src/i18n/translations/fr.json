@@ -5000,8 +5000,11 @@
     " a besoin d’un chemin sous body, headers ou query, et d’une valeur."
   ],
   "56bee13ecd65205d": "Stocké de façon sécurisée, jamais montré à l’agent",
+  "51112082a3b53fce": "Le contenu reste hors du chat. L’agent ne peut lire le fichier privé que pendant ce tour.",
+  "6b9aea88b9ad2f9d": "Le contenu reste hors du chat. L’agent ne peut lire les fichiers privés que pendant ce tour.",
   "ae5217891f33d8de": "Accès agent 24 h",
   "e2e8254c030c566c": "Masqué pour l’agent",
+  "67feaa43aa775b6d": "Accès de l’agent pour ce tour",
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",

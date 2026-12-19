@@ -5,19 +5,19 @@ import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { readRunnerBinding } from "./RunnerBinding.ts";
+import { hasRunnerBinding } from "./RunnerBinding.ts";
 import { TeamRepository } from "./TeamRepository.ts";
 
 // The environment descriptor is built before TeamService. Read the same workspace and
 // runner binding as the scheduler so attaching a runner changes the advertised mode live.
-export const makeScheduledTaskProtection = Effect.fnUntraced(function* (
+export const makeTeamExecutionProtection = Effect.fnUntraced(function* (
   isTeamConfigured?: Effect.Effect<boolean>,
 ) {
   const repository = yield* Effect.serviceOption(TeamRepository);
   const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const sandbox = yield* ProcessSandbox;
-  return Effect.fn("ScheduledTaskProtection.isProtected")(function* (taskId?: ScheduledTaskId) {
+  return Effect.fn("TeamExecutionProtection.isProtected")(function* (taskId?: ScheduledTaskId) {
     if (
       sandbox.enabled ||
       (Option.isSome(config) && (config.value.teamBwrapSandbox || config.value.teamHubOnly))
@@ -44,10 +44,7 @@ export const makeScheduledTaskProtection = Effect.fnUntraced(function* (
     }
     return (
       Option.isSome(store) &&
-      (yield* readRunnerBinding(store.value).pipe(
-        Effect.map(Option.isSome),
-        Effect.orElseSucceed(() => true),
-      ))
+      (yield* hasRunnerBinding(store.value).pipe(Effect.orElseSucceed(() => true)))
     );
   });
 });

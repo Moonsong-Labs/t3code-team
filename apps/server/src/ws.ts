@@ -184,7 +184,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
-import { readRunnerBinding } from "./team/RunnerBinding.ts";
+import { hasRunnerBinding } from "./team/RunnerBinding.ts";
 import { ServerSecretStore } from "./auth/ServerSecretStore.ts";
 import * as TeamPastedSecrets from "./team/TeamPastedSecrets.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1080,12 +1080,21 @@ function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
 
-const isBoundPasteRunner = (store: Option.Option<ServerSecretStore["Service"]>) =>
+const sessionOwnsTurn = (team: TeamService.TeamService["Service"], sessionId: AuthSessionId) =>
+  Effect.fn("ws.sessionOwnsTurn")(function* (threadId: ThreadId, runId: string | null) {
+    if (!(yield* team.isTeamConfigured())) return true;
+    if (runId === null) return false;
+    const member = yield* team
+      .resolveMemberIdForSession(sessionId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    if (Option.isNone(member)) return false;
+    const author = yield* team.resolveTurnAuthorMemberId({ threadId, runId });
+    return Option.isSome(author) && author.value === member.value;
+  });
+
+const isBoundTeamRunner = (store: Option.Option<ServerSecretStore["Service"]>) =>
   Option.isSome(store)
-    ? readRunnerBinding(store.value).pipe(
-        Effect.map(Option.isSome),
-        Effect.orElseSucceed(() => true),
-      )
+    ? hasRunnerBinding(store.value).pipe(Effect.orElseSucceed(() => true))
     : Effect.succeed(false);
 
 const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (input: {
@@ -2492,7 +2501,28 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
-      const pasteStore = yield* Effect.serviceOption(ServerSecretStore);
+      const runnerStore = yield* Effect.serviceOption(ServerSecretStore);
+      const approvalOwner = Effect.gen(function* () {
+        if (!(yield* teamService.isTeamConfigured()))
+          return (yield* isBoundTeamRunner(runnerStore)) ? null : undefined;
+        return yield* teamService.resolveMemberIdForSession(currentSessionId).pipe(
+          Effect.map(Option.getOrNull),
+          Effect.orElseSucceed(() => null),
+        );
+      });
+      const settingsForSession = Effect.fn("ws.settingsForSession")(function* (
+        settings: ContractServerSettings,
+      ) {
+        const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+        if (!redacted.codexMcpToolApprovals.length) return redacted;
+        const owner = yield* approvalOwner;
+        return {
+          ...redacted,
+          codexMcpToolApprovals: redacted.codexMcpToolApprovals.filter(
+            (approval) => approval.teamMemberId === owner,
+          ),
+        };
+      });
       const environmentDescriptor = Effect.zipWith(
         serverEnvironment.getDescriptor,
         teamService.isTeamConfigured(),
@@ -2587,10 +2617,7 @@ export const layerServerConfigWsRpc = (options: {
               loadOptions.catalogDigests,
             )
           : commandProviders;
-        const settings = ServerSettings.redactServerSettingsForClient(
-          currentSettings,
-          settingsClient,
-        );
+        const settings = yield* settingsForSession(currentSettings);
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2683,7 +2710,7 @@ export const layerServerConfigWsRpc = (options: {
             ? config.teamHubOnly
               ? { pastedSecretFiles: false, teamPastedSecretPolicy: "blocked" as const }
               : { pastedSecretFiles: true, teamPastedSecretPolicy: "turn" as const }
-            : (yield* isBoundPasteRunner(pasteStore))
+            : (yield* isBoundTeamRunner(runnerStore))
               ? { pastedSecretFiles: false, teamPastedSecretPolicy: "blocked" as const }
               : { pastedSecretFiles: true }),
           featureFlags: {
@@ -2707,9 +2734,7 @@ export const layerServerConfigWsRpc = (options: {
             deferOpenDiscovery: false,
           }),
         [WS_METHODS.serverGetSettings]: (_input) =>
-          Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, settingsClient),
-          ),
+          Effect.flatMap(serverSettings.getSettings, settingsForSession),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -2744,7 +2769,9 @@ export const layerServerConfigWsRpc = (options: {
               isTeamConfigured &&
               (patch.threadGroupsEnabled !== undefined ||
                 patch.backgroundCompactionEnabled !== undefined ||
-                patch.disabledAgentMcpServers !== undefined)
+                patch.disabledAgentMcpServers !== undefined ||
+                patch.setAgentMcpServerOff !== undefined ||
+                patch.mcpGatewayEnabled !== undefined)
             ) {
               yield* teamService.assertActorIsAdmin(
                 { kind: "session", sessionId: currentSessionId },
@@ -2764,10 +2791,16 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            if (patch.revokeCodexMcpToolApprovals !== undefined) {
+              const owner = yield* approvalOwner;
+              nextPatch.revokeCodexMcpToolApprovals = patch.revokeCodexMcpToolApprovals.filter(
+                (approval) => approval.teamMemberId === owner,
+              );
+            }
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = yield* settingsForSession(settings);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -3065,9 +3098,7 @@ export const layerServerConfigWsRpc = (options: {
                     )
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
-                ),
+                Stream.mapEffect(settingsForSession),
                 Stream.map((settings) => ({
                   version: 1 as const,
                   type: "settingsUpdated" as const,
@@ -3596,6 +3627,9 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const currentSessionId = currentSession.sessionId;
       const upstreamCompat = options.upstreamCompat;
       const teamService = yield* TeamService.TeamService;
+      const canRememberProjectApproval = currentSession.scopes.includes(AuthSettingsWriteScope)
+        ? sessionOwnsTurn(teamService, currentSessionId)
+        : () => Effect.succeed(false);
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectionStoreOption = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
       const assertTeamProviderAllowedForProject = makeTeamProviderCheck(
@@ -3794,10 +3828,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         )
                     ).pipe(
                       Effect.provide(intakeContext),
-                      Effect.provideService(
-                        CanRememberProjectApproval,
-                        currentSession.scopes.includes(AuthSettingsWriteScope),
-                      ),
+                      Effect.provideService(CanRememberProjectApproval, canRememberProjectApproval),
                     ),
                   );
                   if (
@@ -4141,7 +4172,7 @@ const layerWsRpc = (
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
           new WorkflowRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
-        const pasteStore = yield* Effect.serviceOption(ServerSecretStore);
+        const runnerStore = yield* Effect.serviceOption(ServerSecretStore);
         const teamPastes = yield* Effect.serviceOption(TeamPastedSecrets.TeamPastedSecrets);
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
@@ -4533,7 +4564,7 @@ const layerWsRpc = (
           }),
           [WS_METHODS.issuesList]: (input) => withTeamMemberGitHubCredential(issues.list(input)),
           [WS_METHODS.issuesSummaries]: (input) =>
-            withTeamMemberGitHubCredential(issues.summaries(input)),
+            withTeamMemberGitHubCredential(issues.summaries(input), { tracker: input.tracker }),
           [WS_METHODS.issuesDetail]: (input) =>
             withTeamMemberGitHubCredential(issues.detail(input), { tracker: input.tracker }),
           [WS_METHODS.issuesComments]: (input) =>
@@ -5290,7 +5321,9 @@ const layerWsRpc = (
               Effect.andThen(
                 teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
               ),
-              Effect.andThen(secretRequests.answer(input)),
+              Effect.andThen(
+                secretRequests.answer(input, sessionOwnsTurn(teamService, currentSessionId)),
+              ),
             ),
           [WS_METHODS.secretsStorePasted]: Effect.fn("ws.secretsStorePasted")(function* (
             input: SecretStorePastedInput,
@@ -5321,7 +5354,7 @@ const layerWsRpc = (
                 file: yield* teamPastes.value.stage({ ...input, memberId: member.value }),
               };
             }
-            if (yield* isBoundPasteRunner(pasteStore))
+            if (yield* isBoundTeamRunner(runnerStore))
               return yield* new SecretRequestError({ reason: "store_failed" });
             const requestKey = yield* random.uuidV4().pipe(Effect.orDie);
             return {
@@ -6925,6 +6958,7 @@ const layerWsRpc = (
             teamService
               .assertCanPostInThread(currentSessionId, input.threadId)
               .pipe(
+                Effect.andThen(assertLocalAgentRpcExecutionAllowed),
                 Effect.andThen(
                   teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
                 ),
@@ -6934,6 +6968,7 @@ const layerWsRpc = (
             teamService
               .assertCanPostInThread(currentSessionId, input.threadId)
               .pipe(
+                Effect.andThen(assertLocalAgentRpcExecutionAllowed),
                 Effect.andThen(
                   teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
                 ),
@@ -6943,6 +6978,7 @@ const layerWsRpc = (
             teamService
               .assertCanPostInThread(currentSessionId, input.threadId)
               .pipe(
+                Effect.andThen(assertLocalAgentRpcExecutionAllowed),
                 Effect.andThen(
                   teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
                 ),
@@ -6952,6 +6988,7 @@ const layerWsRpc = (
             teamService
               .assertCanPostInThread(currentSessionId, input.threadId)
               .pipe(
+                Effect.andThen(assertLocalAgentRpcExecutionAllowed),
                 Effect.andThen(
                   teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
                 ),
@@ -6970,6 +7007,7 @@ const layerWsRpc = (
             teamService
               .assertCanPostInThread(currentSessionId, input.threadId)
               .pipe(
+                Effect.andThen(assertLocalAgentRpcExecutionAllowed),
                 Effect.andThen(
                   teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
                 ),

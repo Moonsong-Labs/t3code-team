@@ -4959,8 +4959,11 @@
     " braucht einen Pfad unter body, headers oder query und einen Wert."
   ],
   "56bee13ecd65205d": "Sicher gespeichert, dem Agenten nie angezeigt",
+  "51112082a3b53fce": "Bleibt außerhalb des Chats. Der Agent kann die private Datei nur während dieses Zuges lesen.",
+  "6b9aea88b9ad2f9d": "Bleibt außerhalb des Chats. Der Agent kann die privaten Dateien nur während dieses Zuges lesen.",
   "ae5217891f33d8de": "24 Std. Agentenzugriff",
   "e2e8254c030c566c": "Vor Agent verborgen",
+  "67feaa43aa775b6d": "Agentenzugriff für diesen Zug",
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",

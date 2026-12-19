@@ -24,7 +24,7 @@ Credential fields in Settings (provider env vars, source control tokens, usage k
 When an agent calls `request_secret`, T3 Code displays a private card in the thread (web, desktop, and mobile) instead of asking you to paste into chat.
 
 - Enter a value (or pick a 1Password reference if configured and permitted) and click **Save securely**, or **Decline**.
-- Values never appear in conversation history. For T3 tools, the secret is passed directly without exposing it to the agent; for shell commands, the card tells you that the value is written to a private temporary file readable by the agent's commands for ~24 hours.
+- Values stay out of conversation history. T3 tools can use a secret without exposing it to the agent. For shell commands, the agent can read a temporary file. On standalone servers it lasts about 24 hours. On Team servers it is available only during the requesting member’s turn. If that turn cannot receive a private file, secure the key in the composer for a new turn.
 
 ## When you paste API keys
 

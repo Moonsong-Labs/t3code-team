@@ -97,6 +97,10 @@ function PendingSecretRequestForm(props: {
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const configAtom = serverEnvironment.configValueAtom(props.environmentId);
+  const teamConfigured = useAtomValue(
+    configAtom,
+    (config) => config?.environment.teamConfigured === true,
+  );
   const supportsReferences = useAtomValue(
     configAtom,
     (config) => config?.secretRequestReferences === true,
@@ -289,7 +293,9 @@ function PendingSecretRequestForm(props: {
         <Pressable
           accessibilityRole="button"
           className="min-h-11 flex-1 flex-row items-center gap-1.5"
-          onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
+          onPress={() =>
+            Dialog.alert(item.label, secretRequestPrivacyNote(item, m, teamConfigured))
+          }
         >
           <SymbolView
             name={PRIVATE_SYMBOL}
@@ -298,7 +304,7 @@ function PendingSecretRequestForm(props: {
             type="monochrome"
           />
           <Text className="flex-1 font-sans text-xs text-foreground-muted" numberOfLines={1}>
-            {secretRequestPrivacyLabel(item, m)}
+            {secretRequestPrivacyLabel(item, m, teamConfigured)}
           </Text>
         </Pressable>
         <Button

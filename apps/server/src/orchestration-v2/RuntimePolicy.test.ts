@@ -20,6 +20,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -249,6 +250,44 @@ it.effect(
     }).pipe(Effect.provide(layerWithPolicy(undefined, { agentEnvironment })));
   },
 );
+
+it.effect("never looks up host forge credentials for Team providers or attached runners", () => {
+  const agentEnvironment = Layer.succeed(
+    AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+    {
+      forCheckout: () => Effect.die("unexpected host forge lookup"),
+    },
+  );
+  const store = ServerSecretStore.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "runtime-credentials-" })),
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeServices.layer)),
+    Layer.orDie,
+  );
+  return Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const team = yield* policy.resolve({
+      thread,
+      modelSelection: {
+        ...modelSelection,
+        instanceId: ProviderInstanceId.make("team:workspace:codex"),
+      },
+    });
+    assert.isTrue(team.teamProtected);
+    assert.isUndefined(team.environment);
+    yield* (yield* ServerSecretStore.ServerSecretStore).set(
+      "team-scheduled-runner-binding",
+      new Uint8Array([0]),
+    );
+    const runner = yield* policy.resolve({ thread, modelSelection });
+    assert.isTrue(runner.teamProtected);
+    assert.isUndefined(runner.environment);
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy(undefined, { agentEnvironment }).pipe(Layer.provideMerge(store)),
+    ),
+  );
+});
 
 it.effect("leaves a provider instance's own GitHub token in charge of its agents", () =>
   Effect.gen(function* () {

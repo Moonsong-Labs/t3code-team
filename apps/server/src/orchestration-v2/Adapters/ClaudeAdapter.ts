@@ -1,4 +1,7 @@
-import { applyProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  applyProviderSessionEnvironmentOverride,
+  shouldSanitizeTeamGitHubEnv,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import * as Layer from "effect/Layer";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -2911,6 +2914,7 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
+  readonly disableHostChrome?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2928,6 +2932,10 @@ export function makeClaudeQueryOptions(input: {
   } = input.settings === undefined
     ? {}
     : parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags;
+  if (input.disableHostChrome) {
+    delete extraArgs.chrome;
+    extraArgs["no-chrome"] = null;
+  }
   // Claude Code overwrites its CLI append text with the SDK's initialize
   // appendSystemPrompt, so launch-argument text has to travel in that value.
   // The CLI puts file text before inline text and trims one trailing newline.
@@ -3003,8 +3011,16 @@ export function makeClaudeQueryOptions(input: {
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
-  const environment =
-    input.claudeInChrome === true && browserInstructions && input.environment !== undefined
+  const environment = input.disableHostChrome
+    ? {
+        ...Object.fromEntries(
+          Object.entries(input.environment ?? {}).filter(
+            ([name]) => name.toUpperCase() !== "CLAUDE_CODE_ENABLE_CFC",
+          ),
+        ),
+        CLAUDE_CODE_ENABLE_CFC: "0",
+      }
+    : input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
@@ -15637,6 +15653,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
+          const disableHostChrome =
+            input.runtimePolicy.teamProtected === true ||
+            turnInput.runtimePolicy.teamProtected === true ||
+            shouldSanitizeTeamGitHubEnv(input.sessionEnvironmentOverride);
           const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
             yield* Effect.all(
               [
@@ -15647,10 +15667,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   path,
                 }),
                 resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
-                resolveClaudeInChrome(
-                  mcpSession?.capabilities?.has("preview") === true,
-                  turnInput.runtimePolicy.cwd,
-                ),
+                disableHostChrome
+                  ? Effect.succeed(false)
+                  : resolveClaudeInChrome(
+                      mcpSession?.capabilities?.has("preview") === true,
+                      turnInput.runtimePolicy.cwd,
+                    ),
               ],
               { concurrency: "unbounded" },
             );
@@ -15754,6 +15776,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
             claudeInChrome,
+            disableHostChrome,
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({

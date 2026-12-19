@@ -41,6 +41,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId, ProcessSandbox } from "@t3tools/shared/AgentScope";
 import {
   applyProviderSessionEnvironmentOverride,
+  shouldSanitizeTeamGitHubEnv,
   ProviderSessionEnvironmentOverride,
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
@@ -2862,7 +2863,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
         // The workspace's own variables, such as the GitHub login for its repository, reach every
         // process the session starts: the agent, and the terminals it asks for.
-        const workspaceEnvironment = ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy);
+        const teamProtected =
+          input.runtimePolicy.teamProtected === true ||
+          shouldSanitizeTeamGitHubEnv(input.sessionEnvironmentOverride);
+        const workspaceEnvironment = teamProtected
+          ? {}
+          : ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy);
         const readSessionMcpContext = (threadId: ThreadId | null) =>
           Object.keys(workspaceEnvironment).length === 0
             ? readMcpContext(threadId)
@@ -2985,6 +2991,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         ...workspaceEnvironment,
                       },
                 shellCommands: options.clientTerminals.shellCommands,
+                teamProtected,
                 environmentForSession: (sessionId) => {
                   const remembered = terminalEnvironmentBySessionId.get(sessionId);
                   if (remembered !== undefined) return remembered;

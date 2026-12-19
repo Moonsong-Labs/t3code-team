@@ -18,28 +18,40 @@ export type SecretRequestItem = Extract<
   { readonly type: "secret_request" }
 >;
 
-export const secretRequestPrivacyLabel = (
+export function secretRequestPrivacyLabel(
   item: Pick<SecretRequestItem, "delivery">,
   resolve: M = mSource,
-) =>
-  item.delivery === "file"
-    ? resolve(msg("Agent access for 24h"))
-    : resolve(msg("Hidden from agent"));
+  teamConfigured = false,
+) {
+  if (item.delivery !== "file") return resolve(msg("Hidden from agent"));
+  return teamConfigured
+    ? resolve(msg("Agent access this turn"))
+    : resolve(msg("Agent access for 24h"));
+}
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
-export const secretRequestPrivacyNote = (
+export function secretRequestPrivacyNote(
   item: Pick<SecretRequestItem, "delivery" | "fields">,
   resolve: M = mSource,
-) =>
-  item.delivery !== "file"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.fields === undefined
-      ? resolve(
-          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
-        )
+  teamConfigured = false,
+) {
+  if (item.delivery !== "file") return resolve(msg("Stored securely, never shown to the agent"));
+  if (teamConfigured) {
+    return item.fields === undefined
+      ? resolve(msg("Kept out of chat. The agent can read the private file only during this turn."))
       : resolve(
-          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+          msg("Kept out of chat. The agent can read the private files only during this turn."),
         );
+  }
+  return item.fields === undefined
+    ? resolve(
+        msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+      )
+    : resolve(
+        msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+      );
+}
+
 const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
 
 export interface SecretRequestInput {
