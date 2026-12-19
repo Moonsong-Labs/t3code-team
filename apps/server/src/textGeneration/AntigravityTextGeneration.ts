@@ -217,7 +217,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               });
             }
             yield* runtime.setMode("default");
-            yield* applyAntigravityAcpModelSelection({
+            const resolvedModel = yield* applyAntigravityAcpModelSelection({
               runtime,
               model: input.modelSelection.model,
               defaultModel: yield* options.defaultModel ?? Effect.undefined,
@@ -228,6 +228,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                   cause,
                 }),
             });
+            if (resolvedModel) input.onModelResolved?.(resolvedModel);
             const savedOptions = input.modelSelection.options;
             if (savedOptions?.length) {
               const thinking = antigravityThinkingConfig(yield* runtime.getConfigOptions);

@@ -103,6 +103,7 @@ import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
+import { githubBody } from "../team/githubAttribution.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isAliasOfUpstreamHead, isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
@@ -301,6 +302,7 @@ export class GitManager extends Context.Service<
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
+      readonly authorModel?: string | undefined;
       readonly baseBranch?: string | undefined;
       readonly draft?: boolean | undefined;
       /**
@@ -3376,7 +3378,7 @@ export const make = Effect.gen(function* () {
               : undefined;
           const { history: threadContext, producedBy } = yield* readThreadContext(threadId);
 
-          return yield* textGeneration.generatePrContent({
+          const generated = yield* textGeneration.generatePrContent({
             cwd,
             baseBranch,
             headBranch,
@@ -3390,6 +3392,9 @@ export const make = Effect.gen(function* () {
             modelSelection: settings.modelSelection,
             projectId: settings.projectId,
           });
+          return provider.kind === "github"
+            ? { ...generated, body: githubBody(generated.body, generated.authorModel) }
+            : generated;
         }),
       expectedBranch,
     );
@@ -3536,12 +3541,17 @@ export const make = Effect.gen(function* () {
       tempDir,
       `t3code-pr-body-${process.pid}-${yield* randomUUIDv4(cwd)}.md`,
     );
-    yield* fileSystem.writeFileString(bodyFile, input.body).pipe(
-      Effect.mapError((cause) =>
-        fail("body-not-written", "Failed to write pull request body temp file.", cause),
-      ),
-      afterPush,
-    );
+    yield* fileSystem
+      .writeFileString(
+        bodyFile,
+        provider.kind === "github" ? githubBody(input.body, input.authorModel) : input.body,
+      )
+      .pipe(
+        Effect.mapError((cause) =>
+          fail("body-not-written", "Failed to write pull request body temp file.", cause),
+        ),
+        afterPush,
+      );
     yield* provider
       .createChangeRequest({
         cwd,
@@ -3623,7 +3633,12 @@ export const make = Effect.gen(function* () {
           : undefined,
         input.baseBranch,
         input.draft === true,
-        () => Effect.succeed({ title: input.title, body: input.body }),
+        ({ provider }) =>
+          Effect.succeed({
+            title: input.title,
+            body:
+              provider.kind === "github" ? githubBody(input.body, input.authorModel) : input.body,
+          }),
         input.headBranch,
       );
       if (!status.branch || (push === null && !status.hasUpstream)) return yield* opened;

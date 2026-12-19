@@ -1524,6 +1524,7 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  lastTokenUsage?: ReturnType<typeof codexProviderTurnTokenUsage>;
   promptPending?: boolean;
   modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
@@ -6117,6 +6118,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
 
+        const emitRunningTurn = (context: ActiveCodexTurnContext) => {
+          const model = reroutedTurnModels.get(context.nativeTurnId);
+          return emitProviderEvent({
+            type: "provider_turn.updated",
+            driver: CODEX_PROVIDER,
+            threadId: context.projectionThreadId,
+            providerTurn: {
+              id: context.providerTurnId,
+              providerThreadId: context.providerThread.id,
+              nodeId: context.providerNodeId,
+              runAttemptId: context.subagent === null ? context.input.attemptId : null,
+              nativeTurnRef: {
+                driver: CODEX_PROVIDER,
+                nativeId: context.nativeTurnId,
+                strength: "strong",
+              },
+              ordinal: context.providerTurnOrdinal,
+              status: "running",
+              startedAt: context.startedAt,
+              completedAt: null,
+              ...(model === undefined ? {} : { model }),
+              ...(context.lastTokenUsage === undefined
+                ? {}
+                : { tokenUsage: context.lastTokenUsage }),
+            },
+          });
+        };
+
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
             accumulateCodexTurnTokenUsage(
@@ -6128,31 +6157,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (context === undefined) {
               return;
             }
-            const now = yield* DateTime.now;
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver: CODEX_PROVIDER,
-              threadId: context.projectionThreadId,
-              providerTurn: {
-                id: context.providerTurnId,
-                providerThreadId: context.providerThread.id,
-                nodeId: context.providerNodeId,
-                runAttemptId: context.subagent === null ? context.input.attemptId : null,
-                nativeTurnRef: {
-                  driver: CODEX_PROVIDER,
-                  nativeId: payload.turnId,
-                  strength: "strong",
-                },
-                ordinal: context.providerTurnOrdinal,
-                status: "running",
-                startedAt: context.startedAt,
-                completedAt: null,
-                tokenUsage: codexProviderTurnTokenUsage(
-                  payload.tokenUsage,
-                  DateTime.formatIso(now),
-                ),
-              },
-            });
+            context.lastTokenUsage = codexProviderTurnTokenUsage(
+              payload.tokenUsage,
+              DateTime.formatIso(yield* DateTime.now),
+            );
+            yield* emitRunningTurn(context);
           }).pipe(Effect.orDie),
         );
 
@@ -6169,10 +6178,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ),
         );
         yield* client.handleServerNotification("model/rerouted", (payload) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             reroutedTurnModels.set(payload.turnId, payload.toModel);
             reroutedThreads.add(payload.threadId);
-          }).pipe(Effect.andThen(updateSubagentSelection(payload.threadId, payload.toModel))),
+            const context = yield* awaitActiveTurn(payload.turnId);
+            if (context !== undefined) yield* emitRunningTurn(context);
+            yield* updateSubagentSelection(payload.threadId, payload.toModel);
+          }).pipe(Effect.orDie),
         );
 
         yield* client.handleServerNotification("mcpServer/startupStatus/updated", (payload) =>

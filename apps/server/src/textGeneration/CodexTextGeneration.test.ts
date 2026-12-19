@@ -245,6 +245,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
     withFakeCodexEnv(
       {
+        models: ["gpt-6-astra"],
         output: JSON.stringify({ title: "Remove default shapes", body: "Removes default shapes." }),
         launchArgs: "--config 'developer_instructions=\"Use TEAM: as the PR title prefix\"'",
         requiredCwd: process.cwd(),
@@ -268,8 +269,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             diffSummary: "shapes.ts | 2 --",
             diffPatch: "-addDefaultShapes();",
             threadContext: "user: in a few minutes PR will be up then $babysit-pr",
-            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
           });
+          expect(result.authorModel).toBe("gpt-6-astra");
           expect(result.title).toBe("Remove default shapes");
         }),
     ),

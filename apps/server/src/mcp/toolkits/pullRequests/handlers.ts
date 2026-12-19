@@ -61,6 +61,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { githubAuthorModel } from "../../../team/githubAttribution.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
@@ -1502,6 +1503,7 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
+        const authorModel = yield* githubAuthorModel(engine, thread);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1514,6 +1516,7 @@ const make = Effect.gen(function* () {
               projectId: project.id,
               title: input.title,
               body: input.body,
+              authorModel,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
@@ -1663,7 +1666,9 @@ const make = Effect.gen(function* () {
             .update({
               ...ref,
               ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.body === undefined
+                ? {}
+                : { body: input.body, authorModel: yield* githubAuthorModel(engine, thread) }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }
@@ -1719,10 +1724,16 @@ const make = Effect.gen(function* () {
         );
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
+          const authorModel = yield* githubAuthorModel(engine, thread);
           yield* (
             reviewThreadId === undefined
-              ? pullRequests.comment({ ...ref, body: input.body })
-              : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body })
+              ? pullRequests.comment({ ...ref, authorModel, body: input.body })
+              : pullRequests.replyToThread({
+                  ...ref,
+                  authorModel,
+                  threadId: reviewThreadId,
+                  body: input.body,
+                })
           ).pipe(Effect.mapError(forgeFailure));
         }
         if (reviewThreadId !== undefined && input.resolved !== undefined) {
@@ -1765,6 +1776,7 @@ const make = Effect.gen(function* () {
           .submitReview({
             ...ref,
             verdict: input.verdict,
+            authorModel: yield* githubAuthorModel(engine, thread),
             body: input.body ?? "",
             comments,
             ...(input.expectedHeadSha === undefined

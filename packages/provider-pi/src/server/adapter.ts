@@ -317,7 +317,7 @@ interface OpenPiSubagentTask {
 
 interface ActivePiTurn {
   readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
-  readonly providerTurn: OrchestrationV2ProviderTurn;
+  providerTurn: OrchestrationV2ProviderTurn;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
   nextItemOrdinal: number;
@@ -357,8 +357,6 @@ interface ActivePiTurn {
   /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
   readonly unreadSteers: Array<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
-  /** The provider/model Pi reported on its latest assistant message. */
-  reportedModel?: string;
 }
 
 interface PiTurnTreeRefs {
@@ -2476,7 +2474,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             completedAt,
             ...(tokenUsage === undefined ? {} : { tokenUsage }),
             turnTokenUsage: turnTokenUsage(turn, status),
-            ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
         yield* updateProviderThread(
@@ -2816,7 +2813,19 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const reportedProvider = recordString(message, "provider");
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {
-              turn.reportedModel = `${reportedProvider}/${reportedModelId}`;
+              const model = `${reportedProvider}/${reportedModelId}`;
+              const previous = turn.providerTurn.model ?? turn.turnInput.modelSelection.model;
+              if (model !== turn.providerTurn.model) {
+                turn.providerTurn = { ...turn.providerTurn, model };
+                if (model !== previous) {
+                  yield* emit({
+                    type: "provider_turn.updated",
+                    driver: PI_PROVIDER,
+                    threadId: turn.turnInput.threadId,
+                    providerTurn: turn.providerTurn,
+                  });
+                }
+              }
             }
             if (recordString(message, "stopReason") === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
@@ -4544,6 +4553,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ? {}
                 : { nativeThreadRef: state.providerThread.nativeThreadRef }),
               ordinal: turnInput.providerTurnOrdinal,
+              ...(turnInput.modelSelection.model === PI_INHERIT_MODEL_SLUG && baselineModel !== null
+                ? { model: `${baselineModel.provider}/${baselineModel.modelId}` }
+                : {}),
               status: "running",
               startedAt,
               completedAt: null,

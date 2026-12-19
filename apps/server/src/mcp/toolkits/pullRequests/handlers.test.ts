@@ -1905,6 +1905,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             number: 42,
             verdict: "request-changes",
             body: "Two things.",
+            authorModel: "gpt-5",
             comments: [
               {
                 path: "b.ts",

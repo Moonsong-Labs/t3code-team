@@ -316,7 +316,11 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
           diffSummary: "M login.ts",
           diffPatch: "+handleRemoteCallback()",
         }),
-      ).toEqual({ title: "Repair Google login", body: "## Summary\nSupport remote callbacks." });
+      ).toEqual({
+        authorModel: modelSelection.model,
+        title: "Repair Google login",
+        body: "## Summary\nSupport remote callbacks.",
+      });
       expect(
         yield* fixture.textGeneration.generateBranchName({
           ...common,

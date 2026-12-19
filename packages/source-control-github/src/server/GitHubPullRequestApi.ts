@@ -940,6 +940,7 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
+      readonly formatCommentBody?: ((body: string) => string) | undefined;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
       readonly expectedHeadSha?: string;
     }) => Effect.Effect<void, GitHubPullRequestApiError>;
@@ -3642,6 +3643,7 @@ export const make = Effect.gen(function* () {
           method: "POST",
           path: `repos/${owner}/${name}/pulls/${input.number}/reviews`,
           body: buildReviewSubmission({
+            formatCommentBody: input.formatCommentBody,
             verdict: input.verdict,
             body: input.body,
             comments: input.comments,

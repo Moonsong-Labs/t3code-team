@@ -111,6 +111,7 @@ import {
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
+import { githubBody } from "../team/githubAttribution.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
@@ -189,6 +190,12 @@ const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 const cacheNamespace = (scope: string, routed: string | undefined) =>
   scope === "" ? routed : JSON.stringify([scope, routed ?? null]);
+
+type AgentPost = { readonly authorModel?: string | undefined };
+
+function postBody(project: SupportedProject, input: AgentPost, body: string) {
+  return project.api.kind === "github" ? githubBody(body, input.authorModel) : body;
+}
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
@@ -325,16 +332,20 @@ export class PullRequestService extends Context.Service<
     readonly rerunChecks: (
       input: PullRequestRef & { readonly check?: string },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
-    readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
-    readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
+    readonly update: (
+      input: PullRequestUpdateInput & AgentPost,
+    ) => Effect.Effect<void, PullRequestError>;
+    readonly comment: (
+      input: PullRequestCommentInput & AgentPost,
+    ) => Effect.Effect<void, PullRequestError>;
     readonly updateComment: (
       input: PullRequestCommentUpdateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly submitReview: (
-      input: PullRequestSubmitReviewInput,
+      input: PullRequestSubmitReviewInput & AgentPost,
     ) => Effect.Effect<void, PullRequestError>;
     readonly replyToThread: (
-      input: PullRequestThreadReplyInput,
+      input: PullRequestThreadReplyInput & AgentPost,
     ) => Effect.Effect<void, PullRequestError>;
     readonly setThreadResolution: (
       input: PullRequestThreadResolutionInput,
@@ -2902,7 +2913,7 @@ const make = Effect.gen(function* () {
                 repository: project.repository,
                 host: project.host,
                 number: input.number,
-                body: input.body,
+                body: postBody(project, input, input.body),
               })
               .pipe(Effect.mapError(toPullRequestError("comment")));
           }),
@@ -2955,7 +2966,7 @@ const make = Effect.gen(function* () {
             ? {}
             : { maintainerCanModify: input.maintainerCanModify }),
           ...(input.title === undefined ? {} : { title: input.title }),
-          ...(input.body === undefined ? {} : { body: input.body }),
+          ...(input.body === undefined ? {} : { body: postBody(project, input, input.body) }),
         }).pipe(Effect.mapError(toPullRequestError("update")));
       }),
     );
@@ -3034,8 +3045,12 @@ const make = Effect.gen(function* () {
                     host: project.host,
                     number: input.number,
                     verdict: input.verdict,
-                    body: input.body,
+                    body: postBody(project, input, input.body),
                     comments: input.comments,
+                    // GitHub merges drafts at the same position into one posted comment.
+                    ...(project.api.kind === "github" && input.authorModel
+                      ? { formatCommentBody: (body: string) => githubBody(body, input.authorModel) }
+                      : {}),
                     ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
                   })
                   .pipe(Effect.mapError(toPullRequestError("submitReview"))),
@@ -3083,7 +3098,7 @@ const make = Effect.gen(function* () {
                 host: project.host,
                 number: input.number,
                 threadId: input.threadId,
-                body: input.body,
+                body: postBody(project, input, input.body),
               })
               .pipe(Effect.mapError(toPullRequestError("replyToThread")));
           }),

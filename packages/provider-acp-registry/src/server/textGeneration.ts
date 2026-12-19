@@ -63,8 +63,9 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       );
       const model = request.modelSelection.model;
       const modelOption = findModelConfigOption(yield* runtime.getConfigOptions);
+      const modelState = started.sessionSetupResult.models;
+      let sessionModel = modelState?.currentModelId;
       if (model.length > 0 && model !== "default" && modelOption?.currentValue !== model) {
-        const modelState = started.sessionSetupResult.models;
         const isCustomModel = readCustomModelEntries(input.settings.customModels).some(
           (entry) => entry.slug === model,
         );
@@ -83,7 +84,13 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
           (isCustomModel || modelState.availableModels.some((choice) => choice.modelId === model))
         ) {
           yield* runtime.setSessionModel(model);
+          sessionModel = model;
         }
+      }
+      if (request.onModelResolved) {
+        const current =
+          findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue ?? sessionModel;
+        request.onModelResolved(current ?? null);
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime

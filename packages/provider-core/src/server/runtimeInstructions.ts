@@ -27,6 +27,9 @@ export function pullRequestLinkingInstructions(forgeToolsAvailable?: boolean): s
     : PULL_REQUEST_LINKING_INSTRUCTIONS;
 }
 
+export const GITHUB_ATTRIBUTION_INSTRUCTIONS =
+  'When you know your model ID, end each nonempty GitHub description, review, comment or reply posted via gh or API with a blank line and "co-authored by t3code-team with MODEL". Substitute your ID for MODEL and replace any prior footer on edits. T3 tools sign automatically.';
+
 /** Omit model and effort when the harness manages them dynamically. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
@@ -49,9 +52,12 @@ export function buildRuntimeInstructions(runtime: {
   const effort = toSingleLine(runtime.reasoningEffort ?? "");
   const modelLabel =
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
-  const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
+  const modelInfo =
+    model && !/(?:^|\/)(?:auto|default|antigravity-default)$/i.test(model)
+      ? `, as ${modelLabel}`
+      : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. ${GITHUB_ATTRIBUTION_INSTRUCTIONS} You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =

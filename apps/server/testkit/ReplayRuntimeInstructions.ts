@@ -1,11 +1,42 @@
 import type { ProviderDriverKind, ProviderReplayTranscript } from "@t3tools/contracts";
 
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  GITHUB_ATTRIBUTION_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
   runtime: { readonly driver: ProviderDriverKind; readonly model: string },
 ): ProviderReplayTranscript {
+  // These recordings include the model and effort active at each prompt.
+  if (runtime.driver === "muse" || runtime.driver === "kiro") {
+    const field = runtime.driver === "muse" ? "input" : "prompt";
+    transcript = {
+      ...transcript,
+      entries: transcript.entries.map((entry) => {
+        if (entry.type !== "expect_outbound" || !isRecord(entry.frame)) return entry;
+        const params = entry.frame.params;
+        if (!isRecord(params) || !Array.isArray(params[field])) return entry;
+        const parts = params[field].map((part: unknown) => {
+          if (
+            !isRecord(part) ||
+            typeof part.text !== "string" ||
+            !part.text.startsWith("<runtime_info>")
+          )
+            return part;
+          return {
+            ...part,
+            text: part.text.replace(
+              "No need to mention this otherwise.",
+              "No need to mention this otherwise. " + GITHUB_ATTRIBUTION_INSTRUCTIONS,
+            ),
+          };
+        });
+        return { ...entry, frame: { ...entry.frame, params: { ...params, [field]: parts } } };
+      }),
+    };
+  }
   const harness =
     runtime.driver === "cursor"
       ? "Cursor"
@@ -115,6 +146,24 @@ export function materializeReplayTranscriptRuntimeInstructions(
             pendingCursorRun = undefined;
           }
           return entry;
+        }
+        if (
+          (runtime.driver === "acpRegistry" || runtime.driver === "fx") &&
+          (runtime.model === "default" || runtime.model === "auto") &&
+          frame?.kind === "response" &&
+          frame.method === "session/new" &&
+          isRecord(frame.result)
+        ) {
+          const { configOptions, models, sessionId } = frame.result;
+          const option = Array.isArray(configOptions)
+            ? configOptions.find((entry: unknown) => isRecord(entry) && entry.id === "model")
+            : undefined;
+          const model = isRecord(option)
+            ? option.currentValue
+            : isRecord(models)
+              ? models.currentModelId
+              : undefined;
+          if (typeof model === "string") sessionModels.set(sessionId, model);
         }
         if (frame?.kind === "response" && frame.method === "session/prompt" && pendingPrompt) {
           const stopReason = isRecord(frame.result) ? frame.result.stopReason : undefined;
