@@ -672,27 +672,38 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
 );
 
 it.effect("a Team file answer is discarded if its turn loses the private directory", () =>
-  withService(
-    ({ service, storedValues }) =>
-      Effect.gen(function* () {
-        yield* service.answer({
-          threadId,
-          turnItemId,
-          answer: { type: "save", secret: "temporary" },
-        });
-        assert.isNotEmpty(yield* storedValues);
-        const failure = yield* Effect.flip(
-          service.saveToFile({
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const turnDirectory = Effect.gen(function* () {
+      if ((yield* fs.readDirectory(directory).pipe(Effect.orDie)).length > 0) {
+        return yield* new SecretRequestError({ reason: "ref_unavailable" });
+      }
+      return directory;
+    });
+    yield* withService(
+      ({ service, storedValues }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
             threadId,
             turnItemId,
-            turnDirectory: Effect.fail(new SecretRequestError({ reason: "ref_unavailable" })),
-          }),
-        );
-        assert.equal(failure.reason, "ref_unavailable");
-        assert.deepEqual(yield* storedValues, []);
-      }),
-    { delivery: "file" },
-  ),
+            answer: { type: "save", secret: "temporary" },
+          });
+          assert.isNotEmpty(yield* storedValues);
+          const failure = yield* Effect.flip(
+            service.saveToFile({
+              threadId,
+              turnItemId,
+              turnDirectory,
+            }),
+          );
+          assert.equal(failure.reason, "ref_unavailable");
+          assert.deepEqual(yield* storedValues, []);
+        }),
+      { delivery: "file" },
+    );
+    assert.deepEqual(yield* fs.readDirectory(directory), []);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a fields request keeps each value apart and delivers one file per field", () =>

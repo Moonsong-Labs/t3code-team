@@ -327,16 +327,29 @@ const make = Effect.gen(function* () {
     return value;
   });
 
-  const writeSecretFile = (dir: string, file: string, value: string, scoped: boolean) => {
+  const writeSecretFile = (
+    dir: string,
+    file: string,
+    value: string,
+    turnDirectory?: Effect.Effect<string, SecretRequestError>,
+  ) => {
     const partial = `${file}.partial`;
     // A turn may have closed during delivery. Never recreate its deleted directory.
-    const ensureDir = scoped
+    const ensureDir = turnDirectory
       ? Effect.void
       : fileSystem
           .makeDirectory(dir, { recursive: true, mode: 0o700 })
           .pipe(Effect.andThen(fileSystem.chmod(dir, 0o700)));
+    const validate = turnDirectory
+      ? turnDirectory.pipe(
+          Effect.flatMap((current) =>
+            current === dir ? Effect.void : new SecretRequestError({ reason: "ref_unavailable" }),
+          ),
+        )
+      : Effect.void;
     return ensureDir.pipe(
       Effect.andThen(fileSystem.remove(partial, { force: true })),
+      Effect.andThen(validate),
       // `wx` never follows or replaces an existing path.
       Effect.andThen(
         fileSystem.writeFile(partial, new TextEncoder().encode(value), {
@@ -344,8 +357,14 @@ const make = Effect.gen(function* () {
           mode: 0o600,
         }),
       ),
+      Effect.andThen(validate),
       Effect.andThen(fileSystem.rename(partial, file)),
-      Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+      Effect.mapError((cause) =>
+        cause._tag === "SecretRequestError"
+          ? cause
+          : new SecretRequestError({ reason: "store_failed", cause }),
+      ),
+      Effect.onError(() => fileSystem.remove(partial, { force: true }).pipe(Effect.ignore)),
     );
   };
 
@@ -387,7 +406,7 @@ const make = Effect.gen(function* () {
         }
         // The stored value goes only after the file is complete, so a failed write can retry.
         const value = yield* readRef({ ref, projectId });
-        yield* writeSecretFile(destination, file, value, input.turnDirectory !== undefined);
+        yield* writeSecretFile(destination, file, value, input.turnDirectory);
         return yield* removeStored;
       });
       const { fields } = item;
@@ -417,18 +436,19 @@ const make = Effect.gen(function* () {
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
     "SecretRequests.savePasted",
   )(function* (input) {
-    const destination = input.turnDirectory ? yield* input.turnDirectory : filesDir;
-    if (destination === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
     const ref = yield* refFor(
       input.threadId,
       `pasted\u0000${input.requestNamespace}\u0000${input.requestKey}`,
     );
-    const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
+      const destination = input.turnDirectory ? yield* input.turnDirectory : filesDir;
+      if (destination === undefined)
+        return yield* new SecretRequestError({ reason: "store_failed" });
+      const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
-      yield* writeSecretFile(destination, file, input.value, input.turnDirectory !== undefined);
+      yield* writeSecretFile(destination, file, input.value, input.turnDirectory);
       return file;
     }).pipe(consumeLock.withPermits(1));
   });
