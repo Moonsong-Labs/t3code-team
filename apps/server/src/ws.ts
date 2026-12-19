@@ -5325,12 +5325,12 @@ const layerWsRpc = (
                 secretRequests.answer(
                   input,
                   sessionOwnsTurn(teamService, currentSessionId),
-                  (threadId, runId, cleanup) =>
+                  (threadId, runId, nodeId, cleanup) =>
                     Effect.gen(function* () {
                       if (!(yield* teamService.isTeamConfigured())) return;
                       if (Option.isNone(teamPastes))
                         return yield* new SecretRequestError({ reason: "agent_stopped" });
-                      yield* teamPastes.value.onTurnClose(threadId, runId, cleanup);
+                      yield* teamPastes.value.onTurnClose(threadId, runId, nodeId, cleanup);
                     }),
                 ),
               ),

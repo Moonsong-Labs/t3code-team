@@ -1266,7 +1266,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           const isolatedFile = yield* Effect.scoped(
             Effect.gen(function* () {
               const parent = yield* fileSystem.makeTempDirectoryScoped();
-              const turn = { memberId, threadId: parentThreadId, runId: activeRunId };
+              const turn = {
+                memberId,
+                threadId: parentThreadId,
+                runId: activeRunId,
+                nodeId: taskId,
+              };
               yield* turnFiles.bindTurn(turn, Effect.succeed(parent));
               const reply = yield* service.requestSecret(teamScope, inline);
               if (!("file" in reply) || !reply.file) return yield* Effect.die("Missing Team file");

@@ -676,7 +676,7 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
 it.effect("closing a Team turn discards a saved file answer before the MCP waiter reads it", () =>
   Effect.gen(function* () {
     const pastes = yield* TeamPastedSecrets.TeamPastedSecrets;
-    const turn = { threadId, runId, memberId: TeamMemberId.make("alice") };
+    const turn = { threadId, runId, nodeId: rootNodeId, memberId: TeamMemberId.make("alice") };
     yield* withService(
       ({ service, storedValues }) =>
         Effect.gen(function* () {
@@ -909,7 +909,7 @@ it.effect("only the staging member's thread can claim pasted Team keys for one t
     const memberId = TeamMemberId.make("alice");
     const value = "fixture-secret";
     const text = yield* service.stage({ memberId, threadId, value });
-    const turn = { memberId, threadId, runId: RunId.make("isolated-run") };
+    const turn = { memberId, threadId, runId: RunId.make("isolated-run"), nodeId: rootNodeId };
     const input = { ...turn, text };
     assert.isFalse(text.includes(value));
     assert.deepEqual(yield* fs.readDirectory(directory), []);
@@ -920,6 +920,7 @@ it.effect("only the staging member's thread can claim pasted Team keys for one t
           { ...input, memberId: TeamMemberId.make("bob") },
           { ...input, threadId: ThreadId.make("other") },
           { ...input, runId: RunId.make("other") },
+          { ...input, nodeId: NodeId.make("superseded") },
           { ...input, text: text + " /t3-team/secrets/files/" + "0".repeat(32) },
         ]) {
           assert.equal((yield* Effect.flip(service.deliver(invalid))).reason, "ref_unavailable");

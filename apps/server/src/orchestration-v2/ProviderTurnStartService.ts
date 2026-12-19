@@ -3878,7 +3878,12 @@ export const layer: Layer.Layer<
         closeTurnSecrets = Scope.close(scope, Exit.void);
         onTurnClosed = closeTurnSecrets.pipe(Effect.ensuring(onRunnerTurnClosed ?? Effect.void));
         setRunnerTurnCleanup(onTurnClosed);
-        const turn = { memberId: actingMemberId, threadId: projection.thread.id, runId: run.id };
+        const turn = {
+          memberId: actingMemberId,
+          threadId: projection.thread.id,
+          runId: run.id,
+          nodeId: rootNode.id,
+        };
         yield* teamPastes.value
           .bindTurn(
             turn,

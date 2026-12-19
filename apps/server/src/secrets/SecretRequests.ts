@@ -7,6 +7,7 @@ import {
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
+  type NodeId,
   type ProjectId,
   type RunId,
   type SecretReference,
@@ -81,6 +82,7 @@ export class SecretRequests extends Context.Service<
       onFileTurnClose?: (
         threadId: ThreadId,
         runId: RunId,
+        nodeId: NodeId,
         cleanup: Effect.Effect<void>,
       ) => Effect.Effect<void, SecretRequestError>,
     ) => Effect.Effect<void, SecretRequestError>;
@@ -234,6 +236,7 @@ const make = Effect.gen(function* () {
             ? onFileTurnClose(
                 input.threadId,
                 item.runId,
+                item.nodeId,
                 Effect.asVoid(removeAnswered(input.threadId, item)),
               )
             : Effect.void,

@@ -12699,12 +12699,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.secretStatus === "saved" &&
         command.delivery === "file" &&
         (existing === undefined || existing.secretStatus === "pending") &&
-        delegatedTaskTerminalStatus(run.status) !== null
+        (delegatedTaskTerminalStatus(run.status) !== null ||
+          run.rootNodeId !== (existing?.nodeId ?? command.nodeId))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The run ended before the secret could be delivered.",
+          cause: "The run ended or restarted before the secret could be delivered.",
         });
       }
       const nodeId = existing?.nodeId ?? command.nodeId;

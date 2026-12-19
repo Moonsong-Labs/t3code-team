@@ -3135,6 +3135,7 @@ const make = Effect.gen(function* () {
         );
       }
       const delivery = input.fields === undefined ? input.delivery : "file";
+      const nodeId = run.rootNodeId;
       const fileOptions = Effect.gen(function* () {
         const memberId = threadScope.thread.actingMemberId;
         if (!memberId && !threadScope.thread.teamAutomation && !(yield* isProtectedExecution()))
@@ -3145,7 +3146,12 @@ const make = Effect.gen(function* () {
             "Secret files require an isolated member turn on the Team server.",
           );
         }
-        const turnDirectory = teamPastes.value.directoryFor({ memberId, threadId, runId: run.id });
+        const turnDirectory = teamPastes.value.directoryFor({
+          memberId,
+          threadId,
+          runId: run.id,
+          nodeId,
+        });
         yield* turnDirectory.pipe(
           Effect.mapError(() =>
             failure(
@@ -3179,7 +3185,6 @@ const make = Effect.gen(function* () {
       }
       const destination = delivery === "file" ? yield* fileOptions : {};
       const runId = run.id;
-      const nodeId = run.rootNodeId;
       const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,

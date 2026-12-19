@@ -1,5 +1,6 @@
 import {
   SecretRequestError,
+  type NodeId,
   type RunId,
   type TeamMemberId,
   type ThreadId,
@@ -20,7 +21,7 @@ const prefix = "/t3-team/secrets/files/";
 const reference = /\/t3-team\/secrets\/files\/[0-9a-f]{32}\b/g;
 const lifetime = 24 * 60 * 60 * 1000;
 type Owner = { readonly memberId: TeamMemberId; readonly threadId: ThreadId };
-type Turn = Owner & { readonly runId: RunId };
+type Turn = Owner & { readonly runId: RunId; readonly nodeId: NodeId };
 type Pending = Owner & { readonly value: Redacted.Redacted<string>; readonly expires: number };
 
 export const hasTeamPastedSecret = (text: string) =>
@@ -36,6 +37,7 @@ export class TeamPastedSecrets extends Context.Service<
     readonly onTurnClose: (
       threadId: ThreadId,
       runId: RunId,
+      nodeId: NodeId,
       cleanup: Effect.Effect<void>,
     ) => Effect.Effect<void, SecretRequestError>;
     readonly directoryFor: (turn: Turn) => Effect.Effect<string, SecretRequestError>;
@@ -56,7 +58,7 @@ export const layer = Layer.effect(
     const path = yield* Path.Path;
     const turns = new Map<
       RunId,
-      Owner & { directory: Effect.Effect<string, SecretRequestError>; files: Scope.Scope }
+      Turn & { directory: Effect.Effect<string, SecretRequestError>; files: Scope.Scope }
     >();
     const bindTurn = Effect.fn("TeamPastedSecrets.bindTurn")(function* (
       turn: Turn,
@@ -106,15 +108,22 @@ export const layer = Layer.effect(
     });
     const onTurnClose: TeamPastedSecrets["Service"]["onTurnClose"] = Effect.fn(
       "TeamPastedSecrets.onTurnClose",
-    )(function* (threadId, runId, cleanup) {
+    )(function* (threadId, runId, nodeId, cleanup) {
       const entry = turns.get(runId);
-      if (!entry || entry.threadId !== threadId)
+      if (!entry || entry.threadId !== threadId || entry.nodeId !== nodeId)
         return yield* new SecretRequestError({ reason: "agent_stopped" });
       yield* Scope.addFinalizer(entry.files, cleanup);
+      if (turns.get(runId) !== entry)
+        return yield* new SecretRequestError({ reason: "agent_stopped" });
     });
     const directoryFor = Effect.fn("TeamPastedSecrets.directoryFor")(function* (turn: Turn) {
       const entry = turns.get(turn.runId);
-      if (!entry || entry.memberId !== turn.memberId || entry.threadId !== turn.threadId)
+      if (
+        !entry ||
+        entry.memberId !== turn.memberId ||
+        entry.threadId !== turn.threadId ||
+        entry.nodeId !== turn.nodeId
+      )
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
       const directory = yield* entry.directory;
       if (turns.get(turn.runId) !== entry)
