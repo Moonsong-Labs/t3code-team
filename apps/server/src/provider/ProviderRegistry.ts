@@ -582,6 +582,13 @@ export const layer = Layer.effect(
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
+    // Read before the snapshots: checked flips monotonically false -> true, so false guarantees a post-check snapshot.
+    const awaitingBootInstances = new Set<ProviderInstance>();
+    for (const instance of bootInstances) {
+      if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
+        awaitingBootInstances.add(instance);
+      }
+    }
     const fallbackProviders = yield* loadProviders(bootSources);
     const fallbackByInstance = new Map<ProviderInstanceId, ServerProvider>();
     for (let index = 0; index < fallbackProviders.length; index++) {
@@ -592,14 +599,8 @@ export const layer = Layer.effect(
       }
       fallbackByInstance.set(source.instanceId, provider);
     }
-    // Read after the snapshots: a snapshot read as awaiting is the pre-check placeholder.
-    const awaitingBootInstances = new Set<ProviderInstance>();
-    for (const instance of bootInstances) {
-      if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
-        awaitingBootInstances.add(instance);
-      }
-    }
 
+    // Untraced helper shared by boot and syncLiveSources, which own the span.
     const readCachedProviderOrPlaceholder = Effect.fnUntraced(function* (input: {
       readonly instanceId: ProviderInstanceId;
       readonly driverKind: ProviderDriverKind;
@@ -690,6 +691,7 @@ export const layer = Layer.effect(
     const liveSubsRef = yield* Ref.make<ReadonlyMap<ProviderInstanceId, ProviderInstance>>(
       new Map(),
     );
+    const liveDeliveredInstances = new WeakSet<ProviderInstance>();
     const syncSemaphore = yield* Semaphore.make(1);
 
     const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
@@ -734,6 +736,8 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly shouldApply?: () => boolean;
+        readonly onApply?: () => void;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -747,6 +751,13 @@ export const layer = Layer.effect(
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
+          if (options?.shouldApply !== undefined && !options.shouldApply()) {
+            const emptyPersist: ReadonlyArray<ServerProvider> = [];
+            return [
+              [previousProviders, previousProviders, emptyPersist] as const,
+              previousProviders,
+            ];
+          }
           const mergedProviders = new Map(
             previousProviders.map((provider) => [snapshotInstanceKey(provider), provider] as const),
           );
@@ -771,6 +782,7 @@ export const layer = Layer.effect(
           const providersToPersist = providers.filter((provider) =>
             updatedKeys.has(snapshotInstanceKey(provider)),
           );
+          options?.onApply?.();
           return [[previousProviders, providers, providersToPersist] as const, providers];
         },
       );
@@ -806,6 +818,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly onApply?: () => void;
       },
     ) {
       // Latest-version status cannot resolve a failed recommended-version install.
@@ -886,7 +899,13 @@ export const layer = Layer.effect(
       }
       const nextProvider = yield* probe;
       return yield* correlateSnapshotWithSource(providerSource, nextProvider).pipe(
-        Effect.flatMap(syncProvider),
+        Effect.flatMap((correlated) =>
+          syncProvider(correlated, {
+            onApply: () => {
+              liveDeliveredInstances.add(instance);
+            },
+          }),
+        ),
       );
     });
 
@@ -1239,8 +1258,15 @@ export const layer = Layer.effect(
           yield* Stream.runForEach(source.streamChanges, (provider) =>
             Effect.gen(function* () {
               if (!(yield* isCurrentInstance(instance))) return;
+              if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
               yield* correlateSnapshotWithSource(source, provider).pipe(
-                Effect.flatMap(syncProvider),
+                Effect.flatMap((correlated) =>
+                  syncProvider(correlated, {
+                    onApply: () => {
+                      liveDeliveredInstances.add(instance);
+                    },
+                  }),
+                ),
               );
             }),
           ).pipe(Effect.forkScoped);
@@ -1257,9 +1283,13 @@ export const layer = Layer.effect(
           ([, instance]) =>
             Effect.gen(function* () {
               const source = buildSnapshotSource(instance);
+              // Check awaiting state before reading so a completed check never reads a placeholder.
+              const awaitingFirstCheck = yield* (
+                instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)
+              );
               const provider = yield* source.getSnapshot;
               // Boot and rebuilds keep cached/previous status (marked checking) until the first check lands.
-              if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
+              if (awaitingFirstCheck) {
                 if (awaitingBootInstances.has(instance)) {
                   return yield* refreshCompatibility;
                 }
@@ -1272,23 +1302,13 @@ export const layer = Layer.effect(
                   existing.driver === correlated.driver &&
                   existing.availability !== "unavailable" &&
                   existing.enabled === correlated.enabled &&
-                  existing.status === "ready"
-                    ? (() => {
-                        const {
-                          displayName: _prevDisplayName,
-                          accentColor: _prevAccentColor,
-                          ...existingBase
-                        } = existing;
-                        return {
-                          ...existingBase,
-                          ...(correlated.displayName !== undefined
-                            ? { displayName: correlated.displayName }
-                            : {}),
-                          ...(correlated.accentColor !== undefined
-                            ? { accentColor: correlated.accentColor }
-                            : {}),
-                        };
-                      })()
+                  existing.status === "ready" &&
+                  existing.continuation?.groupKey !== undefined &&
+                  existing.continuation.groupKey === correlated.continuation?.groupKey
+                    ? hydrateCachedProvider({
+                        cachedProvider: existing,
+                        fallbackProvider: correlated,
+                      })
                     : undefined;
                 const seeded =
                   reusableExisting ??
@@ -1300,7 +1320,7 @@ export const layer = Layer.effect(
                         fallbackProvider: correlated,
                         placeholder: correlated,
                       })) ?? correlated));
-                // Re-check after async cache read so a completed probe is never overwritten.
+                // Re-check after async cache read and guard Ref.modify against a concurrent completion.
                 if (
                   !(yield* isCurrentInstance(instance)) ||
                   !(yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false))
@@ -1310,11 +1330,18 @@ export const layer = Layer.effect(
                 yield* upsertProviders([markProviderChecking(seeded)], {
                   persist: false,
                   replace: true,
+                  shouldApply: () => !liveDeliveredInstances.has(instance),
                 });
                 return yield* refreshCompatibility;
               }
               yield* correlateSnapshotWithSource(source, provider).pipe(
-                Effect.flatMap(syncProvider),
+                Effect.flatMap((correlated) =>
+                  syncProvider(correlated, {
+                    onApply: () => {
+                      liveDeliveredInstances.add(instance);
+                    },
+                  }),
+                ),
               );
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
@@ -1737,23 +1764,30 @@ export const layer = Layer.effect(
       fresh: boolean,
     ) {
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
+      if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
       const providerSource = buildSnapshotSource(instance);
-      const result = yield* instance.snapshot
-        .refreshUsage({ fresh })
-        .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
+      const refreshResult = yield* instance.snapshot.refreshUsage({ fresh }).pipe(Effect.exit);
       if (!(yield* isCurrentInstance(instance))) return;
-      if (Exit.isFailure(result)) {
-        if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
-        yield* Effect.logWarning("provider usage limits refresh failed", result.cause).pipe(
+      if (Exit.isFailure(refreshResult)) {
+        if (Cause.hasInterruptsOnly(refreshResult.cause)) return yield* Effect.interrupt;
+        yield* Effect.logWarning("provider usage limits refresh failed", refreshResult.cause).pipe(
           Effect.annotateLogs({
             instanceId: instance.instanceId,
-            failure: Cause.hasDies(result.cause) ? "defect" : "error",
+            failure: Cause.hasDies(refreshResult.cause) ? "defect" : "error",
           }),
         );
         return;
       }
-      yield* correlateSnapshotWithSource(providerSource, result.value).pipe(
-        Effect.flatMap(syncProvider),
+      if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
+      const snapshot = yield* providerSource.getSnapshot;
+      yield* correlateSnapshotWithSource(providerSource, snapshot).pipe(
+        Effect.flatMap((correlated) =>
+          syncProvider(correlated, {
+            onApply: () => {
+              liveDeliveredInstances.add(instance);
+            },
+          }),
+        ),
       );
     });
 

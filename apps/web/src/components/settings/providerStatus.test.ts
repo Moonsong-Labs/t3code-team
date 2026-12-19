@@ -59,7 +59,17 @@ describe("getProviderSummary", () => {
     expect(getProviderStatusKey(checkingError)).toBe("neutral");
     expect(getProviderSummary(checkingError)).toEqual({
       headline: "Checking provider status",
-      detail: "Claude Code is not signed in.",
+      detail: null,
+    });
+    expect(
+      getProviderSummary({
+        ...checkingError,
+        availability: "unavailable",
+        message: "Reading secrets…",
+      }),
+    ).toEqual({
+      headline: "Checking provider status",
+      detail: "Reading secrets…",
     });
     expect(getProviderStatusKey({ ...provider, checking: true })).toBe("ready");
   });

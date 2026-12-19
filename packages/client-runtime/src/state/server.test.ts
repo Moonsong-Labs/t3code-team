@@ -1,9 +1,11 @@
 import {
   EnvironmentId,
+  ProviderDriverKind,
   ProviderInstanceId,
   UsageDay,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
   type UsageSummary,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -35,6 +37,7 @@ import {
 import {
   recordFetchedWorkspaceSnapshot,
   resolveServerConfigValue,
+  toCacheableServerConfig,
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
 
@@ -504,5 +507,52 @@ describe("usage summary revision deduplication", () => {
     expect(hydrateUsageSummary(missingRevisionReply, baseWithoutRevision)).toBe(
       missingRevisionReply,
     );
+  });
+});
+
+describe("toCacheableServerConfig", () => {
+  const readyProvider: ServerProvider = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated", label: "Claude Max" },
+    continuation: { groupKey: "claude:home-a" },
+    checkedAt: "2026-08-01T10:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+
+  it("strips transient checking flags and preserves a cached ready entry while checking", () => {
+    const previous = { ...CONFIG, providers: [readyProvider] };
+    const readingSecrets: ServerProvider = {
+      ...readyProvider,
+      installed: false,
+      version: null,
+      status: "error",
+      availability: "unavailable",
+      unavailableReason: "secrets_pending",
+      message: "Reading secrets…",
+      checking: true,
+      continuation: undefined,
+    };
+
+    const duringStartup = toCacheableServerConfig(
+      { ...CONFIG, providers: [readingSecrets] },
+      previous,
+    );
+    expect(duringStartup.providers[0]).toEqual(readyProvider);
+
+    const withoutPrevious = toCacheableServerConfig({ ...CONFIG, providers: [readingSecrets] });
+    expect(withoutPrevious.providers[0]?.checking).toBeUndefined();
+
+    const checkingReady = toCacheableServerConfig({
+      ...CONFIG,
+      providers: [{ ...readyProvider, checking: true }],
+    });
+    expect(checkingReady.providers[0]).toEqual(readyProvider);
   });
 });

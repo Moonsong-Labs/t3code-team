@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -714,10 +715,9 @@ type ClaudeCapabilitiesProbeError = Effect.Error<ReturnType<typeof probeClaudeCa
 const runClaudeCommand = Effect.fn("runClaudeCommand")(function* (
   claudeSettings: ClaudeSettings,
   args: ReadonlyArray<string>,
-  environment?: NodeJS.ProcessEnv,
+  claudeEnvironment: NodeJS.ProcessEnv,
   cwd?: string,
 ) {
-  const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
   const spawnCommand = yield* resolveSpawnCommand(claudeSettings.binaryPath, args, {
     env: claudeEnvironment,
   });
@@ -802,14 +802,28 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   }
 
   const probeEnvironment = providerProbeEnvironment(resolvedEnvironment);
-  const resolveExecutable = yield* SpawnExecutableResolution;
-  const platform = yield* HostProcess.Platform;
   const claudeProbeEnv = yield* makeClaudeEnvironment(claudeSettings, probeEnvironment);
-  const canOverlapCapabilitiesProbe =
-    resolveCapabilities !== undefined &&
-    (yield* Effect.promise(async () =>
-      resolveExecutable(claudeSettings.binaryPath, platform, claudeProbeEnv),
-    )) !== undefined;
+  const versionProbeTimeoutMs = resolveProviderProbeTimeoutMs(
+    "claude",
+    CLAUDE_VERSION_CHECK_TIMEOUT_MS,
+    resolvedEnvironment,
+  );
+  let canOverlapCapabilitiesProbe = false;
+  if (resolveCapabilities !== undefined) {
+    const resolveExecutable = yield* SpawnExecutableResolution;
+    const platform = yield* HostProcess.Platform;
+    // Bound optional executable lookup so a stalled or failing PATH check falls back sequentially.
+    const resolvedExecutable = yield* Effect.tryPromise({
+      try: () =>
+        Promise.resolve(resolveExecutable(claudeSettings.binaryPath, platform, claudeProbeEnv)),
+      catch: () => "executable-resolution-failed" as const,
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(Math.min(2_000, versionProbeTimeoutMs))),
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    canOverlapCapabilitiesProbe = resolvedExecutable !== undefined;
+  }
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
@@ -821,18 +835,9 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       const versionProbe = yield* runClaudeCommand(
         claudeSettings,
         ["--version"],
-        probeEnvironment,
+        claudeProbeEnv,
         cwd,
-      ).pipe(
-        Effect.timeoutOption(
-          resolveProviderProbeTimeoutMs(
-            "claude",
-            CLAUDE_VERSION_CHECK_TIMEOUT_MS,
-            resolvedEnvironment,
-          ),
-        ),
-        Effect.result,
-      );
+      ).pipe(Effect.timeoutOption(versionProbeTimeoutMs), Effect.result);
 
       if (Result.isFailure(versionProbe)) {
         const error = versionProbe.failure;

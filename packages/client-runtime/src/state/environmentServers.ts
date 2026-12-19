@@ -148,6 +148,51 @@ function sameCacheValue(previous: unknown, next: unknown, ignoreCheckStamps = fa
 
 const CHECK_STAMP_SAVE_INTERVAL_MS = 5 * 60_000;
 
+export function toCacheableServerConfig(
+  config: ServerConfig,
+  lastPersisted?: ServerConfig,
+): ServerConfig {
+  // A cached stall would read as a fresh freeze on the next launch, and
+  // serverTime changes every connect, which would rewrite the cache each time.
+  // Pressure is live-only.
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    lastEventLoopStall: _stall,
+    hostPressure: _pressure,
+    serverTime: _serverTime,
+    ...rawCacheable
+  } = config;
+  // Startup `checking` is transient; strip it and avoid replacing a cached ready entry with a pending one.
+  if (!rawCacheable.providers.some((provider) => provider.checking !== undefined)) {
+    return rawCacheable;
+  }
+  return {
+    ...rawCacheable,
+    providers: rawCacheable.providers.map((provider) => {
+      if (provider.checking === undefined) {
+        return provider;
+      }
+      if (provider.checking === true && provider.status !== "ready") {
+        const previousReady = lastPersisted?.providers.find(
+          (candidate) =>
+            candidate.instanceId === provider.instanceId &&
+            candidate.driver === provider.driver &&
+            candidate.availability !== "unavailable" &&
+            candidate.status === "ready" &&
+            (provider.continuation === undefined ||
+              candidate.continuation?.groupKey === provider.continuation.groupKey),
+        );
+        if (previousReady !== undefined) {
+          return previousReady;
+        }
+      }
+      const { checking: _checking, ...withoutChecking } = provider;
+      return withoutChecking;
+    }),
+  };
+}
+
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
   function* (
     subscription: ServerConfigSubscriptionOptions,
@@ -183,28 +228,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
     ) {
-      // A cached stall would read as a fresh freeze on the next launch, and
-      // serverTime changes every connect, which would rewrite the cache each time.
-      // Pressure is live-only.
-      const {
-        environmentThemes: _themes,
-        usageLimitSources: _sources,
-        lastEventLoopStall: _stall,
-        hostPressure: _pressure,
-        serverTime: _serverTime,
-        ...rawCacheable
-      } = config;
-      // Startup `checking` is transient; strip it so cached configs never stick in checking state.
-      const cacheable: ServerConfig = rawCacheable.providers.some(
-        (provider) => provider.checking !== undefined,
-      )
-        ? {
-            ...rawCacheable,
-            providers: rawCacheable.providers.map(
-              ({ checking: _checking, ...provider }) => provider,
-            ),
-          }
-        : rawCacheable;
+      const cacheable = toCacheableServerConfig(config, lastPersisted);
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }

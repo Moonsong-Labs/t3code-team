@@ -834,6 +834,7 @@ const make = Effect.gen(function* () {
 
       // 2. Virtual providers synced from remote Team Servers onto this local t3server.
       const bindings = yield* assetsRepo.listLocalBindings().pipe(Effect.orElseSucceed(() => []));
+      const localProviderBuildSemaphore = yield* Semaphore.make(8);
       const bindingEntries = yield* Effect.forEach(
         bindings,
         (binding) =>
@@ -849,20 +850,22 @@ const make = Effect.gen(function* () {
             const builtProviders = yield* Effect.forEach(
               binding.providers,
               (provider) =>
-                buildVirtualConfigForProvider({
-                  teamId: binding.teamId,
-                  teamName: binding.teamName,
-                  provider,
-                  mode: {
-                    kind: "local-binding",
-                    teamServerUrl: binding.teamServerUrl,
-                    memberToken,
-                  },
-                  skills: binding.skills,
-                  preprompts: binding.preprompts,
-                  assetsRevision: binding.assetsRevision,
-                }),
-              { concurrency: 8 },
+                localProviderBuildSemaphore.withPermits(1)(
+                  buildVirtualConfigForProvider({
+                    teamId: binding.teamId,
+                    teamName: binding.teamName,
+                    provider,
+                    mode: {
+                      kind: "local-binding",
+                      teamServerUrl: binding.teamServerUrl,
+                      memberToken,
+                    },
+                    skills: binding.skills,
+                    preprompts: binding.preprompts,
+                    assetsRevision: binding.assetsRevision,
+                  }),
+                ),
+              { concurrency: "unbounded" },
             );
             for (const built of builtProviders) {
               if (built !== null) {

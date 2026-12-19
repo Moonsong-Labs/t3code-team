@@ -73,7 +73,7 @@ export function getProviderSummary(
   if (provider.checking === true && provider.status !== "ready") {
     return {
       headline: resolve(msg("Checking provider status")),
-      detail: provider.message ?? null,
+      detail: provider.availability === "unavailable" ? (provider.message ?? null) : null,
     };
   }
   if (!provider.enabled || provider.status === "disabled") {
