@@ -31,6 +31,7 @@ export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
+  readonly onModelResolved?: (model: string) => void;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
@@ -158,8 +159,12 @@ export function fromRunner(
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
     `${name}.generatePrContent`,
   )(function* (input) {
+    let authorModel: string | undefined;
     const generated = yield* run({
       operation: "generatePrContent",
+      onModelResolved: (model) => {
+        authorModel = model;
+      },
       cwd: input.cwd,
       modelSelection: input.modelSelection,
       ...buildPrContentPrompt({
@@ -174,7 +179,11 @@ export function fromRunner(
         producedBy: input.producedBy,
       }),
     });
-    return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
+    return {
+      title: sanitizePrTitle(generated.title),
+      body: generated.body.trim(),
+      ...(authorModel === undefined ? {} : { authorModel }),
+    };
   });
 
   const generateBranchName: ProviderTextGeneration["generateBranchName"] = Effect.fn(

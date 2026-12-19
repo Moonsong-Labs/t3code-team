@@ -998,6 +998,7 @@ describe("review submission payload", () => {
   it("combines comments only at the same GitHub position after normalizing one-line ranges", () => {
     const payload = buildReviewSubmission({
       verdict: "comment",
+      formatCommentBody: (body) => body + " (signed)",
       body: "",
       comments: [
         {
@@ -1036,11 +1037,11 @@ describe("review submission payload", () => {
         start_side: "RIGHT",
         line: 9,
         side: "RIGHT",
-        body: "this block",
+        body: "this block (signed)",
       },
-      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line\n\nanother note" },
-      { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end" },
-      { path: "src/b.ts", line: 2, side: "LEFT", body: "old line" },
+      { path: "src/b.ts", line: 2, side: "RIGHT", body: "this line\n\nanother note (signed)" },
+      { path: "src/a.ts", line: 9, side: "RIGHT", body: "just the end (signed)" },
+      { path: "src/b.ts", line: 2, side: "LEFT", body: "old line (signed)" },
     ]);
   });
 });

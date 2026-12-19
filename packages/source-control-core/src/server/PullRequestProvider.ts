@@ -676,6 +676,7 @@ export interface PullRequestProviderApi {
       readonly number: number;
       readonly verdict: PullRequestReviewVerdict;
       readonly body: string;
+      readonly formatCommentBody?: ((body: string) => string) | undefined;
       readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
       /** Hosts that can pin a review to a head commit do; the caller has already checked it. */
       readonly expectedHeadSha?: string;

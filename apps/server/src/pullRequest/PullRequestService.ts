@@ -3046,10 +3046,11 @@ const make = Effect.gen(function* () {
                     number: input.number,
                     verdict: input.verdict,
                     body: postBody(project, input, input.body),
-                    comments: input.comments.map((comment) => ({
-                      ...comment,
-                      body: postBody(project, input, comment.body),
-                    })),
+                    comments: input.comments,
+                    // GitHub merges drafts at the same position into one posted comment.
+                    ...(project.api.kind === "github" && input.authorModel
+                      ? { formatCommentBody: (body: string) => githubBody(body, input.authorModel) }
+                      : {}),
                     ...(expectedHeadSha === undefined ? {} : { expectedHeadSha }),
                   })
                   .pipe(Effect.mapError(toPullRequestError("submitReview"))),

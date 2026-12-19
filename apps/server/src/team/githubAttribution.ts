@@ -30,9 +30,23 @@ export function githubBody(body: string, model: string | undefined): string {
   if (!name || /(?:^|\/)(?:auto|default)$/i.test(name) || !body.trim()) return body;
 
   const prefix = "co-authored by t3code-team with ";
+  // A suggestion's contents are replacement code, even when they look like a credit.
+  let fence: string | undefined;
   const content = body
-    .replaceAll(/^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gim, "")
+    .replaceAll(
+      /^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gim,
+      (line, marker: string | undefined, rest: string) => {
+        if (!marker) return fence ? line : "";
+        if (!fence) {
+          if (marker.startsWith("~") || !rest.includes("`")) fence = marker;
+        } else if (marker.startsWith(fence) && !rest.trim()) {
+          fence = undefined;
+        }
+        return line;
+      },
+    )
     .trimEnd();
+  if (fence) return body;
   const signed = (content ? content + "\n\n" : "") + prefix + name;
   return signed.length <= 65_536 ? signed : body;
 }

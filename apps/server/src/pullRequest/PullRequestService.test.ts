@@ -1123,8 +1123,8 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
                 "Reviewed.\n\nUpdated.\n\nco-authored by t3code-team with gpt-5",
               );
               assert.equal(
-                input.comments[0]?.body,
-                "Why?\n\nco-authored by t3code-team with gpt-5",
+                input.formatCommentBody?.(input.comments[0]!.body),
+                "~~~suggestion\nco-authored by t3code-team with example\n~~~\n\nco-authored by t3code-team with gpt-5",
               );
               reviewed.push(input.expectedHeadSha);
             }),
@@ -1137,7 +1137,13 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
       verdict: "approve" as const,
       authorModel: "gpt-5",
       body: "Reviewed.\n\nco-authored by t3code-team with previous-model\n\nUpdated.",
-      comments: [{ path: "a.ts", position: { kind: "added" as const, newLine: 1 }, body: "Why?" }],
+      comments: [
+        {
+          path: "a.ts",
+          position: { kind: "added" as const, newLine: 1 },
+          body: "~~~suggestion\nco-authored by t3code-team with example\n~~~",
+        },
+      ],
     };
     const unseen = yield* Effect.flip(
       service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),

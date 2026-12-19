@@ -338,6 +338,7 @@ function gitHubReviewPosition(position: PullRequestReviewPosition): {
 export function buildReviewSubmission(input: {
   readonly verdict: PullRequestReviewVerdict;
   readonly body: string;
+  readonly formatCommentBody?: ((body: string) => string) | undefined;
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   readonly expectedHeadSha?: string | undefined;
 }): typeof ReviewSubmissionSchema.Type {
@@ -364,7 +365,11 @@ export function buildReviewSubmission(input: {
     ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
-    comments: [...comments.values()],
+    comments: Array.from(comments.values(), (comment) =>
+      input.formatCommentBody
+        ? { ...comment, body: input.formatCommentBody(comment.body) }
+        : comment,
+    ),
   };
 }
 
