@@ -12695,6 +12695,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Secret request ${command.turnItemId} belongs to another run.`,
         });
       }
+      if (
+        command.secretStatus === "saved" &&
+        command.delivery === "file" &&
+        (existing === undefined || existing.secretStatus === "pending") &&
+        delegatedTaskTerminalStatus(run.status) !== null
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The run ended before the secret could be delivered.",
+        });
+      }
       const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
       const unchanged =
@@ -14393,10 +14405,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
-      (isSlashCommand({
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
+      (hasTeamPastedSecret(command.text) ||
+        isSlashCommand({
+          text: command.text,
+          attachments: command.attachments ?? queuedMessage.attachments,
+        }) ||
         (yield* limitForbidsParkedSteer))
     ) {
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
