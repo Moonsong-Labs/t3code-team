@@ -158,39 +158,39 @@ function TeamUsageModeGateContent({
 
   const requestedSetup =
     switching || inviteRequest !== undefined || pendingInvite !== null || joining;
+  const pending = environments.filter(
+    ({ connection, entry, environmentId }) =>
+      connection.phase !== "connected" &&
+      entry.enabled &&
+      (knownTeams.environmentIds.has(environmentId) ||
+        !knownTeams.resolvedEnvironmentIds.has(environmentId)),
+  );
+  const boundTeam = pending.find(
+    ({ entry, environmentId, serverConfig, connection }) =>
+      knownTeams.environmentIds.has(environmentId) ||
+      (!unconfigured &&
+        (serverConfig?.environment.teamConfigured === true || connection.teamSignInRequired)) ||
+      connectionRoutes(entry).some(
+        ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
+      ),
+  );
+  // Relay routes have no profile, and older URL invitations did not record membership.
+  const savedTeam =
+    boundTeam ??
+    (!unconfigured
+      ? pending.find(({ entry }) =>
+          connectionRoutes(entry).some(
+            ({ target, profile }) =>
+              target._tag === "RelayConnectionTarget" ||
+              (Option.isSome(profile) &&
+                (profile.value._tag === "SshConnectionProfile" ||
+                  (!isDesktopLocalConnectionTarget(target) &&
+                    !profile.value.learned &&
+                    !profile.value.authorization))),
+          ),
+        )
+      : undefined);
   if (!requestedSetup) {
-    const pending = environments.filter(
-      ({ connection, entry, environmentId }) =>
-        connection.phase !== "connected" &&
-        entry.enabled &&
-        (knownTeams.environmentIds.has(environmentId) ||
-          !knownTeams.resolvedEnvironmentIds.has(environmentId)),
-    );
-    const boundTeam = pending.find(
-      ({ entry, environmentId, serverConfig, connection }) =>
-        knownTeams.environmentIds.has(environmentId) ||
-        (!unconfigured &&
-          (serverConfig?.environment.teamConfigured === true || connection.teamSignInRequired)) ||
-        connectionRoutes(entry).some(
-          ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
-        ),
-    );
-    // Relay routes have no profile, and older URL invitations did not record membership.
-    const savedTeam =
-      boundTeam ??
-      (!unconfigured
-        ? pending.find(({ entry }) =>
-            connectionRoutes(entry).some(
-              ({ target, profile }) =>
-                target._tag === "RelayConnectionTarget" ||
-                (Option.isSome(profile) &&
-                  (profile.value._tag === "SshConnectionProfile" ||
-                    (!isDesktopLocalConnectionTarget(target) &&
-                      !profile.value.learned &&
-                      !profile.value.authorization))),
-            ),
-          )
-        : undefined);
     if (savedTeam && teams.length === 0) {
       return (
         <TeamConnectionDialog
@@ -335,9 +335,16 @@ function TeamUsageModeGateContent({
               </Button>
             </div>
           )}
-          {switching && !joining ? (
+          {!joining && (switching || (savedTeam && (inviteRequest || pendingInvite))) ? (
             <div className="mt-3">
-              <Button variant="outline" onClick={() => setSwitching(false)}>{gt`Back`}</Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSwitching(false);
+                  closeTeamJoinDialog();
+                  if (inviteRequest) void navigate({ to: "/" });
+                }}
+              >{gt`Back`}</Button>
             </div>
           ) : null}
           {error ? (

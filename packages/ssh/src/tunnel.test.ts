@@ -1351,7 +1351,7 @@ const canBind = (port) =>
     try {
       const runtime = JSON.parse(fs.readFileSync(a, "utf8"));
       const order = runtime.serverVersion.localeCompare(version, "en", { numeric: true });
-      if (runtime.runtimeFlavor === "t3code-team" && String(runtime.pid) === b && order >= 0) return;
+      if (String(runtime.pid) === b && (order > 0 || (order === 0 && runtime.runtimeFlavor === "t3code-team"))) return;
     } catch {}
   }
   process.exitCode = 1;
@@ -1446,27 +1446,33 @@ const canBind = (port) =>
       return { connect, home, stateDir, readManagedPid, readServerVersion };
     });
 
-  it.live.skipIf(windowsHost)("refuses to adopt a live unidentified external service", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const { connect, home, stateDir } = yield* prepareLaunch(["0.1.16"]);
-      const pid = yield* connect("0.1.16");
-      const file = `${home}/.t3/userdata/server-runtime.json`;
-      const runtime = JSON.parse(yield* fs.readFileString(file));
-      yield* fs.writeFileString(file, JSON.stringify({ ...runtime, runtimeFlavor: undefined }));
-      yield* fs.writeFileString(`${stateDir}/managed`, "external\n");
-      const launch = `${home}/launch.sh`;
-      yield* fs.writeFileString(
-        launch,
-        SshTunnel.buildRemoteLaunchScript({ archiveVersion: "0.1.16" }),
-      );
-      const result = yield* runScript(home, [launch, "test-state"]);
-      assert.equal(result.exitCode, 1);
-      assert.include(result.stderr, "t3 service install");
-      assert.isTrue(isAlive(pid));
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
+  for (const { kind, client } of [
+    { kind: "external", client: "0.1.16" },
+    { kind: "managed", client: "0.1.15" },
+  ]) {
+    it.live.skipIf(windowsHost)(
+      `leaves an unidentified ${kind} server running when ${client} cannot adopt it`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { connect, home, stateDir } = yield* prepareLaunch(["0.1.15", "0.1.16"]);
+          const pid = yield* connect("0.1.16");
+          const file = `${home}/.t3/userdata/server-runtime.json`;
+          const runtime = JSON.parse(yield* fs.readFileString(file));
+          yield* fs.writeFileString(file, JSON.stringify({ ...runtime, runtimeFlavor: undefined }));
+          yield* fs.writeFileString(`${stateDir}/managed`, `${kind}\n`);
+          const launch = `${home}/launch.sh`;
+          yield* fs.writeFileString(
+            launch,
+            SshTunnel.buildRemoteLaunchScript({ archiveVersion: client }),
+          );
+          const result = yield* runScript(home, [launch, "test-state"]);
+          assert.equal(result.exitCode, 1);
+          assert.include(result.stderr, "t3 service install");
+          assert.isTrue(isAlive(pid));
+        }).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }
   it.live.skipIf(windowsHost)(
     "a reconnect from an older client keeps a newer managed server running",
     () =>

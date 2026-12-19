@@ -1158,10 +1158,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     runner.run({ command, args, timeout: Duration.seconds(5) }).pipe(Effect.option);
   const succeeded = (result: Option.Option<ProcessRunner.ProcessRunOutput>) =>
     Option.isSome(result) && result.value.code === 0;
-  const launchdJobLoaded = probe("launchctl", [
-    "print",
-    `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
-  ]).pipe(Effect.map(succeeded));
+  const LAUNCHCTL_SERVICE_NOT_FOUND = 113;
+  const launchdJob = probe("launchctl", ["print", `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`]);
+  const launchdJobLoaded = launchdJob.pipe(Effect.map(succeeded));
   const readLaunchdProblems = Effect.fn("cloud.boot_service.read_launchd_problems")(function* () {
     const [loaded, disabled] = yield* Effect.all(
       [launchdJobLoaded, probe("launchctl", ["print-disabled", `gui/${uid}`])],
@@ -1500,6 +1499,20 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           // Otherwise failed registration could restart the shared launcher on an upstream binary.
           migrating = sharedRuntime;
           if (migrating) {
+            if (manager.kind === "launchd") {
+              // bootout tolerates an already unloaded job. A still-loaded KeepAlive job
+              // could restart the shared launcher against our new selection.
+              const job = yield* launchdJob;
+              if (
+                Option.isNone(job) ||
+                job.value.timedOut ||
+                job.value.code !== LAUNCHCTL_SERVICE_NOT_FOUND
+              ) {
+                return yield* new BootServiceCommandError({
+                  step: "confirming the legacy launch agent is unloaded",
+                });
+              }
+            }
             yield* writeUnit(unit);
             yield* runSteps(manager.prepare).pipe(Effect.tapError(() => writeUnit(existingUnit)));
           }

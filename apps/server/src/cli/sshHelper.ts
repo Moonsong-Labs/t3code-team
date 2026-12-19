@@ -152,22 +152,22 @@ const decodeRunningServer = Schema.decodeUnknownOption(
     Schema.Struct({
       pid: Schema.Number,
       serverVersion: Schema.String,
-      runtimeFlavor: Schema.Literal("t3code-team"),
+      runtimeFlavor: Schema.optionalKey(Schema.Unknown),
     }),
   ),
 );
 
-/** True when the runtime file names `pid` and a Team server version at or above `ownVersion`. */
+/** Protect newer databases even for unknown builds. SSH separately checks Team identity before reuse. */
 export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
     onNone: () => false,
-    onSome: (runtime) =>
-      runtime.pid === pid &&
-      isExactServiceVersion(runtime.serverVersion) &&
-      compareExactServiceVersions(runtime.serverVersion, ownVersion) >= 0,
+    onSome: (runtime) => {
+      if (runtime.pid !== pid || !isExactServiceVersion(runtime.serverVersion)) return false;
+      const order = compareExactServiceVersions(runtime.serverVersion, ownVersion);
+      return order > 0 || (order === 0 && runtime.runtimeFlavor === "t3code-team");
+    },
   });
 
-/** Exits 0 when the managed server `pid` runs this version or a newer one, else 1. */
 const keepServer = Command.make("keep-server", {
   runtimeFile: Argument.String("runtime-file"),
   pid: Argument.Int("pid"),

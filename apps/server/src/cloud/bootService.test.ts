@@ -213,7 +213,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       // A timed-out stop may still stop the service.
       if (
         command === "systemctl --user stop t3code.service" ||
-        command.startsWith("launchctl bootout --wait ")
+        (!failed && command.startsWith("launchctl bootout --wait "))
       ) {
         control.active = false;
       }
@@ -256,20 +256,22 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
             ? 0x80070002
-            : failed ||
-                taskMissing ||
-                unitOutsideManager ||
-                ((command === "systemctl --user show-environment" || input.command === "busctl") &&
-                  (!control.managerReachable ||
-                    (control.busNeedsRuntimeDir && input.env?.XDG_RUNTIME_DIR === undefined))) ||
-                (input.command === "loginctl" &&
-                  input.args[0] === "show-user" &&
-                  control.linger === undefined) ||
-                (input.args[1] === "is-active" && !control.active) ||
-                (input.command === "launchctl" && input.args[0] === "print" && !control.active) ||
-                (input.args[1] === "is-enabled" && !control.enabled)
-              ? 1
-              : 0,
+            : input.command === "launchctl" && input.args[0] === "print" && !control.active
+              ? 113
+              : failed ||
+                  taskMissing ||
+                  unitOutsideManager ||
+                  ((command === "systemctl --user show-environment" ||
+                    input.command === "busctl") &&
+                    (!control.managerReachable ||
+                      (control.busNeedsRuntimeDir && input.env?.XDG_RUNTIME_DIR === undefined))) ||
+                  (input.command === "loginctl" &&
+                    input.args[0] === "show-user" &&
+                    control.linger === undefined) ||
+                  (input.args[1] === "is-active" && !control.active) ||
+                  (input.args[1] === "is-enabled" && !control.enabled)
+                ? 1
+                : 0,
         ),
         timedOut: false,
         stdoutTruncated: false,
@@ -389,8 +391,8 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       }),
   );
 
-  it.effect.each(["linux", "win32"] as const)(
-    "leaves the old selection untouched if the Team launcher fails to register on %s",
+  it.effect.each(["linux", "darwin", "win32"] as const)(
+    "leaves the old selection untouched if the launcher cannot be safely replaced on %s",
     (platform) =>
       Effect.gen(function* () {
         const { service, fs, baseDir, statePath, makeService, commands, control } =
@@ -408,7 +410,10 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           control.failCommand = `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`;
         } else {
           yield* fs.writeFileString(plan.unitPath, legacy);
-          control.failCommand = "systemctl --user daemon-reload";
+          control.failCommand =
+            platform === "darwin"
+              ? "launchctl bootout --wait gui/501/com.t3tools.t3code.service"
+              : "systemctl --user daemon-reload";
         }
         const upstream = path.join(baseDir, "runtime", "versions", "1.2.4");
         yield* fs.makeDirectory(upstream, { recursive: true });
@@ -423,7 +428,12 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect(yield* fs.readFileString(statePath)).toBe(state);
         expect(decodeServiceUnit(yield* fs.readFile(plan.unitPath))).toBe(legacy);
         expect(
-          commands.some((command) => command.includes(" /Run ") || command.includes(" restart ")),
+          commands.some(
+            (command) =>
+              command.includes(" /Run ") ||
+              command.includes(" restart ") ||
+              command.startsWith("launchctl bootstrap "),
+          ),
         ).toBe(false);
         control.failCommand = undefined;
         yield* newer.install();
@@ -1362,6 +1372,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("darwin");
       yield* service.install();
+      control.active = false;
       control.failCommand = "launchctl bootout --wait gui/501/com.t3tools.t3code.service";
 
       yield* service.install();

@@ -282,6 +282,16 @@ describe("TeamUsageModeGate", () => {
       await expect.element(gate.getByRole("alert")).toHaveTextContent("Transport error");
       expect(page.getByTestId("team-company-gate").query()).toBeNull();
     }
+    openTeamJoinDialog({
+      serverUrl: "https://expired.example",
+      token: "expired",
+      prefilledPseudo: null,
+    });
+    await expect
+      .element(page.getByTestId("invite"))
+      .toHaveTextContent("https://expired.example expired");
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect.element(gate.getByRole("alert")).toHaveTextContent("Transport error");
     await page.getByRole("button", { name: "Retry" }).click();
     expect(retry).toHaveBeenCalledWith(environmentId);
     await page.getByRole("button", { name: "Join another team" }).click();
