@@ -1116,12 +1116,29 @@ it.effect("refuses a merge or review whose head moved past expectedHeadSha and p
           getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
           getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
           runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
-          submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          submitReview: (input) =>
+            Effect.sync(() => {
+              assert.equal(
+                input.body,
+                "Reviewed.\n\nUpdated.\n\nco-authored by t3code-team with gpt-5",
+              );
+              assert.equal(
+                input.comments[0]?.body,
+                "Why?\n\nco-authored by t3code-team with gpt-5",
+              );
+              reviewed.push(input.expectedHeadSha);
+            }),
         }),
       ],
     });
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
+    const approval = {
+      ...reference,
+      verdict: "approve" as const,
+      authorModel: "gpt-5",
+      body: "Reviewed.\n\nco-authored by t3code-team with previous-model\n\nUpdated.",
+      comments: [{ path: "a.ts", position: { kind: "added" as const, newLine: 1 }, body: "Why?" }],
+    };
     const unseen = yield* Effect.flip(
       service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
     );

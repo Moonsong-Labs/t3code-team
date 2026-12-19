@@ -1893,7 +1893,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         yield* harness.call("pull_request_review", {
           verdict: "request-changes",
-          body: "Two things.\n\nco-authored by t3code-team with previous-model\n\nUpdated.",
+          body: "Two things.",
           comments: [
             { path: "b.ts", line: 10, startLine: 9, body: "Why?" },
             { path: "a.ts", line: 1, side: "old", body: "Keep this." },
@@ -1904,11 +1904,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           {
             number: 42,
             verdict: "request-changes",
-            body: "Two things.\n\nUpdated.\n\nco-authored by t3code-team with gpt-5",
+            body: "Two things.",
+            authorModel: "gpt-5",
             comments: [
               {
                 path: "b.ts",
-                body: "Why?\n\nco-authored by t3code-team with gpt-5",
                 position: { kind: "added", newLine: 10 },
                 startPosition: { kind: "context", oldLine: 9, newLine: 9, side: "right" },
               },

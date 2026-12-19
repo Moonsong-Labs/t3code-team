@@ -27,11 +27,12 @@ export function githubBody(body: string, model: string | undefined): string {
     ?.replaceAll(/[^\p{L}\p{N} ._:/+[\]-]/gu, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
-  if (!name || name === "auto" || name === "default" || !body.trim()) return body;
+  if (!name || /(?:^|\/)(?:auto|default)$/i.test(name) || !body.trim()) return body;
 
   const prefix = "co-authored by t3code-team with ";
   const content = body
-    .replaceAll(/^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gm, "")
+    .replaceAll(/^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gim, "")
     .trimEnd();
-  return (content ? content + "\n\n" : "") + prefix + name;
+  const signed = (content ? content + "\n\n" : "") + prefix + name;
+  return signed.length <= 65_536 ? signed : body;
 }

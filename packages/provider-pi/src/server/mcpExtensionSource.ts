@@ -5,6 +5,7 @@ import {
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
+  GITHUB_ATTRIBUTION_INSTRUCTIONS,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
   pullRequestLinkingInstructions,
 } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -883,7 +884,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       process.env[FORGE_TOOLS_ENV] === "0"
         ? PULL_REQUEST_LINKING_INSTRUCTIONS_WITHOUT_FORGE
         : PULL_REQUEST_LINKING_INSTRUCTIONS;
-    const instructions = orchestration + "\\n\\n" + prLinking + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
+    const instructions = orchestration + "\\n\\n" + prLinking + "\\n\\n" + ${JSON.stringify(GITHUB_ATTRIBUTION_INSTRUCTIONS)} + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
