@@ -7,6 +7,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -56,13 +57,23 @@ export const layer = Layer.effect(
       turn: Turn,
       resolve: Effect.Effect<string | null>,
     ) {
-      const scope = yield* Effect.scope;
+      // Revoke the binding before filesystem cleanup, even when the directory was created lazily.
+      const files = yield* Scope.make();
       const directory = yield* Effect.cached(
         Effect.gen(function* () {
           const parent = yield* resolve;
           if (!parent) return yield* new SecretRequestError({ reason: "ref_unavailable" });
-          return yield* fs.makeTempDirectoryScoped({ directory: parent, prefix: "turn-" }).pipe(
-            Scope.provide(scope),
+          return yield* Effect.acquireRelease(
+            fs.makeTempDirectory({ directory: parent, prefix: "turn-" }),
+            (dir) =>
+              fs.remove(dir, { recursive: true, force: true }).pipe(
+                Effect.retry({ times: 3, schedule: Schedule.spaced("25 millis") }),
+                Effect.catch(() =>
+                  Effect.logError("Failed to remove private turn files", { runId: turn.runId }),
+                ),
+              ),
+          ).pipe(
+            Scope.provide(files),
             Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
           );
         }),
@@ -81,8 +92,9 @@ export const layer = Layer.effect(
           turns.set(turn.runId, entry);
         }),
         () =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             if (turns.get(turn.runId) === entry) turns.delete(turn.runId);
+            yield* Scope.close(files, Exit.void);
           }),
       );
     });
@@ -90,7 +102,10 @@ export const layer = Layer.effect(
       const entry = turns.get(turn.runId);
       if (!entry || entry.memberId !== turn.memberId || entry.threadId !== turn.threadId)
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
-      return yield* entry.directory;
+      const directory = yield* entry.directory;
+      if (turns.get(turn.runId) !== entry)
+        return yield* new SecretRequestError({ reason: "ref_unavailable" });
+      return directory;
     });
     // Drafts have no thread ACL yet. Keep only a non-redeemable placeholder in the transcript.
     const pending = new Map<string, Pending>();
@@ -148,6 +163,8 @@ export const layer = Layer.effect(
             .pipe(
               Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
             );
+          if ((yield* directoryFor(input)) !== directory)
+            return yield* new SecretRequestError({ reason: "ref_unavailable" });
           paths.set(key, file);
         }
         return (text: string) => text.replace(reference, (key) => paths.get(key) ?? key);

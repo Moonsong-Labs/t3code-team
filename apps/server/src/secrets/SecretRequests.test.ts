@@ -29,6 +29,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import { defineSecretProvider } from "@t3tools/secret-provider-core/shared/definition";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -36,6 +37,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import * as Scope from "effect/Scope";
 import * as Tracer from "effect/Tracer";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -902,6 +904,21 @@ it.effect("only the staging member's thread can claim pasted Team keys for one t
     );
     assert.isFalse(yield* fs.exists(file));
     assert.equal((yield* Effect.flip(service.directoryFor(turn))).reason, "ref_unavailable");
+    const closing = yield* Scope.make();
+    let closeDuringLookup = false;
+    yield* service
+      .bindTurn(
+        turn,
+        Effect.gen(function* () {
+          if (closeDuringLookup) yield* Scope.close(closing, Exit.void);
+          return directory;
+        }),
+      )
+      .pipe(Scope.provide(closing));
+    yield* service.directoryFor(turn);
+    closeDuringLookup = true;
+    assert.equal((yield* Effect.flip(service.directoryFor(turn))).reason, "ref_unavailable");
+    assert.deepEqual(yield* fs.readDirectory(directory), []);
     yield* service.bindTurn(turn, Effect.succeed(directory));
     const expired = yield* service.stage({ memberId, threadId, value });
     yield* TestClock.adjust("25 hours");
