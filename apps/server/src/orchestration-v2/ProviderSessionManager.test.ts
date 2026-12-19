@@ -3709,6 +3709,8 @@ it.effect(
       const aliceId = TeamMemberId.make("member-alice-busy");
       const threadAlice = ThreadId.make("thread-busy-alice");
       const threadAuto = ThreadId.make("thread-busy-auto");
+      const sibling = ThreadId.make("thread-busy-sibling");
+      const detached: ThreadId[] = [];
       const preparedPrincipals: Array<{
         readonly providerSessionId: ProviderSessionId;
         readonly authorKind: string;
@@ -3742,7 +3744,10 @@ it.effect(
                 };
               }),
         attachThreadToSessionChannel: () => Effect.void,
-        detachThreadFromSessionChannel: () => Effect.void,
+        detachThreadFromSessionChannel: ({ threadId }) =>
+          Effect.sync(() => {
+            detached.push(threadId);
+          }),
         revokeSessionChannel: () => Effect.void,
       });
 
@@ -3758,6 +3763,7 @@ it.effect(
           events: [
             yield* makeThreadCreatedEvent({ idAllocator, threadId: threadAlice, now }),
             yield* makeThreadCreatedEvent({ idAllocator, threadId: threadAuto, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: sibling, now }),
           ],
         });
 
@@ -3795,10 +3801,34 @@ it.effect(
             actingMemberId,
             isolateThread,
           });
+        const shared = yield* manager.open({
+          threadId: sibling,
+          providerSessionId: baseSessionId,
+          modelSelection,
+          runtimePolicy,
+          actingMemberId: aliceId,
+        });
+        assert.strictEqual(shared, aliceRuntime);
         const alicePrivate = yield* openPrivate(aliceId, true);
         const ordinary = yield* openPrivate(aliceId, false);
         assert.notStrictEqual(aliceRuntime.providerSessionId, alicePrivate.providerSessionId);
         assert.strictEqual(ordinary.providerSessionId, alicePrivate.providerSessionId);
+        assert.include(detached, threadAlice);
+        yield* manager.release({
+          providerSessionId: alicePrivate.providerSessionId,
+          threadId: threadAlice,
+          actingMemberId: aliceId,
+          reason: "manual_shutdown",
+        });
+        assert.strictEqual(
+          Option.getOrUndefined(yield* manager.get(baseSessionId, sibling)),
+          shared,
+        );
+        const reopened = yield* openPrivate(aliceId, false);
+        assert.notStrictEqual(reopened, alicePrivate);
+        assert.strictEqual(reopened.providerSessionId, alicePrivate.providerSessionId);
+        yield* manager.detach({ providerSessionId: baseSessionId, threadId: sibling });
+        assert.include(detached, sibling);
         const bobId = TeamMemberId.make("member-bob-private");
         const bobPrivate = yield* openPrivate(bobId, true);
         assert.notStrictEqual(bobPrivate.providerSessionId, alicePrivate.providerSessionId);

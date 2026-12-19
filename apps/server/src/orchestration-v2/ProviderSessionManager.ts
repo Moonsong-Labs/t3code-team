@@ -414,6 +414,8 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  /** Native copies superseded by private turns stay stale until this process exits. */
+  readonly supersededByPrivateTurn?: ReadonlySet<ThreadId>;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
@@ -2385,9 +2387,23 @@ export const layerWithOptions = (
           }),
         );
 
+      const detachBrokerThread = (input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+      }) =>
+        Option.isSome(teamGitHubBrokerOption)
+          ? teamGitHubBrokerOption.value
+              .detachThreadFromSessionChannel({
+                providerSessionId: input.providerSessionId,
+                threadId: input.threadId,
+              })
+              .pipe(Effect.ignore)
+          : Effect.void;
+
       const removeThreadAttachment = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
+        readonly switchingToPrivate?: boolean;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
         Ref.update(sessions, (current) => {
@@ -2409,23 +2425,20 @@ export const layerWithOptions = (
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
+            ...(input.switchingToPrivate
+              ? {
+                  supersededByPrivateTurn: new Set([
+                    ...(entry.supersededByPrivateTurn ?? []),
+                    input.threadId,
+                  ]),
+                }
+              : {}),
             attachedThreadIds,
             loadedProviderThreadKeyByThread,
             actingMemberIdByThread,
           });
           return updated;
-        }).pipe(
-          Effect.andThen(
-            Option.isSome(teamGitHubBrokerOption)
-              ? teamGitHubBrokerOption.value
-                  .detachThreadFromSessionChannel({
-                    providerSessionId: input.providerSessionId,
-                    threadId: input.threadId,
-                  })
-                  .pipe(Effect.ignore)
-              : Effect.void,
-          ),
-        );
+        }).pipe(Effect.andThen(detachBrokerThread(input)));
 
       const isProviderThreadLoaded = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -2999,10 +3012,14 @@ export const layerWithOptions = (
                 ),
                 Effect.flatMap((detached) =>
                   detached
-                    ? writeIdleDetachEvent({
-                        runtime: entry.runtime,
-                        threadId: input.threadId,
-                      })
+                    ? detachBrokerThread(input).pipe(
+                        Effect.andThen(
+                          writeIdleDetachEvent({
+                            runtime: entry.runtime,
+                            threadId: input.threadId,
+                          }),
+                        ),
+                      )
                     : Effect.void,
                 ),
                 Effect.catchCause((cause) =>
@@ -4193,6 +4210,7 @@ export const layerWithOptions = (
                       providerSessionId: previousSessionId,
                       threadId: input.threadId,
                       runtime: liveAfterLinks.runtime,
+                      switchingToPrivate,
                     });
                     yield* Ref.update(activeSessionIdByThread, (current) => {
                       if (current.get(input.threadId) !== previousSessionId) return current;
@@ -4243,15 +4261,22 @@ export const layerWithOptions = (
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
               // Per-member Codex and Antigravity seat sessions ALWAYS isolate by principal so two members never share a profile process.
-              let effectiveProviderSessionId = isolateThread
-                ? sandboxThreadScopedSessionId(principalSessionId ?? baseSessionId, input.threadId)
-                : principalSessionId !== undefined &&
-                    (isMemberCodexSession ||
-                      isAntigravitySeatSession ||
-                      existingPrincipalEntry !== undefined ||
-                      baseOccupiedByOtherMember)
+              const sharedSessionId =
+                principalSessionId !== undefined &&
+                (isMemberCodexSession ||
+                  isAntigravitySeatSession ||
+                  existingPrincipalEntry !== undefined ||
+                  baseOccupiedByOtherMember)
                   ? principalSessionId
                   : baseSessionId;
+              const usePrivateSession =
+                isolateThread ||
+                currentSessions
+                  .get(sessionKey(sharedSessionId))
+                  ?.supersededByPrivateTurn?.has(input.threadId) === true;
+              let effectiveProviderSessionId = usePrivateSession
+                ? sandboxThreadScopedSessionId(principalSessionId ?? baseSessionId, input.threadId)
+                : sharedSessionId;
               // Never re-attach to a busy multi-thread session carrying a stale GitHub credential generation.
               const candidateEntry = currentSessions.get(sessionKey(effectiveProviderSessionId));
               if (
@@ -4269,7 +4294,7 @@ export const layerWithOptions = (
                     preserveTeamEphemeralTokens: true,
                   }).pipe(logReleaseFailure(effectiveProviderSessionId));
                 } else {
-                  const ghGenBase = isolateThread
+                  const ghGenBase = usePrivateSession
                     ? effectiveProviderSessionId
                     : (principalSessionId ?? effectiveProviderSessionId);
                   effectiveProviderSessionId = ProviderSessionId.make(
@@ -5456,6 +5481,22 @@ export const layerWithOptions = (
                 ),
                 keepWithPendingWork: handoff !== undefined,
               });
+              const attachment = {
+                providerSessionId: effectiveSessionId,
+                threadId: input.threadId,
+              };
+              yield* threadAttachment.withLock(
+                threadAttachmentKey(attachment),
+                Effect.gen(function* () {
+                  const live = (yield* Ref.get(sessions)).get(key);
+                  if (
+                    live?.runtime === detached.runtime &&
+                    !live.attachedThreadIds.has(input.threadId)
+                  ) {
+                    yield* detachBrokerThread(attachment);
+                  }
+                }),
+              );
             }
             yield* scheduleIdleRelease(effectiveSessionId);
           },
