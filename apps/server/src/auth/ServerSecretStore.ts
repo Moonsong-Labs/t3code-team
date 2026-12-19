@@ -147,7 +147,10 @@ const isPlatformError = (value: unknown): value is PlatformError.PlatformError =
   Predicate.isTagged(value, "PlatformError");
 
 export const isSecretAlreadyExistsError = (error: SecretStoreError): boolean =>
-  "cause" in error && isPlatformError(error.cause) && error.cause.reason._tag === "AlreadyExists";
+  "cause" in error &&
+  isPlatformError(error.cause) &&
+  error.cause.reason._tag === "AlreadyExists" &&
+  error.cause.reason.method === "link";
 
 export class ServerSecretStore extends Context.Service<
   ServerSecretStore,
@@ -171,16 +174,33 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
-  yield* fileSystem.makeDirectory(serverConfig.secretsDir, { recursive: true });
-  yield* fileSystem.chmod(serverConfig.secretsDir, 0o700).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SecretStoreSecureError({
-          resource: `secrets directory ${serverConfig.secretsDir}`,
-          cause,
-        }),
-    ),
-  );
+  const secureTempFile = (target: string, resource: string) =>
+    fileSystem.chmod(target, 0o600).pipe(
+      Effect.catch((cause) =>
+        fileSystem.stat(target).pipe(
+          Effect.option,
+          Effect.flatMap((info) =>
+            Option.isSome(info) && (info.value.mode & 0o777) === 0o600
+              ? Effect.void
+              : Effect.fail(new SecretStoreSecureError({ resource, cause })),
+          ),
+        ),
+      ),
+    );
+
+  const ensureSecretsDirectory = fileSystem
+    .makeDirectory(serverConfig.secretsDir, { recursive: true, mode: 0o700 })
+    .pipe(
+      Effect.andThen(fileSystem.chmod(serverConfig.secretsDir, 0o700)),
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreSecureError({
+            resource: `secrets directory ${serverConfig.secretsDir}`,
+            cause,
+          }),
+      ),
+    );
+  yield* ensureSecretsDirectory;
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
@@ -229,10 +249,10 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
-          yield* fileSystem.chmod(tempPath, 0o600);
+          yield* ensureSecretsDirectory;
+          yield* fileSystem.writeFile(tempPath, value, { mode: 0o600 });
+          yield* secureTempFile(tempPath, `secret ${name}`);
           yield* fileSystem.rename(tempPath, secretPath);
-          yield* fileSystem.chmod(secretPath, 0o600);
         }).pipe(
           Effect.catch((cause) =>
             fileSystem.remove(tempPath).pipe(
@@ -268,6 +288,7 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
+          yield* ensureSecretsDirectory;
           yield* Effect.scoped(
             Effect.gen(function* () {
               const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
@@ -275,7 +296,7 @@ export const make = Effect.gen(function* () {
               yield* file.sync;
             }),
           );
-          yield* fileSystem.chmod(tempPath, 0o600);
+          yield* secureTempFile(tempPath, `secret ${name}`);
           yield* fileSystem.link(tempPath, secretPath);
         }).pipe(
           Effect.ensuring(fileSystem.remove(tempPath).pipe(Effect.ignore)),

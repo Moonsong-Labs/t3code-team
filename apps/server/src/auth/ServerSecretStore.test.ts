@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
 
@@ -59,6 +60,33 @@ const layerConcurrentCreateSecretStore = () =>
     Layer.provideMerge(layerConcurrentReadMissFileSystem),
   );
 
+const layerSecretFileModeFallback = (mode: number) =>
+  Layer.effect(
+    FileSystem.FileSystem,
+    Effect.map(FileSystem.FileSystem, (fileSystem): FileSystem.FileSystem => ({
+      ...fileSystem,
+      chmod: (path, requestedMode) =>
+        path.endsWith(".tmp")
+          ? Effect.fail(
+              PlatformError.systemError({
+                _tag: "PermissionDenied",
+                module: "FileSystem",
+                method: "chmod",
+                pathOrDescriptor: path,
+              }),
+            )
+          : fileSystem.chmod(path, requestedMode),
+      stat: (path) =>
+        fileSystem
+          .stat(path)
+          .pipe(
+            Effect.map((info) =>
+              path.endsWith(".tmp") ? { ...info, mode: (info.mode & ~0o777) | mode } : info,
+            ),
+          ),
+    })),
+  );
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStore.layer", (it) => {
   it.effect("reuses an existing secret instead of regenerating it", () =>
     Effect.gen(function* () {
@@ -87,6 +115,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       }
       assert.isTrue(Option.isNone(yield* secretStore.get("session-signing-key")));
     }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("writes a secret after the secrets directory was removed", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = secretStore.directory;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
+      yield* fileSystem.remove(directory, { recursive: true });
+
+      const value = new TextEncoder().encode("local-pat");
+      yield* secretStore.set("local-team-github-share-team", value);
+
+      const persisted = yield* secretStore.get("local-team-github-share-team");
+      assert.deepEqual(Array.from(Option.getOrThrow(persisted)), Array.from(value));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect("does not mistake a blocked secrets directory for a duplicate secret", () =>
+    Effect.gen(function* () {
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = store.directory;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
+      yield* fs.remove(directory, { recursive: true });
+      yield* fs.writeFile(directory, new Uint8Array());
+      const error = yield* Effect.flip(store.create("test", new Uint8Array([1])));
+      assert.isFalse(ServerSecretStore.isSecretAlreadyExistsError(error));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
+  it.effect.each([
+    { mode: 0o600, expected: "Success" },
+    { mode: 0o644, expected: "Failure" },
+  ])("returns $expected when chmod fails and the file mode is $mode", ({ mode, expected }) =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const value = new TextEncoder().encode("local-pat");
+
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = secretStore.directory;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
+      const key = "local-team-github-share-team";
+      const previous = new TextEncoder().encode("previous-pat");
+      yield* fileSystem.writeFile(path.join(directory, `${key}.bin`), previous, { mode: 0o600 });
+
+      const result = yield* Effect.result(secretStore.set(key, value));
+      assert.equal(result._tag, expected);
+      assert.deepEqual(yield* fileSystem.readDirectory(directory), [`${key}.bin`]);
+      assert.deepEqual(
+        yield* secretStore.get(key),
+        Option.some(expected === "Success" ? value : previous),
+      );
+    }).pipe(
+      Effect.provide(Layer.provide(layerServerSecretStore(), layerSecretFileModeFallback(mode))),
+    ),
   );
 
   it.effect("replaces an empty persisted secret with a fresh random one", () =>
