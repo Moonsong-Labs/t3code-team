@@ -140,6 +140,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         if (event["type"] === "agent_settled") break;
         const message = event["message"];
         if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
+          const provider = piRecordString(message, "provider");
+          const model = piRecordString(message, "model");
+          if (provider && model) request.onModelResolved?.(provider + "/" + model);
           turnError =
             piRecordString(message, "stopReason") === "error"
               ? piTurnErrorDetail(piRecordString(message, "errorMessage"))

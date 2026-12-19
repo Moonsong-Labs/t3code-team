@@ -28,19 +28,26 @@ export function githubBody(body: string, model: string | undefined): string {
     .replaceAll(/(?<![\p{L}\p{N}])@/gu, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
-  if (!name || /(?:^|\/)(?:auto|default)$/i.test(name) || !body.trim()) return body;
+  if (!name || /(?:^|\/)(?:auto|default|antigravity-default)$/i.test(name) || !body.trim())
+    return body;
 
   const prefix = "co-authored by t3code-team with ";
   // A suggestion's contents are replacement code, even when they look like a credit.
   let fence: string | undefined;
+  let inPre = false;
   const content = body
     .replaceAll(
-      /^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with ([^\r\n]+)(?:\r?\n){0,2}/gim,
+      /<\/?pre\b[^<>]*>|^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with ([^\r\n]+)(?:\r?\n){0,2}/gim,
       (line, marker: string | undefined, rest: string, previous: string) => {
-        if (!marker)
-          return fence || (previous !== name && !/^[\p{L}\p{N}._:@/+[\]-]+$/u.test(previous))
-            ? line
-            : "";
+        if (line.startsWith("<")) {
+          if (!fence) inPre = !line.startsWith("</");
+          return line;
+        }
+        if (inPre) return line;
+        if (!marker) {
+          const slug = /^[\p{L}\p{N}._:@/+[\]-]+(?: [\p{Lu}\p{N}][\p{L}\p{N}._:@/+[\]-]*)*$/u;
+          return fence || (previous !== name && !slug.test(previous)) ? line : "";
+        }
         if (!fence) {
           if (marker.startsWith("~") || !rest.includes("`")) fence = marker;
         } else if (marker.startsWith(fence) && !rest.trim()) {
@@ -50,7 +57,7 @@ export function githubBody(body: string, model: string | undefined): string {
       },
     )
     .trimEnd();
-  if (fence) return body;
+  if (fence || inPre) return body;
   const signed = (content ? content + "\n\n" : "") + prefix + name;
   return signed.length <= 65_536 ? signed : body;
 }

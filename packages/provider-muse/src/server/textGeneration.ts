@@ -252,6 +252,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     prompt: string;
     outputSchema: S;
     modelSelection: ModelSelection;
+    onModelResolved?: (model: string) => void;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
     if (!settings.enabled) {
@@ -265,6 +266,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         : models.find((model) => model.isDefault && !model.isCustom);
     const modelId =
       selectedModel && selectedModel !== MUSE_DEFAULT_MODEL ? selectedModel : catalogModel?.slug;
+    if (modelId) input.onModelResolved?.(modelId);
     const reasoningEffort = resolveMuseReasoningEffort(
       catalogModel?.capabilities ?? museModelCapabilities(),
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
@@ -357,12 +359,20 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
     "MuseTextGeneration.generatePrContent",
   )(function* (input) {
+    let authorModel: string | undefined;
     const generated = yield* runMuseJson({
       operation: "generatePrContent",
+      onModelResolved: (model) => {
+        authorModel = model;
+      },
       ...buildPrContentPrompt(input),
       modelSelection: input.modelSelection,
     });
-    return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
+    return {
+      title: sanitizePrTitle(generated.title),
+      body: generated.body.trim(),
+      ...(authorModel === undefined ? {} : { authorModel }),
+    };
   });
   const generateBranchName: ProviderTextGeneration["generateBranchName"] = Effect.fn(
     "MuseTextGeneration.generateBranchName",
