@@ -11,10 +11,16 @@ const decodeStoredSecret = Schema.decodeUnknownOption(
   Schema.fromJsonString(StoredTeamProviderSecret),
 );
 const encodeStoredSecret = Schema.encodeSync(Schema.fromJsonString(StoredTeamProviderSecret));
-export const readTeamProviderSecret = Effect.fn("TeamProviderSecrets.readSecret")(function* (
+export const inspectTeamProviderSecret = Effect.fn("TeamProviderSecrets.inspectSecret")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
   secretKey: string,
-): Effect.fn.Return<StoredTeamProviderSecret | null, TeamOperationError> {
+): Effect.fn.Return<
+  {
+    readonly secret: StoredTeamProviderSecret | null;
+    readonly needsCanonicalRewrite: boolean;
+  },
+  TeamOperationError
+> {
   const raw = yield* secrets.get(secretKey).pipe(
     Effect.tapError((cause) =>
       Effect.logDebug("Could not read team provider credentials", { cause }),
@@ -27,9 +33,24 @@ export const readTeamProviderSecret = Effect.fn("TeamProviderSecrets.readSecret"
         }),
     ),
   );
-  if (Option.isNone(raw)) return null;
-  const parsed = decodeStoredSecret(decoder.decode(raw.value));
-  return Option.isSome(parsed) ? parsed.value : null;
+  if (Option.isNone(raw)) return { secret: null, needsCanonicalRewrite: false };
+  const rawText = decoder.decode(raw.value);
+  const parsed = decodeStoredSecret(rawText);
+  if (Option.isNone(parsed)) return { secret: null, needsCanonicalRewrite: false };
+  const trimmedApiKey = parsed.value.apiKey?.trim();
+  const needsCanonicalRewrite =
+    trimmedApiKey !== undefined &&
+    trimmedApiKey.length > 0 &&
+    rawText !== encodeStoredSecret({ apiKey: trimmedApiKey });
+  return { secret: parsed.value, needsCanonicalRewrite };
+});
+
+export const readTeamProviderSecret = Effect.fn("TeamProviderSecrets.readSecret")(function* (
+  secrets: ServerSecretStore.ServerSecretStore["Service"],
+  secretKey: string,
+): Effect.fn.Return<StoredTeamProviderSecret | null, TeamOperationError> {
+  const inspected = yield* inspectTeamProviderSecret(secrets, secretKey);
+  return inspected.secret;
 });
 
 export const writeTeamProviderSecret = Effect.fn("TeamProviderSecrets.writeSecret")(function* (

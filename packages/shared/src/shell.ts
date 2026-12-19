@@ -1541,7 +1541,10 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   if (cached !== undefined && cached.expiresAtNanos > nowNanos) {
     resolvedExecutable = cached.resolvedPath;
   } else {
-    const found = yield* Effect.promise(async () => resolveExecutable(command, platform, env));
+    const found = yield* Effect.tryPromise({
+      try: () => Promise.resolve(resolveExecutable(command, platform, env)),
+      catch: () => "executable-resolution-failed" as const,
+    }).pipe(Effect.orElseSucceed(() => undefined));
     resolvedExecutable = found === undefined ? null : preferGitForWindowsBinary(found, env);
     if (!explicitPath && resolvedExecutable !== null) {
       cacheCommandResolution(cache, cacheKey, resolvedExecutable, nowNanos);
@@ -1551,7 +1554,10 @@ export const resolveSpawnCommand = Effect.fnUntraced(function* (
   const extension = NodePath.win32.extname(resolvedCommand).toLowerCase();
   // Windows cannot execute a script entry such as an npm package's bin .js; node must run it.
   if (extension === ".js" || extension === ".mjs" || extension === ".cjs") {
-    const node = yield* Effect.promise(async () => resolveExecutable("node", platform, env));
+    const node = yield* Effect.tryPromise({
+      try: () => Promise.resolve(resolveExecutable("node", platform, env)),
+      catch: () => "executable-resolution-failed" as const,
+    }).pipe(Effect.orElseSucceed(() => undefined));
     return { command: node ?? "node", args: [resolvedCommand, ...args], shell: false };
   }
   if (extension !== ".cmd" && extension !== ".bat") {

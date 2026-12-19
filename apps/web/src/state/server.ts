@@ -220,6 +220,23 @@ function sameProviderMaps(
   return true;
 }
 
+const FALSE_ATOM = Atom.make(false).pipe(
+  Atom.withLabel("web-environment-server-config-is-live:none"),
+);
+
+export const environmentServerConfigIsLiveAtom = Atom.family(
+  (environmentId: EnvironmentId | null) =>
+    environmentId === null
+      ? FALSE_ATOM
+      : Atom.make(
+          (get): boolean =>
+            AsyncResult.getOrElse(
+              get(serverEnvironment.configProjection({ environmentId, input: {} })),
+              () => null,
+            )?.source === "live",
+        ).pipe(Atom.withLabel(`web-environment-server-config-is-live:${environmentId}`)),
+);
+
 export const environmentProvidersIgnoringCheckedAtAtom = Atom.family(
   (environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<ServerProvider> | null => {

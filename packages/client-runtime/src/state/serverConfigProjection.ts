@@ -131,7 +131,12 @@ function withHeldProviderCatalogs(
     if (provider.catalogDigest === undefined || provider.loadedCatalogDigest !== undefined) {
       return provider;
     }
-    const held = previous.find((candidate) => candidate.instanceId === provider.instanceId);
+    const held = previous.find(
+      (candidate) =>
+        candidate.instanceId === provider.instanceId &&
+        candidate.driver === provider.driver &&
+        candidate.continuation?.groupKey === provider.continuation?.groupKey,
+    );
     if (held === undefined) return provider;
     return {
       ...provider,
@@ -260,7 +265,29 @@ export function applyServerConfigProjection(
         const providers =
           event.type === "providerStatuses"
             ? event.payload.providers
-            : applyServerProviderDeltas(previous, event.payload.providers);
+            : (() => {
+                const previousById = new Map(
+                  previous.map((provider) => [provider.instanceId, provider]),
+                );
+                const deltas = event.payload.providers.map((delta) => {
+                  const base = previousById.get(delta.instanceId);
+                  if (
+                    base === undefined ||
+                    (base.driver === delta.driver &&
+                      base.continuation?.groupKey === delta.continuation?.groupKey) ||
+                    delta.catalogDigest === undefined ||
+                    delta.loadedCatalogDigest !== undefined
+                  ) {
+                    return delta;
+                  }
+                  return {
+                    ...delta,
+                    ...(delta.slashCommands === undefined ? { slashCommands: [] } : {}),
+                    ...(delta.skills === undefined ? { skills: [] } : {}),
+                  };
+                });
+                return applyServerProviderDeltas(previous, deltas);
+              })();
         return {
           config: {
             ...projection.config,

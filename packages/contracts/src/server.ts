@@ -332,6 +332,8 @@ export const ServerProvider = Schema.Struct({
   status: ServerProviderState,
   auth: ServerProviderAuth,
   checkedAt: IsoDateTime,
+  // True while the server is still running this instance's initial check or loading its secrets.
+  checking: Schema.optionalKey(Schema.Boolean),
   message: Schema.optional(TrimmedNonEmptyString),
   availability: Schema.optional(ServerProviderAvailability),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
@@ -389,7 +391,13 @@ export function serverProviderDeltas(
   const held = new Map(previous.map((provider) => [provider.instanceId, provider]));
   return next.map((provider) => {
     const base = held.get(provider.instanceId);
-    if (base === undefined) return provider;
+    if (
+      base === undefined ||
+      base.driver !== provider.driver ||
+      base.continuation?.groupKey !== provider.continuation?.groupKey
+    ) {
+      return provider;
+    }
     const { models, slashCommands, skills, ...rest } = provider;
     return {
       ...rest,

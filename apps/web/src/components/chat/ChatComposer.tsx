@@ -1285,6 +1285,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       })
     : null;
 
+  const lockedInstanceId =
+    activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId;
   const {
     providerInstanceEntries,
     remoteOnlyTeamProviders,
@@ -1320,12 +1322,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
-    lockedInstanceId:
-      activeThreadModelSelection?.instanceId ?? activeThread?.runtime?.providerInstanceId,
+    lockedInstanceId,
   });
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
-  const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
+  const requiresExactLockedInstance =
+    lockedProvider === "antigravity" &&
+    lockedInstanceId !== undefined &&
+    lockedContinuationGroupKey === null;
+  const relevantProviderChecking =
+    noProviderAvailable &&
+    providerInstanceEntries.some((entry) => {
+      if (entry.snapshot.checking !== true || !entry.enabled) return false;
+      if (lockedProvider === null) return true;
+      if (entry.driverKind !== lockedProvider) return false;
+      if (requiresExactLockedInstance) return entry.instanceId === lockedInstanceId;
+      return (
+        lockedContinuationGroupKey === null ||
+        !entry.isAvailable ||
+        entry.continuationGroupKey === lockedContinuationGroupKey
+      );
+    });
+  const providerCatalogPending =
+    noProviderAvailable && (!providerCatalogKnown || relevantProviderChecking);
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??

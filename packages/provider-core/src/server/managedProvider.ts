@@ -197,7 +197,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
       }
-      return [merged, { ...state, snapshot: merged, published: true }] as const;
+      return [
+        state.checked ? merged : null,
+        { ...state, snapshot: merged, published: state.checked ? true : state.published },
+      ] as const;
     });
     if (snapshotToPublish === null) {
       return;
@@ -305,17 +308,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     ) {
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
+          const { snapshot, generation, checked } = yield* Ref.modify(snapshotStateRef, (state) => {
             const nextGeneration = state.enrichmentGeneration + 1;
             return [
-              { snapshot: state.snapshot, generation: nextGeneration },
+              { snapshot: state.snapshot, generation: nextGeneration, checked: state.checked },
               { ...state, enrichmentGeneration: nextGeneration },
             ] as const;
           });
           yield* Ref.set(settingsRef, nextSettings);
-          yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
-            Effect.onInterrupt(() => publishPendingSnapshot(generation)),
-          );
+          if (checked) {
+            yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
+              Effect.onInterrupt(() => publishPendingSnapshot(generation)),
+            );
+          }
           return snapshot;
         }),
       );
@@ -453,7 +458,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           usageLimits,
         );
         return [
-          state.published ? snapshot : null,
+          state.checked && state.published ? snapshot : null,
           {
             ...state,
             snapshot,
@@ -585,7 +590,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
       const published = state.published || probedSwitched;
       return [
-        published ? snapshot : null,
+        state.checked && published ? snapshot : null,
         { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
       ] as const;
     });

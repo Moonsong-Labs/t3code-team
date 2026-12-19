@@ -51,7 +51,17 @@ function isAntigravitySignInUnchecked(provider: ServerProvider): boolean {
   );
 }
 
+function isProviderCheckingStatus(provider: ServerProvider): boolean {
+  return (
+    provider.checking === true &&
+    provider.status !== "ready" &&
+    (provider.availability === "unavailable" ||
+      (provider.enabled && provider.status !== "disabled"))
+  );
+}
+
 export function getProviderStatusKey(provider: ServerProvider | undefined): ProviderStatusKey {
+  if (provider && isProviderCheckingStatus(provider)) return "neutral";
   if (provider && !provider.enabled) return "disabled";
   if (provider && isAntigravitySignInUnchecked(provider)) return "neutral";
   return provider?.status ?? "warning";
@@ -67,6 +77,12 @@ export function getProviderSummary(
       detail: resolve(
         msg("Waiting for the server to report installation and authentication details."),
       ),
+    };
+  }
+  if (isProviderCheckingStatus(provider)) {
+    return {
+      headline: resolve(msg("Checking provider status")),
+      detail: provider.availability === "unavailable" ? (provider.message ?? null) : null,
     };
   }
   if (!provider.enabled || provider.status === "disabled") {

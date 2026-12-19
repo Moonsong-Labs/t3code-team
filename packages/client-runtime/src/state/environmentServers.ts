@@ -148,6 +148,55 @@ function sameCacheValue(previous: unknown, next: unknown, ignoreCheckStamps = fa
 
 const CHECK_STAMP_SAVE_INTERVAL_MS = 5 * 60_000;
 
+export function toCacheableServerConfig(
+  config: ServerConfig,
+  lastPersisted?: ServerConfig,
+): ServerConfig {
+  // A cached stall would read as a fresh freeze on the next launch, and
+  // serverTime changes every connect, which would rewrite the cache each time.
+  // Pressure is live-only.
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    lastEventLoopStall: _stall,
+    hostPressure: _pressure,
+    serverTime: _serverTime,
+    ...rawCacheable
+  } = config;
+  // Startup `checking` is transient; strip it and avoid replacing a cached ready entry with a pending one.
+  if (!rawCacheable.providers.some((provider) => provider.checking !== undefined)) {
+    return rawCacheable;
+  }
+  return {
+    ...rawCacheable,
+    providers: rawCacheable.providers.map((provider) => {
+      if (provider.checking === undefined) {
+        return provider;
+      }
+      if (provider.checking === true && provider.status !== "ready") {
+        const previousSettings = lastPersisted?.settings?.providerInstances?.[provider.instanceId];
+        const currentSettings = rawCacheable.settings?.providerInstances?.[provider.instanceId];
+        const sameProviderSettings = Equal.equals(previousSettings, currentSettings);
+        const previousReady = lastPersisted?.providers.find(
+          (candidate) =>
+            candidate.instanceId === provider.instanceId &&
+            candidate.driver === provider.driver &&
+            candidate.availability !== "unavailable" &&
+            candidate.status === "ready" &&
+            (provider.availability === "unavailable"
+              ? sameProviderSettings
+              : candidate.continuation?.groupKey === provider.continuation?.groupKey),
+        );
+        if (previousReady !== undefined) {
+          return previousReady;
+        }
+      }
+      const { checking: _checking, ...withoutChecking } = provider;
+      return withoutChecking;
+    }),
+  };
+}
+
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
   function* (
     subscription: ServerConfigSubscriptionOptions,
@@ -183,17 +232,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     const persist = Effect.fn("EnvironmentServerConfigState.persist")(function* (
       config: ServerConfig,
     ) {
-      // A cached stall would read as a fresh freeze on the next launch, and
-      // serverTime changes every connect, which would rewrite the cache each time.
-      // Pressure is live-only.
-      const {
-        environmentThemes: _themes,
-        usageLimitSources: _sources,
-        lastEventLoopStall: _stall,
-        hostPressure: _pressure,
-        serverTime: _serverTime,
-        ...cacheable
-      } = config;
+      const cacheable = toCacheableServerConfig(config, lastPersisted);
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }
@@ -474,6 +513,8 @@ export function resolveServerConfigValue(
  */
 const snapshotBasis = (provider: ServerProviderEntry | undefined) =>
   provider && {
+    driver: provider.driver,
+    ...(provider.continuation === undefined ? {} : { continuation: provider.continuation }),
     enabled: provider.enabled,
     models: provider.models,
     // The digest stands for the lists, which load with a snapshot and must not unseat it.
@@ -531,9 +572,18 @@ export function recordFetchedWorkspaceSnapshot(
   configProvider: ServerProviderEntry | undefined,
 ): ReadonlyArray<FetchedWorkspaceSnapshot> {
   const basis = snapshotBasis(configProvider);
-  const snapshot = providers
-    .find((provider) => provider.instanceId === input.instanceId)
-    ?.workspaceSnapshots?.find((candidate) => candidate.cwd === input.cwd);
+  const returnedProvider = providers.find((provider) => provider.instanceId === input.instanceId);
+  if (
+    returnedProvider !== undefined &&
+    configProvider !== undefined &&
+    (returnedProvider.driver !== configProvider.driver ||
+      returnedProvider.continuation?.groupKey !== configProvider.continuation?.groupKey)
+  ) {
+    return current;
+  }
+  const snapshot = returnedProvider?.workspaceSnapshots?.find(
+    (candidate) => candidate.cwd === input.cwd,
+  );
   const stored = current.find(
     (entry) => entry.instanceId === input.instanceId && entry.snapshot.cwd === input.cwd,
   );

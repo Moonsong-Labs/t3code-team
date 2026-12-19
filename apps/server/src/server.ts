@@ -1104,13 +1104,14 @@ const layerMakeRoutes = Layer.mergeAll(
       const teamService = yield* TeamService.TeamService;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const peerLinks = yield* PeerLinks.PeerLinks;
-      yield* teamService
-        .drainPendingRemoteRevocations({ peerClientPairing, peerLinks })
-        .pipe(
-          Effect.ignoreCause({ log: true }),
-          Effect.repeat(Schedule.spaced(Duration.seconds(30))),
-          Effect.forkScoped,
-        );
+      yield* ServerActivation.forkParked(
+        teamService
+          .drainPendingRemoteRevocations({ peerClientPairing, peerLinks })
+          .pipe(
+            Effect.ignoreCause({ log: true }),
+            Effect.repeat(Schedule.spaced(Duration.seconds(30))),
+          ),
+      );
     }),
   ),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.

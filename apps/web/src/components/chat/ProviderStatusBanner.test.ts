@@ -88,6 +88,43 @@ describe("banner dismissal", () => {
   });
 });
 
+describe("startup checking suppression", () => {
+  const { compatibilityAdvisory: _advisory, ...healthy } = provider;
+  const claudeError: ServerProvider = {
+    ...healthy,
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
+    status: "error",
+    auth: { status: "unauthenticated" },
+    message: "Claude Code is not signed in.",
+  };
+
+  it("hides stale errors while checking and shows genuine errors once the check finishes", () => {
+    expect(getProviderStatusBannerKey({ ...claudeError, checking: true })).toBeNull();
+    expect(shouldShowProviderStatusBanner({ ...claudeError, checking: true }, false)).toBe(false);
+    expect(getProviderStatusBannerKey(claudeError)).not.toBeNull();
+    expect(shouldShowProviderStatusBanner(claudeError, false)).toBe(true);
+  });
+
+  it("hides unchecked non-ACP placeholders but keeps unprepared ACP agents actionable", () => {
+    const uncheckedClaude: ServerProvider = {
+      ...claudeError,
+      installed: false,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: "Claude provider status has not been checked in this session yet.",
+    };
+    const unpreparedAcp: ServerProvider = {
+      ...uncheckedClaude,
+      instanceId: ProviderInstanceId.make("acp-agent"),
+      driver: ProviderDriverKind.make("acpRegistry"),
+    };
+    expect(getProviderStatusBannerKey(uncheckedClaude)).toBeNull();
+    expect(getProviderStatusBannerKey(unpreparedAcp)).not.toBeNull();
+    expect(getProviderStatusBannerKey({ ...unpreparedAcp, checking: true })).toBeNull();
+  });
+});
+
 describe("welcomeSetupFor", () => {
   it("sends a CLI that was never installed, or a signed-out one, to Welcome when the server can set it up", () => {
     const canSetUp = { canInstall: true, canAuthenticate: true };

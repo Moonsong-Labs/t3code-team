@@ -38,7 +38,7 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { WindowsShellEnvironment } from "@t3tools/shared/shell";
+import { SpawnExecutableResolution, WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -1744,18 +1744,17 @@ it.layer(
                   auth,
                   version,
                 });
-                // Boot reads the probe state from the cache, not the pending snapshot, and never persists the pending one.
-                assert.deepStrictEqual(
-                  probeFields((yield* registry.getProviders)[0]!),
-                  probeFields(cachedProvider),
-                );
-                assert.deepStrictEqual(
-                  probeFields((yield* readProviderStatusCache(filePath))!),
-                  probeFields(cachedProvider),
-                );
+                // Boot reads the probe state from the cache, marks it checking, and never persists checking or pending.
+                const booted = (yield* registry.getProviders)[0]!;
+                assert.deepStrictEqual(probeFields(booted), probeFields(cachedProvider));
+                assert.strictEqual(booted.checking, true);
+                const onDisk = (yield* readProviderStatusCache(filePath))!;
+                assert.deepStrictEqual(probeFields(onDisk), probeFields(cachedProvider));
+                assert.strictEqual(onDisk.checking, undefined);
               }
 
               yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual((yield* registry.getProviders)[0]?.checking, undefined);
               assert.deepStrictEqual(
                 (yield* readProviderStatusCache(filePath))?.models,
                 restarted ? retainedModels : refreshedProvider.models,
@@ -1863,6 +1862,404 @@ it.layer(
             }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
           ),
         ),
+      );
+
+      it.effect("ignores usage refreshes while awaiting the first health check", () =>
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          const filePath = yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: cachedProvider.instanceId,
+          });
+          yield* writeProviderStatusCache({
+            filePath,
+            provider: { ...cachedProvider, status: "ready" },
+          });
+          const usageRefreshCalls = yield* Ref.make(0);
+          const instance = {
+            instanceId: cachedProvider.instanceId,
+            driverKind: cachedProvider.driver,
+            continuationIdentity: {
+              driverKind: cachedProvider.driver,
+              continuationKey: "codex:instance:codex-personal",
+            },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: cachedProvider.driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Effect.succeed(pendingProvider),
+              isAwaitingFirstCheck: Effect.succeed(true),
+              refresh: Effect.succeed(refreshedProvider),
+              refreshUsage: () => Ref.update(usageRefreshCalls, (count) => count + 1),
+              streamChanges: Stream.empty,
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (id) =>
+                Effect.succeed(id === instance.instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            yield* registry.refreshUsageLimits(instance.instanceId, { fresh: true });
+            assert.strictEqual(yield* Ref.get(usageRefreshCalls), 0);
+            const current = (yield* registry.getProviders)[0]!;
+            assert.strictEqual(current.status, "ready");
+            assert.strictEqual(current.checking, true);
+            const onDisk = (yield* readProviderStatusCache(filePath))!;
+            assert.strictEqual(onDisk.status, "ready");
+            assert.strictEqual(onDisk.checking, undefined);
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(layerInstanceRegistry),
+                Layer.provide(layerUnusedMutator),
+              ),
+            ),
+            Effect.scoped,
+          );
+        }).pipe(
+          Effect.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-usage-while-awaiting-",
+            }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        ),
+      );
+
+      it.effect(
+        "does not inherit a previous account's ready status across a continuation change on rebuild",
+        () =>
+          Effect.gen(function* () {
+            const instanceId = ProviderInstanceId.make("claude-rebuild-account");
+            const driverKind = ProviderDriverKind.make("claudeAgent");
+            const instanceChanges = yield* PubSub.unbounded<void>();
+            const makeInstance = (input: {
+              readonly snapshot: ServerProvider;
+              readonly awaitingFirstCheck: boolean;
+              readonly changes?: PubSub.PubSub<ServerProvider>;
+            }): ProviderInstance => ({
+              instanceId,
+              driverKind,
+              continuationIdentity: {
+                driverKind,
+                continuationKey: input.snapshot.continuation?.groupKey ?? "claude:none",
+              },
+              displayName: input.snapshot.displayName,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driverKind,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Effect.succeed(input.snapshot),
+                isAwaitingFirstCheck: Effect.succeed(input.awaitingFirstCheck),
+                refresh: Effect.succeed(input.snapshot),
+                streamChanges: input.changes ? Stream.fromPubSub(input.changes) : Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            });
+
+            const accountASnapshot: ServerProvider = {
+              instanceId,
+              driver: driverKind,
+              displayName: "Personal",
+              enabled: true,
+              installed: true,
+              version: "1.0.0",
+              status: "ready",
+              auth: { status: "authenticated", label: "Account A" },
+              continuation: { groupKey: "claude:home-a" },
+              checkedAt: "2026-09-01T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            };
+            const accountBPendingSnapshot: ServerProvider = {
+              ...accountASnapshot,
+              displayName: "Work",
+              installed: false,
+              version: null,
+              status: "warning",
+              auth: { status: "unknown" },
+              continuation: { groupKey: "claude:home-b" },
+              checkedAt: "2026-09-01T00:01:00.000Z",
+            };
+            const accountBReadySnapshot: ServerProvider = {
+              ...accountBPendingSnapshot,
+              installed: true,
+              version: "1.0.0",
+              status: "ready",
+              auth: { status: "authenticated", label: "Account B" },
+              checkedAt: "2026-09-01T00:02:00.000Z",
+            };
+            const accountBRenamedPendingSnapshot: ServerProvider = {
+              ...accountBPendingSnapshot,
+              displayName: "Work Renamed",
+              checkedAt: "2026-09-01T00:03:00.000Z",
+            };
+
+            const currentInstanceRef = yield* Ref.make(
+              makeInstance({ snapshot: accountASnapshot, awaitingFirstCheck: false }),
+            );
+            const layerInstanceRegistry = Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              {
+                getInstance: (id) =>
+                  id === instanceId ? Ref.get(currentInstanceRef) : Effect.undefined,
+                listInstances: Ref.get(currentInstanceRef).pipe(Effect.map((inst) => [inst])),
+                listUnavailable: Effect.succeed([]),
+                streamChanges: Stream.fromPubSub(instanceChanges),
+                subscribeChanges: PubSub.subscribe(instanceChanges),
+              },
+            );
+
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              const updates = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+              yield* Stream.runForEach(registry.streamChanges, (providers) =>
+                Queue.offer(updates, providers),
+              ).pipe(Effect.forkScoped);
+              yield* Effect.yieldNow;
+              assert.strictEqual((yield* registry.getProviders)[0]?.auth.label, "Account A");
+
+              // Rebuilding with a different continuation (e.g. homePath changed) must not leak Account A.
+              yield* Ref.set(
+                currentInstanceRef,
+                makeInstance({ snapshot: accountBPendingSnapshot, awaitingFirstCheck: true }),
+              );
+              yield* PubSub.publish(instanceChanges, undefined);
+              const afterAccountSwitch = yield* Queue.take(updates);
+              assert.strictEqual(afterAccountSwitch[0]?.status, "warning");
+              assert.strictEqual(afterAccountSwitch[0]?.auth.status, "unknown");
+              assert.strictEqual(afterAccountSwitch[0]?.continuation?.groupKey, "claude:home-b");
+              assert.strictEqual(afterAccountSwitch[0]?.checking, true);
+
+              // Once Account B finishes checking, rebuilding with the same continuation keeps ready + checking.
+              yield* Ref.set(
+                currentInstanceRef,
+                makeInstance({ snapshot: accountBReadySnapshot, awaitingFirstCheck: false }),
+              );
+              yield* PubSub.publish(instanceChanges, undefined);
+              const afterAccountBReady = yield* Queue.take(updates);
+              assert.strictEqual(afterAccountBReady[0]?.status, "ready");
+              assert.strictEqual(afterAccountBReady[0]?.checking, undefined);
+
+              yield* Ref.set(
+                currentInstanceRef,
+                makeInstance({
+                  snapshot: accountBRenamedPendingSnapshot,
+                  awaitingFirstCheck: true,
+                }),
+              );
+              yield* PubSub.publish(instanceChanges, undefined);
+              const afterSameAccountRebuild = yield* Queue.take(updates);
+              assert.strictEqual(afterSameAccountRebuild[0]?.status, "ready");
+              assert.strictEqual(afterSameAccountRebuild[0]?.auth.label, "Account B");
+              assert.strictEqual(afterSameAccountRebuild[0]?.displayName, "Work Renamed");
+              assert.strictEqual(afterSameAccountRebuild[0]?.checking, true);
+
+              // Merging a completed warning across a continuation change must not retain models.
+              const mergedAcrossAccounts = ProviderRegistry.mergeProviderSnapshot(
+                {
+                  ...accountASnapshot,
+                  models: [
+                    {
+                      slug: "account-a-only",
+                      name: "Account A Model",
+                      isCustom: false,
+                      capabilities: null,
+                    },
+                  ],
+                },
+                {
+                  ...accountBPendingSnapshot,
+                  installed: true,
+                  version: "1.0.0",
+                  status: "warning",
+                  models: [],
+                },
+              );
+              assert.deepStrictEqual(mergedAcrossAccounts.models, []);
+              assert.strictEqual(mergedAcrossAccounts.modelsRetained, undefined);
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(layerInstanceRegistry),
+                  Layer.provide(layerUnusedMutator),
+                ),
+              ),
+              Effect.scoped,
+            );
+          }).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-rebuild-continuation-",
+              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
+      );
+
+      it.effect(
+        "does not let a pending seed overwrite a concurrent completed probe from streamChanges",
+        () =>
+          Effect.gen(function* () {
+            const instanceId = ProviderInstanceId.make("claude-race-seed");
+            const driverKind = ProviderDriverKind.make("claudeAgent");
+            const instanceChanges = yield* PubSub.unbounded<void>();
+            const providerChanges = yield* PubSub.unbounded<ServerProvider>();
+            const awaitingRef = yield* Ref.make(true);
+            const seedEnteredUpsert = yield* Deferred.make<void>();
+            const releaseSeedUpsert = yield* Deferred.make<void>();
+            const syncPastSeedUpsert = yield* Deferred.make<void>();
+            const pendingSnapshot: ServerProvider = {
+              instanceId,
+              driver: driverKind,
+              enabled: true,
+              installed: false,
+              version: null,
+              status: "warning",
+              auth: { status: "unknown" },
+              continuation: { groupKey: "claude:race" },
+              checkedAt: "2026-09-01T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            };
+            const completedErrorSnapshot: ServerProvider = {
+              ...pendingSnapshot,
+              installed: true,
+              version: "1.0.0",
+              status: "error",
+              auth: { status: "unauthenticated" },
+              message: "Claude Code is not signed in.",
+              checkedAt: "2026-09-01T00:01:00.000Z",
+            };
+            const lateInstance: ProviderInstance = {
+              instanceId,
+              driverKind,
+              continuationIdentity: {
+                driverKind,
+                continuationKey: "claude:race",
+              },
+              displayName: undefined,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driverKind,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Ref.get(awaitingRef).pipe(
+                  Effect.map((awaiting) => (awaiting ? pendingSnapshot : completedErrorSnapshot)),
+                ),
+                isAwaitingFirstCheck: Ref.get(awaitingRef),
+                refresh: Effect.succeed(completedErrorSnapshot),
+                streamChanges: Stream.fromPubSub(providerChanges),
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            };
+
+            const instancesRef = yield* Ref.make<ReadonlyArray<ProviderInstance>>([]);
+            const layerInstanceRegistry = Layer.succeed(
+              ProviderInstanceRegistry.ProviderInstanceRegistry,
+              {
+                getInstance: (id) =>
+                  Ref.get(instancesRef).pipe(
+                    Effect.map((list) => list.find((candidate) => candidate.instanceId === id)),
+                  ),
+                listInstances: Ref.get(instancesRef),
+                listUnavailable: Effect.succeed([]),
+                streamChanges: Stream.fromPubSub(instanceChanges),
+                subscribeChanges: PubSub.subscribe(instanceChanges),
+              },
+            );
+
+            // Pause the seed upsert on manifestService.current so streamChanges commits first.
+            const pauseNextManifestRead = yield* Ref.make(false);
+            const delayingManifestLayer = Layer.succeed(ModelManifest.ModelManifest, {
+              current: Effect.gen(function* () {
+                if (yield* Ref.getAndSet(pauseNextManifestRead, false)) {
+                  yield* Deferred.succeed(seedEnteredUpsert, undefined);
+                  yield* Deferred.await(releaseSeedUpsert);
+                } else if (yield* Deferred.isDone(releaseSeedUpsert)) {
+                  yield* Deferred.succeed(syncPastSeedUpsert, undefined);
+                }
+                return ModelManifest.BUNDLED_MODEL_MANIFEST;
+              }),
+              refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+              refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+              forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+              refreshInBackground: Effect.void,
+            });
+
+            yield* Effect.gen(function* () {
+              const registry = yield* ProviderRegistry.ProviderRegistry;
+              const updates = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+              yield* Stream.runForEach(registry.streamChanges, (providers) =>
+                Queue.offer(updates, providers),
+              ).pipe(Effect.forkScoped);
+              yield* Effect.yieldNow;
+              yield* Ref.set(instancesRef, [lateInstance]);
+              yield* Ref.set(pauseNextManifestRead, true);
+              yield* PubSub.publish(instanceChanges, undefined);
+              yield* Deferred.await(seedEnteredUpsert);
+
+              // Complete the probe and publish via streamChanges before the pending seed commits.
+              yield* Ref.set(awaitingRef, false);
+              yield* PubSub.publish(providerChanges, completedErrorSnapshot);
+              const livePublished = yield* Queue.take(updates);
+              assert.strictEqual(livePublished[0]?.status, "error");
+              assert.strictEqual(livePublished[0]?.checking, undefined);
+
+              // Release the stalled pending seed and wait for syncLiveSources to reach its post-seed upsert.
+              yield* Deferred.succeed(releaseSeedUpsert, undefined);
+              yield* Deferred.await(syncPastSeedUpsert);
+              const finalProviders = yield* registry.getProviders;
+              assert.strictEqual(finalProviders[0]?.status, "error");
+              assert.strictEqual(finalProviders[0]?.checking, undefined);
+            }).pipe(
+              Effect.provide(
+                ProviderRegistry.layer.pipe(
+                  Layer.provide(delayingManifestLayer),
+                  Layer.provide(layerInstanceRegistry),
+                  Layer.provide(layerUnusedMutator),
+                ),
+              ),
+              Effect.scoped,
+            );
+          }).pipe(
+            Effect.provide(
+              ServerConfig.layerTest(process.cwd(), {
+                prefix: "t3-seed-stream-race-",
+              }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+            ),
+          ),
       );
     });
 
@@ -3721,6 +4118,66 @@ it.layer(
           }),
         ),
       ),
+    );
+
+    it.effect(
+      "overlaps version and capabilities probes when the binary resolves and interrupts capabilities on version failure",
+      () =>
+        Effect.gen(function* () {
+          const capabilitiesStarted = yield* Deferred.make<void>();
+          const capabilitiesInterrupted = yield* Deferred.make<void>();
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+            Deferred.succeed(capabilitiesStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Deferred.succeed(capabilitiesInterrupted, undefined).pipe(Effect.asVoid),
+              ),
+            ),
+          ).pipe(
+            Effect.provideService(SpawnExecutableResolution, () => "/usr/local/bin/claude"),
+            Effect.provide(
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() =>
+                  Deferred.await(capabilitiesStarted).pipe(
+                    Effect.as(mockHandle({ stdout: "", stderr: "broken", code: 1 })),
+                  ),
+                ),
+              ),
+            ),
+          );
+          assert.strictEqual(status.status, "error");
+          yield* Deferred.await(capabilitiesInterrupted);
+        }),
+    );
+
+    it.effect(
+      "falls back to sequential probing when executable resolution rejects on POSIX and Windows",
+      () =>
+        Effect.gen(function* () {
+          for (const platform of ["linux", "win32"] as const) {
+            let capabilitiesCalls = 0;
+            const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+              Effect.sync(() => {
+                capabilitiesCalls += 1;
+              }).pipe(Effect.andThen(claudeCapabilities()())),
+            ).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+              Effect.provideService(SpawnExecutableResolution, () => {
+                throw new Error("simulated PATH lookup failure");
+              }),
+              Effect.provide(
+                layerMockSpawner((args) => {
+                  const joined = args.join(" ");
+                  if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+                  throw new Error(`Unexpected args: ${joined}`);
+                }),
+              ),
+            );
+            assert.strictEqual(status.status, "ready");
+            assert.strictEqual(capabilitiesCalls, 1);
+          }
+        }),
     );
   });
 });

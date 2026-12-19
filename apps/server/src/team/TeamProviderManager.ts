@@ -1,4 +1,4 @@
-import { readTeamProviderSecret, writeTeamProviderSecret } from "./TeamProviderSecrets.ts";
+import { inspectTeamProviderSecret, writeTeamProviderSecret } from "./TeamProviderSecrets.ts";
 import { isTeamProviderInstanceId } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses synchronous CSPRNG for ephemeral in-memory Team Server loopback proxy tokens.
 import * as NodeCrypto from "node:crypto";
@@ -355,62 +355,75 @@ const make = Effect.gen(function* () {
   const teamRepo = yield* TeamRepository.TeamRepository;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const retired = yield* assetsRepo.listRetiredProviderSecretKeys().pipe(Effect.orDie);
-  for (const key of retired) {
-    const removed = yield* Effect.result(secrets.remove(key));
-    if (removed._tag === "Failure") {
-      yield* Effect.logWarning(
-        "Retired team provider credentials could not be removed; cleanup will retry on restart.",
-      );
-      continue;
-    }
-    yield* assetsRepo.forgetRetiredProviderSecretKey(key).pipe(Effect.orDie);
-  }
+  yield* Effect.forEach(
+    retired,
+    (key) =>
+      Effect.gen(function* () {
+        const removed = yield* Effect.result(secrets.remove(key));
+        if (removed._tag === "Failure") {
+          yield* Effect.logWarning(
+            "Retired team provider credentials could not be removed; cleanup will retry on restart.",
+          );
+          return;
+        }
+        yield* assetsRepo.forgetRetiredProviderSecretKey(key).pipe(Effect.orDie);
+      }),
+    { concurrency: 8, discard: true },
+  );
   const workspace = yield* teamRepo.getWorkspace().pipe(Effect.orDie);
   if (Option.isSome(workspace)) {
     const providers = yield* assetsRepo.listProviders(workspace.value.id).pipe(Effect.orDie);
-    for (const provider of providers) {
-      if (provider.secretKey === null) continue;
-      const quarantine = Effect.fn("TeamProviderManager.quarantineCredential")(function* () {
-        yield* assetsRepo
-          .upsertProvider({
-            ...provider,
-            enabled: false,
-            now: DateTime.formatIso(yield* DateTime.now),
-          })
-          .pipe(Effect.orDie);
-        yield* Effect.logWarning(
-          "Team API credential cleanup failed; provider disabled and cleanup will retry on restart.",
-        );
-      });
-      const read = yield* Effect.result(readTeamProviderSecret(secrets, provider.secretKey));
-      if (read._tag === "Failure") {
-        yield* quarantine();
-        continue;
-      }
-      const secret = read.success;
-      if (!secret?.apiKey?.trim()) {
-        const removed = yield* Effect.result(secrets.remove(provider.secretKey));
-        yield* assetsRepo
-          .upsertProvider({
-            ...provider,
-            enabled: false,
-            secretKey: removed._tag === "Success" ? null : provider.secretKey,
-            now: DateTime.formatIso(yield* DateTime.now),
-          })
-          .pipe(Effect.orDie);
-        if (removed._tag === "Failure")
-          yield* Effect.logWarning(
-            "Invalid team API credential cleanup failed; retrying on restart.",
+    yield* Effect.forEach(
+      providers,
+      (provider) =>
+        Effect.gen(function* () {
+          if (provider.secretKey === null) return;
+          const secretKey = provider.secretKey;
+          const quarantine = Effect.fn("TeamProviderManager.quarantineCredential")(function* () {
+            yield* assetsRepo
+              .upsertProvider({
+                ...provider,
+                enabled: false,
+                now: DateTime.formatIso(yield* DateTime.now),
+              })
+              .pipe(Effect.orDie);
+            yield* Effect.logWarning(
+              "Team API credential cleanup failed; provider disabled and cleanup will retry on restart.",
+            );
+          });
+          const read = yield* Effect.result(inspectTeamProviderSecret(secrets, secretKey));
+          if (read._tag === "Failure") {
+            yield* quarantine();
+            return;
+          }
+          const { secret, needsCanonicalRewrite } = read.success;
+          const trimmedApiKey = secret?.apiKey?.trim();
+          if (!trimmedApiKey) {
+            const removed = yield* Effect.result(secrets.remove(secretKey));
+            yield* assetsRepo
+              .upsertProvider({
+                ...provider,
+                enabled: false,
+                secretKey: removed._tag === "Success" ? null : secretKey,
+                now: DateTime.formatIso(yield* DateTime.now),
+              })
+              .pipe(Effect.orDie);
+            if (removed._tag === "Failure")
+              yield* Effect.logWarning(
+                "Invalid team API credential cleanup failed; retrying on restart.",
+              );
+            return;
+          }
+          if (!needsCanonicalRewrite) return;
+          const written = yield* Effect.result(
+            writeTeamProviderSecret(secrets, secretKey, {
+              apiKey: trimmedApiKey,
+            }),
           );
-        continue;
-      }
-      const written = yield* Effect.result(
-        writeTeamProviderSecret(secrets, provider.secretKey, {
-          apiKey: secret.apiKey.trim(),
+          if (written._tag === "Failure") yield* quarantine();
         }),
-      );
-      if (written._tag === "Failure") yield* quarantine();
-    }
+      { concurrency: 8, discard: true },
+    );
   }
   const config = yield* ServerConfig.ServerConfig;
   const memberCodexServiceOption = yield* Effect.serviceOption(
@@ -423,23 +436,32 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const digest = yield* Digest.Digest;
-  for (const profile of yield* assetsRepo.listRetiredProviderProfiles().pipe(Effect.orDie)) {
-    const removed = yield* Effect.result(
-      removeRetiredTeamProfileCredentials({
-        stateDir: config.stateDir,
-        teamId: profile.teamId,
-        driver: profile.driver,
-        virtualInstanceId: makeTeamProviderInstanceId(profile.teamId, profile.providerInstanceId),
+  const retiredProfiles = yield* assetsRepo.listRetiredProviderProfiles().pipe(Effect.orDie);
+  yield* Effect.forEach(
+    retiredProfiles,
+    (profile) =>
+      Effect.gen(function* () {
+        const removed = yield* Effect.result(
+          removeRetiredTeamProfileCredentials({
+            stateDir: config.stateDir,
+            teamId: profile.teamId,
+            driver: profile.driver,
+            virtualInstanceId: makeTeamProviderInstanceId(
+              profile.teamId,
+              profile.providerInstanceId,
+            ),
+          }),
+        );
+        if (removed._tag === "Failure") {
+          yield* Effect.logWarning(
+            "Retired team profile credential cleanup failed; retrying on next startup.",
+          );
+          return;
+        }
+        yield* assetsRepo.forgetRetiredProviderProfile(profile).pipe(Effect.orDie);
       }),
-    );
-    if (removed._tag === "Failure") {
-      yield* Effect.logWarning(
-        "Retired team profile credential cleanup failed; retrying on next startup.",
-      );
-      continue;
-    }
-    yield* assetsRepo.forgetRetiredProviderProfile(profile).pipe(Effect.orDie);
-  }
+    { concurrency: 8, discard: true },
+  );
 
   const virtualChangesPubSub = yield* Effect.acquireRelease(
     PubSub.unbounded<void>(),
@@ -667,16 +689,21 @@ const make = Effect.gen(function* () {
           assetsRepo.listPreprompts(team.id).pipe(Effect.orElseSucceed(() => [])),
           assetsRepo.getAssetsRevision(team.id).pipe(Effect.orElseSucceed(() => 0)),
         ]);
-        for (const stored of providers) {
-          const built = yield* buildVirtualConfigForProvider({
-            teamId: team.id,
-            teamName: team.name,
-            provider: TeamAssetsRepository.stripProviderSecretKey(stored),
-            mode: { kind: "team-server", secretKey: stored.secretKey },
-            skills,
-            preprompts,
-            assetsRevision,
-          });
+        const builtProviders = yield* Effect.forEach(
+          providers,
+          (stored) =>
+            buildVirtualConfigForProvider({
+              teamId: team.id,
+              teamName: team.name,
+              provider: TeamAssetsRepository.stripProviderSecretKey(stored),
+              mode: { kind: "team-server", secretKey: stored.secretKey },
+              skills,
+              preprompts,
+              assetsRevision,
+            }),
+          { concurrency: 8 },
+        );
+        for (const built of builtProviders) {
           if (built !== null) {
             result[built.virtualInstanceId] = built.config;
           }
@@ -807,127 +834,166 @@ const make = Effect.gen(function* () {
 
       // 2. Virtual providers synced from remote Team Servers onto this local t3server.
       const bindings = yield* assetsRepo.listLocalBindings().pipe(Effect.orElseSucceed(() => []));
-      for (const binding of bindings) {
-        if (binding.teamType === "personal") continue;
-        const memberToken = yield* readLocalBindingToken(binding.teamId, binding.tokenSecretKey);
-        for (const provider of binding.providers) {
-          const built = yield* buildVirtualConfigForProvider({
-            teamId: binding.teamId,
-            teamName: binding.teamName,
-            provider,
-            mode: {
-              kind: "local-binding",
-              teamServerUrl: binding.teamServerUrl,
-              memberToken,
-            },
-            skills: binding.skills,
-            preprompts: binding.preprompts,
-            assetsRevision: binding.assetsRevision,
-          });
-          if (built !== null) {
-            result[built.virtualInstanceId] = built.config;
-          }
-        }
-        if (binding.allowMemberCodexLogin === true && Option.isSome(memberCodexServiceOption)) {
-          const connected = yield* memberCodexServiceOption.value
-            .isLocalBindingCodexConnected(binding.teamId)
-            .pipe(Effect.orElseSucceed(() => false));
-          if (connected) {
-            yield* memberCodexServiceOption.value
-              .rematerializeLocalBindingForTeam(binding.teamId)
-              .pipe(Effect.ignore);
-            const memberCodexId = makeTeamMemberCodexInstanceId(binding.teamId);
-            const codexDriver = ProviderDriverKind.make("codex");
-            const localCodexHome = memberCodexServiceOption.value.resolveLocalBindingCodexHome(
+      const localProviderBuildSemaphore = yield* Semaphore.make(8);
+      const bindingEntries = yield* Effect.forEach(
+        bindings,
+        (binding) =>
+          Effect.gen(function* () {
+            if (binding.teamType === "personal") {
+              return [] as Array<readonly [ProviderInstanceId, ProviderInstanceConfig]>;
+            }
+            const entries: Array<readonly [ProviderInstanceId, ProviderInstanceConfig]> = [];
+            const memberToken = yield* readLocalBindingToken(
               binding.teamId,
+              binding.tokenSecretKey,
             );
-            const dedupedEnv = new Map<
-              string,
-              { readonly name: string; readonly value: string; readonly sensitive: boolean }
-            >();
-            for (const entry of buildStrippedAmbientEnv(codexDriver)) {
-              dedupedEnv.set(entry.name, entry);
-            }
-            dedupedEnv.set("CODEX_HOME", {
-              name: "CODEX_HOME",
-              value: localCodexHome,
-              sensitive: false,
-            });
-            result[memberCodexId] = {
-              driver: codexDriver,
-              displayName: `${binding.teamName} · Codex (ChatGPT Enterprise)`,
-              enabled: true,
-              environment: [...dedupedEnv.values()],
-              config: {
-                enabled: true,
-                homePath: localCodexHome,
-              },
-            };
-          }
-        }
-        if (
-          binding.antigravitySeatMode === "per_member" &&
-          Option.isSome(antigravitySeatServiceOption)
-        ) {
-          const connected = yield* antigravitySeatServiceOption.value
-            .isLocalBindingAntigravityConnected(binding.teamId)
-            .pipe(Effect.orElseSucceed(() => false));
-          if (connected) {
-            yield* antigravitySeatServiceOption.value
-              .rematerializeLocalBindingForTeam(binding.teamId)
-              .pipe(Effect.ignore);
-            const seatAntigravityId = makeTeamAntigravitySeatInstanceId(binding.teamId);
-            const antigravityDriver = ProviderDriverKind.make("antigravity");
-            const antigravityHarness = getTeamHarnessProfile(antigravityDriver);
-            const localGeminiHome =
-              antigravitySeatServiceOption.value.resolveLocalBindingAntigravityHome(binding.teamId);
-            const dedupedEnv = new Map<
-              string,
-              { readonly name: string; readonly value: string; readonly sensitive: boolean }
-            >();
-            for (const entry of buildStrippedAmbientEnv(antigravityDriver)) {
-              dedupedEnv.set(entry.name, entry);
-            }
-            dedupedEnv.set("GEMINI_HOME", {
-              name: "GEMINI_HOME",
-              value: localGeminiHome,
-              sensitive: false,
-            });
-            const localAuthMethod = binding.antigravityAuthMethod ?? "oauth-personal";
-            if (antigravityHarness.extraProfileEnv !== undefined) {
-              for (const [name, value] of Object.entries(antigravityHarness.extraProfileEnv)) {
-                if (name === "SSH_CONNECTION" && localAuthMethod === "oauth-business") {
-                  continue;
-                }
-                dedupedEnv.set(name, { name, value, sensitive: false });
+            const builtProviders = yield* Effect.forEach(
+              binding.providers,
+              (provider) =>
+                localProviderBuildSemaphore.withPermits(1)(
+                  buildVirtualConfigForProvider({
+                    teamId: binding.teamId,
+                    teamName: binding.teamName,
+                    provider,
+                    mode: {
+                      kind: "local-binding",
+                      teamServerUrl: binding.teamServerUrl,
+                      memberToken,
+                    },
+                    skills: binding.skills,
+                    preprompts: binding.preprompts,
+                    assetsRevision: binding.assetsRevision,
+                  }),
+                ),
+              { concurrency: "unbounded" },
+            );
+            for (const built of builtProviders) {
+              if (built !== null) {
+                entries.push([built.virtualInstanceId, built.config]);
               }
             }
-            result[seatAntigravityId] = {
-              driver: antigravityDriver,
-              displayName: `${binding.teamName} · Antigravity (Member Seat)`,
-              enabled: true,
-              environment: [...dedupedEnv.values()],
-              config: {
-                enabled: true,
-                authMethod: binding.antigravityAuthMethod ?? "oauth-personal",
-                ...(binding.antigravityGcpProject
-                  ? { gcpProject: binding.antigravityGcpProject }
-                  : {}),
-                ...(binding.antigravityGcpLocation
-                  ? { gcpLocation: binding.antigravityGcpLocation }
-                  : {}),
-              },
-            };
-          }
+            if (binding.allowMemberCodexLogin === true && Option.isSome(memberCodexServiceOption)) {
+              const connected = yield* memberCodexServiceOption.value
+                .isLocalBindingCodexConnected(binding.teamId)
+                .pipe(Effect.orElseSucceed(() => false));
+              if (connected) {
+                yield* memberCodexServiceOption.value
+                  .rematerializeLocalBindingForTeam(binding.teamId)
+                  .pipe(Effect.ignore);
+                const memberCodexId = makeTeamMemberCodexInstanceId(binding.teamId);
+                const codexDriver = ProviderDriverKind.make("codex");
+                const localCodexHome = memberCodexServiceOption.value.resolveLocalBindingCodexHome(
+                  binding.teamId,
+                );
+                const dedupedEnv = new Map<
+                  string,
+                  { readonly name: string; readonly value: string; readonly sensitive: boolean }
+                >();
+                for (const entry of buildStrippedAmbientEnv(codexDriver)) {
+                  dedupedEnv.set(entry.name, entry);
+                }
+                dedupedEnv.set("CODEX_HOME", {
+                  name: "CODEX_HOME",
+                  value: localCodexHome,
+                  sensitive: false,
+                });
+                entries.push([
+                  memberCodexId,
+                  {
+                    driver: codexDriver,
+                    displayName: `${binding.teamName} · Codex (ChatGPT Enterprise)`,
+                    enabled: true,
+                    environment: [...dedupedEnv.values()],
+                    config: {
+                      enabled: true,
+                      homePath: localCodexHome,
+                    },
+                  },
+                ]);
+              }
+            }
+            if (
+              binding.antigravitySeatMode === "per_member" &&
+              Option.isSome(antigravitySeatServiceOption)
+            ) {
+              const connected = yield* antigravitySeatServiceOption.value
+                .isLocalBindingAntigravityConnected(binding.teamId)
+                .pipe(Effect.orElseSucceed(() => false));
+              if (connected) {
+                yield* antigravitySeatServiceOption.value
+                  .rematerializeLocalBindingForTeam(binding.teamId)
+                  .pipe(Effect.ignore);
+                const seatAntigravityId = makeTeamAntigravitySeatInstanceId(binding.teamId);
+                const antigravityDriver = ProviderDriverKind.make("antigravity");
+                const antigravityHarness = getTeamHarnessProfile(antigravityDriver);
+                const localGeminiHome =
+                  antigravitySeatServiceOption.value.resolveLocalBindingAntigravityHome(
+                    binding.teamId,
+                  );
+                const dedupedEnv = new Map<
+                  string,
+                  { readonly name: string; readonly value: string; readonly sensitive: boolean }
+                >();
+                for (const entry of buildStrippedAmbientEnv(antigravityDriver)) {
+                  dedupedEnv.set(entry.name, entry);
+                }
+                dedupedEnv.set("GEMINI_HOME", {
+                  name: "GEMINI_HOME",
+                  value: localGeminiHome,
+                  sensitive: false,
+                });
+                const localAuthMethod = binding.antigravityAuthMethod ?? "oauth-personal";
+                if (antigravityHarness.extraProfileEnv !== undefined) {
+                  for (const [name, value] of Object.entries(antigravityHarness.extraProfileEnv)) {
+                    if (name === "SSH_CONNECTION" && localAuthMethod === "oauth-business") {
+                      continue;
+                    }
+                    dedupedEnv.set(name, { name, value, sensitive: false });
+                  }
+                }
+                entries.push([
+                  seatAntigravityId,
+                  {
+                    driver: antigravityDriver,
+                    displayName: `${binding.teamName} · Antigravity (Member Seat)`,
+                    enabled: true,
+                    environment: [...dedupedEnv.values()],
+                    config: {
+                      enabled: true,
+                      authMethod: binding.antigravityAuthMethod ?? "oauth-personal",
+                      ...(binding.antigravityGcpProject
+                        ? { gcpProject: binding.antigravityGcpProject }
+                        : {}),
+                      ...(binding.antigravityGcpLocation
+                        ? { gcpLocation: binding.antigravityGcpLocation }
+                        : {}),
+                    },
+                  },
+                ]);
+              }
+            }
+            return entries;
+          }),
+        { concurrency: 8 },
+      );
+      for (const entries of bindingEntries) {
+        for (const [virtualInstanceId, instanceConfig] of entries) {
+          result[virtualInstanceId] = instanceConfig;
         }
       }
 
-      for (const bundle of yield* configuredRunnerProviders()) {
-        const built = yield* buildVirtualConfigForProvider({
-          ...bundle,
-          teamId: bundle.provider.teamId,
-          mode: { kind: "attached-runner", teamServerUrl: bundle.teamServerUrl },
-        });
+      const runnerBundles = yield* configuredRunnerProviders();
+      const builtRunnerProviders = yield* Effect.forEach(
+        runnerBundles,
+        (bundle) =>
+          buildVirtualConfigForProvider({
+            ...bundle,
+            teamId: bundle.provider.teamId,
+            mode: { kind: "attached-runner", teamServerUrl: bundle.teamServerUrl },
+          }),
+        { concurrency: 8 },
+      );
+      for (const built of builtRunnerProviders) {
         if (built !== null) result[built.virtualInstanceId] = built.config;
       }
 

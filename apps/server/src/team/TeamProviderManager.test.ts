@@ -430,6 +430,22 @@ describe("TeamProviderManager compliance", () => {
       expect(
         JSON.parse(new TextDecoder().decode(Option.getOrThrow(yield* secrets.get("authorized")))),
       ).toEqual({ apiKey: "authorized-api-key" });
+
+      // Subsequent startup skips rewriting already-canonical secrets.
+      let setCalls = 0;
+      const countingStore = {
+        ...secrets,
+        set: (name: string, value: Uint8Array) => {
+          setCalls += 1;
+          return secrets.set(name, value);
+        },
+      };
+      yield* Layer.build(
+        Layer.fresh(TeamProviderManager.layer).pipe(
+          Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, countingStore)),
+        ),
+      );
+      expect(setCalls).toBe(0);
     }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect.each(["get", "set"] as const)(
