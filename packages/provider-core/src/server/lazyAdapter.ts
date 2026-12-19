@@ -5,12 +5,14 @@ import {
   TextGenerationError,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import { ProviderSessionEnvironmentOverride } from "./instanceEnvironment.ts";
 import {
   ProviderAdapterCapabilitiesError,
   ProviderAdapterOpenSessionError,
@@ -22,6 +24,13 @@ import type {
   ProviderSelectionTransitionPlan,
 } from "./selectionTransition.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
+
+// Effect.provide merges the first caller's context. A cached provider must never
+// capture that session's credentials when constructing its base environment.
+const providerServices = <R>() =>
+  Effect.map(Effect.context<R>(), (services) =>
+    Context.add(services, ProviderSessionEnvironmentOverride, {}),
+  );
 
 const isTextGenerationError = Schema.is(TextGenerationError);
 
@@ -78,7 +87,7 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
   R,
 >(options: LazyProviderAdapterOptions<Module, E, R>) {
   const ownerScope = yield* Effect.scope;
-  const services = yield* Effect.context<R>();
+  const services = yield* providerServices<R>();
   let loaded: ProviderAdapter["Service"] | undefined;
 
   // A send can arrive while the import is pending. Only the module is safe to
@@ -177,7 +186,7 @@ export interface LazyProviderTextGenerationOptions<E, R> {
 export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.makeLazy")(
   function* <E, R>(options: LazyProviderTextGenerationOptions<E, R>) {
     const ownerScope = yield* Effect.scope;
-    const services = yield* Effect.context<R>();
+    const services = yield* providerServices<R>();
 
     const cache = yield* Cache.makeWith(
       (_key: "textGeneration") =>

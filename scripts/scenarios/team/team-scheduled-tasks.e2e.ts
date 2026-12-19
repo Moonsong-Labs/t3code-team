@@ -723,8 +723,8 @@ async function checkSingleServer(viteUrl: string) {
   expect(autoBotRecord.commitStatus).toBe(0);
   expect(autoBotRecord.hasStaticGhToken).toBe(false);
   expect(autoBotRecord.hasStaticGitHubToken).toBe(false);
-  expect(autoBotRecord.ghTokenStatus).not.toBe(0);
-  expect(autoBotRecord.pushStatus).not.toBe(0);
+  expect(autoBotRecord.ghTokenStatus).toBeGreaterThan(0);
+  expect(autoBotRecord.pushStatus).toBeGreaterThan(0);
   expect(fakeGitHub.gitRequests()).toHaveLength(0);
   const search = await searchAsAutomation(autoBotRecord);
   expect(search.isError, search.text).toBe(false);
@@ -864,8 +864,12 @@ async function checkSingleServer(viteUrl: string) {
   await charlieUnlockedInterruptBtn.click();
 
   await expect
-    .poll(async () => (await searchAsAutomation(elevAutoRecord)).isError, { timeout: 15_000 })
-    .toBe(true);
+    .poll(async () => (await searchAsAutomation(elevAutoRecord)).status, { timeout: 15_000 })
+    .toBe(401);
+  const requestCount = fakeGitHub.apiRequests().length;
+  const revoked = await searchAsAutomation(elevAutoRecord);
+  expect(revoked.text).toContain("invalid_mcp_credential");
+  expect(fakeGitHub.apiRequests().length).toBe(requestCount);
 
   await charlie.open("/settings/scheduled-tasks");
   const releaseTask = charlie.page
@@ -1058,7 +1062,7 @@ async function checkAttachedRunner(viteUrl: string) {
       const { task: teamTask } = yield* owner["scheduledTasks.upsert"]({
         ...scheduleInput,
         title: "Attached team automation",
-        prompt: "Run without GitHub credentials PROBE_TEAM_PROVIDER DO_GIT_PUSH",
+        prompt: "Run without GitHub credentials PROBE_TEAM_PROVIDER DO_GIT_PUSH HOLD_TURN:bot",
         schedule: { type: "interval", everyMs: 3_600_000 },
         modelSelection: {
           instanceId: makeTeamProviderInstanceId(state.team.id, proxyProviderId),
@@ -1175,11 +1179,24 @@ async function checkAttachedRunner(viteUrl: string) {
   expect(remoteAutomation.gitAuthorName).not.toBe("Alice Owner");
   expect(remoteAutomation.hasStaticGhToken).toBe(false);
   expect(remoteAutomation.hasStaticGitHubToken).toBe(false);
-  expect(remoteAutomation.ghTokenStatus).not.toBe(0);
-  expect(remoteAutomation.pushStatus).not.toBe(0);
+  expect(remoteAutomation.ghTokenStatus).toBeGreaterThan(0);
+  expect(remoteAutomation.pushStatus).toBeGreaterThan(0);
   expect(github.gitRequests().some((request) => request.token === github.tokens.automation)).toBe(
     false,
   );
+  const denied = await callMcpTool({
+    request: charlie.page.request,
+    endpoint: remoteAutomation.mcpEndpoint!,
+    authorization: remoteAutomation.mcpAuthorization!,
+    toolName: "github_search",
+    args: { query: "auth", repository: "org/repo", kind: "issue", state: "open", limit: 3 },
+  });
+  expect(denied.isError, denied.text).toBe(true);
+  expect(denied.text).toContain("capability_denied");
+  expect(github.apiRequests().some((request) => request.url.startsWith("/search/issues"))).toBe(
+    false,
+  );
+  NodeFS.writeFileSync(NodePath.join(projectDir, "automation-probe-release-bot"), "");
   expect(remoteAutomation.providerProxyStatus).toBe(200);
   expect(
     llm.requests().some((request) => request.authorization === `Bearer ${llm.expectedApiKey}`),

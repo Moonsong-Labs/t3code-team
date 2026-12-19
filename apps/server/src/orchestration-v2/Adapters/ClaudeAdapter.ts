@@ -8936,7 +8936,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: nativeThreadId,
               agentId: taskId,
               dir: context.input.runtimePolicy.cwd,
-              environment: adapterOptions.environment,
+              environment: sessionEnvironment,
               threadId: context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -8973,7 +8973,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               sessionId: resume.nativeThreadId,
               agentId: resume.taskId,
               dir: resume.context.input.runtimePolicy.cwd,
-              environment: adapterOptions.environment,
+              environment: sessionEnvironment,
               threadId: resume.context.input.threadId,
               providerSessionId: input.providerSessionId,
             })
@@ -9348,13 +9348,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   transcriptDir,
                   agentId,
                   cursor,
-                  ...(adapterOptions.environment.CLAUDE_CONFIG_DIR === undefined
+                  ...(sessionEnvironment.CLAUDE_CONFIG_DIR === undefined
                     ? {}
                     : {
-                        configDir: path.resolve(
-                          session.cwd,
-                          adapterOptions.environment.CLAUDE_CONFIG_DIR,
-                        ),
+                        configDir: path.resolve(session.cwd, sessionEnvironment.CLAUDE_CONFIG_DIR),
                       }),
                 }).pipe(Effect.option);
               const drain = Effect.fnUntraced(function* () {
@@ -9561,7 +9558,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         ) {
           const cwd = context.input.runtimePolicy.cwd;
           if (cwd === null) return undefined;
-          const configured = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
+          const configured = sessionEnvironment.CLAUDE_CONFIG_DIR?.trim();
           const configDir = configured ? path.resolve(cwd, configured) : undefined;
           const projectsDir = path.join(
             configDir ?? path.join(yield* HostProcess.HomeDirectory, ".claude"),
@@ -13213,7 +13210,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
               if (message.error === "authentication_failed") {
                 context.authenticationFailureMessage = claudeSignedOutMessage({
-                  configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
+                  configDir: sessionEnvironment.CLAUDE_CONFIG_DIR,
                   cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
                 });
               }
@@ -15249,7 +15246,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const claudeProjectsDir = Effect.gen(function* () {
-          const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";
+          const configuredDir = sessionEnvironment.CLAUDE_CONFIG_DIR?.trim() ?? "";
           return path.join(
             configuredDir.length > 0
               ? path.resolve(session.cwd, configuredDir)
@@ -15780,7 +15777,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           });
           if (shouldResume) {
             yield* adoptClaudeSessionTaskList({
-              environment: adapterOptions.environment,
+              environment: sessionEnvironment,
               cwd: turnInput.runtimePolicy.cwd,
               threadId: turnInput.threadId,
               resumedSessionId: nativeThreadId,
@@ -17253,7 +17250,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 .forkSession({
                   sessionId: sourceNativeThreadId,
                   options: { upToMessageId: cutPoint, title: CLAUDE_COMPACTION_TITLE },
-                  environment: adapterOptions.environment,
+                  environment: sessionEnvironment,
                   threadId,
                   providerSessionId: input.providerSessionId,
                 })

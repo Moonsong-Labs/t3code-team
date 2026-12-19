@@ -188,6 +188,7 @@ export interface OpenHarnessOptions {
   readonly interactionMode?: ProviderInteractionMode;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly sessionEnvironmentOverride?: Readonly<Record<string, string>>;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly resumeFromSession?: ProviderAdapter.ProviderAdapterOpenSessionInput["resumeFromSession"];
   readonly initialNativeThreadId?: string;
@@ -398,6 +399,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
   });
 
   const session = yield* adapter.openSession({
+    ...(options.sessionEnvironmentOverride === undefined
+      ? {}
+      : { sessionEnvironmentOverride: options.sessionEnvironmentOverride }),
     threadId: defaultThreadId,
     providerSessionId,
     modelSelection: defaultModelSelection,

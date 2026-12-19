@@ -15,6 +15,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
+import { ProviderSessionEnvironmentOverride } from "./instanceEnvironment.ts";
 import { makeLazyProviderAdapter, makeLazyProviderTextGeneration } from "./lazyAdapter.ts";
 import {
   ProviderAdapter,
@@ -164,6 +165,7 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
           loadAttempts += 1;
           const attempt = loadAttempts;
           const dep = yield* TestDependency;
+          assert.deepStrictEqual(yield* ProviderSessionEnvironmentOverride, {});
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               finalized.push(`attempt-${attempt}`);
@@ -180,8 +182,9 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
             planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
             needsOwnTurn: ({ text }) => Effect.succeed(text.startsWith("/skill")),
             openSession: () =>
-              Effect.sync(() => {
-                openedLabels.push(dep.label);
+              Effect.gen(function* () {
+                const session = yield* ProviderSessionEnvironmentOverride;
+                openedLabels.push(`${dep.label}:${session.MEMBER}`);
                 return {} as ProviderAdapterSessionRuntime;
               }),
           });
@@ -244,14 +247,24 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
     assert.deepStrictEqual(finalized, ["attempt-1"]);
 
     const sessionScope2 = yield* Scope.make();
-    yield* Effect.all([adapter.openSession(OPEN_INPUT), adapter.openSession(OPEN_INPUT)], {
-      concurrency: "unbounded",
-    }).pipe(Scope.provide(sessionScope2));
+    yield* Effect.forEach(
+      ["alice", "bob"],
+      (member) =>
+        adapter
+          .openSession(OPEN_INPUT)
+          .pipe(Effect.provideService(ProviderSessionEnvironmentOverride, { MEMBER: member })),
+      {
+        concurrency: "unbounded",
+      },
+    ).pipe(Scope.provide(sessionScope2));
     yield* Scope.close(sessionScope2, Exit.void);
 
     assert.strictEqual(imports, 2);
     assert.strictEqual(loadAttempts, 2);
-    assert.deepStrictEqual(openedLabels, ["captured-service", "captured-service"]);
+    assert.deepStrictEqual(openedLabels.toSorted(), [
+      "captured-service:alice",
+      "captured-service:bob",
+    ]);
     assert.deepStrictEqual(finalized, ["attempt-1"]);
 
     assert.isTrue(
@@ -281,6 +294,7 @@ it.effect(
           loadAttempts += 1;
           const attempt = loadAttempts;
           const dep = yield* TestDependency;
+          assert.deepStrictEqual(yield* ProviderSessionEnvironmentOverride, {});
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               finalized.push(`attempt-${attempt}`);
@@ -296,7 +310,10 @@ it.effect(
             generateCommitMessage: () => unsupported("generateCommitMessage"),
             generatePrContent: () => unsupported("generatePrContent"),
             generateBranchName: () => unsupported("generateBranchName"),
-            generateThreadTitle: () => Effect.succeed({ title: `title:${dep.label}` }),
+            generateThreadTitle: () =>
+              Effect.map(ProviderSessionEnvironmentOverride, (session) => ({
+                title: `${dep.label}:${session.MEMBER}`,
+              })),
             generateReviewGuide: () => unsupported("generateReviewGuide"),
             generateTranscriptionPostProcessing: () =>
               unsupported("generateTranscriptionPostProcessing"),
@@ -325,13 +342,17 @@ it.effect(
       assert.strictEqual(loadAttempts, 1);
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
-      const [r1, r2] = yield* Effect.all(
-        [textGen.generateThreadTitle(input), textGen.generateThreadTitle(input)],
+      const [r1, r2] = yield* Effect.forEach(
+        ["alice", "bob"],
+        (member) =>
+          textGen
+            .generateThreadTitle(input)
+            .pipe(Effect.provideService(ProviderSessionEnvironmentOverride, { MEMBER: member })),
         { concurrency: "unbounded" },
       );
       assert.strictEqual(loadAttempts, 2);
-      assert.deepStrictEqual(r1, { title: "title:tg-service" });
-      assert.deepStrictEqual(r2, { title: "title:tg-service" });
+      assert.deepStrictEqual(r1, { title: "tg-service:alice" });
+      assert.deepStrictEqual(r2, { title: "tg-service:bob" });
       assert.deepStrictEqual(finalized, ["attempt-1"]);
 
       yield* Scope.close(ownerScope, Exit.void);

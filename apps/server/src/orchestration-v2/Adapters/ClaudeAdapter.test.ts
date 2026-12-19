@@ -193,6 +193,7 @@ interface ClaudeHarnessOptions {
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
   readonly promptSuggestions?: boolean;
+  readonly sessionEnvironmentOverride?: Readonly<Record<string, string>>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -282,6 +283,9 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
   });
 
   const harness = yield* AdapterHarness.open(adapter, {
+    ...(options.sessionEnvironmentOverride === undefined
+      ? {}
+      : { sessionEnvironmentOverride: options.sessionEnvironmentOverride }),
     threadId,
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
@@ -3263,7 +3267,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           '{"precomputeCompactionEnabled":false}',
         );
         const h = yield* makeClaudeHarness({
-          environment: { CLAUDE_CONFIG_DIR: configDir },
+          sessionEnvironmentOverride: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,

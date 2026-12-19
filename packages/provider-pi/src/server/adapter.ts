@@ -565,7 +565,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           catch: (cause) => protocolError("Failed to write Pi sandbox profile file", cause),
         });
 
-      const prepareSandboxPiAgentDir = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+      const sandboxPiProfile = () => {
         // Isolate Pi's mutable profile + sessions directory per thread so sibling threads
         // sharing one provider instance cannot read or poison each other's sessions or config.
         const sanitizeSegment = (value: string) =>
@@ -582,7 +582,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 }
                 return `${rawSlug.slice(0, 80)}_${(hash >>> 0).toString(16).padStart(8, "0")}`;
               })();
-        const threadAgentDir = path.join(host.paths.stateDir, "providers", "pi", threadProfileSlug);
+        return path.join(host.paths.stateDir, "providers", "pi", threadProfileSlug);
+      };
+
+      const prepareSandboxPiAgentDir = Effect.fnUntraced(function* (env: NodeJS.ProcessEnv) {
+        const threadAgentDir = sandboxPiProfile();
         yield* fileSystem.makeDirectory(threadAgentDir, { recursive: true });
         const sharedAgentDir = env.PI_CODING_AGENT_DIR?.trim();
         if (
@@ -626,19 +630,21 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         return threadAgentDir;
       });
 
+      const sessionEnvironment = (): NodeJS.ProcessEnv => ({
+        ...applyProviderSessionEnvironmentOverride(
+          {
+            ...options.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+          },
+          input.sessionEnvironmentOverride,
+        ),
+        T3CODE_THREAD_ID: input.threadId,
+      });
+
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
-          const baseEnvironment: NodeJS.ProcessEnv = {
-            ...applyProviderSessionEnvironmentOverride(
-              {
-                ...options.environment,
-                ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
-              },
-              input.sessionEnvironmentOverride,
-            ),
-            T3CODE_THREAD_ID: input.threadId,
-          };
+          const baseEnvironment = sessionEnvironment();
           let sandboxPiAgentDir: string | undefined;
           if (processSandbox.enabled) {
             sandboxPiAgentDir = yield* prepareSandboxPiAgentDir(baseEnvironment);
@@ -3384,6 +3390,53 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
+      const openHelper = Effect.fnUntraced(function* (
+        args: ReadonlyArray<string>,
+        env: NodeJS.ProcessEnv,
+        copyDir?: string,
+      ) {
+        const command = options.settings.binaryPath || "pi";
+        const launch = processSandbox.enabled
+          ? yield* processSandbox
+              .wrap({
+                command,
+                args,
+                cwd,
+                env,
+                extraProviderProfileDirs: [sandboxPiProfile()],
+                ...(copyDir === undefined
+                  ? {}
+                  : { extraRwBinds: [copyDir], extraRoBinds: [extensionPath] }),
+                name: "pi-fork",
+                threadId: input.threadId,
+              })
+              .pipe(
+                Effect.mapError((cause) => protocolError("Pi fork sandbox launch failed", cause)),
+              )
+          : { command, args, hostEnv: env };
+        const hostEnv = launch.hostEnv ?? sanitizeHostEnvForSandboxLaunch(env) ?? {};
+        const scoped = yield* agentScope.wrap({
+          command: launch.command,
+          args: launch.args,
+          env: hostEnv,
+          name: "pi-fork",
+          threadId: input.threadId,
+        });
+        const unit = scoped.unit;
+        if (unit !== undefined) yield* Effect.addFinalizer(() => agentScope.stop(unit));
+        const helperScope = yield* Effect.scope;
+        return yield* makePiRpcConnection({
+          command: scoped.command,
+          args: scoped.args,
+          cwd,
+          env: hostEnv,
+          hold: (pid) =>
+            unit === undefined
+              ? trackAgentProcess(agentScope, helperScope, pid, "pi-fork", input.threadId)
+              : agentScope.hold(unit, pid),
+        });
+      });
+
       // CLI --fork uses Pi's own session format and sets the destination cwd. RPC
       // switch_session/clone alone would retain the source cwd.
       const forkSessionIntoCwd = Effect.fnUntraced(function* (
@@ -3391,10 +3444,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         boundary: PiForkBoundary,
         providerThreadCreatedAt: DateTime.Utc,
       ) {
-        const forkBaseEnv: NodeJS.ProcessEnv = {
-          ...options.environment,
-          ...input.sessionEnvironmentOverride,
-        };
+        const forkBaseEnv = sessionEnvironment();
         const sandboxForkAgentDir = processSandbox.enabled
           ? yield* prepareSandboxPiAgentDir(forkBaseEnv)
           : undefined;
@@ -3445,38 +3495,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               }
             }
             const forkCommandArgs = [...forkLaunch.args, "--fork", forkSourcePath];
-            const sandboxedFork = processSandbox.enabled
-              ? yield* processSandbox
-                  .wrap({
-                    command: options.settings.binaryPath || "pi",
-                    args: forkCommandArgs,
-                    cwd,
-                    env: forkLaunch.env,
-                    ...(sandboxForkAgentDir !== undefined
-                      ? { extraProviderProfileDirs: [sandboxForkAgentDir] }
-                      : {}),
-                    name: "pi-fork",
-                    threadId: input.threadId,
-                  })
-                  .pipe(
-                    Effect.mapError((cause) =>
-                      protocolError("Pi fork sandbox launch failed", cause),
-                    ),
-                  )
-              : {
-                  command: options.settings.binaryPath || "pi",
-                  args: forkCommandArgs,
-                  hostEnv: forkLaunch.env,
-                };
-            const effectiveForkEnv = processSandbox.enabled
-              ? (sandboxedFork.hostEnv ?? sanitizeHostEnvForSandboxLaunch(forkLaunch.env) ?? {})
-              : forkLaunch.env;
-            const forkConnection = yield* makePiRpcConnection({
-              command: sandboxedFork.command,
-              args: sandboxedFork.args,
-              cwd,
-              env: effectiveForkEnv,
-            });
+            const forkConnection = yield* openHelper(forkCommandArgs, forkLaunch.env);
             yield* Stream.fromQueue(forkConnection.events).pipe(
               Stream.runDrain,
               Effect.ignore,
@@ -3583,15 +3602,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         readonly liveLike?: boolean;
         readonly environment?: NodeJS.ProcessEnv;
       }) {
+        const environment = sessionEnvironment();
+        if (processSandbox.enabled) environment.PI_CODING_AGENT_DIR = sandboxPiProfile();
         const launch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
           shortLived: true,
           ...(copyInput.liveLike === true
             ? {
                 environment: {
-                  ...options.environment,
+                  ...environment,
                   ...copyInput.environment,
-                  T3CODE_THREAD_ID: input.threadId,
                 },
                 mcpSession,
                 extensionPath,
@@ -3599,16 +3619,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 runtimeMode: "full-access" as const,
               }
             : {
-                environment: options.environment,
+                environment,
                 mcpSession: undefined,
                 extensionPath: undefined,
                 disableExtensions: true,
                 disableTools: true,
               }),
         });
-        const copy = yield* makePiRpcConnection({
-          command: options.settings.binaryPath || "pi",
-          args: [
+        const copy = yield* openHelper(
+          [
             ...launch.args,
             ...copyInput.extensionArgs,
             "--session-dir",
@@ -3616,9 +3635,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             "--fork",
             copyInput.snapshot,
           ],
-          cwd,
-          env: launch.env,
-        });
+          launch.env,
+          copyInput.dir,
+        );
         // Read from spawn on: extension hooks can open a dialog before any request returns.
         const reply = yield* Deferred.make<string | undefined>();
         let replyText: string | undefined;
