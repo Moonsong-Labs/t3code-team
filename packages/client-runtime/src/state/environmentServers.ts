@@ -174,14 +174,18 @@ export function toCacheableServerConfig(
         return provider;
       }
       if (provider.checking === true && provider.status !== "ready") {
+        const previousSettings = lastPersisted?.settings?.providerInstances?.[provider.instanceId];
+        const currentSettings = rawCacheable.settings?.providerInstances?.[provider.instanceId];
+        const sameProviderSettings = Equal.equals(previousSettings, currentSettings);
         const previousReady = lastPersisted?.providers.find(
           (candidate) =>
             candidate.instanceId === provider.instanceId &&
             candidate.driver === provider.driver &&
             candidate.availability !== "unavailable" &&
             candidate.status === "ready" &&
-            (provider.availability === "unavailable" ||
-              candidate.continuation?.groupKey === provider.continuation?.groupKey),
+            (provider.availability === "unavailable"
+              ? sameProviderSettings
+              : candidate.continuation?.groupKey === provider.continuation?.groupKey),
         );
         if (previousReady !== undefined) {
           return previousReady;
@@ -568,9 +572,18 @@ export function recordFetchedWorkspaceSnapshot(
   configProvider: ServerProviderEntry | undefined,
 ): ReadonlyArray<FetchedWorkspaceSnapshot> {
   const basis = snapshotBasis(configProvider);
-  const snapshot = providers
-    .find((provider) => provider.instanceId === input.instanceId)
-    ?.workspaceSnapshots?.find((candidate) => candidate.cwd === input.cwd);
+  const returnedProvider = providers.find((provider) => provider.instanceId === input.instanceId);
+  if (
+    returnedProvider !== undefined &&
+    configProvider !== undefined &&
+    (returnedProvider.driver !== configProvider.driver ||
+      returnedProvider.continuation?.groupKey !== configProvider.continuation?.groupKey)
+  ) {
+    return current;
+  }
+  const snapshot = returnedProvider?.workspaceSnapshots?.find(
+    (candidate) => candidate.cwd === input.cwd,
+  );
   const stored = current.find(
     (entry) => entry.instanceId === input.instanceId && entry.snapshot.cwd === input.cwd,
   );

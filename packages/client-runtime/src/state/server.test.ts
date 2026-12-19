@@ -554,19 +554,45 @@ describe("toCacheableServerConfig", () => {
       providers: [{ ...readyProvider, checking: true }],
     });
     expect(checkingReady.providers[0]).toEqual(readyProvider);
+
+    // Changing provider settings between launches must not retain the prior account's ready snapshot under deferred secrets.
+    const previousWithHomeA = {
+      ...CONFIG,
+      settings: {
+        providerInstances: {
+          [readyProvider.instanceId]: { driver: "claudeAgent", homePath: "/home-a" },
+        },
+      },
+      providers: [readyProvider],
+    } as unknown as ServerConfig;
+    const currentWithHomeB = {
+      ...CONFIG,
+      settings: {
+        providerInstances: {
+          [readyProvider.instanceId]: { driver: "claudeAgent", homePath: "/home-b" },
+        },
+      },
+      providers: [readingSecrets],
+    } as unknown as ServerConfig;
+    const afterHomeChange = toCacheableServerConfig(currentWithHomeB, previousWithHomeA);
+    expect(afterHomeChange.providers[0]?.status).toBe("error");
+    expect(afterHomeChange.providers[0]?.checking).toBeUndefined();
   });
 
-  it("drops fetched workspace snapshots when the provider continuation changes", () => {
+  it("drops fetched workspace snapshots when the provider continuation changes and ignores mismatched replies", () => {
+    const onDemandConfig = {
+      ...CONFIG,
+      environment: { capabilities: { providerWorkspaceSnapshotsOnDemand: true } },
+    } as unknown as ServerConfig;
+    const workspaceSnapshot = {
+      cwd: "/repo",
+      checkedAt: "2026-08-01T10:01:00.000Z",
+      slashCommands: [],
+      skills: [{ name: "account-a-skill", path: "/a", enabled: true }],
+    };
     const providerWithWorkspace: ServerProvider = {
       ...readyProvider,
-      workspaceSnapshots: [
-        {
-          cwd: "/repo",
-          checkedAt: "2026-08-01T10:01:00.000Z",
-          slashCommands: [],
-          skills: [{ name: "account-a-skill", path: "/a", enabled: true }],
-        },
-      ],
+      workspaceSnapshots: [workspaceSnapshot],
     };
     const fetched = recordFetchedWorkspaceSnapshot(
       [],
@@ -574,11 +600,36 @@ describe("toCacheableServerConfig", () => {
       [providerWithWorkspace],
       readyProvider,
     );
+    const configA = { ...onDemandConfig, providers: [readyProvider] };
+    expect(
+      withFetchedWorkspaceSnapshots(configA, fetched).providers[0]?.workspaceSnapshots,
+    ).toEqual([workspaceSnapshot]);
+
     const configB = {
-      ...CONFIG,
+      ...onDemandConfig,
       providers: [{ ...readyProvider, continuation: { groupKey: "claude:home-b" } }],
     };
-    const merged = withFetchedWorkspaceSnapshots(configB, fetched);
-    expect(merged.providers[0]?.workspaceSnapshots).toBeUndefined();
+    expect(
+      withFetchedWorkspaceSnapshots(configB, fetched).providers[0]?.workspaceSnapshots,
+    ).toBeUndefined();
+
+    // An in-flight reply from Account B against Account A's starting provider must be discarded.
+    const accountBReply: ServerProvider = {
+      ...readyProvider,
+      continuation: { groupKey: "claude:home-b" },
+      workspaceSnapshots: [
+        {
+          ...workspaceSnapshot,
+          skills: [{ name: "account-b-skill", path: "/b", enabled: true }],
+        },
+      ],
+    };
+    const afterMismatchedReply = recordFetchedWorkspaceSnapshot(
+      [],
+      { instanceId: readyProvider.instanceId, cwd: "/repo", fresh: true },
+      [accountBReply],
+      readyProvider,
+    );
+    expect(afterMismatchedReply).toEqual([]);
   });
 });

@@ -604,13 +604,16 @@ export function resolveComposerProviderSelection(input: {
 
 export function getAntigravitySendBlockReason(
   provider:
-    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
+    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status" | "checking">
     | null
     | undefined,
   model: string,
   resolve: MessageResolver = mSource,
 ): string | null {
   if (provider?.driver !== "antigravity") return null;
+  if (provider.checking === true && provider.status !== "ready") {
+    return resolve(msg("Checking provider status"));
+  }
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }

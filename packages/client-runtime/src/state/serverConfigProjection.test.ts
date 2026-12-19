@@ -134,6 +134,24 @@ describe("applyServerConfigProjection provider catalogs", () => {
     expect(accountB.skills).toEqual([]);
     expect(accountB.slashCommands).toEqual([]);
     expect(accountB.loadedCatalogDigest).toBeUndefined();
+
+    // Even if an older server omits empty lists on a digest delta across accounts, never borrow Account A's catalog.
+    const {
+      slashCommands: _deltaCommands,
+      skills: _deltaSkills,
+      ...accountBDelta
+    } = sent({
+      driver: "claudeAgent",
+      continuation: { groupKey: "claude:home-b" },
+      catalogDigest: "d2",
+    });
+    const accountBFromDelta = apply(projection([accountA]), {
+      type: "providerStatusDeltas",
+      payload: { providers: [accountBDelta] },
+    });
+    expect(accountBFromDelta.skills).toEqual([]);
+    expect(accountBFromDelta.slashCommands).toEqual([]);
+    expect(accountBFromDelta.loadedCatalogDigest).toBeUndefined();
   });
 });
 
