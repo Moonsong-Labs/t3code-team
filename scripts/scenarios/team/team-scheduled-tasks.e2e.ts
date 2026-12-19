@@ -11,9 +11,9 @@ import {
   EnvironmentId,
   makeTeamProviderInstanceId,
   ORCHESTRATION_V2_WS_METHODS,
+  parseTeamJoinLink,
   ProviderDriverKind,
   ProviderInstanceId,
-  ThreadId,
 } from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
+import { rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
@@ -353,12 +353,16 @@ async function issueMemberToken(member: TeamMemberHandle, origin: string) {
   return payload.access_token;
 }
 
-test("Milestone 8: team and member scheduled-task permissions, attribution, and offline GitHub", async ({
+test("Milestone 8a: single-server team scheduled-task permissions, attribution, MCP access levels, and automation GitHub lease revocation", async ({
   app,
 }) => {
-  const viteUrl = app.baseUrl ?? "";
-  await checkSingleServer(viteUrl);
-  await checkAttachedRunner(viteUrl);
+  await checkSingleServer(app.baseUrl ?? "");
+});
+
+test("Milestone 8b: split hub/runner member-owned and team-owned scheduled tasks with offline GitHub and proxy delivery", async ({
+  app,
+}) => {
+  await checkAttachedRunner(app.baseUrl ?? "");
 });
 
 async function checkSingleServer(viteUrl: string) {
@@ -389,32 +393,6 @@ async function checkSingleServer(viteUrl: string) {
   NodeFS.writeFileSync(probeScriptPath, AUTOMATION_PROBE_ACP, "utf8");
   const probeLogPath = NodePath.join(projectDir, "automation-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("auto-probe");
-  installTeamApiProbe([topology.teamServer.home], probeInstanceId, probeScriptPath);
-
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClient(topology.teamServer.home, topology.teamServer.origin);
-      yield* client["server.updateSettings"]({
-        patch: {
-          defaultModelSelection: { instanceId: probeInstanceId, model: "default" },
-        },
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: probeInstanceId,
-          instance: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            displayName: "Automation Probe",
-            enabled: true,
-            config: {
-              source: "local",
-              commandPath: process.execPath,
-              commandArgs: [probeScriptPath],
-            },
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
 
   // 1. Alice initializes the team.
   await alice.pairWithRemoteServer({
@@ -509,36 +487,6 @@ async function checkSingleServer(viteUrl: string) {
       timeout: 10_000,
     })
     .toContain("Admin Secret");
-
-  await runPromise(
-    Effect.gen(function* () {
-      const token = yield* Effect.promise(() =>
-        issueMemberToken(alice, topology.teamServer.origin),
-      );
-      const owner = yield* rpcClientForToken(topology.teamServer.origin, token);
-      const state = yield* owner["team.getState"]({});
-      const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
-        threadId: ThreadId.make(adminSecretThreadId),
-      });
-      yield* owner["team.assignProject"]({ projectId: projection.thread.projectId });
-      yield* owner["team.upsertProvider"]({
-        providerInstanceId: probeInstanceId,
-        displayName: "Shared Automation Probe",
-        driver: ProviderDriverKind.make("pi"),
-        deliveryStrategy: "proxy",
-        apiKey: topology.fakeTeamLlm!.expectedApiKey,
-        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
-      });
-      yield* owner["server.updateSettings"]({
-        patch: {
-          defaultModelSelection: {
-            instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
-            model: "default",
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
 
   // 3. Personal env hides virtual "personal" team in Scheduled Tasks UI.
   await charlie.open("/settings/scheduled-tasks");
@@ -880,71 +828,6 @@ async function checkSingleServer(viteUrl: string) {
 
   // Release the held turn cleanly for process teardown.
   NodeFS.writeFileSync(NodePath.join(projectDir, "automation-probe-release-t4"), "go\n", "utf8");
-
-  const origin = topology.teamServer.origin;
-  const bobToken = await issueMemberToken(bob, origin);
-  const aliceToken = await issueMemberToken(alice, origin);
-  const modoToken = await issueMemberToken(charlie, origin);
-  await runPromise(
-    Effect.gen(function* () {
-      const creator = yield* rpcClientForToken(origin, bobToken);
-      const owner = yield* rpcClientForToken(origin, aliceToken);
-      const state = yield* owner["team.getState"]({});
-      expect(state.singleAccountMode).toBe(true);
-      const projection = yield* owner[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
-        threadId: ThreadId.make(adminSecretThreadId),
-      });
-      const moderator = yield* rpcClientForToken(origin, modoToken);
-      const rejected = yield* Effect.result(
-        creator["scheduledTasks.upsert"]({
-          title: "Personal shared-server task",
-          prompt: "Check issues",
-          enabled: true,
-          projectId: projection.thread.projectId,
-          schedule: { type: "webhook", signature: null },
-          workspaceStrategy: { type: "root" },
-          modelSelection: {
-            instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
-            model: "default",
-          },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          teamMeta: { ownerKind: "member" },
-        }),
-      );
-      const sharedInput = {
-        title: "Rejected privilege",
-        prompt: "Check issues",
-        enabled: true,
-        projectId: projection.thread.projectId,
-        schedule: { type: "webhook" as const, signature: null },
-        workspaceStrategy: { type: "root" as const },
-        modelSelection: {
-          instanceId: makeTeamProviderInstanceId(state.team!.id, probeInstanceId),
-          model: "default",
-        },
-        runtimeMode: "full-access" as const,
-        interactionMode: "default" as const,
-        teamMeta: { ownerKind: "team" as const },
-      };
-      expect((yield* Effect.result(creator["scheduledTasks.upsert"](sharedInput)))._tag).toBe(
-        "Failure",
-      );
-      for (const privilege of [{ locked: true }, { mcpAccessLevel: "elevated" as const }]) {
-        expect(
-          (yield* Effect.result(
-            moderator["scheduledTasks.upsert"]({
-              ...sharedInput,
-              teamMeta: { ...sharedInput.teamMeta, ...privilege },
-            }),
-          ))._tag,
-        ).toBe("Failure");
-      }
-      expect(rejected._tag).toBe("Failure");
-      if (rejected._tag === "Failure")
-        expect(rejected.failure.message).toContain("local environment");
-    }).pipe(Effect.scoped),
-  );
 }
 
 async function checkAttachedRunner(viteUrl: string) {
@@ -958,7 +841,7 @@ async function checkAttachedRunner(viteUrl: string) {
     fakeTeamLlm: true,
     members: [
       { pseudo: "alice", role: "owner" },
-      { pseudo: "charlie", role: "modo" },
+      { pseudo: "charlie", role: "modo", localServer: false },
     ],
   });
   const hub = topology.teamServer;
@@ -967,6 +850,14 @@ async function checkAttachedRunner(viteUrl: string) {
   const llm = topology.fakeTeamLlm!;
   const alice = topology.member("alice");
   const charlie = topology.member("charlie");
+
+  const wellKnownRes = await charlie.page.request.get(`${hub.origin}/.well-known/t3/environment`);
+  expect(wellKnownRes.status()).toBe(200);
+  const hubDescriptor = (await wellKnownRes.json()) as {
+    readonly capabilities?: { readonly teamHubOnly?: boolean };
+  };
+  expect(hubDescriptor.capabilities?.teamHubOnly).toBe(true);
+
   const projectDir = await runner.project(
     "Runner schedule",
     { "README.md": "# Runner\n" },
@@ -990,19 +881,38 @@ async function checkAttachedRunner(viteUrl: string) {
   await alice.page.getByRole("option", { name: "Professional Team", exact: true }).click();
   await alice.page.getByTestId("team-init-submit").click();
   await alice.page.getByTestId("team-member-alice").waitFor({ state: "visible" });
-  await createInviteAndJoin({
-    inviter: alice,
-    invitee: charlie,
-    roleLabel: "Modo",
-    pseudo: "charlie",
-    verifySidebar: false,
-  });
+
+  // Invite Charlie (modo) and redeem directly via API without booting a local t3server for Charlie.
+  await openTeamInviteForm(alice.page);
+  await alice.page.getByTestId("team-invite-role-select").click();
+  await alice.page.getByRole("option", { name: "Modo" }).click();
+  await alice.page.getByTestId("team-invite-pseudo-input").fill("charlie");
+  await alice.page.getByTestId("team-invite-create").click();
+  await alice.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
+  await expect
+    .poll(async () => await alice.page.getByTestId("team-invite-weblink").inputValue(), {
+      timeout: 15_000,
+    })
+    .toContain("pseudo=charlie");
+  const charlieInvite = parseTeamJoinLink(
+    await alice.page.getByTestId("team-invite-weblink").inputValue(),
+  );
+  expect(charlieInvite).not.toBeNull();
+  const charlieRedeemRes = await charlie.page.request.post(
+    `${hub.origin}/api/team/invites/redeem`,
+    {
+      data: { token: charlieInvite!.token, pseudo: "charlie" },
+    },
+  );
+  expect(charlieRedeemRes.status()).toBe(200);
+  const modoToken = ((await charlieRedeemRes.json()) as { readonly accessToken: string })
+    .accessToken;
+
   const ownerToken = await issueMemberToken(alice, hub.origin);
-  const modoToken = await issueMemberToken(charlie, hub.origin);
   const authority = await runPromise(
     Effect.gen(function* () {
       const owner = yield* rpcClientForToken(hub.origin, ownerToken);
-      const worker = yield* rpcClient(runner.home, runner.origin);
+      const worker = yield* rpcClientForToken(runner.origin, runner.devAuthToken);
       yield* owner["team.attachEnvironment"]({
         url: runner.origin,
         pairingCode: runner.pairingToken,

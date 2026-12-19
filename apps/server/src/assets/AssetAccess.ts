@@ -1057,24 +1057,23 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
 
   if ("teamSessionId" in claims && claims.teamSessionId !== undefined) {
     const maybeTeam = yield* Effect.serviceOption(TeamService.TeamService);
-    if (Option.isSome(maybeTeam)) {
-      const allowed =
-        claims.kind === "attachment"
-          ? yield* maybeTeam.value.canReadAttachment(claims.teamSessionId, claims.attachmentId)
-          : claims.kind === "tool-output-image"
+    if (Option.isNone(maybeTeam)) return null;
+    const allowed =
+      claims.kind === "attachment"
+        ? yield* maybeTeam.value.canReadAttachment(claims.teamSessionId, claims.attachmentId)
+        : claims.kind === "tool-output-image"
+          ? (yield* Effect.result(
+              maybeTeam.value.assertCanReadThreadExecution(claims.teamSessionId, claims.threadId),
+            ))._tag === "Success"
+          : "teamThreadId" in claims && claims.teamThreadId !== undefined
             ? (yield* Effect.result(
-                maybeTeam.value.assertCanReadThreadExecution(claims.teamSessionId, claims.threadId),
+                maybeTeam.value.assertCanReadThreadExecution(
+                  claims.teamSessionId,
+                  claims.teamThreadId,
+                ),
               ))._tag === "Success"
-            : "teamThreadId" in claims && claims.teamThreadId !== undefined
-              ? (yield* Effect.result(
-                  maybeTeam.value.assertCanReadThreadExecution(
-                    claims.teamSessionId,
-                    claims.teamThreadId,
-                  ),
-                ))._tag === "Success"
-              : true;
-      if (!allowed) return null;
-    }
+            : true;
+    if (!allowed) return null;
   }
 
   if (claims.kind === "attachment") {

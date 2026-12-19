@@ -3141,3 +3141,39 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     assert.equal(managedStarts, external ? 0 : 1);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
+
+it.effect("refuses external serverUrl when Team GitHub env sanitization is active", () =>
+  Effect.gen(function* () {
+    let connectCalls = 0;
+    const runtimeLayer = Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, {
+      connectToOpenCodeServer: () => {
+        connectCalls += 1;
+        return Effect.die("must not connect to external OpenCode server under team isolation");
+      },
+    } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]);
+    const instanceId = ProviderInstanceId.make("opencode-external-team");
+    const adapter = yield* makeOpenCodeAdapter({
+      instanceId,
+      settings: TEST_SETTINGS,
+      environment: {},
+    }).pipe(Effect.provide(runtimeLayer));
+    const error = yield* adapter
+      .openSession({
+        threadId: ThreadId.make("thread-opencode-team-external"),
+        providerSessionId: ProviderSessionId.make("session-opencode-team-external"),
+        modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
+        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+        sessionEnvironmentOverride: {
+          T3_TEAM_GH_SANITIZE: "1",
+          T3_TEAM_GH_BROKER_TOKEN: "t3ghs_test",
+        },
+      })
+      .pipe(Effect.scoped, Effect.flip);
+    assert.equal(error._tag, "ProviderAdapterOpenSessionError");
+    const innerCause = isOpenSessionError(error.cause) ? error.cause.cause : error.cause;
+    assert.include(String(innerCause), "External OpenCode servers (serverUrl)");
+    assert.equal(connectCalls, 0);
+  }).pipe(Effect.provide(testLayer)),
+);

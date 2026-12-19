@@ -73,7 +73,7 @@ const testPersistenceLayer = (teamHubOnly = true) => {
 };
 
 describe("TeamGitHubRepository", () => {
-  it.live(
+  it.effect(
     "keeps independent connection shares in RAM, ignores stale disk rows, and evicts on the last socket",
     () =>
       Effect.gen(function* () {
@@ -142,7 +142,7 @@ describe("TeamGitHubRepository", () => {
       }).pipe(Effect.scoped, Effect.provide(testPersistenceLayer(false))),
   );
 
-  it.live("normalizes GitHub API base URLs and enforces SSRF/destination policy", () =>
+  it.effect("normalizes GitHub API base URLs and enforces SSRF/destination policy", () =>
     Effect.gen(function* () {
       const defaultUrl = yield* TeamGitHubRepository.normalizeGitHubApiBaseUrl();
       expect(defaultUrl).toBe(DEFAULT_GITHUB_API_BASE_URL);
@@ -309,7 +309,7 @@ describe("TeamGitHubRepository", () => {
       }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
   );
 
-  it.live(
+  it.effect(
     "persists member & automation credentials, syncs team_members columns, and stores secrets encrypted",
     () =>
       Effect.gen(function* () {
@@ -453,7 +453,7 @@ describe("TeamGitHubRepository", () => {
       }).pipe(Effect.scoped, Effect.provide(testPersistenceLayer())),
   );
 
-  it.live(
+  it.effect(
     "atomically initializes the encryption key across concurrent first writes and rejects malformed keys",
     () =>
       Effect.gen(function* () {

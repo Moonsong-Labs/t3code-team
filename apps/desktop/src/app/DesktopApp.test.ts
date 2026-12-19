@@ -10,6 +10,8 @@ import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
 import { ChildProcessSpawner } from "effect/process";
 import * as NetService from "@t3tools/shared/Net";
+import * as SshAuth from "@t3tools/ssh/auth";
+import * as SshTunnel from "@t3tools/ssh/tunnel";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -73,6 +75,7 @@ import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublish
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -93,6 +96,14 @@ interface StubbedDesktop {
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
+  readonly connectionCatalogStore?: Layer.Layer<DesktopConnectionCatalogStore.DesktopConnectionCatalogStore>;
+  readonly sshEnvironment?: Layer.Layer<
+    DesktopSshEnvironment.DesktopSshEnvironment,
+    never,
+    | DesktopSshEnvironment.DesktopSshEnvironmentRuntimeServices
+    | DesktopSshPasswordPrompts.DesktopSshPasswordPrompts
+    | DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts
+  >;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -208,62 +219,64 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           shutdown: stub.flushRendererHistory ?? Effect.void,
         } as DesktopRendererHistory.DesktopRendererHistory["Service"]),
       );
-    return yield* runApp.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(DesktopCustomFrontend.DesktopCustomFrontend, {
-            current: () => undefined,
-            start: Effect.void,
-          }),
-          Layer.mock(BrowserImport.BrowserImport, {}),
-          Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
-          Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
-          Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
-          Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
-          Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
-          Layer.mock(DesktopIpc.DesktopIpc, {}),
-          Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
-            getBearerToken: stub
-              .record("token")
-              .pipe(
-                Effect.andThen(
-                  stub.tokenRequested
-                    ? Deferred.succeed(stub.tokenRequested, undefined)
-                    : Effect.void,
-                ),
-                Effect.as("token"),
-              ),
-          }),
-          Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
-          Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
-          Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
-          Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
-          Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
-          Layer.mock(DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts, {}),
-          Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
-          Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
-          Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
-          Layer.mock(ElectronMenu.ElectronMenu, {}),
-          Layer.mock(ElectronShell.ElectronShell, {}),
-          Layer.mock(ElectronTheme.ElectronTheme, {}),
-          Layer.mock(ElectronWindow.ElectronWindow, {}),
-          Layer.mock(MacPermissions.MacPermissions, {}),
-          Layer.mock(AppleSpeech.AppleSpeech, {}),
-          Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
-          Layer.mock(PreviewManager.PreviewManager, {
-            isBrowserPartition: () => {
-              throw new Error("unexpected browser partition lookup");
-            },
-          }),
-          stub.fileSystem,
-          Layer.mock(NetService.NetService, {}),
-          Path.layer,
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("unexpected HTTP request")),
+    const runtimeLayers = Layer.mergeAll(
+      NodeCrypto.layer,
+      Layer.mock(DesktopCustomFrontend.DesktopCustomFrontend, {
+        current: () => undefined,
+        start: Effect.void,
+      }),
+      Layer.mock(BrowserImport.BrowserImport, {}),
+      Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
+      Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
+      Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
+      Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
+      stub.connectionCatalogStore ??
+        Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
+      Layer.mock(DesktopIpc.DesktopIpc, {}),
+      Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+        getBearerToken: stub
+          .record("token")
+          .pipe(
+            Effect.andThen(
+              stub.tokenRequested ? Deferred.succeed(stub.tokenRequested, undefined) : Effect.void,
+            ),
+            Effect.as("token"),
           ),
-        ),
+      }),
+      Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
+      Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
+      Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
+      Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
+      Layer.mock(DesktopSshPasswordPrompts.DesktopSshHostKeyPrompts, {}),
+      Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
+      Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
+      Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
+      Layer.mock(ElectronMenu.ElectronMenu, {}),
+      Layer.mock(ElectronShell.ElectronShell, {}),
+      Layer.mock(ElectronTheme.ElectronTheme, {}),
+      Layer.mock(ElectronWindow.ElectronWindow, {}),
+      Layer.mock(MacPermissions.MacPermissions, {}),
+      Layer.mock(AppleSpeech.AppleSpeech, {}),
+      Layer.mock(LoopbackTunnel.LoopbackTunnel, {}),
+      Layer.mock(PreviewManager.PreviewManager, {
+        isBrowserPartition: () => {
+          throw new Error("unexpected browser partition lookup");
+        },
+      }),
+      stub.fileSystem,
+      Layer.mock(NetService.NetService, {}),
+      Path.layer,
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("unexpected HTTP request")),
       ),
+    );
+    const sshEnvironmentLayer =
+      stub.sshEnvironment !== undefined
+        ? stub.sshEnvironment.pipe(Layer.provide(runtimeLayers))
+        : Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {});
+    return yield* runApp.pipe(
+      Effect.provide(Layer.mergeAll(runtimeLayers, sshEnvironmentLayer)),
       Effect.forkScoped,
     );
   });
@@ -404,4 +417,162 @@ it.effect(
         "startup left the t3 <dir> control socket closed",
       );
     }).pipe(Effect.provide(Layer.mergeAll(DesktopShutdown.layer, NodeServices.layer))),
+);
+
+it.effect(
+  "prewarms only enabled SSH-only environments with non-interactive known-host and batch-only options",
+  () =>
+    Effect.gen(function* () {
+      const prewarmed = yield* Deferred.make<void>();
+      const windowStarted = yield* Deferred.make<void>();
+      const calls: Array<{
+        readonly alias: string;
+        readonly issuePairingToken: boolean | undefined;
+        readonly hostKeyPrompt: {
+          readonly isAvailable: boolean;
+          readonly requireKnownHost?: boolean | undefined;
+        };
+        readonly passwordPrompt: {
+          readonly isAvailable: boolean;
+          readonly batchOnly?: boolean | undefined;
+        };
+      }> = [];
+
+      const catalogJson = JSON.stringify({
+        schemaVersion: 1,
+        targets: [
+          {
+            _tag: "SshConnectionTarget",
+            environmentId: "env-ssh-only",
+            label: "SSH Only",
+            connectionId: "conn-ssh-only",
+          },
+          {
+            _tag: "SshConnectionTarget",
+            environmentId: "env-disabled",
+            label: "Disabled SSH",
+            connectionId: "conn-disabled",
+          },
+          {
+            _tag: "SshConnectionTarget",
+            environmentId: "env-hybrid",
+            label: "Hybrid SSH",
+            connectionId: "conn-hybrid-ssh",
+          },
+          {
+            _tag: "BearerConnectionTarget",
+            environmentId: "env-hybrid",
+            label: "Hybrid Direct",
+            connectionId: "conn-hybrid-direct",
+          },
+        ],
+        profiles: [
+          {
+            _tag: "SshConnectionProfile",
+            connectionId: "conn-ssh-only",
+            environmentId: "env-ssh-only",
+            label: "SSH Only",
+            target: { alias: "ssh-only", hostname: "ssh-only.test", username: "alice", port: 22 },
+          },
+          {
+            _tag: "SshConnectionProfile",
+            connectionId: "conn-disabled",
+            environmentId: "env-disabled",
+            label: "Disabled SSH",
+            target: {
+              alias: "disabled-box",
+              hostname: "disabled.test",
+              username: null,
+              port: null,
+            },
+          },
+          {
+            _tag: "SshConnectionProfile",
+            connectionId: "conn-hybrid-ssh",
+            environmentId: "env-hybrid",
+            label: "Hybrid SSH",
+            target: { alias: "hybrid-box", hostname: "hybrid.test", username: null, port: null },
+          },
+          {
+            _tag: "BearerConnectionProfile",
+            connectionId: "conn-hybrid-direct",
+            environmentId: "env-hybrid",
+            label: "Hybrid Direct",
+            httpBaseUrl: "https://hybrid.test/",
+            wsBaseUrl: "wss://hybrid.test/",
+          },
+        ],
+        credentials: [],
+        remoteDpopTokens: [],
+        disabledEnvironmentIds: ["env-disabled"],
+        pinnedEnvironmentIds: [],
+      });
+
+      const sshEnvironment = Layer.effect(
+        DesktopSshEnvironment.DesktopSshEnvironment,
+        DesktopSshEnvironment.make,
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ElectronPowerMonitor.ElectronPowerMonitor, {
+              onSimpleEvent: () => Effect.void,
+            } as unknown as ElectronPowerMonitor.ElectronPowerMonitor["Service"]),
+            Layer.mock(SshTunnel.SshEnvironmentManager, {
+              ensureEnvironment: (target, options) =>
+                Effect.gen(function* () {
+                  const hostKeyPrompt = yield* SshAuth.SshHostKeyPrompt;
+                  const passwordPrompt = yield* SshAuth.SshPasswordPrompt;
+                  calls.push({
+                    alias: target.alias,
+                    issuePairingToken: options?.issuePairingToken,
+                    hostKeyPrompt: {
+                      isAvailable: hostKeyPrompt.isAvailable,
+                      requireKnownHost: hostKeyPrompt.requireKnownHost,
+                    },
+                    passwordPrompt: {
+                      isAvailable: passwordPrompt.isAvailable,
+                      batchOnly: passwordPrompt.batchOnly,
+                    },
+                  });
+                  yield* Deferred.succeed(prewarmed, undefined);
+                  return {
+                    target,
+                    httpBaseUrl: "http://127.0.0.1:41000/",
+                    wsBaseUrl: "ws://127.0.0.1:41000/",
+                    pairingToken: null,
+                  };
+                }),
+            }),
+          ),
+        ),
+      );
+
+      const app = yield* runStubbedDesktop({
+        localEnvironmentEnabled: true,
+        environment: {},
+        fileSystem: FileSystem.layerNoop({}),
+        record: () => Effect.void,
+        windowStarted,
+        registerLinuxUrlHandler: Effect.void,
+        connectionCatalogStore: Layer.mock(
+          DesktopConnectionCatalogStore.DesktopConnectionCatalogStore,
+          { get: Effect.succeedSome(catalogJson) },
+        ),
+        sshEnvironment,
+      });
+
+      yield* Deferred.await(prewarmed);
+      yield* Deferred.await(windowStarted);
+      yield* (yield* DesktopShutdown.DesktopShutdown).request;
+      yield* Fiber.join(app);
+
+      assert.deepEqual(calls, [
+        {
+          alias: "ssh-only",
+          issuePairingToken: false,
+          hostKeyPrompt: { isAvailable: false, requireKnownHost: true },
+          passwordPrompt: { isAvailable: false, batchOnly: true },
+        },
+      ]);
+    }).pipe(Effect.provide(DesktopShutdown.layer)),
 );

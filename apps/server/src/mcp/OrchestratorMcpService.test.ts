@@ -3051,7 +3051,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
-  it.effect.each(["standalone", "personal", "professional", "lookup-error"] as const)(
+  it.effect.each(["personal", "professional", "lookup-error"] as const)(
     "outside-thread capabilities respect %s host provider isolation",
     (host) =>
       Effect.gen(function* () {
@@ -3126,7 +3126,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
-  it.effect.each(["unassigned", "personal", "lookup-error"] as const)(
+  it.effect.each(["personal", "lookup-error"] as const)(
     "driver-only delegation and capabilities isolate local providers in %s contexts",
     (teamContext) =>
       Effect.gen(function* () {

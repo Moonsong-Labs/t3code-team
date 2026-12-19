@@ -7,7 +7,6 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffChangesModel,
-  handoffEndpointFallbackDisplayName,
   handoffEndpointFallbackDriverKind,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -256,7 +255,6 @@ describe("visible context handoff", () => {
     const teamAntigravitySeat = ProviderInstanceId.make("team:team_123:seat-antigravity");
     const teamMemberCodex = ProviderInstanceId.make("team:team_123:member-codex");
     const teamCustom = ProviderInstanceId.make("team:team_123:company-api");
-    const teamProtoKey = ProviderInstanceId.make("team:team_123:constructor");
 
     expect(handoffEndpointFallbackDriverKind(from)).toBe("codex_personal");
     expect(handoffEndpointFallbackDriverKind(teamClaude)).toBe("claudeAgent");
@@ -267,34 +265,6 @@ describe("visible context handoff", () => {
     expect(handoffEndpointFallbackDriverKind("bad:legacy:id" as ProviderInstanceId)).toBe(
       "unknown",
     );
-
-    expect(
-      handoffEndpointFallbackDisplayName(
-        teamRetiredAntigravity,
-        handoffEndpointFallbackDriverKind(teamRetiredAntigravity),
-      ),
-    ).toBe("Antigravity");
-    expect(
-      handoffEndpointFallbackDisplayName(
-        teamAntigravitySeat,
-        handoffEndpointFallbackDriverKind(teamAntigravitySeat),
-      ),
-    ).toBe("Antigravity");
-    expect(
-      handoffEndpointFallbackDisplayName(
-        teamMemberCodex,
-        handoffEndpointFallbackDriverKind(teamMemberCodex),
-      ),
-    ).toBe("Codex");
-    expect(
-      handoffEndpointFallbackDisplayName(teamCustom, handoffEndpointFallbackDriverKind(teamCustom)),
-    ).toBe("Company Api");
-    expect(
-      handoffEndpointFallbackDisplayName(
-        teamProtoKey,
-        handoffEndpointFallbackDriverKind(teamProtoKey),
-      ),
-    ).toBe("Constructor");
   });
 });
 

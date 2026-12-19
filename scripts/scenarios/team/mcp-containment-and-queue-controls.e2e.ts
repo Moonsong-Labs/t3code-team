@@ -3,32 +3,25 @@ import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
-  ProviderDriverKind,
   ProviderInstanceId,
   WsRpcGroup,
   parseTeamJoinLink,
-  makeTeamProviderInstanceId,
 } from "@t3tools/contracts";
-import * as NetService from "@t3tools/shared/Net";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import { TEAM_APP_DIR, TEAM_SCENARIOS_HOME } from "../../e2e.team.config.ts";
-import { rpcClient, runPromise } from "../t3.ts";
-import { startT3ServerProcess, startTeamTopology, type TeamMemberHandle } from "./topology.ts";
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
+import { runPromise } from "../t3.ts";
+import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
 // Minimal ACP agent that logs its PID and injected T3 MCP endpoint/token on every prompt so the
@@ -275,7 +268,7 @@ async function selectSupervisedMode(page: TeamMemberHandle["page"]) {
   await page.getByRole("menuitemradio", { name: "Supervised" }).click();
 }
 
-test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit owner/admin Interrupt, MCP member containment, warm session recycling, and --team-hub-only mode", async ({
+test("enforces Milestone 4 mid-turn queueing, edit lock contention, approval prompt isolation, creator-only Send now, explicit owner/admin Interrupt, MCP member containment, and warm session recycling", async ({
   app,
 }) => {
   // Use devReplay `approval` with `approval-required` so turns deterministically stay active
@@ -305,31 +298,6 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
   });
   const probeLogPath = NodePath.join(projectDir, "mcp-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("mcp-probe");
-
-  // Register the local ACP probe provider on the Team Server so we can test real
-  // actingMemberId-bound MCP tokens and warm-session recycling when authors switch.
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClient(topology.teamServer.home, topology.teamServer.origin);
-      yield* client["server.updateSettings"]({
-        patch: {},
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: probeInstanceId,
-          instance: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            displayName: "MCP Probe",
-            enabled: true,
-            config: {
-              source: "local",
-              commandPath: process.execPath,
-              commandArgs: [NodePath.join(projectDir, "mcp-probe-agent.mjs")],
-            },
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
 
   // 1. Alice pairs with the Team Server, initializes the team, and invites Charlie (modo) & Bob (regular).
   await alice.pairWithRemoteServer({
@@ -386,6 +354,7 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
     source: ProviderInstanceId.make("team-replay"),
     script: NodePath.join(TEAM_APP_DIR, "apps/server/scripts/dev-replay-agent.ts"),
     model: "openai/approval",
+    skipReload: true,
   });
   const teamProbeInstanceId = await configureTeamApiProbe({
     topology,
@@ -393,24 +362,8 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
     bearerToken: adminBearerToken,
     source: probeInstanceId,
     script: NodePath.join(projectDir, "mcp-probe-agent.mjs"),
+    setDefaultModel: false,
   });
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClientForBearer(topology.teamServer.origin, adminBearerToken);
-      const state = yield* client["team.getState"]({});
-      yield* client["server.updateSettings"]({
-        patch: {
-          defaultModelSelection: {
-            instanceId: makeTeamProviderInstanceId(
-              state.team!.id,
-              ProviderInstanceId.make("team-replay"),
-            ),
-            model: "openai/approval",
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
 
   // Create "Staff Only" View (owner/admin/modo only) for MCP read-containment checks.
   await selectTeamSettingsTab(alice.page, "access");
@@ -512,6 +465,10 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
     .toBeGreaterThanOrEqual(1);
   expect(await bob.page.getByRole("button", { name: "Stop generation" }).count()).toBe(0);
   expect(await bob.page.getByTestId("team-admin-interrupt-button").count()).toBe(0);
+  // GAP 7: Cross-member approval prompt isolation — while Alice's turn pauses on a tool approval,
+  // Bob viewing the same thread MUST NOT see or be able to approve/deny Alice's scoped prompt!
+  expect(await bob.page.getByRole("button", { name: /^Approve/ }).count()).toBe(0);
+  expect(await bob.page.getByRole("button", { name: /^Deny/ }).count()).toBe(0);
 
   // Prepare browser Notification recorders before Bob queues a mid-turn message on Alice's thread:
   // Alice (thread creator & active turn author) MUST be notified; Bob (sender) and Charlie (unrelated) MUST NOT!
@@ -540,6 +497,10 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
   expect(await bob.page.getByTestId("queued-send-now-button").count()).toBe(0);
   expect(await bob.page.getByRole("button", { name: "Stop generation" }).count()).toBe(0);
   expect(await bob.page.getByTestId("team-admin-interrupt-button").count()).toBe(0);
+  // GAP 7: Cross-member approval prompt isolation — while Alice's turn pauses on a tool approval,
+  // Bob viewing the same thread MUST NOT see or be able to approve/deny Alice's scoped prompt!
+  expect(await bob.page.getByRole("button", { name: /^Approve/ }).count()).toBe(0);
+  expect(await bob.page.getByRole("button", { name: /^Deny/ }).count()).toBe(0);
 
   // Verify browser Notification fired for Alice (creator), NOT for Bob (sender) or Charlie (unrelated non-follower).
   await expect
@@ -618,6 +579,33 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
     .toContain("bob");
   await alice.page
     .getByTestId("queued-send-now-button")
+    .waitFor({ state: "visible", timeout: 15_000 });
+  // Charlie (modo) also does NOT see Alice's scoped approval buttons!
+  expect(await charlie.page.getByRole("button", { name: /^Approve/ }).count()).toBe(0);
+
+  // GAP 6: Queued-run edit lock contention across live browsers!
+  // Bob starts editing his queued message -> Alice (owner, who has canEdit) sees the disabled
+  // lock badge attributed to "bob" until Bob cancels editing, while Charlie (modo, cancel-only)
+  // never sees edit controls on Bob's queued message.
+  await bob.page.getByRole("button", { name: "Edit queued message" }).click();
+  const aliceQueuedEditLockBtn = alice.page.getByTestId("queued-edit-locked-button");
+  await aliceQueuedEditLockBtn.waitFor({ state: "visible", timeout: 15_000 });
+  expect(await aliceQueuedEditLockBtn.isDisabled()).toBe(true);
+  expect(await aliceQueuedEditLockBtn.getAttribute("aria-label")).toBe(
+    "Currently being edited by bob",
+  );
+  expect(await alice.page.getByRole("button", { name: "Edit queued message" }).count()).toBe(0);
+  expect(await charlie.page.getByTestId("queued-edit-locked-button").count()).toBe(0);
+  expect(await charlie.page.getByRole("button", { name: "Edit queued message" }).count()).toBe(0);
+
+  await bob.page.getByRole("button", { name: "Cancel editing queued message" }).click();
+  await expect
+    .poll(async () => await alice.page.getByTestId("queued-edit-locked-button").count(), {
+      timeout: 15_000,
+    })
+    .toBe(0);
+  await alice.page
+    .getByRole("button", { name: "Edit queued message" })
     .waitFor({ state: "visible", timeout: 15_000 });
 
   // 4. Bob starts his own running Supervised thread ("Bob running turn").
@@ -875,48 +863,4 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
       timeout: 25_000,
     })
     .toBe(0);
-
-  // 6. Plane 2 live --team-hub-only server verification:
-  //    Boot a real t3server with --team-hub-only and verify its environment descriptor advertises
-  //    capabilities.teamHubOnly === true.
-  const hubRunId = await Effect.runPromise(
-    SecureRandom.SecureRandom.pipe(
-      Effect.flatMap((r) => r.uuidV4()),
-      Effect.provide(NodeCrypto.layer),
-    ),
-  );
-  const hubHome = `${TEAM_SCENARIOS_HOME}/hub-only-${hubRunId}`;
-  const hubPort = await Effect.runPromise(
-    NetService.NetService.pipe(
-      Effect.flatMap((net) => net.reserveLoopbackPort()),
-      Effect.provide(NetService.layer),
-    ),
-  );
-  const hubServer = await startT3ServerProcess({
-    home: hubHome,
-    port: hubPort,
-    devUrl: alice.origin,
-    allowedOrigins: [alice.origin],
-    devAuthToken: `${hubRunId.replaceAll("-", "")}${hubRunId.replaceAll("-", "")}`,
-    environmentLabel: "Team Hub Only",
-    extraArgs: ["--team-hub-only"],
-  });
-  try {
-    const wellKnownRes = await alice.page.request.get(
-      `${hubServer.origin}/.well-known/t3/environment`,
-    );
-    expect(wellKnownRes.status()).toBe(200);
-    const descriptor = (await wellKnownRes.json()) as {
-      readonly capabilities?: { readonly teamHubOnly?: boolean };
-    };
-    expect(descriptor.capabilities?.teamHubOnly).toBe(true);
-  } finally {
-    await hubServer.stop();
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.remove(hubHome, { recursive: true, force: true });
-      }).pipe(Effect.provide(NodeServices.layer)),
-    );
-  }
 });

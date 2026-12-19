@@ -227,6 +227,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Install browser secret helper build libraries
+        if: needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         run: |
           sudo apt-get update -o Acquire::Languages=none
           sudo apt-get install -y libsecret-1-dev pkg-config
@@ -235,12 +236,14 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Cache Electron download
+        if: needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: needs.changes.outputs.test_packages == '' || contains(needs.changes.outputs.test_packages, '@t3tools/desktop')
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test release scripts
@@ -363,14 +366,18 @@ jobs:
   # Activates automatically once `scripts/e2e.team.config.ts` is added (Milestone 1).
   # See docs/teams/testing-e2e.md.
   test_teams_e2e:
-    name: Test Teams E2E
+    name: Test Teams E2E ${{ matrix.shard }}
     needs: changes
     if: >-
       !cancelled() &&
       needs.changes.outputs.teams_e2e_configured == 'true' &&
       (needs.changes.outputs.test_server != 'false' || needs.changes.outputs.test_web != 'false')
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -408,22 +415,13 @@ jobs:
           fi
 
       - name: Run multi-member team E2E scenarios
-        run: vp run scenarios:team
-
-      - name: Upload Personal Team UI evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: personal-team-ui-evidence
-          path: scripts/.e2e/personal-team-*.png
-          include-hidden-files: true
-          if-no-files-found: ignore
+        run: vp run scenarios:team --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
       - name: Upload team E2E artifacts on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: teams-e2e-artifacts
+          name: teams-e2e-artifacts-${{ matrix.shard }}
           include-hidden-files: true
           path: |
             scripts/.e2e

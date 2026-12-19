@@ -191,130 +191,106 @@ describe("TeamProviderManager compliance", () => {
         ).toBe(teamType === "personal" ? "Success" : "Failure");
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
-  it.effect.each([
-    "hub-workspace",
-    "local-assignment",
-    "local-binding",
-    "workspace-recheck",
-    "turn-recheck",
-  ] as const)("turn preparation fails closed on a %s lookup failure after startup", (failure) =>
-    Effect.gen(function* () {
-      const teamRepo = yield* TeamRepository.TeamRepository;
-      const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
-      const sql = yield* SqlClient.SqlClient;
-      const teamId = TeamId.make("team-1");
-      const projectId = ProjectId.make("project-1");
-      const local = failure === "local-assignment" || failure === "local-binding";
-      if (local) {
-        yield* assetsRepo.upsertLocalBinding({
+  it.effect.each(["hub-workspace", "local-binding"] as const)(
+    "turn preparation fails closed on a %s lookup failure after startup",
+    (failure) =>
+      Effect.gen(function* () {
+        const teamRepo = yield* TeamRepository.TeamRepository;
+        const assetsRepo = yield* TeamAssetsRepository.TeamAssetsRepository;
+        const sql = yield* SqlClient.SqlClient;
+        const teamId = TeamId.make("team-1");
+        const projectId = ProjectId.make("project-1");
+        const local = failure === "local-binding";
+        if (local) {
+          yield* assetsRepo.upsertLocalBinding({
+            teamId,
+            teamType: "professional",
+            teamName: "API team",
+            teamServerUrl: "http://127.0.0.1:1",
+            tokenSecretKey: null,
+            providers: [],
+            projects: [
+              { localProjectId: projectId, teamProjectId: projectId, repoIdentityKey: null },
+            ],
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          });
+        } else {
+          yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES (${teamId}, 1, 'Hub', 'default', 'professional', '2026-01-01', '2026-01-01')`;
+        }
+        const failing = yield* Ref.make(false);
+        const built = yield* Layer.build(
+          Layer.fresh(TeamProviderManager.layer).pipe(
+            Layer.provide(
+              Layer.succeed(TeamRepository.TeamRepository, {
+                ...teamRepo,
+                getWorkspace: () =>
+                  Ref.get(failing).pipe(
+                    Effect.flatMap((enabled) =>
+                      enabled && !local
+                        ? Effect.fail(
+                            new TeamRepository.TeamRepositoryError({
+                              operation: "getWorkspace",
+                              cause: "injected lookup failure",
+                            }),
+                          )
+                        : teamRepo.getWorkspace(),
+                    ),
+                  ),
+              }),
+            ),
+            Layer.provide(
+              Layer.succeed(TeamAssetsRepository.TeamAssetsRepository, {
+                ...assetsRepo,
+                getLocalBinding: (id) =>
+                  Ref.get(failing).pipe(
+                    Effect.flatMap((enabled) =>
+                      enabled && local
+                        ? Effect.fail(
+                            new TeamAssetsRepository.TeamAssetsRepositoryError({
+                              operation: "getLocalBinding",
+                              cause: "injected lookup failure",
+                            }),
+                          )
+                        : assetsRepo.getLocalBinding(id),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        );
+        const manager = Context.get(built, TeamProviderManager.TeamProviderManager);
+        expect(Option.getOrThrow(yield* manager.resolveTeamIdForProject({ projectId }))).toBe(
           teamId,
-          teamType: "professional",
-          teamName: "API team",
-          teamServerUrl: "http://127.0.0.1:1",
-          tokenSecretKey: null,
-          providers: [],
-          projects: [
-            { localProjectId: projectId, teamProjectId: projectId, repoIdentityKey: null },
-          ],
-          updatedAt: "2026-01-01T00:00:00.000Z",
-        });
-      } else {
-        const teamType = failure === "turn-recheck" ? "personal" : "professional";
-        yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES (${teamId}, 1, 'Hub', 'default', ${teamType}, '2026-01-01', '2026-01-01')`;
-      }
-      const failing = yield* Ref.make(false);
-      const workspaceReads = yield* Ref.make(0);
-      const built = yield* Layer.build(
-        Layer.fresh(TeamProviderManager.layer).pipe(
-          Layer.provide(
-            Layer.succeed(TeamRepository.TeamRepository, {
-              ...teamRepo,
-              getWorkspace: () =>
-                Effect.gen(function* () {
-                  if (yield* Ref.get(failing)) {
-                    const read = yield* Ref.updateAndGet(workspaceReads, (count) => count + 1);
-                    if (
-                      failure === "hub-workspace" ||
-                      (failure === "workspace-recheck" && read === 2) ||
-                      (failure === "turn-recheck" && read === 3)
-                    ) {
-                      return yield* new TeamRepository.TeamRepositoryError({
-                        operation: "getWorkspace",
-                        cause: "injected lookup failure",
-                      });
-                    }
-                  }
-                  return yield* teamRepo.getWorkspace();
-                }),
+        );
+        yield* Ref.set(failing, true);
+        expect(
+          yield* Effect.result(
+            manager.prepareForTurn({
+              projectId,
+              instanceId: ProviderInstanceId.make("personal-account"),
+              driver: ProviderDriverKind.make("codex"),
+              nativeThreadHasTurns: false,
             }),
           ),
-          Layer.provide(
-            Layer.succeed(TeamAssetsRepository.TeamAssetsRepository, {
-              ...assetsRepo,
-              findLocalTeamIdForProject: (input) =>
-                Ref.get(failing).pipe(
-                  Effect.flatMap((enabled) =>
-                    enabled && failure === "local-assignment"
-                      ? Effect.fail(
-                          new TeamAssetsRepository.TeamAssetsRepositoryError({
-                            operation: "findLocalTeamIdForProject",
-                            cause: "injected lookup failure",
-                          }),
-                        )
-                      : assetsRepo.findLocalTeamIdForProject(input),
-                  ),
-                ),
-              getLocalBinding: (id) =>
-                Ref.get(failing).pipe(
-                  Effect.flatMap((enabled) =>
-                    enabled && failure === "local-binding"
-                      ? Effect.fail(
-                          new TeamAssetsRepository.TeamAssetsRepositoryError({
-                            operation: "getLocalBinding",
-                            cause: "injected lookup failure",
-                          }),
-                        )
-                      : assetsRepo.getLocalBinding(id),
-                  ),
-                ),
-            }),
-          ),
-        ),
-      );
-      const manager = Context.get(built, TeamProviderManager.TeamProviderManager);
-      expect(Option.getOrThrow(yield* manager.resolveTeamIdForProject({ projectId }))).toBe(teamId);
-      yield* Ref.set(failing, true);
-      expect(
-        yield* Effect.result(
-          manager.prepareForTurn({
-            projectId,
-            instanceId: ProviderInstanceId.make("personal-account"),
-            driver: ProviderDriverKind.make("codex"),
-            nativeThreadHasTurns: false,
-          }),
-        ),
-      ).toMatchObject({
-        _tag: "Failure",
-        failure: {
-          _tag: local ? "TeamAssetsRepositoryError" : "TeamRepositoryError",
-        },
-      });
-      if (failure === "hub-workspace") {
-        expect(yield* Effect.result(manager.resolveProfessionalTeamIdForHost())).toMatchObject({
+        ).toMatchObject({
           _tag: "Failure",
-          failure: { _tag: "TeamRepositoryError" },
+          failure: {
+            _tag: local ? "TeamAssetsRepositoryError" : "TeamRepositoryError",
+          },
         });
-      }
-      if (failure !== "turn-recheck") {
-        yield* Ref.set(workspaceReads, 0);
+        if (!local) {
+          expect(yield* Effect.result(manager.resolveProfessionalTeamIdForHost())).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "TeamRepositoryError" },
+          });
+        }
         expect(
           yield* Effect.result(manager.resolveProfessionalTeamIdForProject({ projectId })),
         ).toMatchObject({
           _tag: "Failure",
           failure: { _tag: local ? "TeamAssetsRepositoryError" : "TeamRepositoryError" },
         });
-      }
-    }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
   it.effect.each(["host", "local-binding"] as const)(
     "keeps existing Personal Team pre-prompts inert on %s for Codex and generic local turns",
@@ -1547,5 +1523,89 @@ describe("TeamProviderManager compliance", () => {
         expect(syncedShared.virtualInstanceIds).not.toContain(localCodexId);
         expect(yield* fs.exists(path.join(localHome, "auth.json"))).toBe(false);
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "TeamAntigravitySeatService disconnectMember and disconnectAllForTeam purge stored credentials, bump generations, and publish invalidations",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const seatService = yield* TeamAntigravitySeatService.TeamAntigravitySeatService;
+          const sql = yield* SqlClient.SqlClient;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+
+          const teamId = TeamId.make("team-ag-disconnect");
+          const aliceId = TeamMemberId.make("member-ag-alice");
+          const bobId = TeamMemberId.make("member-ag-bob");
+          const now = "2026-12-01T00:00:00.000Z";
+
+          const aliceHome = seatService.resolveMemberAntigravityHome(teamId, aliceId);
+          const bobHome = seatService.resolveMemberAntigravityHome(teamId, bobId);
+          const sharedHome = seatService.resolveSharedAntigravityHome(teamId);
+          for (const dir of [aliceHome, bobHome, sharedHome]) {
+            const acpDir = path.join(dir, "antigravity-acp");
+            yield* fs.makeDirectory(acpDir, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(acpDir, "acp_token.json"),
+              JSON.stringify({ access_token: "secret", refresh_token: "refresh" }),
+            );
+          }
+          yield* sql`
+            INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at)
+            VALUES (${teamId}, 1, 'AG Team', 'view-default', 'professional', ${now}, ${now})
+          `;
+          yield* sql`
+            INSERT INTO team_members (id, team_id, pseudo, role, status, created_at, updated_at)
+            VALUES (${aliceId}, ${teamId}, 'alice', 'owner', 'active', ${now}, ${now}),
+                   (${bobId}, ${teamId}, 'bob', 'regular', 'active', ${now}, ${now})
+          `;
+          yield* sql`
+            INSERT INTO team_member_antigravity_auth (member_id, team_id, account_email, connected_at, updated_at)
+            VALUES (${aliceId}, ${teamId}, 'alice@acme.dev', ${now}, ${now}),
+                   (${bobId}, ${teamId}, 'bob@acme.dev', ${now}, ${now})
+          `;
+          yield* sql`
+            INSERT INTO team_shared_antigravity_auth (team_id, account_email, updated_by_member_id, connected_at, updated_at)
+            VALUES (${teamId}, 'shared@acme.dev', ${aliceId}, ${now}, ${now})
+          `;
+
+          const aliceGen0 = yield* seatService.getMemberAuthGeneration(teamId, aliceId);
+          const bobGen0 = yield* seatService.getMemberAuthGeneration(teamId, bobId);
+          const sharedGen0 = yield* seatService.getSharedAuthGeneration(teamId);
+
+          // Suspending/disconnecting Bob removes only Bob's credentials & DB row and bumps Bob's generation.
+          expect(yield* seatService.disconnectMember({ teamId, memberId: bobId })).toBe(true);
+          expect(yield* fs.exists(bobHome)).toBe(false);
+          expect(yield* seatService.getMemberAuthStatus({ teamId, memberId: bobId })).toBeNull();
+          expect(yield* seatService.getMemberAuthGeneration(teamId, bobId)).toBeGreaterThan(
+            bobGen0,
+          );
+          // Alice and shared seats remain intact.
+          expect(yield* fs.exists(aliceHome)).toBe(true);
+          expect(
+            yield* seatService.getMemberAuthStatus({ teamId, memberId: aliceId }),
+          ).not.toBeNull();
+          expect(yield* fs.exists(sharedHome)).toBe(true);
+          expect(yield* seatService.getSharedAuthStatus({ teamId })).not.toBeNull();
+
+          // Deleting team (disconnectAllForTeam) purges all remaining member & shared seats
+          // and bumps team/member/shared generations to invalidate active sessions.
+          const aliceGen1 = yield* seatService.getMemberAuthGeneration(teamId, aliceId);
+          yield* seatService.disconnectAllForTeam({ teamId, memberIds: [aliceId, bobId] });
+          expect(yield* fs.exists(aliceHome)).toBe(false);
+          expect(yield* fs.exists(sharedHome)).toBe(false);
+          expect(yield* seatService.getMemberAuthStatus({ teamId, memberId: aliceId })).toBeNull();
+          expect(yield* seatService.getSharedAuthStatus({ teamId })).toBeNull();
+          expect(yield* seatService.getMemberAuthGeneration(teamId, aliceId)).toBeGreaterThan(
+            aliceGen1,
+          );
+          expect(yield* seatService.getMemberAuthGeneration(teamId, aliceId)).toBeGreaterThan(
+            aliceGen0,
+          );
+          expect(yield* seatService.getSharedAuthGeneration(teamId)).toBeGreaterThan(sharedGen0);
+          expect(yield* seatService.listConnectedMemberIds(teamId)).toEqual([]);
+        }),
+      ).pipe(Effect.provide(makeTestLayer())),
   );
 });

@@ -1,8 +1,25 @@
-import { describe, expect, it } from "vite-plus/test";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as EffectAcpErrors from "effect-acp/errors";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  EnvironmentId,
+  McpServerName,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 
-import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-
-import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import { acpMcpContext, acpUnnamedTextEndsInsideCode, makeAcpAdapter } from "./adapter.ts";
+import { AcpProviderCapabilities } from "./capabilities.ts";
 
 describe("acpMcpContext", () => {
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
@@ -63,4 +80,99 @@ describe("acpUnnamedTextEndsInsideCode", () => {
     expect(acpUnnamedTextEndsInsideCode("Checking")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("")).toBe(false);
   });
+});
+
+describe("makeAcpAdapter teamProtected workspaceEnvironment suppression", () => {
+  it.effect(
+    "suppresses runtimePolicyEnvironment when teamProtected or Team GitHub sanitization is active",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-team-protected-" });
+          const capturedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
+          const instanceId = ProviderInstanceId.make("acp-test");
+          const adapter = yield* makeAcpAdapter({
+            instanceId,
+            selfInvocation: { command: process.execPath, entrypoint: undefined },
+            flavor: {
+              driver: ProviderDriverKind.make("fx"),
+              capabilities: AcpProviderCapabilities,
+              makeRuntime: (input) => {
+                capturedEnvs.push(input.processEnvironment);
+                return Effect.fail(
+                  new EffectAcpErrors.AcpRequestError({
+                    method: "initialize",
+                    code: -32000,
+                    errorMessage: "captured",
+                  }),
+                );
+              },
+            },
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                IdAllocator.layer,
+                McpProviderSessions.layer,
+                Layer.succeed(ProviderHost.ProviderHost, {
+                  paths: { stateDir, cwd: stateDir, attachmentsDir: stateDir, logsDir: stateDir },
+                  compatibility: () => Effect.undefined,
+                } as unknown as ProviderHost.ProviderHost["Service"]),
+              ),
+            ),
+          );
+
+          const baseInput = {
+            threadId: ThreadId.make("thread-acp-team"),
+            providerSessionId: ProviderSessionId.make("session-acp-team"),
+            modelSelection: { instanceId, model: "default" },
+          };
+          const policyEnv = { GH_TOKEN: Redacted.make("host-workspace-gh-token") };
+
+          // Non-team session forwards runtimePolicy.environment into processEnvironment.
+          yield* Effect.flip(
+            adapter.openSession({
+              ...baseInput,
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: stateDir,
+                environment: policyEnv,
+              },
+            }),
+          );
+          // runtimePolicy.teamProtected suppresses runtimePolicyEnvironment.
+          yield* Effect.flip(
+            adapter.openSession({
+              ...baseInput,
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: stateDir,
+                environment: policyEnv,
+                teamProtected: true,
+              },
+            }),
+          );
+          // T3_TEAM_GH_SANITIZE sessionEnvironmentOverride also suppresses runtimePolicyEnvironment.
+          yield* Effect.flip(
+            adapter.openSession({
+              ...baseInput,
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: stateDir,
+                environment: policyEnv,
+              },
+              sessionEnvironmentOverride: { T3_TEAM_GH_SANITIZE: "1" },
+            }),
+          );
+
+          expect(capturedEnvs).toHaveLength(3);
+          expect(capturedEnvs[0]?.GH_TOKEN).toBe("host-workspace-gh-token");
+          expect(capturedEnvs[1]?.GH_TOKEN).toBeUndefined();
+          expect(capturedEnvs[2]?.GH_TOKEN).toBeUndefined();
+        }),
+      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
 });

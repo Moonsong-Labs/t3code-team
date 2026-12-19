@@ -4,18 +4,18 @@ import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { useLayoutEffect } from "react";
-import {
-  canCurrentMemberExecuteOnTeamHost,
-  resolveProjectWorkspaceTeamId,
-  resolveThreadTeamId,
-} from "@t3tools/client-runtime/team";
-import type { EnvironmentId, ProjectId, RepositoryIdentity, ThreadId } from "@t3tools/contracts";
 import { useClientSettings } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useTeamStatesByEnvironment } from "~/state/team";
 import { useThreadSelectionStore } from "~/threadSelectionStore";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  resolvePersonalWorkspaceEnabled,
+  resolveSidebarWorkspaceState,
+  type SidebarWorkspaceProject,
+  type SidebarWorkspaceThread,
+} from "./TeamWorkspaceBar.logic";
 import { WorkspaceAvatar } from "./WorkspaceAvatar";
 
 const WORKSPACE_STORAGE_KEY = "t3.team.sidebar-workspace";
@@ -45,44 +45,34 @@ export function useWorkspaceTeams() {
   ];
 }
 
-type Project = {
-  readonly environmentId: EnvironmentId;
-  readonly id: ProjectId;
-  readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
-};
-
-type Thread = {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-  readonly projectId: ProjectId;
-};
-
 function usePersonalWorkspaceEnabled(states: ReturnType<typeof useTeamStatesByEnvironment>) {
   const directTeamWeb = useDirectTeamWeb();
   const enabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
-  const creator = [...states.values()].some(
-    (state) => state.team?.teamType === "personal" && canCurrentMemberExecuteOnTeamHost(state),
-  );
-  return (enabled || creator) && !directTeamWeb;
+  return resolvePersonalWorkspaceEnabled({
+    states,
+    personalWorkspaceSetting: enabled,
+    directTeamWeb,
+  });
 }
 
 export function useSidebarWorkspace(
-  projects: ReadonlyMap<string, Project>,
-  routeThread: Thread | undefined,
+  projects: ReadonlyMap<string, SidebarWorkspaceProject>,
+  routeThread: SidebarWorkspaceThread | undefined,
 ) {
   const states = useTeamStatesByEnvironment();
-  const teams = useWorkspaceTeams();
   const selected = useAtomValue(workspaceAtom);
-  const personalEnabled = usePersonalWorkspaceEnabled(states);
-  const projectTeam = (project: Project) =>
-    resolveProjectWorkspaceTeamId({ project, teamStates: states });
-  const threadTeam = (thread: Thread) =>
-    resolveThreadTeamId({
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      project: projects.get(`${thread.environmentId}:${thread.projectId}`),
-      teamStates: states,
-    });
+  const directTeamWeb = useDirectTeamWeb();
+  const personalWorkspaceSetting = useClientSettings(
+    (settings) => settings.personalWorkspaceEnabled,
+  );
+  const resolved = resolveSidebarWorkspaceState({
+    states,
+    projects,
+    selectedTeamId: selected,
+    personalWorkspaceSetting,
+    directTeamWeb,
+  });
+  const { teams, personalEnabled, activeTeam, threadTeam } = resolved;
   const routeWorkspace =
     routeThread && teams.length > 0
       ? {
@@ -97,20 +87,11 @@ export function useSidebarWorkspace(
     if (routeKey !== null && (routeTeam !== null || personalEnabled))
       selectSidebarWorkspace(routeTeam);
   }, [routeKey, routeTeam, personalEnabled]);
-  const activeTeam = teams.some((team) => team.id === selected)
-    ? selected
-    : personalEnabled
-      ? null
-      : (teams[0]?.id ?? null);
   return {
-    enabled: !personalEnabled || teams.length > 0,
+    enabled: resolved.enabled,
     activeTeam,
-    projectVisible: (project: Project) =>
-      (personalEnabled && teams.length === 0) ||
-      ((personalEnabled || activeTeam !== null) && projectTeam(project) === activeTeam),
-    threadVisible: (thread: Thread) =>
-      (personalEnabled && teams.length === 0) ||
-      ((personalEnabled || activeTeam !== null) && threadTeam(thread) === activeTeam),
+    projectVisible: resolved.projectVisible,
+    threadVisible: resolved.threadVisible,
     select: (teamId: TeamId | null) => {
       if (teamId !== null || personalEnabled) selectSidebarWorkspace(teamId);
     },

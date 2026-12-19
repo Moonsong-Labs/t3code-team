@@ -485,3 +485,31 @@ export function groupInferredGitHubRepositoriesByOwner(
       a.host.localeCompare(b.host) || a.owner.toLowerCase().localeCompare(b.owner.toLowerCase()),
   );
 }
+
+export function summarizeInferredGitHubRepositoryHosts(
+  ownerGroups: ReadonlyArray<TeamGitHubRepositoryOwnerGroup>,
+): {
+  readonly distinctHosts: ReadonlyArray<string>;
+  readonly hasMultipleHosts: boolean;
+  readonly multiOwnerGroups: ReadonlyArray<TeamGitHubRepositoryOwnerGroup>;
+  readonly hasMultipleOwnersOnSameHost: boolean;
+} {
+  const hostGroups = new Map<string, Array<TeamGitHubRepositoryOwnerGroup>>();
+  for (const group of ownerGroups) {
+    const hostKey = group.host.toLowerCase();
+    const existing = hostGroups.get(hostKey);
+    if (existing) {
+      existing.push(group);
+    } else {
+      hostGroups.set(hostKey, [group]);
+    }
+  }
+  const distinctHosts = [...hostGroups.keys()];
+  const multiOwnerGroups = [...hostGroups.values()].filter((groups) => groups.length > 1).flat();
+  return {
+    distinctHosts,
+    hasMultipleHosts: distinctHosts.length > 1,
+    multiOwnerGroups,
+    hasMultipleOwnersOnSameHost: multiOwnerGroups.length > 0,
+  };
+}

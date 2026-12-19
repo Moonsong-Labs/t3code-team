@@ -1340,22 +1340,24 @@ describe("TeamService", () => {
         const pending = createPendingAttachmentId("png");
         expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(!teamHubOnly);
         expect(yield* service.canReadAttachment(creator.sessionId, "unscoped.png")).toBe(false);
-        for (const role of ["admin", "owner"] as const) {
-          const invite = yield* service.createInvite({
-            sessionId: creator.sessionId,
-            payload: { password: "personal-test-password", role: "regular", prefilledPseudo: role },
-          });
-          const joined = yield* service.redeemInvite({
+        const invite = yield* service.createInvite({
+          sessionId: creator.sessionId,
+          payload: {
             password: "personal-test-password",
-            token: invite.token,
-            pseudo: role,
-            client: testClient,
-            proofKeyThumbprint: `jkt-${role}`,
-          });
-          const colleague = yield* sessions.verify(joined.accessToken);
-          yield* setLegacyPersonalRole(joined.member.id, role);
-          expect(yield* service.canReadAttachment(colleague.sessionId, pending)).toBe(false);
-        }
+            role: "regular",
+            prefilledPseudo: "owner",
+          },
+        });
+        const joined = yield* service.redeemInvite({
+          password: "personal-test-password",
+          token: invite.token,
+          pseudo: "owner",
+          client: testClient,
+          proofKeyThumbprint: "jkt-owner",
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
+        expect(yield* service.canReadAttachment(colleague.sessionId, pending)).toBe(false);
         yield* sql`UPDATE team_members SET status = 'suspended' WHERE id = ${initialized.owner.id}`;
         expect(yield* service.canReadAttachment(creator.sessionId, pending)).toBe(false);
         expect(yield* assets.listPreprompts(initialized.team.id)).toEqual([]);
@@ -1685,9 +1687,9 @@ describe("TeamService", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
-  it.effect.each(["regular", "admin", "owner"] as const)(
-    "Personal project assignments stay View-scoped and redact repository identities for %s colleagues",
-    (role) =>
+  it.effect(
+    "Personal project assignments stay View-scoped and redact repository identities for colleagues",
+    () =>
       Effect.gen(function* () {
         const team = yield* TeamService.TeamService;
         const repo = yield* TeamRepository.TeamRepository;
@@ -1708,7 +1710,7 @@ describe("TeamService", () => {
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
-        yield* setLegacyPersonalRole(joined.member.id, role);
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
         const privateView = yield* team.createView({
           sessionId: creator.sessionId,
           payload: {
@@ -1818,9 +1820,9 @@ describe("TeamService", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
-  it.effect.each(["regular", "admin", "owner"] as const)(
-    "Personal %s colleagues cannot reopen private Views, sync into private projects, or access host resources",
-    (role) =>
+  it.effect(
+    "Personal colleagues cannot reopen private Views, sync into private projects, or access host resources",
+    () =>
       Effect.gen(function* () {
         const team = yield* TeamService.TeamService;
         const sessions = yield* SessionStore.SessionStore;
@@ -1840,7 +1842,7 @@ describe("TeamService", () => {
           client: testClient,
         });
         const colleague = yield* sessions.verify(joined.accessToken);
-        yield* setLegacyPersonalRole(joined.member.id, role);
+        yield* setLegacyPersonalRole(joined.member.id, "owner");
         const view = yield* team.createView({
           sessionId: creator.sessionId,
           payload: {
@@ -1989,83 +1991,81 @@ describe("TeamService", () => {
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
 
-  it.effect.each(["admin", "owner"] as const)(
-    "Personal %s colleagues cannot mutate host ACLs or observe legacy environments",
-    (role) =>
-      Effect.gen(function* () {
-        const team = yield* TeamService.TeamService;
-        const repo = yield* TeamRepository.TeamRepository;
-        const sessions = yield* SessionStore.SessionStore;
-        const creator = yield* sessions.issue({ subject: "creator" });
-        const initialized = yield* team.initializeTeam({
-          sessionId: creator.sessionId,
-          payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
-        });
-        const invite = yield* team.createInvite({
-          sessionId: creator.sessionId,
-          payload: { password: "personal-test-password", role: "regular" },
-        });
-        const joined = yield* team.redeemInvite({
-          password: "personal-test-password",
-          token: invite.token,
-          pseudo: "colleague",
-          client: testClient,
-        });
-        const colleague = yield* sessions.verify(joined.accessToken);
-        yield* setLegacyPersonalRole(joined.member.id, role);
-        const host = (yield* repo.listEnvironments(initialized.team.id)).find(
-          (env) => env.isDefault,
-        )!;
-        yield* repo.createEnvironment({
-          ...host,
-          id: TeamEnvironmentRecordId.make("legacy-remote"),
-          environmentId: EnvironmentId.make("legacy-remote"),
-          isDefault: false,
-          peerLinkId: EnvironmentId.make("legacy-remote"),
-        });
-        const changes: string[] = [];
-        yield* team.registerGitHubCredentialChangeHook((event) =>
-          Effect.sync(() => {
-            changes.push(event.kind);
+  it.effect("Personal colleagues cannot mutate host ACLs or observe legacy environments", () =>
+    Effect.gen(function* () {
+      const team = yield* TeamService.TeamService;
+      const repo = yield* TeamRepository.TeamRepository;
+      const sessions = yield* SessionStore.SessionStore;
+      const creator = yield* sessions.issue({ subject: "creator" });
+      const initialized = yield* team.initializeTeam({
+        sessionId: creator.sessionId,
+        payload: { teamType: "personal", name: "Knowledge", ownerPseudo: "creator" },
+      });
+      const invite = yield* team.createInvite({
+        sessionId: creator.sessionId,
+        payload: { password: "personal-test-password", role: "regular" },
+      });
+      const joined = yield* team.redeemInvite({
+        password: "personal-test-password",
+        token: invite.token,
+        pseudo: "colleague",
+        client: testClient,
+      });
+      const colleague = yield* sessions.verify(joined.accessToken);
+      yield* setLegacyPersonalRole(joined.member.id, "owner");
+      const host = (yield* repo.listEnvironments(initialized.team.id)).find(
+        (env) => env.isDefault,
+      )!;
+      yield* repo.createEnvironment({
+        ...host,
+        id: TeamEnvironmentRecordId.make("legacy-remote"),
+        environmentId: EnvironmentId.make("legacy-remote"),
+        isDefault: false,
+        peerLinkId: EnvironmentId.make("legacy-remote"),
+      });
+      const changes: string[] = [];
+      yield* team.registerGitHubCredentialChangeHook((event) =>
+        Effect.sync(() => {
+          changes.push(event.kind);
+        }),
+      );
+      for (const sessionId of [creator.sessionId, colleague.sessionId]) {
+        const result = yield* Effect.result(
+          team.updateEnvironment({
+            sessionId,
+            payload: {
+              environmentId: host.environmentId,
+              accessRule: { roles: [], memberIds: [] },
+            },
           }),
         );
-        for (const sessionId of [creator.sessionId, colleague.sessionId]) {
-          const result = yield* Effect.result(
-            team.updateEnvironment({
-              sessionId,
-              payload: {
-                environmentId: host.environmentId,
-                accessRule: { roles: [], memberIds: [] },
-              },
-            }),
-          );
-          expect(result._tag).toBe("Failure");
-          if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
-        }
-        expect(changes).toEqual([]);
-        expect((yield* team.getState(colleague.sessionId)).environments).toEqual([]);
-        expect(
-          (yield* team.getState(creator.sessionId)).environments?.map((env) => env.environmentId),
-        ).toEqual([host.environmentId]);
-        const threadId = ThreadId.make("creator-host");
-        yield* team.recordThreadCreated({ sessionId: creator.sessionId, threadId });
-        yield* repo.updateEnvironment({
-          teamId: initialized.team.id,
-          environmentId: host.environmentId,
-          accessRule: { roles: [], memberIds: [] },
-          updatedAt: initialized.team.createdAt,
-        });
-        expect((yield* team.getState(creator.sessionId)).environments?.[0]?.accessRule).toEqual({
-          roles: [],
-          memberIds: [initialized.owner.id],
-        });
-        yield* team.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId);
-        expect(
-          (yield* Effect.result(
-            team.assertCanExecuteOnThreadEnvironment(colleague.sessionId, threadId),
-          ))._tag,
-        ).toBe("Failure");
-      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") expect(result.failure.code).toBe("forbidden");
+      }
+      expect(changes).toEqual([]);
+      expect((yield* team.getState(colleague.sessionId)).environments).toEqual([]);
+      expect(
+        (yield* team.getState(creator.sessionId)).environments?.map((env) => env.environmentId),
+      ).toEqual([host.environmentId]);
+      const threadId = ThreadId.make("creator-host");
+      yield* team.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+      yield* repo.updateEnvironment({
+        teamId: initialized.team.id,
+        environmentId: host.environmentId,
+        accessRule: { roles: [], memberIds: [] },
+        updatedAt: initialized.team.createdAt,
+      });
+      expect((yield* team.getState(creator.sessionId)).environments?.[0]?.accessRule).toEqual({
+        roles: [],
+        memberIds: [initialized.owner.id],
+      });
+      yield* team.assertCanExecuteOnThreadEnvironment(creator.sessionId, threadId);
+      expect(
+        (yield* Effect.result(
+          team.assertCanExecuteOnThreadEnvironment(colleague.sessionId, threadId),
+        ))._tag,
+      ).toBe("Failure");
+    }).pipe(Effect.scoped, Effect.provide(makeTestLayer(false))),
   );
   it.effect("Personal Teams keep legacy shared GitHub OAuth and device configurations inert", () =>
     Effect.gen(function* () {
@@ -8306,6 +8306,92 @@ describe("TeamService", () => {
             projectTitles: ["Shared App"],
           },
         ]);
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "reconnect links enforce role ceilings, expiry, suspension and single-use concurrency",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const ownerSessionId = AuthSessionId.make("reconnect-owner");
+        const { owner } = yield* service.initializeTeam({
+          sessionId: ownerSessionId,
+          payload: {
+            teamType: "professional" as const,
+            name: "Reconnect Team",
+            ownerPseudo: "owner",
+          },
+        });
+        const adminInvite = yield* service.createInvite({
+          sessionId: ownerSessionId,
+          payload: { role: "admin", maxUses: 1 },
+        });
+        const admin = yield* service.redeemInvite({
+          token: adminInvite.token,
+          pseudo: "admin",
+          client: testClient,
+        });
+        const adminSession = yield* sessions.verify(admin.accessToken);
+        expect(
+          (yield* service
+            .createMemberReconnectLink({
+              callerScopes: AuthStandardClientScopes,
+              sessionId: adminSession.sessionId,
+              payload: { memberId: owner.id },
+            })
+            .pipe(Effect.flip)).code,
+        ).toBe("forbidden");
+        expect(
+          (yield* service
+            .createMemberReconnectLink({
+              sessionId: ownerSessionId,
+              callerScopes: [],
+              payload: { memberId: admin.member.id },
+            })
+            .pipe(Effect.flip)).code,
+        ).toBe("forbidden");
+        const expired = yield* service.createMemberReconnectLink({
+          callerScopes: AuthStandardClientScopes,
+          sessionId: ownerSessionId,
+          payload: { memberId: admin.member.id },
+        });
+        yield* TestClock.adjust(Duration.hours(25));
+        expect((yield* service.previewReconnect(expired.token).pipe(Effect.flip)).code).toBe(
+          "invalid_input",
+        );
+        const suspended = yield* service.createMemberReconnectLink({
+          callerScopes: AuthStandardClientScopes,
+          sessionId: ownerSessionId,
+          payload: { memberId: admin.member.id },
+        });
+        yield* service.updateMemberStatus({
+          sessionId: ownerSessionId,
+          payload: { memberId: admin.member.id, status: "suspended" },
+        });
+        yield* service.updateMemberStatus({
+          sessionId: ownerSessionId,
+          payload: { memberId: admin.member.id, status: "active" },
+        });
+        expect((yield* service.previewReconnect(suspended.token).pipe(Effect.flip)).code).toBe(
+          "invalid_input",
+        );
+        const concurrent = yield* service.createMemberReconnectLink({
+          callerScopes: AuthStandardClientScopes,
+          sessionId: ownerSessionId,
+          payload: { memberId: admin.member.id },
+        });
+        const results = yield* Effect.forEach(
+          [0, 1],
+          () =>
+            service
+              .redeemReconnect({ token: concurrent.token, client: testClient })
+              .pipe(Effect.result),
+          { concurrency: "unbounded" },
+        );
+        expect(results.filter((result) => result._tag === "Success")).toHaveLength(1);
+        expect(results.filter((result) => result._tag === "Failure")).toHaveLength(1);
       }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
   );
 });

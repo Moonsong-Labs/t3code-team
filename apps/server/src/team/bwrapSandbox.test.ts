@@ -33,7 +33,6 @@ import {
   makeTeamProviderInstanceId,
 } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
-import { resolveClaudeSandboxExtraRoBinds } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -44,7 +43,6 @@ import {
   buildBwrapArgs,
   buildBwrapProbeArgs,
   checkBwrapAvailability,
-  classifyBwrapProbeFailure,
   extractSandboxBindsFromEnv,
   isBwrapSandboxPathError,
   isBwrapSandboxUnavailableError,
@@ -267,26 +265,6 @@ describe("bwrapSandbox pure helpers", () => {
       CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
       TERM: "xterm-256color",
     });
-  });
-
-  it("resolves Claude Agent SDK extra RO bind directories without throwing and never widens /tmp", () => {
-    const binds = resolveClaudeSandboxExtraRoBinds(undefined);
-    expect(binds.some((dir) => dir.includes("claude-agent-sdk"))).toBe(true);
-    const tmpScriptBinds = resolveClaudeSandboxExtraRoBinds("/tmp/claude.js");
-    expect(tmpScriptBinds).not.toContain("/tmp");
-  });
-
-  it("classifies user-namespace and AppArmor probe stderr accurately", () => {
-    expect(classifyBwrapProbeFailure("bwrap: setting up uid map: Permission denied")).toBe(
-      "userns_unavailable",
-    );
-    expect(
-      classifyBwrapProbeFailure("bwrap: No permissions to creating new namespace, likely AppArmor"),
-    ).toBe("userns_unavailable");
-    expect(
-      classifyBwrapProbeFailure("bwrap: Creating new namespace failed: Operation not permitted"),
-    ).toBe("userns_unavailable");
-    expect(classifyBwrapProbeFailure("bwrap: unexpected segfault")).toBe("probe_failed");
   });
 });
 

@@ -547,8 +547,9 @@ const teamThreadWorkspacePermissionsAtom = Atom.family((threadKey: string) =>
 export function readTeamThreadWorkspacePermissions(
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
 ): TeamThreadWorkspacePermissions {
-  return appAtomRegistry.get(teamThreadWorkspacePermissionsAtom(`${environmentId}\0${threadId}`));
+  return registry.get(teamThreadWorkspacePermissionsAtom(`${environmentId}\0${threadId}`));
 }
 
 export function useTeamThreadWorkspacePermissions(
@@ -810,26 +811,29 @@ export function useTeamThreadContext(input: {
   return resolveThreadTeamContext({ ...input, teamStates });
 }
 
-export function readTeamThreadNotesForSend(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly project:
-    | {
-        readonly id: ProjectId;
-        readonly environmentId: EnvironmentId;
-        readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
-      }
-    | null
-    | undefined;
-  readonly connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
-}): {
+export function readTeamThreadNotesForSend(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly project:
+      | {
+          readonly id: ProjectId;
+          readonly environmentId: EnvironmentId;
+          readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+        }
+      | null
+      | undefined;
+    readonly connectedEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  },
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+): {
   readonly teamEnvironmentId: EnvironmentId | null;
   readonly isViewingOnLocalExecutionEnvironment: boolean;
   readonly envAccess: TeamThreadEnvironmentAccess;
   readonly pendingNotes: ReadonlyArray<TeamThreadNote>;
   readonly acceptedNotes: ReadonlyArray<TeamThreadNote>;
 } {
-  const direct = readTeamEnvironmentStateFromRegistry(appAtomRegistry, input.environmentId);
+  const direct = readTeamEnvironmentStateFromRegistry(registry, input.environmentId);
   if (
     direct !== null &&
     direct.team !== null &&
@@ -853,7 +857,7 @@ export function readTeamThreadNotesForSend(input: {
   if (input.project) {
     const teamStates = new Map<EnvironmentId, TeamEnvironmentState>();
     for (const envId of input.connectedEnvironmentIds) {
-      const state = readTeamEnvironmentStateFromRegistry(appAtomRegistry, envId);
+      const state = readTeamEnvironmentStateFromRegistry(registry, envId);
       if (state !== null && state.team !== null) {
         teamStates.set(envId, state);
       }

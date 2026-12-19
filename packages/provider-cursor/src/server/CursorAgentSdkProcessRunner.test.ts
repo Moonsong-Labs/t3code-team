@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, ProcessSandbox } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,6 +32,22 @@ rl.on("line", (line) => {
   if (!line.trim()) return;
   const req = JSON.parse(line);
   if (req.type === "open") {
+    if (mode === "echo-env") {
+      send({
+        type: "response",
+        id: req.id,
+        ok: true,
+        result: {
+          agentId: JSON.stringify({
+            gh: process.env.GH_TOKEN ?? null,
+            github: process.env.GITHUB_TOKEN ?? null,
+            host: process.env.GH_HOST ?? null,
+            broker: process.env.T3_TEAM_GH_BROKER_TOKEN ?? null,
+          }),
+        },
+      });
+      return;
+    }
     if (mode === "config-error") {
       send({
         type: "response",
@@ -593,6 +609,69 @@ describe("CursorAgentSdkProcessRunner", () => {
               outputPath: undefined,
             },
           ]);
+          yield* session.close;
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live(
+    "refuses ProcessSandbox on the shared worker and strips ambient GitHub env under team overrides",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let launchCount = 0;
+          const sandboxedRunner =
+            yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+              resolveLaunch: Effect.sync(() => {
+                launchCount += 1;
+                return { command: process.execPath, args: [] };
+              }),
+              protocolLoggerFor: () => undefined,
+            }).pipe(
+              Effect.provideService(ProcessSandbox, {
+                enabled: true,
+                wrap: ({ command, args }) => Effect.succeed({ command, args }),
+              }),
+            );
+          const sandboxError = yield* Effect.flip(sandboxedRunner.open(openInput));
+          assert.include(
+            CursorAgentSdk.cursorSdkFailureMessage(sandboxError),
+            "--team-bwrap-sandbox",
+          );
+          assert.equal(launchCount, 0);
+
+          const scriptPath = yield* writeFakeWorker;
+          const executable = yield* HostProcess.ExecutablePath;
+          const teamRunner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+            resolveLaunch: Effect.succeed({
+              command: executable,
+              args: [scriptPath],
+              env: {
+                FAKE_WORKER_MODE: "echo-env",
+                GH_TOKEN: "launch-leaked-gh",
+                GH_HOST: "launch.ghe.local",
+              },
+            }),
+            protocolLoggerFor: () => undefined,
+          }).pipe(
+            Effect.provideService(HostProcess.Environment, {
+              ...process.env,
+              GITHUB_TOKEN: "host-leaked-github",
+            }),
+          );
+          const session = yield* teamRunner.open({
+            ...openInput,
+            sessionEnvironmentOverride: {
+              T3_TEAM_GH_SANITIZE: "1",
+              T3_TEAM_GH_BROKER_TOKEN: "t3ghs_cursor_broker",
+            },
+          });
+          assert.deepEqual(JSON.parse(session.agentId), {
+            gh: null,
+            github: null,
+            host: null,
+            broker: "t3ghs_cursor_broker",
+          });
           yield* session.close;
         }),
       ).pipe(Effect.provide(NodeServices.layer)),

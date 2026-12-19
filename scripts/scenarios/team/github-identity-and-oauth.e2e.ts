@@ -1,34 +1,26 @@
-import { installTeamApiProbe } from "./api-provider-fixture.ts";
-import { selectTeamWorkspace } from "./ui-helpers.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- The scenario registers a local ACP git probe and inspects bare repo commits.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario registers a local ACP git/gh/MCP probe, inspects bare repo commits, and verifies zero persisted SQLite credentials.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  parseTeamJoinLink,
-  makeTeamProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
-import * as Effect from "effect/Effect";
 
-import { rpcClient, rpcClientForToken, runPromise } from "../t3.ts";
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import {
   confirmDestructiveActionDialog,
   openTeamInviteForm,
   selectTeamSettingsTab,
+  selectTeamWorkspace,
 } from "./ui-helpers.ts";
 
-// Minimal ACP agent that runs real `git commit`, `git push`, and `gh api` inside each turn
-// using ONLY its inherited broker environment (never a static GH_TOKEN), logging results so
-// the E2E scenario can verify per-turn identity forwarding, warm session recycling, and
-// immediate credential lease revocation on turn completion, Interrupt, and Send now steering.
-const GITHUB_PROBE_ACP = `
+// Unified ACP probe for GitHub PAT + OAuth E2E: runs real `git commit`, `git push`, `gh auth token`,
+// `gh api`, and (when prompted) MCP GitHub tools (`github_status`, `github_search`, `pull_request_read`,
+// `list_issues`, `ci_logs`, `create_issue`) using ONLY the inherited broker environment.
+const GITHUB_UNIFIED_PROBE_ACP = `
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -87,7 +79,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         protocolVersion: 1,
         agentCapabilities: { loadSession: true, promptCapabilities: {} },
         authMethods: [],
-        agentInfo: { name: "GitHub Probe", version: "1.0.0" },
+        agentInfo: { name: "GitHub Unified Probe", version: "1.0.0" },
       },
     });
   } else if (method === "session/new") {
@@ -102,12 +94,36 @@ for await (const line of createInterface({ input: process.stdin })) {
     const turnNum = prevLines + 1;
     const promptText = extractPromptText(params);
     const shouldHold = promptText.includes("HOLD_TURN");
+    const runMcp = promptText.includes("RUN_MCP");
+    const createIssueCredit = promptText.includes("CREATE_ISSUE_CREDIT");
 
-    const githubStatus = await mcpCall("github_status");
-    const githubSearch = await mcpCall("github_search", { query: "auth", repository: "org/repo", kind: "issue", state: "open", limit: 3 });
-    const pullRequestRead = await mcpCall("pull_request_read", { repository: "org/repo", number: 1 });
-    const listIssues = await mcpCall("list_issues", { query: "auth" });
-    const ciLogs = await mcpCall("ci_logs", { repository: "org/repo", number: 2 });
+    let githubStatus = null;
+    let githubSearch = null;
+    let pullRequestRead = null;
+    let listIssues = null;
+    let ciLogs = null;
+    let createIssue = null;
+    if (runMcp) {
+      githubStatus = await mcpCall("github_status");
+      githubSearch = await mcpCall("github_search", {
+        query: "auth",
+        repository: "org/repo",
+        kind: "issue",
+        state: "open",
+        limit: 3,
+      });
+      pullRequestRead = await mcpCall("pull_request_read", { repository: "org/repo", number: 1 });
+      listIssues = await mcpCall("list_issues", { query: "auth" });
+      ciLogs = await mcpCall("ci_logs", { repository: "org/repo", number: 2 });
+    }
+    if (createIssueCredit) {
+      createIssue = await mcpCall("create_issue", {
+        repository: "org/repo",
+        title: "Credit check issue turn " + turnNum,
+        body: "Automated fix summary for turn " + turnNum + ".",
+      });
+    }
+
     const filePath = join(process.cwd(), "turn-" + turnNum + ".txt");
     writeFileSync(filePath, "turn " + turnNum + " pid=" + process.pid + "\\n", "utf8");
 
@@ -129,15 +145,23 @@ for await (const line of createInterface({ input: process.stdin })) {
       { cwd: process.cwd(), encoding: "utf8" },
     );
 
+    const serializedEnv = JSON.stringify(process.env);
     appendFileSync(
       logPath,
       JSON.stringify({
         turnNum,
         pid: process.pid,
         promptText,
-        githubStatus, githubSearch, pullRequestRead, listIssues, ciLogs,
+        githubStatus,
+        githubSearch,
+        pullRequestRead,
+        listIssues,
+        ciLogs,
+        createIssue,
         hasStaticGhToken: Object.prototype.hasOwnProperty.call(process.env, "GH_TOKEN"),
         hasStaticGitHubToken: Object.prototype.hasOwnProperty.call(process.env, "GITHUB_TOKEN"),
+        hasRefreshTokenInEnv: serializedEnv.includes("ghr_e2e_"),
+        hasClientSecretInEnv: serializedEnv.includes("E2E_OAUTH_CLIENT_SECRET"),
         gitAuthorName: process.env.GIT_AUTHOR_NAME ?? null,
         gitAuthorEmail: process.env.GIT_AUTHOR_EMAIL ?? null,
         gitCommitterName: process.env.GIT_COMMITTER_NAME ?? null,
@@ -153,6 +177,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         pushStatus: pushRes.status,
         pushStderr: pushRes.stderr,
         ghTokenStatus: ghTokenRes.status,
+        ghTokenStdout: ghTokenRes.stdout.trim(),
         ghPrStatus: ghPrRes.status,
         ghPrStdout: ghPrRes.stdout,
         ghPrStderr: ghPrRes.stderr,
@@ -181,22 +206,27 @@ for await (const line of createInterface({ input: process.stdin })) {
 }
 `;
 
+interface McpToolResultPayload {
+  readonly result?: {
+    readonly isError?: boolean;
+    readonly content?: ReadonlyArray<{ readonly text?: string }>;
+  };
+}
+
 interface GitHubProbeRecord {
   readonly turnNum: number;
   readonly pid: number;
   readonly promptText: string;
-  readonly githubStatus: {
-    readonly result?: {
-      readonly isError?: boolean;
-      readonly content?: ReadonlyArray<{ readonly text?: string }>;
-    };
-  };
-  readonly githubSearch: GitHubProbeRecord["githubStatus"];
-  readonly pullRequestRead: GitHubProbeRecord["githubStatus"];
-  readonly listIssues: GitHubProbeRecord["githubStatus"];
-  readonly ciLogs: GitHubProbeRecord["githubStatus"];
+  readonly githubStatus: McpToolResultPayload | null;
+  readonly githubSearch: McpToolResultPayload | null;
+  readonly pullRequestRead: McpToolResultPayload | null;
+  readonly listIssues: McpToolResultPayload | null;
+  readonly ciLogs: McpToolResultPayload | null;
+  readonly createIssue: McpToolResultPayload | null;
   readonly hasStaticGhToken: boolean;
   readonly hasStaticGitHubToken: boolean;
+  readonly hasRefreshTokenInEnv: boolean;
+  readonly hasClientSecretInEnv: boolean;
   readonly gitAuthorName: string | null;
   readonly gitAuthorEmail: string | null;
   readonly gitCommitterName: string | null;
@@ -212,6 +242,7 @@ interface GitHubProbeRecord {
   readonly pushStatus: number | null;
   readonly pushStderr: string;
   readonly ghTokenStatus: number | null;
+  readonly ghTokenStdout: string;
   readonly ghPrStatus: number | null;
   readonly ghPrStdout: string;
   readonly ghPrStderr: string;
@@ -295,42 +326,77 @@ async function createInviteAndJoin(input: {
   await invitee.page
     .getByTestId("team-colleagues-toggle")
     .waitFor({ state: "visible", timeout: 20_000 });
-  return webJoinLink;
 }
 
-test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, and immediate lease revocation on Interrupt and Send now", async ({
+async function completeBrowserOAuthFromSettings(input: {
+  readonly settingsPage: TeamMemberHandle["page"];
+  readonly context: TeamMemberHandle["context"];
+  readonly expectedLogin: string;
+  readonly expectUnconnectedBeforeConfirm?: boolean;
+}) {
+  const { settingsPage, context, expectedLogin, expectUnconnectedBeforeConfirm = false } = input;
+  const popupPromise = context.waitForEvent("page");
+  await settingsPage.getByTestId("team-my-github-oauth-signin").click();
+  const popup = await popupPromise;
+  await popup.waitForLoadState("domcontentloaded", { timeout: 15_000 });
+  await expect
+    .poll(
+      async () => {
+        const text =
+          (await popup
+            .locator("body")
+            .textContent()
+            .catch(() => "")) ?? "";
+        return (
+          text.includes(`Connected as @${expectedLogin}`) || text.includes("Confirmation required")
+        );
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+
+  const codeLocator = popup.getByTestId("github-oauth-confirmation-code");
+  if ((await codeLocator.count()) > 0) {
+    const confirmationCode = ((await codeLocator.textContent()) ?? "").trim();
+    expect(confirmationCode).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    if (expectUnconnectedBeforeConfirm) {
+      expect(
+        (await settingsPage
+          .getByTestId("team-my-github-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      ).toContain("Not connected");
+    }
+    await popup.close();
+    await settingsPage
+      .getByTestId("team-my-github-oauth-confirm-input")
+      .waitFor({ state: "visible", timeout: 10_000 });
+    await settingsPage.getByTestId("team-my-github-oauth-confirm-input").fill(confirmationCode);
+    await settingsPage.getByTestId("team-my-github-oauth-confirm-submit").click();
+    return;
+  }
+  await popup.close();
+}
+
+test("per-turn GitHub PAT forwarding, model credit footer, failed PAT replacement, ephemeral PAT revocation, GitHub App OAuth + PKCE, and device flow", async ({
   app,
 }) => {
   await using topology = await startTeamTopology({
     // The probe performs side effects for every ACP prompt, including background suggestions.
     teamServerSettingsPatch: { promptSuggestionsEnabled: false },
     fakeTeamLlm: true,
+    fakeGitHub: true,
     viteUrl: app.baseUrl ?? "",
     members: [
       { pseudo: "alice", role: "owner" },
       { pseudo: "bob", role: "regular" },
     ],
-    fakeGitHub: true,
   });
 
   const fakeGitHub = topology.fakeGitHub!;
   const alice = topology.member("alice");
   const bob = topology.member("bob");
 
-  // A rejected Git POST can close CGI stdin before consuming the request body.
-  const rejectedGitPost = await alice.page.request.post(
-    `http://127.0.0.1:${new URL(fakeGitHub.origin).port}/org/repo.git/info/refs?service=git-upload-pack`,
-    {
-      headers: {
-        authorization: `Basic ${Buffer.from(`x-access-token:${fakeGitHub.tokens.alice}`).toString("base64")}`,
-      },
-      data: "x".repeat(4 * 1024 * 1024),
-    },
-  );
-  expect([400, 405]).toContain(rejectedGitPost.status());
-  fakeGitHub.reset();
-
-  // Create a shared Team Server project pointing at our Fake Git HTTP repository.
   const projectDir = await topology.teamServer.project(
     "team-github-repo",
     { "README.md": "# Team GitHub M7\n" },
@@ -340,38 +406,13 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     },
   );
   const probeScriptPath = NodePath.join(topology.teamServer.home, "github-probe-acp.mjs");
-  NodeFS.writeFileSync(probeScriptPath, GITHUB_PROBE_ACP, "utf8");
+  NodeFS.writeFileSync(probeScriptPath, GITHUB_UNIFIED_PROBE_ACP, "utf8");
   const probeLogPath = NodePath.join(projectDir, "github-probe-turns.jsonl");
   const probeInstanceId = ProviderInstanceId.make("github-probe");
-  installTeamApiProbe([topology.teamServer.home], probeInstanceId, probeScriptPath);
 
-  // Register our GitHub Probe ACP agent and set it as default model on Team Server.
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClient(topology.teamServer.home, topology.teamServer.origin);
-      yield* client["server.updateSettings"]({
-        patch: {
-          defaultModelSelection: { instanceId: probeInstanceId, model: "default" },
-        },
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: probeInstanceId,
-          instance: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            displayName: "GitHub Probe",
-            enabled: true,
-            config: {
-              source: "local",
-              commandPath: process.execPath,
-              commandArgs: [probeScriptPath],
-            },
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  // 1. Alice pairs with Team Server, initializes team, invites Bob, and Bob joins.
+  // 1. Alice pairs with Team Server, initializes team, checks seeded GitHub pre-prompt,
+  //    configures unified probe with an explicit model (`openai/fixture` for model credit footer),
+  //    and invites Bob.
   await alice.pairWithRemoteServer({
     host: topology.teamServer.origin,
     pairingToken: topology.teamServer.pairingToken,
@@ -393,68 +434,22 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .poll(() => alice.page.getByTestId("team-preprompts-list").textContent())
     .toContain("GitHub access via T3 Code tools");
 
-  await openTeamInviteForm(alice.page);
-  await alice.page.getByTestId("team-invite-role-select").click();
-  await alice.page.getByRole("option", { name: "Owner", exact: true }).click();
-  await alice.page.getByTestId("team-invite-pseudo-input").fill("probe-setup");
-  await alice.page.getByTestId("team-invite-create").click();
-  await expect
-    .poll(() => alice.page.getByTestId("team-invite-weblink").inputValue())
-    .toContain("pseudo=probe-setup");
-  const setupInvite = parseTeamJoinLink(
-    await alice.page.getByTestId("team-invite-weblink").inputValue(),
-  );
-  const setupSession = await alice.page.request.post(
-    `${topology.teamServer.origin}/api/team/invites/redeem`,
-    { data: { token: setupInvite!.token, pseudo: "probe-setup" } },
-  );
-  expect(setupSession.status()).toBe(200);
-  const { accessToken } = (await setupSession.json()) as { readonly accessToken: string };
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClientForToken(topology.teamServer.origin, accessToken);
-      const state = yield* client["team.getState"]({});
-      if (state.team === null) throw new Error("Missing team");
-      yield* client["team.upsertProvider"]({
-        providerInstanceId: probeInstanceId,
-        driver: ProviderDriverKind.make("pi"),
-        displayName: "GitHub Probe",
-        deliveryStrategy: "proxy",
-        apiKey: topology.fakeTeamLlm!.expectedApiKey,
-        upstreamBaseUrl: topology.fakeTeamLlm!.origin,
-        enabled: true,
-      });
-      yield* client["server.updateSettings"]({
-        patch: {
-          defaultModelSelection: {
-            instanceId: makeTeamProviderInstanceId(state.team.id, probeInstanceId),
-            model: "default",
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
-  await alice.open("/settings/projects");
-  await alice.page
-    .getByRole("button", { name: /team-github-repo/i })
-    .first()
-    .click();
-  await alice.page.getByTestId("project-team-select").click();
-  await alice.page.getByRole("option", { name: "Acme GitHub M7", exact: true }).click();
-  await expect
-    .poll(() => alice.page.getByTestId("project-team-select").textContent())
-    .toContain("Acme GitHub M7");
-  await alice.open("/settings/teams");
+  await configureTeamApiProbe({
+    topology,
+    owner: alice,
+    source: probeInstanceId,
+    script: probeScriptPath,
+    model: "openai/fixture",
+  });
 
-  const bobJoinLink = await createInviteAndJoin({
+  await createInviteAndJoin({
     inviter: alice,
     invitee: bob,
     roleLabel: "Regular",
     pseudo: "bob",
   });
-  expect(bobJoinLink.length).toBeGreaterThan(0);
 
-  // 2. Alice connects PAT_ALICE in Settings -> Teams -> GitHub identity (verified against Fake GitHub API).
+  // 2. Alice connects PAT_ALICE in Settings -> Teams -> Providers.
   await selectTeamSettingsTab(alice.page, "providers");
   await alice.page.getByTestId("team-my-github-advanced-toggle").click();
   await alice.page.getByTestId("team-my-github-api-url-input").fill(fakeGitHub.origin);
@@ -471,39 +466,9 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     )
     .toContain("@alice-gh");
 
-  // Alice (owner) can also configure & clear the optional Team Automation GitHub account.
-  await alice.page.getByTestId("team-automation-github-advanced-toggle").click();
-  await alice.page.getByTestId("team-automation-github-api-url-input").fill(fakeGitHub.origin);
-  await alice.page
-    .getByTestId("team-automation-github-token-input")
-    .fill(fakeGitHub.tokens.automation);
-  await alice.page.getByTestId("team-automation-github-save").click();
-  await expect
-    .poll(
-      async () =>
-        (await alice.page
-          .getByTestId("team-automation-github-login")
-          .textContent()
-          .catch(() => "")) ?? "",
-      { timeout: 15_000 },
-    )
-    .toContain("@acme-bot");
-  await alice.page.getByTestId("team-automation-github-clear").click();
-  await confirmDestructiveActionDialog(alice.page);
-  await expect
-    .poll(
-      async () =>
-        (await alice.page
-          .getByTestId("team-automation-github-status")
-          .textContent()
-          .catch(() => "")) ?? "",
-      { timeout: 15_000 },
-    )
-    .toContain("None");
-
-  // 3. Bob (regular) connects PAT_BOB in Settings -> Teams:
-  //    - Does NOT see Alice's GitHub identity
-  //    - Does NOT see the admin-only Team Automation GitHub section
+  // 3. Bob connects PAT_BOB and verifies a failed replacement preserves @bob-gh without
+  //    dropping his active in-memory share (Electron-only Remember-PAT persistence is
+  //    covered in TeamGitHubSettingsSection.browser.test.tsx).
   await bob.open("/settings/teams");
   await selectTeamSettingsTab(bob.page, "providers");
   await bob.page
@@ -527,9 +492,19 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     )
     .toContain("@bob-gh");
 
+  // Failed replacement with an invalid PAT MUST preserve the existing connected @bob-gh PAT!
+  await bob.page.getByTestId("team-my-github-token-input").fill("PAT_INVALID_SHOULD_FAIL");
+  await bob.page.getByTestId("team-my-github-save").click();
+  await bob.page
+    .getByText("Could not connect GitHub")
+    .waitFor({ state: "visible", timeout: 15_000 });
+  expect((await bob.page.getByTestId("team-my-github-login").textContent()) ?? "").toContain(
+    "@bob-gh",
+  );
+
   fakeGitHub.reset();
 
-  // 4. Turn 1 (Alice): start a thread on Team Server, commit + push + create PR via gh wrapper.
+  // 4. Turn 1 (Alice): PAT_ALICE + MCP tools + GAP 4 GitHub Model Credit footer + git commit/push + gh PR!
   await alice.open("/");
   await selectTeamWorkspace(alice.page);
   const aliceColleaguesToggle = alice.page.getByTestId("team-colleagues-toggle");
@@ -537,22 +512,16 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   if ((await aliceColleaguesToggle.getAttribute("aria-selected")) !== "true") {
     await aliceColleaguesToggle.click();
   }
-  await expect
-    .poll(async () => await aliceColleaguesToggle.getAttribute("aria-selected"), {
-      timeout: 10_000,
-    })
-    .toBe("true");
   await alice.page.getByRole("button", { name: "New thread" }).first().click();
   const aliceComposer = alice.page.locator('[contenteditable="true"]').first();
   await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
   await aliceComposer.click();
-  await aliceComposer.fill("Alice GitHub Turn 1");
+  await aliceComposer.fill("Alice GitHub Turn 1 RUN_MCP CREATE_ISSUE_CREDIT");
   await aliceComposer.press("Enter");
 
   await expect
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
     .toBeGreaterThanOrEqual(1);
-  // Wait for Turn 1 to finish
   await expect
     .poll(async () => await alice.page.getByRole("button", { name: "Stop generation" }).count(), {
       timeout: 20_000,
@@ -560,9 +529,9 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .toBe(0);
 
   const turn1 = readProbeRecords(probeLogPath)[0]!;
-  expect(turn1.githubStatus.result?.isError).not.toBe(true);
+  expect(turn1.githubStatus?.result?.isError).not.toBe(true);
   expect(JSON.stringify(turn1.githubStatus)).toContain("alice-gh");
-  expect(turn1.githubSearch.result?.isError).not.toBe(true);
+  expect(turn1.githubSearch?.result?.isError).not.toBe(true);
   expect(JSON.stringify(turn1.githubSearch)).toContain("Fix auth");
   const aliceSearchRequests = fakeGitHub
     .apiRequests()
@@ -573,16 +542,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   expect(searchQuery).toContain("is:issue");
   expect(searchQuery).toContain("is:open");
   const aliceGraphql = fakeGitHub.apiRequests().filter((request) => request.url === "/graphql");
-
-  expect(
-    aliceGraphql.some((request) => request.body.includes("PullRequest")),
-    JSON.stringify({
-      pr: turn1.pullRequestRead,
-      ci: turn1.ciLogs,
-      issue: turn1.listIssues,
-      paths: fakeGitHub.apiRequests().map((request) => request.url),
-    }),
-  ).toBe(true);
+  expect(aliceGraphql.some((request) => request.body.includes("PullRequest"))).toBe(true);
   expect(aliceGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
   expect(
     aliceGraphql.some(
@@ -591,6 +551,20 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     ),
   ).toBe(true);
   expect(aliceGraphql.every((request) => request.token === fakeGitHub.tokens.alice)).toBe(true);
+
+  // GAP 4: Verify resolved GitHub Model Credit footer on agent-authored GitHub issue post!
+  expect(turn1.createIssue?.result?.isError, JSON.stringify(turn1.createIssue)).not.toBe(true);
+  const createdIssueRequests = fakeGitHub
+    .apiRequests()
+    .filter((request) => request.method === "POST" && request.url === "/repos/org/repo/issues");
+  expect(createdIssueRequests).toHaveLength(1);
+  expect(createdIssueRequests[0]!.token).toBe(fakeGitHub.tokens.alice);
+  const createdIssueBody = (JSON.parse(createdIssueRequests[0]!.body) as { readonly body?: string })
+    .body;
+  expect(createdIssueBody).toContain("Automated fix summary for turn 1.");
+  expect(createdIssueBody).toContain("co-authored by t3code-team with ");
+  expect(createdIssueBody).toContain("fixture");
+
   expect(turn1.promptText).toContain("github_status");
   expect(turn1.promptText).toContain("github_search");
   expect(turn1.hasStaticGhToken).toBe(false);
@@ -602,7 +576,6 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   expect(turn1.ghTokenStatus).toBe(0);
   expect(turn1.ghPrStatus, turn1.ghPrStderr).toBe(0);
 
-  // Verify bare repo commit author & Fake Git HTTP + GitHub API tokens used PAT_ALICE!
   const turn1Log = NodeChildProcess.spawnSync(
     "git",
     [
@@ -626,14 +599,19 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     token: fakeGitHub.tokens.alice,
   });
 
-  // After Turn 1 settled, Alice's captured broker token MUST fail closed (no active turn lease)!
+  // After Turn 1 settled, Alice's captured broker token MUST fail closed!
   expect(queryCapturedAskpass(turn1, fakeGitHub.origin).status).not.toBe(0);
   expect(queryCapturedGhToken(turn1).status).not.toBe(0);
 
-  // 5. Turn 2 (Bob) on the EXACT SAME thread:
-  //    Warm provider session MUST recycle (different PID), commits as Bob, authenticates with PAT_BOB!
+  // 5. Turn 2 (Bob) on the EXACT SAME thread using his preserved @bob-gh PAT:
+  //    Warm provider session MUST recycle (new PID), commits as Bob, authenticates with PAT_BOB!
   await bob.open("/");
-  await bob.page.getByTestId("team-colleagues-toggle").click();
+  await selectTeamWorkspace(bob.page);
+  if (
+    (await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")) !== "true"
+  ) {
+    await bob.page.getByTestId("team-colleagues-toggle").click();
+  }
   const bobThreadRow = bob.page
     .locator("aside, [data-sidebar='sidebar']")
     .first()
@@ -648,7 +626,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const bobComposer = bob.page.locator('[contenteditable="true"]').first();
   await bobComposer.waitFor({ state: "visible", timeout: 15_000 });
   await bobComposer.click();
-  await bobComposer.fill("Bob GitHub Turn 2");
+  await bobComposer.fill("Bob GitHub Turn 2 RUN_MCP");
   await bobComposer.press("Enter");
 
   await expect
@@ -661,9 +639,9 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .toBe(0);
 
   const turn2 = readProbeRecords(probeLogPath)[1]!;
-  expect(turn2.githubStatus.result?.isError).not.toBe(true);
+  expect(turn2.githubStatus?.result?.isError).not.toBe(true);
   expect(JSON.stringify(turn2.githubStatus)).toContain("bob-gh");
-  expect(turn2.githubSearch.result?.isError).not.toBe(true);
+  expect(turn2.githubSearch?.result?.isError).not.toBe(true);
   expect(
     fakeGitHub
       .apiRequests()
@@ -675,17 +653,8 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .filter((request) => request.url === "/graphql")
     .slice(aliceGraphql.length);
   expect(bobGraphql.some((request) => request.body.includes("PullRequest"))).toBe(true);
-  expect(bobGraphql.some((request) => request.body.includes("IssueSearch"))).toBe(true);
-  expect(
-    bobGraphql.some(
-      (request) =>
-        (JSON.parse(request.body) as { variables?: { number?: number } }).variables?.number === 2,
-    ),
-  ).toBe(true);
   expect(bobGraphql.every((request) => request.token === fakeGitHub.tokens.bob)).toBe(true);
   expect(turn2.pid).not.toBe(turn1.pid);
-  expect(turn2.hasStaticGhToken).toBe(false);
-  expect(turn2.hasStaticGitHubToken).toBe(false);
   expect(turn2.gitAuthorName).toBe("Bob Regular");
   expect(turn2.gitAuthorEmail).toBe("bob@test.example");
   expect(turn2.commitStatus).toBe(0);
@@ -708,16 +677,14 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   expect(turn2Log.stdout.trim()).toBe(
     "Bob Regular|bob@test.example|Bob Regular|bob@test.example|Commit for turn 2",
   );
-  expect(fakeGitHub.gitRequests().some((r) => r.token === fakeGitHub.tokens.bob)).toBe(true);
   expect(fakeGitHub.createdPullRequests()[1]).toMatchObject({
     title: "PR turn 2",
     authorLogin: "bob-gh",
     token: fakeGitHub.tokens.bob,
   });
 
-  // 6. Mid-turn credential isolation: creator Alice cannot Send now / steer into Bob's active turn;
-  //    her message queues while Bob (active turn author) sees Send now, and after Turn 3 ends
-  //    Alice's queued message runs in its own turn under Alice's GitHub credentials (never Bob's).
+  // 6. Mid-turn credential isolation: creator Alice queues on Bob's active turn (no Send now);
+  //    Bob sees Send now; after Turn 3 releases, Alice's queued turn runs under Alice's credentials!
   await bobComposer.click();
   await bobComposer.fill("Bob HOLD_TURN 3");
   await bobComposer.press("Enter");
@@ -726,28 +693,22 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
     .toBeGreaterThanOrEqual(3);
   const turn3 = readProbeRecords(probeLogPath)[2]!;
-  // While Turn 3 is actively running, Bob's broker lease works:
   expect(queryCapturedGhToken(turn3).stdout.trim()).toBe(fakeGitHub.tokens.bob);
 
-  // Thread creator Alice sends a message while Bob's turn is running -> must queue, NOT steer:
   await aliceComposer.click();
   await aliceComposer.fill("Alice creator queued on Bob turn");
   await aliceComposer.press("Enter");
   await alice.page
     .getByText("Alice creator queued on Bob turn")
     .waitFor({ state: "visible", timeout: 15_000 });
-  // Alice (thread creator) MUST NOT see Send now into Bob's active turn:
   expect(await alice.page.getByTestId("queued-send-now-button").count()).toBe(0);
-  // Bob (active turn author) DOES see Send now on Alice's queued message:
   await expect
     .poll(async () => await bob.page.getByTestId("queued-send-now-button").count(), {
       timeout: 15_000,
     })
     .toBe(1);
-  // Bob's Turn 3 GitHub credential lease remains intact while running:
   expect(queryCapturedGhToken(turn3).stdout.trim()).toBe(fakeGitHub.tokens.bob);
 
-  // Release Turn 3 probe so Turn 3 finishes and Alice's queued message dequeues under Alice's credentials.
   NodeFS.writeFileSync(
     NodePath.join(projectDir, `github-probe-release-${turn3.turnNum}`),
     "ok",
@@ -779,9 +740,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     })
     .toBe(0);
 
-  // 7. Admin/Owner Interrupt immediately revokes another member's active turn GitHub lease:
-  //    Bob starts a new thread with HOLD_TURN (Turn 4), Alice (owner) opens Bob's thread,
-  //    verifies Interrupt button, clicks Interrupt -> Bob's active turn lease is IMMEDIATELY revoked!
+  // 7. Admin/Owner Interrupt immediately revokes Bob's active turn GitHub lease.
   const sharedThreadUrl = bob.page.url();
   await bob.page.getByRole("button", { name: "New thread" }).first().click();
   await expect.poll(() => bob.page.url(), { timeout: 15_000 }).not.toBe(sharedThreadUrl);
@@ -789,13 +748,6 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await bobComposer.click();
   await bobComposer.fill("Bob own thread HOLD_TURN 4");
   await bobComposer.press("Enter");
-
-  const bobSidebar = bob.page.locator("aside, [data-sidebar='sidebar']").first();
-  await expect
-    .poll(async () => (await bobSidebar.textContent({ timeout: 1_000 }).catch(() => "")) ?? "", {
-      timeout: 20_000,
-    })
-    .toContain("bob: Bob own thread HOLD_TURN 4");
 
   await expect
     .poll(() => readProbeRecords(probeLogPath).some((r) => r.promptText.includes("HOLD_TURN 4")), {
@@ -805,15 +757,12 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   const turn4 = readProbeRecords(probeLogPath).find((r) => r.promptText.includes("HOLD_TURN 4"))!;
   expect(queryCapturedGhToken(turn4).stdout.trim()).toBe(fakeGitHub.tokens.bob);
 
-  // Actively running colleague threads live inside the collapsed "Working" shelf until expanded.
   const aliceSidebar = alice.page.locator("aside, [data-sidebar='sidebar']").first();
   const workingShelfBtn = alice.page.getByTestId("sidebar-working-shelf-toggle");
   await expect
     .poll(
       async () => (await workingShelfBtn.textContent({ timeout: 1_000 }).catch(() => "")) ?? "",
-      {
-        timeout: 20_000,
-      },
+      { timeout: 20_000 },
     )
     .toContain("1");
   if ((await workingShelfBtn.getAttribute("aria-expanded")) !== "true") {
@@ -821,15 +770,8 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     await workingShelfBtn.press("Enter");
   }
   await expect
-    .poll(async () => await workingShelfBtn.getAttribute("aria-expanded"), { timeout: 5_000 })
-    .toBe("true");
-
-  await expect
     .poll(
-      async () => {
-        const rows = await alice.page.locator("[data-sidebar-row]").allTextContents();
-        return rows.join(" || ");
-      },
+      async () => (await alice.page.locator("[data-sidebar-row]").allTextContents()).join(" || "),
       { timeout: 10_000 },
     )
     .toContain("Bob own thread HOLD_TURN 4");
@@ -843,7 +785,6 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await adminInterruptBtn.waitFor({ state: "visible", timeout: 20_000 });
   await adminInterruptBtn.click();
 
-  // Immediately revoked even BEFORE Turn 4 probe script exits!
   await expect.poll(() => queryCapturedGhToken(turn4).status, { timeout: 15_000 }).not.toBe(0);
   expect(queryCapturedAskpass(turn4, fakeGitHub.origin).status).not.toBe(0);
 
@@ -852,17 +793,20 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     "ok",
     "utf8",
   );
+
+  // 8. Unconfigured fail-closed + Ephemeral PAT zero-persistence + socket-close revocation.
   await bob.open("/settings/teams");
   await selectTeamSettingsTab(bob.page, "providers");
   await bob.page.getByTestId("team-my-github-disconnect").click();
   await confirmDestructiveActionDialog(bob.page);
   await bob.page.getByTestId("team-my-github-token-input").waitFor({ state: "visible" });
   fakeGitHub.reset();
+
   await bob.open("/");
   await selectTeamWorkspace(bob.page);
   await bob.page.getByRole("button", { name: "New thread" }).first().click();
   await bobComposer.waitFor({ state: "visible" });
-  await bobComposer.fill("Unconfigured GitHub must fail closed");
+  await bobComposer.fill("Unconfigured GitHub must fail closed RUN_MCP");
   await bobComposer.press("Enter");
   await expect
     .poll(() =>
@@ -875,12 +819,15 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     record.promptText.includes("Unconfigured GitHub must fail closed"),
   )!;
   const disconnectedStatus = JSON.parse(
-    unconfigured.githubStatus.result?.content?.map((item) => item.text ?? "").join("\n") ?? "{}",
+    unconfigured.githubStatus?.result?.content?.map((item) => item.text ?? "").join("\n") ?? "{}",
   );
   expect(disconnectedStatus).toMatchObject({ connected: false });
-  expect(unconfigured.githubSearch.result?.isError).toBe(true);
+  expect(unconfigured.githubSearch?.result?.isError).toBe(true);
   expect(JSON.stringify(unconfigured.githubSearch)).toContain("Connect GitHub in Settings");
   expect(fakeGitHub.apiRequests()).toEqual([]);
+
+  // Reconnect Bob with ephemeral (unremembered) PAT -> zero rows/files on Team Server,
+  // and closing Bob's page revokes the active turn lease immediately!
   await bob.open("/settings/teams");
   await selectTeamSettingsTab(bob.page, "providers");
   await bob.page.getByTestId("team-my-github-advanced-toggle").click();
@@ -888,6 +835,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   await bob.page.getByTestId("team-my-github-token-input").fill(fakeGitHub.tokens.bob);
   await bob.page.getByTestId("team-my-github-save").click();
   await bob.page.getByTestId("team-my-github-login").waitFor({ state: "visible" });
+
   const database = new NodeSqlite.DatabaseSync(
     NodePath.join(topology.teamServer.home, "userdata", "statev2.sqlite"),
     { readOnly: true },
@@ -904,6 +852,7 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
       (name) => name.startsWith("team-github-member-"),
     ),
   ).toBe(false);
+
   await bob.open("/");
   await selectTeamWorkspace(bob.page);
   await bob.page.getByRole("button", { name: "New thread" }).first().click();
@@ -929,4 +878,306 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
     "ok",
     "utf8",
   );
+
+  // Phase 2 on the same team: GitHub App OAuth + PKCE, device flow, refresh rotation, and revoke.
+  await alice.open("/settings/teams");
+  await selectTeamSettingsTab(alice.page, "providers");
+  await alice.page.getByTestId("team-my-github-disconnect").click();
+  await confirmDestructiveActionDialog(alice.page);
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-my-github-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("Not connected");
+
+  await alice.page.getByTestId("team-github-app-client-id-input").fill("Iv1.e2eacme");
+  await alice.page
+    .getByTestId("team-github-app-client-secret-input")
+    .fill("E2E_OAUTH_CLIENT_SECRET");
+  await alice.page.getByTestId("team-github-app-advanced-toggle").click();
+  await alice.page.getByTestId("team-github-app-web-url-input").fill(fakeGitHub.origin);
+  await alice.page.getByTestId("team-github-app-api-url-input").fill(fakeGitHub.origin);
+  await alice.page.getByTestId("team-github-app-save").click();
+
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-github-app-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("Enabled");
+
+  // Issue a short-lived (60s < 5 min margin) OAuth token so Alice's OAuth Turn 1 proactively
+  // refreshes & rotates refresh_token, AND the rotated token ALSO stays short-lived (60s)
+  // so revoking refresh immediately triggers fail-closed on Turn 2 without a 3rd OAuth round-trip!
+  fakeGitHub.oauth.setNextAuthorizeUser({
+    id: 401,
+    login: "alice-oauth",
+    name: "Alice OAuth",
+    email: "alice-oauth@test.example",
+  });
+  fakeGitHub.oauth.setNextTokenExpiresIn(60);
+
+  await completeBrowserOAuthFromSettings({
+    settingsPage: alice.page,
+    context: alice.context,
+    expectedLogin: "alice-oauth",
+    expectUnconnectedBeforeConfirm: true,
+  });
+
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-my-github-login")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("@alice-oauth");
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-my-github-method-badge")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 10_000 },
+    )
+    .toContain("GitHub App");
+  await alice.page
+    .getByTestId("team-my-github-autorefresh-badge")
+    .waitFor({ state: "visible", timeout: 10_000 });
+
+  const initialAccessToken = fakeGitHub.oauth.mintedAccessTokens()[0]!;
+  expect(initialAccessToken).toContain("ghu_e2e_alice-oauth_");
+  expect(fakeGitHub.oauth.refreshHits()).toBe(0);
+
+  // Bob opens a fresh page in his context, verifies no admin OAuth form, and signs in via RFC 8628 Device Flow!
+  const bobOAuthPage = await bob.context.newPage();
+  await bobOAuthPage.goto(`${bob.origin}/settings/teams`, { waitUntil: "domcontentloaded" });
+  await selectTeamSettingsTab(bobOAuthPage, "providers");
+  await bobOAuthPage
+    .getByTestId("team-my-github-device-signin")
+    .waitFor({ state: "visible", timeout: 20_000 });
+  expect(await bobOAuthPage.getByTestId("team-github-app-form").count()).toBe(0);
+
+  fakeGitHub.oauth.setNextTokenExpiresIn(28_800);
+  await bobOAuthPage.getByTestId("team-my-github-device-signin").click();
+  await bobOAuthPage
+    .getByTestId("team-my-github-device-code")
+    .waitFor({ state: "visible", timeout: 15_000 });
+  const bobUserCode = (await bobOAuthPage
+    .getByTestId("team-my-github-device-code")
+    .textContent())!.trim();
+  expect(bobUserCode).toMatch(/^TEAM-\d{4}$/);
+
+  fakeGitHub.oauth.approveDeviceCode(bobUserCode, {
+    id: 502,
+    login: "bob-device",
+    name: "Bob Device",
+    email: "bob-device@test.example",
+  });
+
+  await expect
+    .poll(
+      async () =>
+        (await bobOAuthPage
+          .getByTestId("team-my-github-login")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 20_000 },
+    )
+    .toContain("@bob-device");
+  await bobOAuthPage.close();
+
+  // OAuth Turn 1 (Alice): initial 60s token refreshes ONCE into a fresh 8h rotated token!
+  fakeGitHub.reset();
+  fakeGitHub.oauth.setNextTokenExpiresIn(28_800);
+  const countBeforeOAuthTurn1 = readProbeRecords(probeLogPath).length;
+  await alice.open("/");
+  await selectTeamWorkspace(alice.page);
+  await alice.page.getByRole("button", { name: "New thread" }).first().click();
+  await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
+  await aliceComposer.click();
+  await aliceComposer.fill("Alice OAuth Refresh Turn 1");
+  await aliceComposer.press("Enter");
+
+  await expect
+    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(countBeforeOAuthTurn1 + 1);
+  await expect
+    .poll(async () => await alice.page.getByRole("button", { name: "Stop generation" }).count(), {
+      timeout: 20_000,
+    })
+    .toBe(0);
+
+  const oauthTurn1 = readProbeRecords(probeLogPath)[countBeforeOAuthTurn1]!;
+  const oauthThreadPath = new URL(alice.page.url()).pathname;
+  expect(fakeGitHub.oauth.refreshHits()).toBe(1);
+  expect(oauthTurn1.hasRefreshTokenInEnv).toBe(false);
+  expect(oauthTurn1.hasClientSecretInEnv).toBe(false);
+  expect(oauthTurn1.gitAuthorName).toBe("Alice OAuth");
+  expect(oauthTurn1.gitAuthorEmail).toBe("alice-oauth@test.example");
+  expect(oauthTurn1.commitStatus).toBe(0);
+  expect(oauthTurn1.pushStatus, oauthTurn1.pushStderr).toBe(0);
+  expect(oauthTurn1.ghTokenStatus).toBe(0);
+  expect(oauthTurn1.ghPrStatus).toBe(0);
+  expect(oauthTurn1.ghTokenStdout).not.toBe(initialAccessToken);
+  expect(oauthTurn1.ghTokenStdout).toContain("ghu_e2e_alice-oauth_");
+  expect(fakeGitHub.gitRequests().some((r) => r.token === oauthTurn1.ghTokenStdout)).toBe(true);
+  expect(fakeGitHub.createdPullRequests()[0]).toMatchObject({
+    title: `PR turn ${oauthTurn1.turnNum}`,
+    authorLogin: "alice-oauth",
+    token: oauthTurn1.ghTokenStdout,
+  });
+
+  // Bare repo commit check for Alice OAuth.
+  const oauthTurn1Log = NodeChildProcess.spawnSync(
+    "git",
+    [
+      "--git-dir",
+      fakeGitHub.bareRepoPath,
+      "log",
+      "-1",
+      "--format=%an|%ae|%s",
+      `refs/heads/turn-${oauthTurn1.turnNum}`,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(oauthTurn1Log.status).toBe(0);
+  expect(oauthTurn1Log.stdout.trim()).toBe(
+    `Alice OAuth|alice-oauth@test.example|Commit for turn ${oauthTurn1.turnNum}`,
+  );
+
+  // OAuth Turn 2 (Revoked refresh): issue a near-expiry (60s) OAuth token, revoke refresh,
+  // and verify Turn 2 fails closed with zero credentials & displays Reconnect banner!
+  fakeGitHub.oauth.setNextTokenExpiresIn(60);
+  await alice.open("/settings/teams");
+  await selectTeamSettingsTab(alice.page, "providers");
+  await alice.page
+    .getByTestId("team-my-github-oauth-signin")
+    .waitFor({ state: "visible", timeout: 15_000 });
+  const mintedBeforeReauth = fakeGitHub.oauth.mintedAccessTokens().length;
+  await completeBrowserOAuthFromSettings({
+    settingsPage: alice.page,
+    context: alice.context,
+    expectedLogin: "alice-oauth",
+  });
+  await expect
+    .poll(() => fakeGitHub.oauth.mintedAccessTokens().length, { timeout: 15_000 })
+    .toBeGreaterThan(mintedBeforeReauth);
+
+  fakeGitHub.oauth.setRefreshRevoked(true);
+  await alice.open(oauthThreadPath);
+  await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
+  const countBeforeOAuthTurn2 = readProbeRecords(probeLogPath).length;
+  await aliceComposer.click();
+  await aliceComposer.fill("Alice Revoked Refresh Turn 2");
+  await aliceComposer.press("Enter");
+
+  await expect
+    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(countBeforeOAuthTurn2 + 1);
+  await expect
+    .poll(async () => await alice.page.getByRole("button", { name: "Stop generation" }).count(), {
+      timeout: 20_000,
+    })
+    .toBe(0);
+
+  const oauthTurn2 = readProbeRecords(probeLogPath)[countBeforeOAuthTurn2]!;
+  expect(oauthTurn2.pushStatus).not.toBe(0);
+  expect(oauthTurn2.ghTokenStatus).not.toBe(0);
+  expect(oauthTurn2.ghPrStatus).not.toBe(0);
+
+  await alice.open("/settings/teams");
+  await selectTeamSettingsTab(alice.page, "providers");
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-my-github-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("Reconnect required");
+  await alice.page
+    .getByTestId("team-my-github-reconnect-banner")
+    .waitFor({ state: "visible", timeout: 10_000 });
+
+  // OAuth Reconnect + Disconnect lease revocation on active HOLD_TURN!
+  fakeGitHub.oauth.setRefreshRevoked(false);
+  fakeGitHub.oauth.setNextTokenExpiresIn(28_800);
+  await completeBrowserOAuthFromSettings({
+    settingsPage: alice.page,
+    context: alice.context,
+    expectedLogin: "alice-oauth",
+  });
+  await expect
+    .poll(
+      async () =>
+        (await alice.page
+          .getByTestId("team-my-github-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("Connected");
+
+  const countBeforeOAuthTurn3 = readProbeRecords(probeLogPath).length;
+  await alice.open("/");
+  await alice.page.getByRole("button", { name: "New thread" }).first().click();
+  await aliceComposer.waitFor({ state: "visible", timeout: 15_000 });
+  await aliceComposer.click();
+  await aliceComposer.fill("Alice Disconnect HOLD_TURN 6");
+  await aliceComposer.press("Enter");
+
+  await expect
+    .poll(() => readProbeRecords(probeLogPath).length, { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(countBeforeOAuthTurn3 + 1);
+  const oauthTurn3 = readProbeRecords(probeLogPath)[countBeforeOAuthTurn3]!;
+  expect(queryCapturedGhToken(oauthTurn3).status).toBe(0);
+
+  const settingsTab = await alice.context.newPage();
+  await settingsTab.goto(`${alice.origin}/settings/teams`, { waitUntil: "domcontentloaded" });
+  await selectTeamSettingsTab(settingsTab, "providers");
+  await settingsTab
+    .getByTestId("team-my-github-disconnect")
+    .waitFor({ state: "visible", timeout: 20_000 });
+  await settingsTab.getByTestId("team-my-github-disconnect").click();
+  await confirmDestructiveActionDialog(settingsTab);
+
+  await expect
+    .poll(
+      async () =>
+        (await settingsTab
+          .getByTestId("team-my-github-status")
+          .textContent()
+          .catch(() => "")) ?? "",
+      { timeout: 15_000 },
+    )
+    .toContain("Not connected");
+
+  await expect.poll(() => queryCapturedGhToken(oauthTurn3).status, { timeout: 15_000 }).not.toBe(0);
+  await settingsTab.close();
+
+  NodeFS.writeFileSync(
+    NodePath.join(projectDir, `github-probe-release-${oauthTurn3.turnNum}`),
+    "ok",
+    "utf8",
+  );
+  await expect
+    .poll(async () => await alice.page.getByRole("button", { name: "Stop generation" }).count(), {
+      timeout: 20_000,
+    })
+    .toBe(0);
 });

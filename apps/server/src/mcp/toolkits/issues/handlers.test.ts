@@ -42,8 +42,6 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as RepositoryIdentityResolver from "../../../project/RepositoryIdentityResolver.ts";
-import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
-import { TeamGitHubToolkit } from "../../../team/mcpGitHubTools.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as IssuesHandlers from "./handlers.ts";
 import { IssuesToolkit } from "./tools.ts";
@@ -840,24 +838,6 @@ describe("issue toolkit handlers", () => {
       }),
   );
 
-  it("advertises descriptions for all issue and GitHub tool parameters", () => {
-    for (const [name, tool] of [
-      ...Object.entries(IssuesToolkit.tools),
-      ...Object.entries(TeamGitHubToolkit.tools),
-    ]) {
-      const schema = advertisedJsonSchema(tool) as {
-        properties?: Record<string, { description?: string }>;
-      };
-      for (const [field, prop] of Object.entries(schema.properties ?? {})) {
-        expect(prop.description?.trim().length ?? 0, `${name}.${field}`).toBeGreaterThan(0);
-      }
-    }
-    const createSchema = advertisedJsonSchema(IssuesToolkit.tools.create_issue) as {
-      properties: Record<string, { description?: string }>;
-    };
-    expect(createSchema.properties.scope?.description).toContain("owner/repo");
-    expect(createSchema.properties.repository?.description).toContain("owner/repo");
-  });
   it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -3,11 +3,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as TestClock from "effect/testing/TestClock";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ProcessSandbox, type ProcessSandboxWrapInput } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
@@ -15,6 +18,10 @@ import {
   resolveEmbeddedTerminalContent,
   type AcpClientTerminals,
 } from "./clientTerminals.ts";
+
+class SandboxBlockedError extends Schema.TaggedError<SandboxBlockedError>()("SandboxBlockedError", {
+  message: Schema.String,
+}) {}
 
 const withTerminals = <A, E>(use: (terminals: AcpClientTerminals) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
@@ -389,6 +396,106 @@ describe("AcpClientTerminals", () => {
           null,
         ]);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "isolates untrusted request.env into sandboxEnv, disables external executable binds, and maps cwd to chdir under ProcessSandbox",
+    () =>
+      Effect.gen(function* () {
+        const wrapInputs: Array<ProcessSandboxWrapInput> = [];
+        const spawnedCommands: Array<ChildProcess.StandardCommand> = [];
+        const exitedHandle = ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(42),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        });
+        const terminals = yield* makeAcpClientTerminals({
+          defaultCwd: "/workspace/root",
+          shellCommands: true,
+          environment: {
+            PATH: "/usr/bin:/bin",
+            TRUSTED_HOST_VAR: "trusted",
+            LD_PRELOAD: "/host/unsafe.so",
+          },
+          environmentForSession: () => ({ SESSION_VAR: "session-val" }),
+        }).pipe(
+          Effect.provideService(ProcessSandbox, {
+            enabled: true,
+            wrap: (input) => {
+              wrapInputs.push(input);
+              if (input.command === "reject-me") {
+                return Effect.fail(new SandboxBlockedError({ message: "blocked by sandbox" }));
+              }
+              return Effect.succeed({
+                command: "/usr/bin/bwrap",
+                args: ["--", input.command, ...input.args],
+              });
+            },
+          }),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              if (ChildProcess.isStandardCommand(command)) spawnedCommands.push(command);
+              return Effect.succeed(exitedHandle);
+            }),
+          ),
+        );
+        yield* Effect.addFinalizer(() => terminals.disposeAll);
+
+        yield* terminals.create({
+          sessionId: "sandbox-session",
+          command: "echo",
+          args: ["hello"],
+          cwd: "/workspace/root/subdir",
+          env: [
+            { name: "LD_PRELOAD", value: "/tmp/untrusted.so" },
+            { name: "UNTRUSTED_REQ_VAR", value: "from-agent" },
+          ],
+        });
+
+        expect(wrapInputs).toHaveLength(1);
+        expect(wrapInputs[0]).toMatchObject({
+          command: "echo",
+          args: ["hello"],
+          cwd: "/workspace/root",
+          chdir: "/workspace/root/subdir",
+          allowExternalExecutableBind: false,
+          sandboxEnv: {
+            LD_PRELOAD: "/tmp/untrusted.so",
+            UNTRUSTED_REQ_VAR: "from-agent",
+          },
+        });
+        // Untrusted request.env must never bleed into trusted wrap.env or host bwrap env.
+        expect(wrapInputs[0]!.env?.TRUSTED_HOST_VAR).toBe("trusted");
+        expect(wrapInputs[0]!.env?.SESSION_VAR).toBe("session-val");
+        expect(wrapInputs[0]!.env?.UNTRUSTED_REQ_VAR).toBeUndefined();
+        expect(wrapInputs[0]!.env?.LD_PRELOAD).toBe("/host/unsafe.so");
+
+        expect(spawnedCommands).toHaveLength(1);
+        expect(spawnedCommands[0]!.command).toBe("/usr/bin/bwrap");
+        expect(spawnedCommands[0]!.options.env?.TRUSTED_HOST_VAR).toBe("trusted");
+        expect(spawnedCommands[0]!.options.env?.UNTRUSTED_REQ_VAR).toBeUndefined();
+        expect(spawnedCommands[0]!.options.env?.LD_PRELOAD).toBeUndefined();
+
+        // Rejected sandbox wrap fails closed.
+        const rejected = yield* Effect.flip(
+          terminals.create({
+            sessionId: "sandbox-session",
+            command: "reject-me",
+            args: ["arg"],
+          }),
+        );
+        expect(rejected.message).toContain("rejected");
+      }),
   );
 });
 

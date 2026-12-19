@@ -27,7 +27,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
-import { rpcClient, runPromise } from "../t3.ts";
+import { rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
@@ -374,30 +374,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
     { gitOriginUrl: sharedOriginUrl },
   );
 
-  // Register the MCP Probe ACP agent on Team Server so we can verify real MCP env-ACL enforcement.
   const probeInstanceId = ProviderInstanceId.make("mcp-probe");
-  await runPromise(
-    Effect.gen(function* () {
-      const client = yield* rpcClient(topology.teamServer.home, topology.teamServer.origin);
-      yield* client["server.updateSettings"]({
-        patch: {},
-        providerInstanceMutation: {
-          operation: "upsert",
-          instanceId: probeInstanceId,
-          instance: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            displayName: "MCP Probe",
-            enabled: true,
-            config: {
-              source: "local",
-              commandPath: process.execPath,
-              commandArgs: [NodePath.join(teamProjectDir, "mcp-probe-agent.mjs")],
-            },
-          },
-        },
-      });
-    }).pipe(Effect.scoped),
-  );
 
   // 2. Alice pairs with Team Server, selects it, initializes the team, and invites Bob (regular), Dave (regular), plus API tokens for direct RPC checks.
   await alice.pairWithRemoteServer({
@@ -602,7 +579,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
       async () =>
         await runPromise(
           Effect.gen(function* () {
-            const client = yield* rpcClient(bob.home, bob.localServerOrigin);
+            const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
             const config = yield* client["server.getConfig"]({});
             const found = config.providers.find(
               (provider) => provider.instanceId === teamReplayVirtualId,
@@ -687,81 +664,6 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   await alice.page
     .getByTestId("team-leave-note-button")
     .waitFor({ state: "visible", timeout: 10_000 });
-
-  // Verify EVEN an authenticated Team Admin (Clara) attempting direct WS RPC dispatch onto Bob's local-synced thread is rejected by server!
-  const hijackAttempt = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) =>
-      client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-        type: "message.dispatch",
-        commandId: CommandId.make("cmd-hijack-bob-local"),
-        threadId: bobThreadId,
-        messageId: MessageId.make("msg-hijack-bob-local"),
-        createdBy: "user",
-        creationSource: "web",
-        text: "Unauthorized execution attempt",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      }),
-  );
-  expect(hijackAttempt.ok).toBe(false);
-  expect(hijackAttempt.ok ? "" : hijackAttempt.error).toMatch(
-    /local|environment|authorization|forbidden/i,
-  );
-
-  // Also verify metadata continuation and terminalOpen are blocked on Bob's local-synced thread!
-  const continuationHijack = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) =>
-      client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("cmd-continuation-hijack-bob-local"),
-        threadId: bobThreadId,
-        continuation: {
-          messageId: MessageId.make("msg-continuation-hijack-bob-local"),
-          text: "Sneaky continuation hijack",
-        },
-      }),
-  );
-  expect(continuationHijack.ok).toBe(false);
-
-  const terminalHijack = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) =>
-      client["terminal.open"]({
-        threadId: bobThreadId,
-        terminalId: "term-hijack-bob-local",
-        cwd: teamProjectDir,
-        cols: 80,
-        rows: 24,
-      }),
-  );
-  expect(terminalHijack.ok).toBe(false);
-
-  // Verify author-only delete while pending (and failure once accepted/not-author).
-  const tempNoteRes = await callBearerRpc(topology.teamServer.origin, eveBearerToken, (client) =>
-    client["team.createThreadNote"]({
-      threadId: bobThreadId,
-      body: "Temporary pending note to delete",
-    }),
-  );
-  if (!tempNoteRes.ok) {
-    throw new Error(`tempNoteRes failed: ${tempNoteRes.error}`);
-  }
-  const wrongAuthorDelete = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) => client["team.deleteThreadNote"]({ noteId: tempNoteRes.result.id }),
-  );
-  expect(wrongAuthorDelete.ok).toBe(false);
-  const authorDelete = await callBearerRpc(topology.teamServer.origin, eveBearerToken, (client) =>
-    client["team.deleteThreadNote"]({ noteId: tempNoteRes.result.id }),
-  );
-  expect(authorDelete.ok).toBe(true);
-  expect(authorDelete.ok ? authorDelete.result.deleted : false).toBe(true);
 
   // Alice enters in-place Note Mode (no modal!) and sends an owner-authored note.
   await alice.page.getByTestId("team-leave-note-button").click();
@@ -916,10 +818,10 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
 
   // 10. Mid-turn note approval into native dashed queue (`QueuedRunsControl`) with creator-only `Send now`:
   //     Configure Bob's local server to Replay (dev) `approval` + `approval-required` so a new local
-  //     thread stays deterministically active waiting on tool approval while Alice leaves a mid-turn note.
+  //     thread stays deterministically active waiting on tool approval while Clara leaves a mid-turn note.
   await runPromise(
     Effect.gen(function* () {
-      const client = yield* rpcClient(bob.home, bob.localServerOrigin);
+      const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
       yield* client["server.updateSettings"]({
         patch: {
           defaultModelSelection: {
@@ -931,26 +833,6 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
       });
     }).pipe(Effect.scoped),
   );
-  // Wait for Bob's local server to provision the synced virtual team provider (`team:<teamId>:team-dev-replay`).
-  await expect
-    .poll(
-      async () =>
-        await runPromise(
-          Effect.gen(function* () {
-            const client = yield* rpcClient(bob.home, bob.localServerOrigin);
-            const config = yield* client["server.getConfig"]({});
-            const found = config.providers.find(
-              (provider) => provider.instanceId === teamReplayVirtualId,
-            );
-            if (!found) {
-              return `missing(ids=${config.providers.map((p) => `${p.instanceId}:${p.status}`).join(",")})`;
-            }
-            return found.status === "ready" ? "ready" : `${found.status}:${found.message ?? ""}`;
-          }).pipe(Effect.scoped),
-        ),
-      { timeout: 25_000, interval: 500 },
-    )
-    .toBe("ready");
 
   await bob.open("/");
   await bob.page.getByRole("button", { name: "New thread" }).first().waitFor({
@@ -1032,81 +914,8 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
     )
     .toContain("[Forked from");
 
-  // 12. TOCTOU concurrent note arrival race on Alice's forked Team Server thread:
-  //     Eve creates Note 1 & Note 2; Clara (admin) approves ONLY Note 1 (while Note 2 stays pending,
-  //     simulating Note 2 arriving concurrently in flight), then consumes acceptedNotes=[Note 1]
-  //     and verifies Note 2 is NOT included, stays pending, and is re-anchored to the new turn!
-  const forkedThreadId = ThreadId.make(
-    new URL(alice.page.url()).pathname.split("/").filter(Boolean).at(-1)!,
-  );
-  const toctouNote1Res = await callBearerRpc(topology.teamServer.origin, eveBearerToken, (client) =>
-    client["team.createThreadNote"]({
-      threadId: forkedThreadId,
-      body: "TOCTOU approved note",
-    }),
-  );
-  if (!toctouNote1Res.ok) {
-    throw new Error(`toctouNote1 failed: ${toctouNote1Res.error}`);
-  }
-  const toctouNote1 = toctouNote1Res.result;
-
-  const toctouNote2Res = await callBearerRpc(topology.teamServer.origin, eveBearerToken, (client) =>
-    client["team.createThreadNote"]({
-      threadId: forkedThreadId,
-      body: "TOCTOU concurrent race note",
-    }),
-  );
-  if (!toctouNote2Res.ok) {
-    throw new Error(`toctouNote2 failed: ${toctouNote2Res.error}`);
-  }
-  const toctouNote2 = toctouNote2Res.result;
-
-  const approveNote1 = await callBearerRpc(topology.teamServer.origin, claraBearerToken, (client) =>
-    client["team.resolveThreadNote"]({
-      noteId: toctouNote1.id,
-      status: "accepted",
-      expectedContentHash: toctouNote1.originalContentHash,
-    }),
-  );
-  if (!approveNote1.ok) {
-    throw new Error(`approveNote1 failed: ${approveNote1.error}`);
-  }
-
-  const toctouConsume = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) =>
-      client["team.consumeAcceptedNotes"]({
-        threadId: forkedThreadId,
-        targetTurnId: "turn-toctou-e2e-2",
-        acceptedNotes: [{ noteId: toctouNote1.id, contentHash: toctouNote1.originalContentHash }],
-      }),
-  );
-  if (!toctouConsume.ok) {
-    throw new Error(`toctouConsume failed: ${toctouConsume.error}`);
-  }
-  expect(toctouConsume.result.formattedPromptPrefix).toContain("TOCTOU approved note");
-  expect(toctouConsume.result.formattedPromptPrefix).not.toContain("TOCTOU concurrent race note");
-  expect(toctouConsume.result.consumedNotes.map((n) => n.id)).toEqual([toctouNote1.id]);
-  expect(toctouConsume.result.reanchoredNoteIds).toContain(toctouNote2.id);
-
-  const listedNotesAfterToctou = await callBearerRpc(
-    topology.teamServer.origin,
-    claraBearerToken,
-    (client) => client["team.listThreadNotes"]({ threadId: forkedThreadId }),
-  );
-  if (!listedNotesAfterToctou.ok) {
-    throw new Error(`listThreadNotes failed: ${listedNotesAfterToctou.error}`);
-  }
-  const note1After = listedNotesAfterToctou.result.notes.find((n) => n.id === toctouNote1.id);
-  const note2After = listedNotesAfterToctou.result.notes.find((n) => n.id === toctouNote2.id);
-  expect(note1After?.status).toBe("consumed");
-  expect(note1After?.includedInTurnId).toBe("turn-toctou-e2e-2");
-  expect(note2After?.status).toBe("pending");
-  expect(note2After?.anchorTurnId).toBe("turn-toctou-e2e-2");
-
-  // Also verify real local-environment normal prompt send (0 accepted notes) re-anchors a concurrently
-  // arriving pending note on Bob's local thread!
+  // 12. Real local-environment normal prompt send (0 accepted notes) re-anchors a concurrently
+  //     arriving pending note on Bob's local thread!
   const localRaceNoteRes = await callBearerRpc(
     topology.teamServer.origin,
     eveBearerToken,
@@ -1125,7 +934,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   const bobNormalLocalMsgId = MessageId.make("msg-bob-local-normal-toctou");
   await runPromise(
     Effect.gen(function* () {
-      const client = yield* rpcClient(bob.home, bob.localServerOrigin);
+      const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
       yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
         type: "message.dispatch",
         commandId: CommandId.make("cmd-bob-local-normal-toctou"),

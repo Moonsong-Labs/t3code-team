@@ -1698,12 +1698,12 @@ describe("TeamGitHubOAuth (Phase 7b)", () => {
           expiresAt: pastIso,
         });
 
-        const reconnectNotice = yield* team.subscribeNotificationEvents!().pipe(
+        const notificationEvents = yield* team.openNotificationEventsSubscription!();
+        const reconnectNotice = yield* notificationEvents.pipe(
           Stream.filter((event) => event.type === "githubReconnectRequired"),
           Stream.runHead,
           Effect.forkScoped,
         );
-        yield* Effect.yieldNow;
         const offlineRunFailure = yield* Effect.flip(
           team.authorizeMemberScheduledRun({
             taskId: offlineTaskId,

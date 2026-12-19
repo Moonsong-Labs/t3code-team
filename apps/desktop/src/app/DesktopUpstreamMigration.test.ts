@@ -4,7 +4,27 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import { describe, it, expect } from "vite-plus/test";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, it, expect } from "@effect/vitest";
+import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
+import { completeUpstreamSetup as completeUpstreamSetupIpc } from "../ipc/methods/upstreamMigration.ts";
+import { DesktopConnectionCatalogStore } from "./DesktopConnectionCatalogStore.ts";
+import { DesktopEnvironment } from "./DesktopEnvironment.ts";
+import { DesktopLifecycle } from "./DesktopLifecycle.ts";
+import * as DesktopShutdown from "./DesktopShutdown.ts";
+import * as DesktopState from "./DesktopState.ts";
 import {
   completeUpstreamSetup,
   getUpstreamMigrationStatus,
@@ -357,4 +377,154 @@ it("preserves Team legacy tokens and ignores malformed Team legacy preferences w
     expect(result.remoteEnvironmentsNeedingReauth).toBe(0);
     expect(NodeFS.readFileSync(registry, "utf8")).toBe(content);
   }
+});
+
+describe("completeUpstreamSetup IPC orchestration", () => {
+  const makeIpcLayer = (input: {
+    readonly homeDirectory: string;
+    readonly stateDir: string;
+    readonly appDataDirectory: string;
+    readonly desiredRunning: boolean;
+    readonly events: Array<string>;
+  }) =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      DesktopShutdown.layer,
+      DesktopState.layer,
+      Layer.succeed(
+        DesktopWindow.DesktopWindow,
+        {} as unknown as DesktopWindow.DesktopWindow["Service"],
+      ),
+      Layer.succeed(ElectronApp.ElectronApp, {} as unknown as ElectronApp.ElectronApp["Service"]),
+      Layer.succeed(
+        ElectronTheme.ElectronTheme,
+        {} as unknown as ElectronTheme.ElectronTheme["Service"],
+      ),
+      ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+      Layer.effect(
+        DesktopEnvironment,
+        Effect.map(
+          Path.Path,
+          (path) =>
+            ({
+              path,
+              homeDirectory: input.homeDirectory,
+              stateDir: input.stateDir,
+              appDataDirectory: input.appDataDirectory,
+            }) as unknown as DesktopEnvironment["Service"],
+        ),
+      ).pipe(Layer.provide(Path.layer)),
+      Layer.succeed(DesktopConnectionCatalogStore, {
+        get: Effect.succeedNone,
+      } as unknown as DesktopConnectionCatalogStore["Service"]),
+      Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
+        isEncryptionAvailable: Effect.succeed(false),
+        selectedStorageBackend: Effect.succeedNone,
+      } as unknown as ElectronSafeStorage.ElectronSafeStorage["Service"]),
+      Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+        load: Effect.sync(() => {
+          input.events.push("settings.load");
+        }),
+      } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
+      Layer.succeed(DesktopLifecycle, {
+        register: Effect.void,
+        relaunch: (reason: string) =>
+          Effect.sync(() => {
+            input.events.push(`relaunch:${reason}`);
+          }),
+      }),
+      Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+        primary: Effect.succeed({
+          snapshot: Effect.succeed({ desiredRunning: input.desiredRunning }),
+          stop: () =>
+            Effect.sync(() => {
+              input.events.push("backend.stop");
+            }),
+          start: Effect.sync(() => {
+            input.events.push("backend.start");
+          }),
+        }),
+      } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]),
+    );
+
+  it.effect("restarts the stopped local backend when migration fails", () =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upstream-ipc-fail-"));
+      try {
+        const homeDirectory = NodePath.join(root, "home");
+        const upstreamPath = NodePath.join(homeDirectory, ".t3", "userdata");
+        const stateDir = NodePath.join(root, "team", "userdata");
+        const appDataDirectory = NodePath.join(root, "appdata");
+        NodeFS.mkdirSync(upstreamPath, { recursive: true });
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(upstreamPath, "settings.json"), "{}");
+        // Corrupt SQLite database fails Migration.completeUpstreamSetup after backend.stop().
+        NodeFS.writeFileSync(NodePath.join(upstreamPath, "statev2.sqlite"), "corrupt");
+
+        const events: Array<string> = [];
+        const exit = yield* Effect.exit(
+          completeUpstreamSetupIpc.handler({ mode: "unified", allowOverwrite: false }),
+        ).pipe(
+          Effect.provide(
+            makeIpcLayer({
+              homeDirectory,
+              stateDir,
+              appDataDirectory,
+              desiredRunning: true,
+              events,
+            }),
+          ),
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+        if (Exit.isFailure(exit)) {
+          const failure = Cause.findErrorOption(exit.cause);
+          expect(Option.isSome(failure)).toBe(true);
+          if (Option.isSome(failure)) {
+            expect(failure.value._tag).toBe("UpstreamMigrationError");
+          }
+        }
+        expect(events).toEqual(["backend.stop", "backend.start"]);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("stops backend, reloads settings, and relaunches on success", () =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upstream-ipc-ok-"));
+      try {
+        const homeDirectory = NodePath.join(root, "home");
+        const upstreamPath = NodePath.join(homeDirectory, ".t3", "userdata");
+        const stateDir = NodePath.join(root, "team", "userdata");
+        const appDataDirectory = NodePath.join(root, "appdata");
+        NodeFS.mkdirSync(upstreamPath, { recursive: true });
+        NodeFS.mkdirSync(stateDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(upstreamPath, "settings.json"), "{}");
+
+        const events: Array<string> = [];
+        const result = yield* completeUpstreamSetupIpc
+          .handler({ mode: "separate", allowOverwrite: false })
+          .pipe(
+            Effect.provide(
+              makeIpcLayer({
+                homeDirectory,
+                stateDir,
+                appDataDirectory,
+                desiredRunning: true,
+                events,
+              }),
+            ),
+          );
+        expect(result).toMatchObject({ mode: "separate" });
+        expect(events).toEqual([
+          "backend.stop",
+          "settings.load",
+          "relaunch:upstream-setup-completed",
+        ]);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
 });

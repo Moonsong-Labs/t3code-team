@@ -16,6 +16,10 @@ export function teamNotificationSnoozeAction(
   timestampFormat: ClientSettings["timestampFormat"],
   dismiss: () => void,
   thread?: Parameters<typeof canSnooze>[0],
+  deps?: {
+    readonly resolvePresets?: typeof resolveSnoozePresets;
+    readonly updateSnooze?: typeof updateTeamThreadSnooze;
+  },
 ) {
   const access = readTeamThreadSnoozeAccess(scopeThreadRef(environmentId, threadId), registry);
   if (
@@ -23,14 +27,16 @@ export function teamNotificationSnoozeAction(
     (!access.follows && thread && !canSnooze(thread, { now: new Date().toISOString() }))
   )
     return {};
+  const resolvePresets = deps?.resolvePresets ?? resolveSnoozePresets;
+  const updateSnooze = deps?.updateSnooze ?? updateTeamThreadSnooze;
   return {
     secondaryActionProps: {
       children: m(msg({ context: "verb, snooze the thread" })`Snooze`),
       onClick: () => {
         const now = new Date();
-        const [preset] = resolveSnoozePresets(now, timestampFormat, access.teamEnvironmentId);
+        const [preset] = resolvePresets(now, timestampFormat, access.teamEnvironmentId);
         dismiss();
-        void updateTeamThreadSnooze(
+        void updateSnooze(
           registry,
           access.teamEnvironmentId,
           threadId,

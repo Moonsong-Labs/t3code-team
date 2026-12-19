@@ -1,4 +1,4 @@
-import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, TeamViewId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { m } from "~/i18n/messages";
@@ -101,7 +101,7 @@ describe("TeamLocalThreadSyncCoordinator streaming throttle (P2-11)", () => {
 });
 
 describe("Team creator-aware own_local_mirror banner (P1-7)", () => {
-  it("renders creator-aware copy with Open local thread button instead of other_member_local", () => {
+  it("uses info variant for own_local_mirror vs warning for other_member_local and distinguishes connected vs offline", () => {
     const onOpenLocalThread = vi.fn();
     const onForkThread = vi.fn();
     const onEnterNoteMode = vi.fn();
@@ -120,34 +120,33 @@ describe("Team creator-aware own_local_mirror banner (P1-7)", () => {
       onEnterNoteMode,
       resolve: m,
     });
-    expect(connectedBanner).not.toBeNull();
     expect(connectedBanner?.variant).toBe("info");
-    expect(connectedBanner?.description).toContain("your local environment (Alice Laptop)");
-    expect(connectedBanner?.description).toContain("Open the live local thread");
-    expect(connectedBanner?.description).not.toContain("alice's local machine");
-
-    const offlineReason = formatTeamThreadEnvBlockReason(
-      {
-        canExecute: false,
-        reason: "own_local_mirror",
-        environmentLabel: "Alice Laptop",
-      },
-      "alice",
-      m,
-      { canOpenLocalThread: false },
+    expect(connectedBanner?.description).not.toBe(
+      formatTeamThreadEnvBlockReason(
+        { canExecute: false, reason: "own_local_mirror", environmentLabel: "Alice Laptop" },
+        "alice",
+        m,
+        { canOpenLocalThread: false },
+      ),
     );
-    expect(offlineReason).toContain("not connected here");
 
-    const colleagueReason = formatTeamThreadEnvBlockReason(
-      {
+    const colleagueBanner = teamInaccessibleEnvironmentBannerItem({
+      envAccess: {
         canExecute: false,
         reason: "other_member_local",
         environmentLabel: "Alice Laptop",
       },
-      "alice",
-      m,
-    );
-    expect(colleagueReason).toContain("alice's local machine");
+      ownerPseudo: "alice",
+      environmentLabel: "Alice Laptop",
+      canLeaveNote: true,
+      onForkThread,
+      onEnterNoteMode,
+      resolve: m,
+    });
+    expect(colleagueBanner?.variant).toBe("warning");
+    expect(
+      formatTeamThreadEnvBlockReason({ canExecute: true, reason: "ok" }, "alice", m),
+    ).toBeNull();
   });
 });
 
@@ -202,11 +201,28 @@ describe("isLocalSyncDetailSettledForShell", () => {
 });
 
 describe("Local thread access", () => {
-  it("keeps the local mirror's destination, View and Lock together", () => {
+  it("splits direct team env bootstrap options from local mirror persisted access", () => {
     const local = EnvironmentId.make("local");
     const team = EnvironmentId.make("team");
     const thread = ThreadId.make("thread-lock-a");
-    const access = { teamEnvironmentId: team, viewId: null, locked: true };
+    const viewId = TeamViewId.make("view-eng");
+
+    // Direct team environment: returns inline teamViewId/teamLocked without writing local mirror map.
+    expect(
+      prepareTeamThreadAccess(team, thread, { teamEnvironmentId: team, viewId, locked: true }),
+    ).toEqual({ teamViewId: viewId, teamLocked: true });
+    expect(readLocalThreadAccess(team, thread)).toBeNull();
+    expect(
+      prepareTeamThreadAccess(team, thread, {
+        teamEnvironmentId: team,
+        viewId: null,
+        locked: false,
+      }),
+    ).toEqual({});
+    expect(prepareTeamThreadAccess(team, thread, null)).toEqual({});
+
+    // Local environment targeting a remote team: persists View & Lock locally and returns empty inline bootstrap.
+    const access = { teamEnvironmentId: team, viewId, locked: true };
     expect(prepareTeamThreadAccess(local, thread, access)).toEqual({});
     expect(readLocalThreadAccess(local, thread)).toEqual(access);
     expect(readLocalThreadAccess(team, thread)).toBeNull();

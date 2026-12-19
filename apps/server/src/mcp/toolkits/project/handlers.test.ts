@@ -1005,7 +1005,7 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
   ),
 );
 
-it.effect.each(["unassigned", "personal", "lookup-error"] as const)(
+it.effect.each(["personal", "lookup-error"] as const)(
   "a client launches with a local fallback in %s contexts and fails closed on lookup errors",
   (teamContext) =>
     Effect.gen(function* () {

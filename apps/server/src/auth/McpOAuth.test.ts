@@ -28,8 +28,12 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as SessionStore from "./SessionStore.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
+import * as TeamService from "../team/TeamService.ts";
 
 class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)
@@ -902,3 +906,264 @@ it("matches loopback redirects on everything but the port, and https redirects e
   expect(matches("https://bot.example/cb", "https://bot.example/cb?x=1")).toBe(false);
   expect(matches("https://bot.example/cb", "https://evil.example/cb")).toBe(false);
 });
+
+it.effect(
+  "Team Mode OAuth blocks suspended members, clamps Personal colleagues & peer links to read-only, and binds issued client sessions to approvingSessionId",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const makeTeamOAuthFixture = () =>
+          Effect.gen(function* () {
+            const clock = yield* Clock.Clock;
+            const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+            const config = Layer.fresh(layerConfig).pipe(Layer.provideMerge(platform));
+            const persistence = Layer.fresh(Sqlite.layerMemory).pipe(Layer.provide(config));
+            const secrets = Layer.fresh(ServerSecretStore.layer).pipe(Layer.provide(config));
+            const authSessions = Layer.fresh(AuthSessions.layer).pipe(Layer.provide(persistence));
+            const serverEnv = Layer.fresh(ServerEnvironment.layer).pipe(
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(secrets),
+              Layer.provide(config),
+            );
+            const sessions = Layer.fresh(SessionStore.layer).pipe(
+              Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
+              Layer.provide(config),
+            );
+            const envAuth = Layer.fresh(EnvironmentAuth.layer).pipe(
+              Layer.provideMerge(sessions),
+              Layer.provideMerge(secrets),
+              Layer.provide(ManagedPolicy.layerTest()),
+              Layer.provide(config),
+            );
+            const teamRepo = Layer.fresh(TeamRepository.layer).pipe(Layer.provide(persistence));
+            const teamService = Layer.fresh(TeamService.layer).pipe(
+              Layer.provideMerge(teamRepo),
+              Layer.provideMerge(sessions),
+              Layer.provide(config),
+            );
+            const deps = Layer.mergeAll(
+              envAuth,
+              sessions,
+              teamService,
+              teamRepo,
+              secrets,
+              serverEnv,
+              config,
+              platform,
+              Layer.succeed(Clock.Clock, clock),
+            );
+            const built = yield* Layer.build(deps);
+            const routesLayer = HttpApiBuilder.layer(AuthTestApi).pipe(
+              Layer.provide(AuthHttp.layer),
+              Layer.provide(
+                McpOAuthHttp.layerWithLinkState(() => Effect.succeed(notLinked)).pipe(
+                  Layer.provide(McpOAuth.layer),
+                  Layer.provide(ServerSettings.layerTest()),
+                ),
+              ),
+              Layer.provide(AuthHttp.layerAuthenticatedAuth),
+              Layer.provide(ServerHttp.layerApiBodyLimit),
+              Layer.provideMerge(Layer.succeedContext(built)),
+              Layer.provideMerge(
+                HttpPlatform.layer.pipe(
+                  Layer.provideMerge(platform),
+                  Layer.provideMerge(Etag.layerWeak),
+                ),
+              ),
+            );
+            const web = HttpRouter.toWebHandler(routesLayer, { disableLogger: true });
+            yield* Effect.addFinalizer(() => Effect.promise(web.dispose));
+            const handler: Handler = (request) => Effect.promise(() => web.handler(request));
+            return {
+              handler,
+              team: yield* Effect.provide(TeamService.TeamService, built),
+              sessions: yield* Effect.provide(SessionStore.SessionStore, built),
+              auth: yield* Effect.provide(EnvironmentAuth.EnvironmentAuth, built),
+            };
+          });
+
+        const registerClient = (handler: Handler, body: Record<string, unknown>) =>
+          handler(
+            at("/oauth/mcp/register", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: encodeJson(body),
+            }),
+          ).pipe(Effect.flatMap(json<{ client_id: string }>));
+
+        const authParams = (clientId: string) => ({
+          response_type: "code",
+          client_id: clientId,
+          redirect_uri: REDIRECT,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          resource: `${ORIGIN}/mcp`,
+        });
+
+        // 1. Professional Team: rejects unbound pairing code, blocks suspended member,
+        //    and binds exchanged client session to approvingSessionId.
+        const pro = yield* makeTeamOAuthFixture();
+        const alice = yield* pro.sessions.issue({
+          subject: "oauth-alice",
+          scopes: [...AuthStandardClientScopes],
+        });
+        yield* pro.team.initializeTeam({
+          sessionId: alice.sessionId,
+          payload: { teamType: "professional", name: "OAuth Team", ownerPseudo: "alice" },
+        });
+        const bobInvite = yield* pro.team.createInvite({
+          sessionId: alice.sessionId,
+          payload: { role: "admin", prefilledPseudo: "bob" },
+        });
+        const bobJoined = yield* pro.team.redeemInvite({
+          token: bobInvite.token,
+          pseudo: "bob",
+          client: { deviceType: "desktop" },
+        });
+
+        const { client_id: proClientId } = yield* registerClient(pro.handler, {
+          client_name: "Team MCP Client",
+          redirect_uris: [REDIRECT],
+        });
+        const proParams = authParams(proClientId);
+
+        // Unbound pairing code is rejected in Team Mode.
+        const pairing = yield* pro.auth.issuePairingCredential({
+          scopes: [...AuthStandardClientScopes],
+        });
+        const pairingDenied = yield* decide(pro.handler, proParams, {
+          _tag: "pairing-code",
+          access: "read-only",
+          code: pairing.credential,
+        });
+        expect(pairingDenied.status).toBe(400);
+        expect(pairingDenied.message).toContain("authenticated team member");
+
+        // Active admin Bob approves and exchanges code -> minted session bound to Bob's memberId.
+        const bobAuth = `Bearer ${bobJoined.accessToken}`;
+        const bobDetails = yield* pro
+          .handler(postJson("/oauth/mcp/approval", proParams, bobAuth))
+          .pipe(
+            Effect.flatMap(json<{ csrfToken?: string; oneClickAccess?: ReadonlyArray<string> }>),
+          );
+        expect(bobDetails.csrfToken).toEqual(expect.any(String));
+        const bobApproved = yield* decide(
+          pro.handler,
+          proParams,
+          { _tag: "browser-session", access: "auto", csrfToken: bobDetails.csrfToken! },
+          bobAuth,
+        );
+        const code = new URL(bobApproved.redirectTo!).searchParams.get("code")!;
+        const tokenRes = yield* pro.handler(
+          at(
+            "/oauth/mcp/token",
+            form({
+              grant_type: "authorization_code",
+              code,
+              client_id: proClientId,
+              redirect_uri: REDIRECT,
+              code_verifier: verifier,
+              resource: `${ORIGIN}/mcp`,
+            }),
+          ),
+        );
+        expect(tokenRes.status).toBe(200);
+        const issued = yield* json<{ access_token: string }>(tokenRes);
+        const verifiedClient = yield* pro.sessions.verify(issued.access_token);
+        const boundMember = yield* pro.team.resolveMemberIdForSession(verifiedClient.sessionId);
+        expect(boundMember._tag).toBe("Some");
+        if (boundMember._tag === "Some") {
+          expect(boundMember.value).toBe(bobJoined.member.id);
+        }
+
+        // Suspending Bob blocks OAuth approval immediately (no csrfToken & decision rejected).
+        yield* pro.team.updateMemberStatus({
+          sessionId: alice.sessionId,
+          payload: { memberId: bobJoined.member.id, status: "suspended" },
+        });
+        const suspendedDetails = yield* pro
+          .handler(postJson("/oauth/mcp/approval", proParams, bobAuth))
+          .pipe(Effect.flatMap(json<{ csrfToken?: string }>));
+        expect(suspendedDetails.csrfToken).toBeUndefined();
+        const suspendedDecision = yield* decide(
+          pro.handler,
+          proParams,
+          { _tag: "browser-session", access: "read-only", csrfToken: bobDetails.csrfToken! },
+          bobAuth,
+        );
+        expect(suspendedDecision.status).toBe(400);
+
+        // 2. Personal Team: colleague OAuth AND creator peer-link OAuth are clamped to [AuthOrchestrationReadScope].
+        const personal = yield* makeTeamOAuthFixture();
+        const creator = yield* personal.sessions.issue({
+          subject: "oauth-creator",
+          scopes: [...AuthStandardClientScopes],
+        });
+        yield* personal.team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Personal OAuth", ownerPseudo: "creator" },
+        });
+        const invite = yield* personal.team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role: "regular", password: "personal-oauth-password" },
+        });
+        const colleagueJoined = yield* personal.team.redeemInvite({
+          token: invite.token,
+          password: "personal-oauth-password",
+          pseudo: "colleague",
+          client: { deviceType: "desktop" },
+        });
+
+        const { client_id: stdClientId } = yield* registerClient(personal.handler, {
+          client_name: "Personal Client",
+          redirect_uris: [REDIRECT],
+        });
+        const { client_id: peerClientId } = yield* registerClient(personal.handler, {
+          client_name: "Peer Link Client",
+          software_id: MCP_PEER_LINK_SOFTWARE_ID,
+          redirect_uris: [REDIRECT],
+        });
+
+        const colleagueAuth = `Bearer ${colleagueJoined.accessToken}`;
+        const colleagueParams = authParams(stdClientId);
+        const colleagueDetails = yield* personal
+          .handler(postJson("/oauth/mcp/approval", colleagueParams, colleagueAuth))
+          .pipe(
+            Effect.flatMap(json<{ csrfToken?: string; oneClickAccess?: ReadonlyArray<string> }>),
+          );
+        expect(colleagueDetails.oneClickAccess).toEqual(["read-only"]);
+        const colleagueWriteDenied = yield* decide(
+          personal.handler,
+          colleagueParams,
+          { _tag: "browser-session", access: "auto", csrfToken: colleagueDetails.csrfToken! },
+          colleagueAuth,
+        );
+        expect(colleagueWriteDenied.status).toBe(400);
+        const colleagueReadOk = yield* decide(
+          personal.handler,
+          colleagueParams,
+          { _tag: "browser-session", access: "read-only", csrfToken: colleagueDetails.csrfToken! },
+          colleagueAuth,
+        );
+        expect(new URL(colleagueReadOk.redirectTo!).searchParams.get("code")).toEqual(
+          expect.any(String),
+        );
+
+        const creatorAuth = `Bearer ${creator.token}`;
+        const peerParams = authParams(peerClientId);
+        const peerDetails = yield* personal
+          .handler(postJson("/oauth/mcp/approval", peerParams, creatorAuth))
+          .pipe(
+            Effect.flatMap(json<{ csrfToken?: string; oneClickAccess?: ReadonlyArray<string> }>),
+          );
+        expect(peerDetails.oneClickAccess).toEqual(["read-only"]);
+        const peerWriteDenied = yield* decide(
+          personal.handler,
+          peerParams,
+          { _tag: "browser-session", access: "full-access", csrfToken: peerDetails.csrfToken! },
+          creatorAuth,
+        );
+        expect(peerWriteDenied.status).toBe(400);
+      }),
+    ),
+);

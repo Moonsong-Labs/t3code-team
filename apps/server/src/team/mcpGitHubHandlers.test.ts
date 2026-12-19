@@ -23,6 +23,7 @@ import * as TeamService from "./TeamService.ts";
 import { TeamRepository } from "./TeamRepository.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
 import * as Handlers from "./mcpGitHubHandlers.ts";
+import { githubBody } from "./githubAttribution.ts";
 import { TeamGitHubToolkit } from "./mcpGitHubTools.ts";
 
 const invocation = (memberId?: TeamMemberId): McpInvocationContext.McpInvocationScope => ({
@@ -378,4 +379,46 @@ describe("team GitHub MCP tools", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
+  it("githubBody preserves fenced suggestions and <pre>, sanitizes @mentions, deduplicates footers, and enforces the 65,536-char cap", () => {
+    // Preserves ```suggestion and <pre> blocks even when they contain a credit-like line.
+    const withSuggestion = [
+      "Fix typo:",
+      "```suggestion",
+      "co-authored by t3code-team with gpt-5",
+      "```",
+      "<pre>",
+      "co-authored by t3code-team with gpt-5",
+      "</pre>",
+    ].join("\n");
+    const signedSuggestion = githubBody(withSuggestion, "gpt-5");
+    expect(signedSuggestion).toBe(`${withSuggestion}\n\nco-authored by t3code-team with gpt-5`);
+
+    // Unclosed fence or <pre> returns body untouched.
+    const unclosedFence = "Hello\n```suggestion\nfoo";
+    expect(githubBody(unclosedFence, "gpt-5")).toBe(unclosedFence);
+    const unclosedPre = "Hello\n<pre>\nfoo";
+    expect(githubBody(unclosedPre, "gpt-5")).toBe(unclosedPre);
+
+    // Sanitizes @mentions so model names never ping GitHub users.
+    expect(githubBody("Summary", "acme/@alice-model")).toBe(
+      "Summary\n\nco-authored by t3code-team with acme/ alice-model".replace("  ", " "),
+    );
+    expect(githubBody("Summary", "@alice/gpt-5")).not.toContain("@alice");
+
+    // Deduplicates existing footer instead of appending a second copy.
+    const alreadySigned = "Details\n\nco-authored by t3code-team with old-model";
+    expect(githubBody(alreadySigned, "gpt-5")).toBe(
+      "Details\n\nco-authored by t3code-team with gpt-5",
+    );
+
+    // Skips auto/default models and empty bodies.
+    expect(githubBody("Details", "auto")).toBe("Details");
+    expect(githubBody("Details", "provider/antigravity-default")).toBe("Details");
+    expect(githubBody("   ", "gpt-5")).toBe("   ");
+
+    // Enforces 65,536-character GitHub body limit.
+    const nearLimit = "x".repeat(65_530);
+    expect(githubBody(nearLimit, "gpt-5")).toBe(nearLimit);
+  });
 });

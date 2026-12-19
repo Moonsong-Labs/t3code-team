@@ -157,14 +157,17 @@ export function isTeamThreadSnoozedForNotification(
   );
 }
 
-export function readTeamThreadPinAccess(ref: ScopedThreadRef) {
-  const location = readTeamThreadLocation(ref.environmentId, ref.threadId, appAtomRegistry);
+export function readTeamThreadPinAccess(
+  ref: ScopedThreadRef,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+) {
+  const location = readTeamThreadLocation(ref.environmentId, ref.threadId, registry);
   if (location === null) return null;
   return {
     ...location,
     canPin:
       location.teamState.currentMember?.status === "active" &&
-      appAtomRegistry.get(teamEnvironment.pinThread.permissionAtom(location.teamEnvironmentId)),
+      registry.get(teamEnvironment.pinThread.permissionAtom(location.teamEnvironmentId)),
   };
 }
 
@@ -190,9 +193,13 @@ export function updateTeamThreadPin(
   );
 }
 
-export function readTeamSnoozeActionPermission(ref: ScopedThreadRef, action: string) {
-  if (action === "pin" || action === "unpin") return readTeamThreadPinAccess(ref)?.canPin;
+export function readTeamSnoozeActionPermission(
+  ref: ScopedThreadRef,
+  action: string,
+  registry: AtomRegistry.AtomRegistry = appAtomRegistry,
+) {
+  if (action === "pin" || action === "unpin") return readTeamThreadPinAccess(ref, registry)?.canPin;
   if (action !== "unsnooze" && !action.startsWith("snooze:")) return undefined;
-  const access = readTeamThreadSnoozeAccess(ref);
+  const access = readTeamThreadSnoozeAccess(ref, registry);
   return action === "unsnooze" ? access?.canUnsnooze : access?.canSnooze;
 }

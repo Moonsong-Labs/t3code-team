@@ -3,14 +3,8 @@ import { useDirectTeamWeb, usePrimaryTeamWebPending } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { parseTeamJoinLink } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  connectionErrorText,
-  connectionRoutes,
-  connectionStatusTitle,
-} from "@t3tools/client-runtime/connection";
-import * as Option from "effect/Option";
+import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { useGT, useMessages } from "gt-react";
-import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { environmentCatalog } from "~/connection/catalog";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useState } from "react";
@@ -21,6 +15,7 @@ import {
 } from "~/hooks/useSettings";
 import { useTeamStatesByEnvironment } from "~/state/team";
 import { useEnvironments, type EnvironmentPresentation } from "~/state/environments";
+import { resolveTeamUsageModeGateDecision } from "./TeamUsageModeGate.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -146,88 +141,35 @@ function TeamUsageModeGateContent({
     }
     setSaving(false);
   };
-  if (directTeamWeb || primaryTeamPending || !hydrated || !isReady) return null;
-  const unconfigured = settings.usageModeConfiguredAt === null;
-  if (
-    !unconfigured &&
-    !joining &&
-    !switching &&
-    (settings.personalWorkspaceEnabled || teams.length > 0)
-  )
-    return null;
-
-  const requestedSetup =
-    switching || inviteRequest !== undefined || pendingInvite !== null || joining;
-  const pending = environments.filter(
-    ({ connection, entry, environmentId }) =>
-      connection.phase !== "connected" &&
-      entry.enabled &&
-      (knownTeams.environmentIds.has(environmentId) ||
-        !knownTeams.resolvedEnvironmentIds.has(environmentId)),
-  );
-  const boundTeam = pending.find(
-    ({ entry, environmentId, serverConfig, connection }) =>
-      knownTeams.environmentIds.has(environmentId) ||
-      (!unconfigured &&
-        (serverConfig?.environment.teamConfigured === true || connection.teamSignInRequired)) ||
-      connectionRoutes(entry).some(
-        ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
-      ),
-  );
-  // Relay routes have no profile, and older URL invitations did not record membership.
-  const savedTeam =
-    boundTeam ??
-    (!unconfigured
-      ? pending.find(({ entry }) =>
-          connectionRoutes(entry).some(
-            ({ target, profile }) =>
-              target._tag === "RelayConnectionTarget" ||
-              (Option.isSome(profile) &&
-                (profile.value._tag === "SshConnectionProfile" ||
-                  (!isDesktopLocalConnectionTarget(target) &&
-                    !profile.value.learned &&
-                    !profile.value.authorization))),
-          ),
-        )
-      : undefined);
-  if (!requestedSetup) {
-    if (savedTeam && teams.length === 0) {
-      if (
-        environments.some(
-          ({ connection, entry, environmentId, serverConfig }) =>
-            entry.enabled &&
-            connection.phase === "connected" &&
-            serverConfig?.environment.teamConfigured !== false &&
-            !knownTeams.resolvedEnvironmentIds.has(environmentId) &&
-            !teamStates.has(environmentId),
-        )
-      )
-        return null;
-      return (
-        <TeamConnectionDialog
-          environment={savedTeam}
-          switchLabel={unconfigured ? gt`Choose how to use T3 Code Team` : gt`Join another team`}
-          onSwitch={() => setSwitching(true)}
-        />
-      );
-    }
-    if (
-      requireConnectedEnvironment &&
-      !environments.some(({ connection }) => connection.phase === "connected")
-    )
-      return null;
-    const loading = environments.some(({ entry, environmentId, connection }) => {
-      if (!entry.enabled || teamStates.has(environmentId)) return false;
-      if (knownTeams.resolvedEnvironmentIds.has(environmentId))
-        return knownTeams.environmentIds.has(environmentId);
-      return (
-        connection.phase === "connected" ||
-        connection.phase === "connecting" ||
-        (connection.phase === "reconnecting" && (!connection.error || connection.awaitingApproval))
-      );
-    });
-    if (!unconfigured && loading) return null;
+  const decision = resolveTeamUsageModeGateDecision({
+    directTeamWeb,
+    primaryTeamPending,
+    hydrated,
+    isReady,
+    usageModeConfiguredAt: settings.usageModeConfiguredAt,
+    personalWorkspaceEnabled: settings.personalWorkspaceEnabled,
+    hasTeams: teams.length > 0,
+    joining,
+    switching,
+    hasPendingInvite: inviteRequest !== undefined || pendingInvite !== null,
+    requireConnectedEnvironment,
+    environments,
+    teamStates,
+    knownTeams,
+  });
+  if (decision.kind === "hidden") return null;
+  if (decision.kind === "connection") {
+    return (
+      <TeamConnectionDialog
+        environment={decision.environment}
+        switchLabel={
+          decision.unconfigured ? gt`Choose how to use T3 Code Team` : gt`Join another team`
+        }
+        onSwitch={() => setSwitching(true)}
+      />
+    );
   }
+  const { unconfigured, savedTeam } = decision;
   const parsed = parseTeamJoinLink(inviteLink);
   const invite = inviteRequest ?? pendingInvite ?? parsed;
   return (

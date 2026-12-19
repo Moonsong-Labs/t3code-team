@@ -13,29 +13,21 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  extractProjectRepoIdentityKeys,
   canCurrentMemberExecuteOnTeamHost,
   isTeamHubOnlyServerConfig,
-  listAccessibleTeamEnvironments,
   resolveTeamForkModelSelection,
 } from "@t3tools/client-runtime/team";
-import {
-  AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSourceControlWriteScope, type EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { GitForkIcon, LaptopIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
-import { withoutTeamKeyFiles } from "../chat/teamPastedSecrets";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects, waitForThreadShell } from "~/state/entities";
@@ -72,35 +64,11 @@ import {
 } from "../ui/dialog";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-
-interface ForkTargetOption {
-  readonly environmentId: EnvironmentId;
-  readonly projectId: ProjectId;
-  readonly label: string;
-  readonly isLocal: boolean;
-  readonly isDefaultTeam: boolean;
-}
-
-function buildPortableHandoffSummary(input: {
-  readonly sourceThreadTitle: string;
-  readonly sourceThreadId: ThreadId;
-  readonly sourceEnvironmentId: EnvironmentId;
-  readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
-}): string {
-  const header = `[Forked from "${withoutTeamKeyFiles(input.sourceThreadTitle)}" (thread: ${input.sourceThreadId})]`;
-  if (input.messages.length === 0) {
-    return `${header}\n\n${m(msg("Continue work from the forked thread above."))}`;
-  }
-  const transcript = input.messages
-    .slice(-12)
-    .map(
-      (entry) =>
-        `${entry.role === "assistant" ? "Assistant" : "User"}: ${withoutTeamKeyFiles(entry.text.trim())}`,
-    )
-    .filter((line) => line.length > 0)
-    .join("\n\n");
-  return `${header}\n\n${m(msg("Previous conversation context:"))}\n${transcript}\n\n${m(msg("Continue from here."))}`;
-}
+import {
+  buildPortableHandoffSummary,
+  resolveForkTargetOptions,
+  type ForkTargetOption,
+} from "./TeamForkThreadDialog.logic";
 
 export function TeamForkThreadDialogHost() {
   const request = useTeamForkDialogRequest();
@@ -120,71 +88,20 @@ export function TeamForkThreadDialogHost() {
 
   const personal = teamState.team?.teamType === "personal";
   const personalForkHint = gt`Add or clone this repository in your own local environment, then choose a local provider to fork this thread.`;
-  const sourceRepoKeys = new Set(extractProjectRepoIdentityKeys(request.repositoryIdentity));
-  const accessibleTeamEnvs = listAccessibleTeamEnvironments(teamState);
   const envById = new Map(environments.map((env) => [env.environmentId, env] as const));
   const sourceAttribution = teamState.attributionByThreadId.get(request.sourceThreadId) ?? null;
   const inheritedTeamViewId = sourceAttribution?.viewId ?? null;
 
-  const findProjectForEnv = (envId: EnvironmentId): ProjectId | null => {
-    if (envId === request.teamEnvironmentId) return request.projectId;
-    if (sourceRepoKeys.size > 0) {
-      const matched = projects.find(
-        (p) =>
-          p.archivedAt == null &&
-          p.environmentId === envId &&
-          extractProjectRepoIdentityKeys(p.repositoryIdentity).some((key) =>
-            sourceRepoKeys.has(key),
-          ),
-      );
-      if (matched) return matched.id;
-    }
-    const exactIdMatch = projects.find(
-      (p) => p.archivedAt == null && p.environmentId === envId && p.id === request.projectId,
-    );
-    return exactIdMatch?.id ?? null;
-  };
-
-  const options: ForkTargetOption[] = [];
-  const seenEnvIds = new Set<EnvironmentId>();
-
-  if (primaryEnvironmentId && primaryEnvironmentId !== request.teamEnvironmentId) {
-    const localEnv = envById.get(primaryEnvironmentId);
-    const localProjectId = isTeamHubOnlyServerConfig(localEnv?.serverConfig)
-      ? null
-      : findProjectForEnv(primaryEnvironmentId);
-    if (localProjectId) {
-      seenEnvIds.add(primaryEnvironmentId);
-      options.push({
-        environmentId: primaryEnvironmentId,
-        projectId: localProjectId,
-        label: localEnv?.label ?? gt`My local environment`,
-        isLocal: true,
-        isDefaultTeam: false,
-      });
-    }
-  }
-
-  for (const teamEnv of accessibleTeamEnvs) {
-    if (
-      teamEnv.environmentId === request.teamEnvironmentId &&
-      !canCurrentMemberExecuteOnTeamHost(teamState)
-    )
-      continue;
-    if (seenEnvIds.has(teamEnv.environmentId)) continue;
-    const connectedEnv = envById.get(teamEnv.environmentId);
-    if (isTeamHubOnlyServerConfig(connectedEnv?.serverConfig)) continue;
-    const targetProjectId = findProjectForEnv(teamEnv.environmentId);
-    if (!targetProjectId) continue;
-    seenEnvIds.add(teamEnv.environmentId);
-    options.push({
-      environmentId: teamEnv.environmentId,
-      projectId: targetProjectId,
-      label: teamEnv.name,
-      isLocal: false,
-      isDefaultTeam: teamEnv.isDefault,
-    });
-  }
+  const { options, seenEnvIds } = resolveForkTargetOptions({
+    teamEnvironmentId: request.teamEnvironmentId,
+    projectId: request.projectId,
+    repositoryIdentity: request.repositoryIdentity,
+    teamState,
+    primaryEnvironmentId,
+    environments,
+    projects,
+    fallbackLocalLabel: gt`My local environment`,
+  });
 
   const primaryEnv =
     primaryEnvironmentId !== null ? (envById.get(primaryEnvironmentId) ?? null) : null;

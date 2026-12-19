@@ -12,6 +12,7 @@ import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
+  buildMemberSignInLinks,
   isPersonalSshAlias,
   resolveEffectiveShareableSshHost,
   setShareableSshHostOverride,
@@ -107,21 +108,12 @@ export function MemberSignInLinkPanel({
   const resolvedSshHost = useResolvedShareableSshHost(canIssue ? sshTarget : null);
   if (!canIssue) return null;
 
-  const web = httpUrl
-    ? new URL("/team/join", httpUrl)
-    : sshHost
-      ? new URL("/team/join", baseUrl ?? "http://localhost:3773")
-      : null;
-  const desktop = new URL("t3code-team://team/join");
-  if (sshHost) {
-    desktop.searchParams.set("ssh", sshHost);
-  } else if (httpUrl) {
-    desktop.searchParams.set("server", httpUrl);
-  }
-  if (web) web.hash = new URLSearchParams({ reconnect: token }).toString();
-  desktop.searchParams.set("reconnect", token);
-  const desktopValue = desktop.toString();
-  const webValue = web?.toString() ?? null;
+  const { desktopValue, webValue } = buildMemberSignInLinks({
+    sshHost,
+    httpUrl,
+    baseUrl,
+    token,
+  });
   const showSshHostEditor =
     !teamState.team?.publicServerUrl && (sshTarget !== null || sshHost !== null);
   const usingPersonalAlias =

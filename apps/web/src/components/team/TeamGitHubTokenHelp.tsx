@@ -20,6 +20,7 @@ import {
   buildGitHubClassicTokenUrl,
   buildGitHubFineGrainedTokenUrl,
   groupInferredGitHubRepositoriesByOwner,
+  summarizeInferredGitHubRepositoryHosts,
 } from "./teamGitHubTokenHelp.logic";
 
 type TokenGuideTab = "fine_grained" | "classic";
@@ -47,20 +48,8 @@ export function TeamGitHubTokenHelp({
   const activeTab: TokenGuideTab = selectedTab ?? tokenKindHint ?? "fine_grained";
 
   const ownerGroups = groupInferredGitHubRepositoriesByOwner(repositories);
-  const hostGroups = new Map<string, Array<(typeof ownerGroups)[number]>>();
-  for (const group of ownerGroups) {
-    const hostKey = group.host.toLowerCase();
-    const existing = hostGroups.get(hostKey);
-    if (existing) {
-      existing.push(group);
-    } else {
-      hostGroups.set(hostKey, [group]);
-    }
-  }
-  const distinctHosts = [...hostGroups.keys()];
-  const hasMultipleHosts = distinctHosts.length > 1;
-  const multiOwnerGroups = [...hostGroups.values()].filter((groups) => groups.length > 1).flat();
-  const hasMultipleOwnersOnSameHost = multiOwnerGroups.length > 0;
+  const { distinctHosts, hasMultipleHosts, multiOwnerGroups, hasMultipleOwnersOnSameHost } =
+    summarizeInferredGitHubRepositoryHosts(ownerGroups);
 
   const fineGrainedUrl = buildGitHubFineGrainedTokenUrl(webBaseUrl);
   const classicUrl = buildGitHubClassicTokenUrl(
