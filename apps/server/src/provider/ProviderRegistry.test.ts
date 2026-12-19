@@ -2079,6 +2079,30 @@ it.layer(
               assert.strictEqual(afterSameAccountRebuild[0]?.auth.label, "Account B");
               assert.strictEqual(afterSameAccountRebuild[0]?.displayName, "Work Renamed");
               assert.strictEqual(afterSameAccountRebuild[0]?.checking, true);
+
+              // Merging a completed warning across a continuation change must not retain models.
+              const mergedAcrossAccounts = ProviderRegistry.mergeProviderSnapshot(
+                {
+                  ...accountASnapshot,
+                  models: [
+                    {
+                      slug: "account-a-only",
+                      name: "Account A Model",
+                      isCustom: false,
+                      capabilities: null,
+                    },
+                  ],
+                },
+                {
+                  ...accountBPendingSnapshot,
+                  installed: true,
+                  version: "1.0.0",
+                  status: "warning",
+                  models: [],
+                },
+              );
+              assert.deepStrictEqual(mergedAcrossAccounts.models, []);
+              assert.strictEqual(mergedAcrossAccounts.modelsRetained, undefined);
             }).pipe(
               Effect.provide(
                 ProviderRegistry.layer.pipe(
@@ -2177,12 +2201,10 @@ it.layer(
             );
 
             // Pause the seed upsert on manifestService.current so streamChanges commits first.
-            const manifestCurrentCalls = yield* Ref.make(0);
+            const pauseNextManifestRead = yield* Ref.make(false);
             const delayingManifestLayer = Layer.succeed(ModelManifest.ModelManifest, {
               current: Effect.gen(function* () {
-                const call = yield* Ref.updateAndGet(manifestCurrentCalls, (n) => n + 1);
-                // Call 1: boot initialManifest, Call 2: boot upsertProviders, Call 3: boot unavailable upsertProviders, Call 4: late seed upsertProviders.
-                if (call === 4) {
+                if (yield* Ref.getAndSet(pauseNextManifestRead, false)) {
                   yield* Deferred.succeed(seedEnteredUpsert, undefined);
                   yield* Deferred.await(releaseSeedUpsert);
                 } else if (yield* Deferred.isDone(releaseSeedUpsert)) {
@@ -2204,6 +2226,7 @@ it.layer(
               ).pipe(Effect.forkScoped);
               yield* Effect.yieldNow;
               yield* Ref.set(instancesRef, [lateInstance]);
+              yield* Ref.set(pauseNextManifestRead, true);
               yield* PubSub.publish(instanceChanges, undefined);
               yield* Deferred.await(seedEnteredUpsert);
 
@@ -4128,28 +4151,33 @@ it.layer(
         }),
     );
 
-    it.effect("falls back to sequential probing when executable resolution rejects", () =>
-      Effect.gen(function* () {
-        let capabilitiesCalls = 0;
-        const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
-          Effect.sync(() => {
-            capabilitiesCalls += 1;
-          }).pipe(Effect.andThen(claudeCapabilities()())),
-        ).pipe(
-          Effect.provideService(SpawnExecutableResolution, () => {
-            throw new Error("simulated PATH lookup failure");
-          }),
-          Effect.provide(
-            layerMockSpawner((args) => {
-              const joined = args.join(" ");
-              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-              throw new Error(`Unexpected args: ${joined}`);
-            }),
-          ),
-        );
-        assert.strictEqual(status.status, "ready");
-        assert.strictEqual(capabilitiesCalls, 1);
-      }),
+    it.effect(
+      "falls back to sequential probing when executable resolution rejects on POSIX and Windows",
+      () =>
+        Effect.gen(function* () {
+          for (const platform of ["linux", "win32"] as const) {
+            let capabilitiesCalls = 0;
+            const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+              Effect.sync(() => {
+                capabilitiesCalls += 1;
+              }).pipe(Effect.andThen(claudeCapabilities()())),
+            ).pipe(
+              Effect.provideService(HostProcess.Platform, platform),
+              Effect.provideService(SpawnExecutableResolution, () => {
+                throw new Error("simulated PATH lookup failure");
+              }),
+              Effect.provide(
+                layerMockSpawner((args) => {
+                  const joined = args.join(" ");
+                  if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+                  throw new Error(`Unexpected args: ${joined}`);
+                }),
+              ),
+            );
+            assert.strictEqual(status.status, "ready");
+            assert.strictEqual(capabilitiesCalls, 1);
+          }
+        }),
     );
   });
 });

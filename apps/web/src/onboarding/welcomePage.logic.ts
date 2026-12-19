@@ -34,9 +34,15 @@ export function welcomeAgentState(
   provider: ServerProvider,
   settings: ComputerSettings | null | undefined,
 ) {
-  if (provider.checking === true && provider.status !== "ready") return "checking";
+  const disabledInSettings =
+    settings !== null &&
+    settings !== undefined &&
+    !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId);
+  if (provider.checking === true && provider.status !== "ready") {
+    return disabledInSettings && isProviderAvailable(provider) ? "disabled" : "checking";
+  }
   if (!isProviderAvailable(provider)) return "attention";
-  if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
+  if (disabledInSettings) {
     return "disabled";
   }
   const state = getOnboardingProviderState(provider);

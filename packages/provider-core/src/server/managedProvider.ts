@@ -453,7 +453,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           usageLimits,
         );
         return [
-          state.published ? snapshot : null,
+          state.checked && state.published ? snapshot : null,
           {
             ...state,
             snapshot,
@@ -585,7 +585,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
       const published = state.published || probedSwitched;
       return [
-        published ? snapshot : null,
+        state.checked && published ? snapshot : null,
         { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
       ] as const;
     });

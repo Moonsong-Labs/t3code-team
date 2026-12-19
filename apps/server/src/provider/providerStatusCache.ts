@@ -58,7 +58,8 @@ export const isCachedProviderCorrelated = (input: {
   readonly fallbackProvider: ServerProvider;
 }): boolean =>
   input.cachedProvider.instanceId === input.fallbackProvider.instanceId &&
-  input.cachedProvider.driver === input.fallbackProvider.driver;
+  input.cachedProvider.driver === input.fallbackProvider.driver &&
+  input.cachedProvider.continuation?.groupKey === input.fallbackProvider.continuation?.groupKey;
 
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;

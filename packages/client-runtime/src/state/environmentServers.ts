@@ -180,8 +180,8 @@ export function toCacheableServerConfig(
             candidate.driver === provider.driver &&
             candidate.availability !== "unavailable" &&
             candidate.status === "ready" &&
-            (provider.continuation === undefined ||
-              candidate.continuation?.groupKey === provider.continuation.groupKey),
+            (provider.availability === "unavailable" ||
+              candidate.continuation?.groupKey === provider.continuation?.groupKey),
         );
         if (previousReady !== undefined) {
           return previousReady;

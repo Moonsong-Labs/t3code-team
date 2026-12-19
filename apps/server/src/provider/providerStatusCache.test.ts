@@ -91,4 +91,35 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it("refuses to hydrate cached status across different continuation groups", () => {
+    const cachedAccountA = makeProvider(CODEX_DRIVER, {
+      continuation: { groupKey: "codex:home-a" },
+      auth: { status: "authenticated", label: "Account A" },
+      models: [
+        {
+          slug: "account-a-only",
+          name: "Account A Only",
+          isCustom: false,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+    const fallbackAccountB = makeProvider(CODEX_DRIVER, {
+      continuation: { groupKey: "codex:home-b" },
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      models: [],
+    });
+
+    assert.deepStrictEqual(
+      hydrateCachedProvider({
+        cachedProvider: cachedAccountA,
+        fallbackProvider: fallbackAccountB,
+      }),
+      fallbackAccountB,
+    );
+  });
 });
