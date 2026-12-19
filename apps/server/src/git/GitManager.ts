@@ -302,7 +302,7 @@ export class GitManager extends Context.Service<
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
-      readonly authorModel?: string;
+      readonly authorModel?: string | undefined;
       readonly baseBranch?: string | undefined;
       readonly draft?: boolean | undefined;
       /**
@@ -3393,7 +3393,7 @@ export const make = Effect.gen(function* () {
             projectId: settings.projectId,
           });
           return provider.kind === "github"
-            ? { ...generated, body: githubBody(generated.body, settings.modelSelection.model) }
+            ? { ...generated, body: githubBody(generated.body, generated.authorModel) }
             : generated;
         }),
       expectedBranch,

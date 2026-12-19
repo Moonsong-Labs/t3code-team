@@ -61,7 +61,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { githubBody } from "../../../team/githubAttribution.ts";
+import { githubAuthorModel, githubBody } from "../../../team/githubAttribution.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
@@ -862,13 +862,11 @@ const make = Effect.gen(function* () {
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
     }
-    const formatBody = (body: string) =>
+    const isGitHub =
       (project.repositoryIdentity?.provider === "github" &&
         projectHost === target.host.toLowerCase()) ||
-      target.host.toLowerCase() === "github.com"
-        ? githubBody(body, thread.modelSelection.model)
-        : body;
-    return { thread, project, target, ref, formatBody };
+      target.host.toLowerCase() === "github.com";
+    return { thread, project, target, ref, isGitHub };
   });
 
   const identityOf = (target: ResolvedTarget) => ({
@@ -1509,6 +1507,7 @@ const make = Effect.gen(function* () {
           return yield* new PullRequestProjectNotFoundError({ repository: "" });
         }
         const cwd = yield* pullRequestCwd(thread, project);
+        const authorModel = yield* githubAuthorModel(engine, thread);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1521,7 +1520,7 @@ const make = Effect.gen(function* () {
               projectId: project.id,
               title: input.title,
               body: input.body,
-              authorModel: thread.modelSelection.model,
+              authorModel,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
@@ -1662,7 +1661,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { thread, target, ref, formatBody } = yield* locate(input);
+        const { thread, target, ref, isGitHub } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
@@ -1671,7 +1670,13 @@ const make = Effect.gen(function* () {
             .update({
               ...ref,
               ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: formatBody(input.body) }),
+              ...(input.body === undefined
+                ? {}
+                : {
+                    body: isGitHub
+                      ? githubBody(input.body, yield* githubAuthorModel(engine, thread))
+                      : input.body,
+                  }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }
@@ -1721,19 +1726,22 @@ const make = Effect.gen(function* () {
             detail: "resolved needs reviewThreadId.",
           });
         }
-        const { thread, target, ref, formatBody } = yield* locate(input);
+        const { thread, target, ref, isGitHub } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
         const reviewThreadId = input.reviewThreadId;
         if (input.body !== undefined) {
+          const body = isGitHub
+            ? githubBody(input.body, yield* githubAuthorModel(engine, thread))
+            : input.body;
           yield* (
             reviewThreadId === undefined
-              ? pullRequests.comment({ ...ref, body: formatBody(input.body) })
+              ? pullRequests.comment({ ...ref, body })
               : pullRequests.replyToThread({
                   ...ref,
                   threadId: reviewThreadId,
-                  body: formatBody(input.body),
+                  body,
                 })
           ).pipe(Effect.mapError(forgeFailure));
         }
@@ -1768,17 +1776,21 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const { thread, target, ref, formatBody } = yield* locate(input);
+        const { thread, target, ref, isGitHub } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
+        const model = isGitHub ? yield* githubAuthorModel(engine, thread) : undefined;
         const comments = yield* reviewComments(ref, input.comments ?? []);
         yield* pullRequests
           .submitReview({
             ...ref,
             verdict: input.verdict,
-            body: formatBody(input.body ?? ""),
-            comments: comments.map((comment) => ({ ...comment, body: formatBody(comment.body) })),
+            body: githubBody(input.body ?? "", model),
+            comments: comments.map((comment) => ({
+              ...comment,
+              body: githubBody(comment.body, model),
+            })),
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),

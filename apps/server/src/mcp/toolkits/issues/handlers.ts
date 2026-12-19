@@ -19,7 +19,7 @@ import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueServic
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { githubBody } from "../../../team/githubAttribution.ts";
+import { githubAuthorModel, githubBody } from "../../../team/githubAttribution.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import {
   IssueLinkFailedError,
@@ -142,7 +142,8 @@ const make = Effect.gen(function* () {
 
   const issueBody = Effect.fn("IssuesToolkit.issueBody")(function* (tracker: string, body: string) {
     if (tracker !== GITHUB_TRACKER || !body.trim()) return body;
-    return githubBody(body, (yield* callerThread())?.modelSelection.model);
+    const thread = yield* callerThread();
+    return thread ? githubBody(body, yield* githubAuthorModel(engine, thread)) : body;
   });
 
   const requireThread = Effect.fn("IssuesToolkit.requireThread")(function* (

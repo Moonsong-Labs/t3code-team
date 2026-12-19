@@ -187,7 +187,10 @@ export const make = Effect.gen(function* () {
         "generatePrContent",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
+        (service, modelSelection) =>
+          service
+            .generatePrContent({ ...input, modelSelection })
+            .pipe(Effect.map((result) => ({ ...result, authorModel: modelSelection.model }))),
       );
     }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {

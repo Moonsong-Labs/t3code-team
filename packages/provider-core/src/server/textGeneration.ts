@@ -45,6 +45,7 @@ export interface PrContentGenerationInput {
 }
 
 export interface PrContentGenerationResult {
+  authorModel?: string;
   title: string;
   body: string;
 }

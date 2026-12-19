@@ -572,7 +572,16 @@ describe("issue toolkit handlers", () => {
             });
           },
           getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
-          create: ({ scope, title }: { readonly scope: string; readonly title: string }) => {
+          create: ({
+            scope,
+            title,
+            body,
+          }: {
+            readonly scope: string;
+            readonly title: string;
+            readonly body: string;
+          }) => {
+            expect(body).toBe("Details\n\nco-authored by t3code-team with gpt-5");
             calls.push(`create:${scope}:${title}`);
             return Effect.succeed({
               key: "13",

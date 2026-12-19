@@ -1,13 +1,37 @@
+import { latestProviderTurnForAttempt, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import type { OrchestratorV2Shape } from "../orchestration-v2/Orchestrator.ts";
+
+// A user can select the next model while the current run is still posting.
+export const githubAuthorModel = Effect.fn("githubAuthorModel")(function* (
+  engine: OrchestratorV2Shape,
+  thread: OrchestrationV2ThreadShell,
+) {
+  if (thread.activeRunId == null) return thread.modelSelection.model;
+  const records = yield* engine
+    .getThreadRecords(thread.id, ["runs", "providerTurns"], {
+      runIds: [thread.activeRunId],
+      runningProviderTurnsOnly: true,
+    })
+    .pipe(Effect.orElseSucceed(() => null));
+  const run = records?.runs[0];
+  if (!records || !run) return undefined;
+  return (
+    latestProviderTurnForAttempt(records.providerTurns, run.activeAttemptId)?.model ??
+    run.modelSelection.model
+  );
+});
+
 export function githubBody(body: string, model: string | undefined): string {
   const name = model
-    ?.replaceAll(/[^\p{L}\p{N} ._:/+-]/gu, " ")
+    ?.replaceAll(/[^\p{L}\p{N} ._:/+[\]-]/gu, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
   if (!name || name === "auto" || name === "default" || !body.trim()) return body;
 
   const prefix = "co-authored by t3code-team with ";
-  const text = body.trimEnd();
-  const last = text.lastIndexOf("\n") + 1;
-  const content = text.slice(last).startsWith(prefix) ? text.slice(0, last).trimEnd() : text;
+  const content = body
+    .replaceAll(/^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gm, "")
+    .trimEnd();
   return (content ? content + "\n\n" : "") + prefix + name;
 }
