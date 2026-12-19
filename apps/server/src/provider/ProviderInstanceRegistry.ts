@@ -372,6 +372,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
         displayName: entry.displayName,
         accentColor: entry.accentColor,
         reason: "Reading secrets…",
+        checking: true,
       }),
     };
   }

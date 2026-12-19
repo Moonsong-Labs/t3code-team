@@ -34,6 +34,7 @@ export function welcomeAgentState(
   provider: ServerProvider,
   settings: ComputerSettings | null | undefined,
 ) {
+  if (provider.checking === true && provider.status !== "ready") return "checking";
   if (!isProviderAvailable(provider)) return "attention";
   if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
     return "disabled";

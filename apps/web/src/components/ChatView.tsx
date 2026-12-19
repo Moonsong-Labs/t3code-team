@@ -344,6 +344,7 @@ import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import {
+  environmentServerConfigIsLiveAtom,
   primaryServerKeybindingsAtom,
   providersIgnoringCheckedAtAtom,
   serverEnvironment,
@@ -2298,16 +2299,20 @@ export default function ChatView(props: ChatViewProps) {
     null,
     DismissedFallbackWindowSchema,
   );
+  const providerConfigIsLive = useAtomValue(
+    environmentServerConfigIsLiveAtom(providerEnvironmentId ?? null),
+  );
+  const liveProviderStatus = providerConfigIsLive ? activeProviderStatus : null;
   const providerStatusDismissalKey = getProviderStatusDismissalKey(
     providerEnvironmentId,
-    activeProviderStatus,
+    liveProviderStatus,
   );
   const providerStatusDismissed = useProviderStatusBannerDismissed(providerStatusDismissalKey);
   const visibleProviderStatus = shouldShowProviderStatusBanner(
-    activeProviderStatus,
+    liveProviderStatus,
     providerStatusDismissed,
   )
-    ? activeProviderStatus
+    ? liveProviderStatus
     : null;
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;

@@ -38,6 +38,17 @@ function getIncompatibleVersion(status: ServerProvider) {
 
 export function getProviderStatusBannerKey(status: ServerProvider | null): string | null {
   if (!status || status.status === "disabled") return null;
+  if (status.checking === true) return null;
+  // Pre-check placeholder before the server finishes probing (older servers omit `checking`).
+  if (
+    status.enabled &&
+    !status.installed &&
+    status.status === "warning" &&
+    status.auth.status === "unknown" &&
+    status.driver !== "acpRegistry"
+  ) {
+    return null;
+  }
   const incompatible = getIncompatibleVersion(status);
   if (incompatible) {
     return [

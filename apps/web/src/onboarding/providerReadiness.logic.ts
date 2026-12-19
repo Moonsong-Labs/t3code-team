@@ -35,6 +35,7 @@ function quoteProviderBinary(
 
 export function getOnboardingProviderState(provider: ServerProvider | undefined) {
   if (provider === undefined) return "checking";
+  if (provider.checking === true && provider.status !== "ready") return "checking";
   if (!provider.enabled || provider.status === "disabled") return "disabled";
   if (!provider.installed && provider.status === "warning" && provider.auth.status === "unknown")
     return "checking";

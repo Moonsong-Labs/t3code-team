@@ -1218,6 +1218,7 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();
+const completedMigrationClients = new WeakSet<SqlClient.SqlClient>();
 
 function getMigrationLock(sql: SqlClient.SqlClient): Semaphore.Semaphore {
   let lock = migrationLocks.get(sql);
@@ -1235,9 +1236,15 @@ function getMigrationLock(sql: SqlClient.SqlClient): Semaphore.Semaphore {
  */
 export const runTeamMigrations = Effect.fn("TeamMigrations.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
+  if (completedMigrationClients.has(sql)) {
+    return [] as Array<readonly [number, string]>;
+  }
   const lock = getMigrationLock(sql);
   return yield* lock.withPermits(1)(
     Effect.gen(function* () {
+      if (completedMigrationClients.has(sql)) {
+        return [] as Array<readonly [number, string]>;
+      }
       yield* sql`
         CREATE TABLE IF NOT EXISTS team_schema_migrations (
           id INTEGER PRIMARY KEY,
@@ -1272,6 +1279,7 @@ export const runTeamMigrations = Effect.fn("TeamMigrations.run")(function* () {
           executed.push([migration.id, migration.name]);
         }
       }
+      completedMigrationClients.add(sql);
       return executed;
     }),
   );

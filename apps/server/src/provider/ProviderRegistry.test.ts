@@ -38,7 +38,7 @@ import {
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { WindowsShellEnvironment } from "@t3tools/shared/shell";
+import { SpawnExecutableResolution, WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
@@ -1744,18 +1744,17 @@ it.layer(
                   auth,
                   version,
                 });
-                // Boot reads the probe state from the cache, not the pending snapshot, and never persists the pending one.
-                assert.deepStrictEqual(
-                  probeFields((yield* registry.getProviders)[0]!),
-                  probeFields(cachedProvider),
-                );
-                assert.deepStrictEqual(
-                  probeFields((yield* readProviderStatusCache(filePath))!),
-                  probeFields(cachedProvider),
-                );
+                // Boot reads the probe state from the cache, marks it checking, and never persists checking or pending.
+                const booted = (yield* registry.getProviders)[0]!;
+                assert.deepStrictEqual(probeFields(booted), probeFields(cachedProvider));
+                assert.strictEqual(booted.checking, true);
+                const onDisk = (yield* readProviderStatusCache(filePath))!;
+                assert.deepStrictEqual(probeFields(onDisk), probeFields(cachedProvider));
+                assert.strictEqual(onDisk.checking, undefined);
               }
 
               yield* registry.refreshInstance(instance.instanceId);
+              assert.strictEqual((yield* registry.getProviders)[0]?.checking, undefined);
               assert.deepStrictEqual(
                 (yield* readProviderStatusCache(filePath))?.models,
                 restarted ? retainedModels : refreshedProvider.models,
@@ -3721,6 +3720,37 @@ it.layer(
           }),
         ),
       ),
+    );
+
+    it.effect(
+      "overlaps version and capabilities probes when the binary resolves and interrupts capabilities on version failure",
+      () =>
+        Effect.gen(function* () {
+          const capabilitiesStarted = yield* Deferred.make<void>();
+          const capabilitiesInterrupted = yield* Deferred.make<void>();
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings, () =>
+            Deferred.succeed(capabilitiesStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() =>
+                Deferred.succeed(capabilitiesInterrupted, undefined).pipe(Effect.asVoid),
+              ),
+            ),
+          ).pipe(
+            Effect.provideService(SpawnExecutableResolution, () => "/usr/local/bin/claude"),
+            Effect.provide(
+              Layer.succeed(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() =>
+                  Deferred.await(capabilitiesStarted).pipe(
+                    Effect.as(mockHandle({ stdout: "", stderr: "broken", code: 1 })),
+                  ),
+                ),
+              ),
+            ),
+          );
+          assert.strictEqual(status.status, "error");
+          yield* Deferred.await(capabilitiesInterrupted);
+        }),
     );
   });
 });

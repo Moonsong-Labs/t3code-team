@@ -526,6 +526,9 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
   return provider.instanceId;
 };
 
+const markProviderChecking = (provider: ServerProvider): ServerProvider =>
+  provider.enabled && provider.status !== "disabled" ? { ...provider, checking: true } : provider;
+
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
   instanceId: instance.instanceId,
@@ -597,44 +600,57 @@ export const layer = Layer.effect(
       }
     }
 
+    const readCachedProviderOrPlaceholder = Effect.fnUntraced(function* (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly driverKind: ProviderDriverKind;
+      readonly fallbackProvider: ServerProvider;
+      readonly placeholder: ServerProvider | undefined;
+    }) {
+      const filePath = yield* resolveProviderStatusCachePath({
+        cacheDir: config.providerStatusCacheDir,
+        instanceId: input.instanceId,
+      }).pipe(Effect.provideService(Path.Path, path));
+      return yield* readProviderStatusCache(filePath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.flatMap((cachedProvider) => {
+          if (cachedProvider === undefined) {
+            return Effect.succeed(input.placeholder);
+          }
+          const correlation = {
+            cachedProvider,
+            fallbackProvider: input.fallbackProvider,
+          } as const;
+          if (!isCachedProviderCorrelated(correlation)) {
+            return Effect.logWarning("provider status cache identity mismatch, ignoring", {
+              path: filePath,
+              instanceId: input.instanceId,
+              cachedInstanceId: cachedProvider.instanceId ?? null,
+              driver: input.driverKind,
+              cachedDriver: cachedProvider.driver ?? null,
+            }).pipe(Effect.as(input.placeholder));
+          }
+          return Effect.succeed(hydrateCachedProvider(correlation));
+        }),
+      );
+    });
+
     const bootProviders = yield* Effect.forEach(
       bootSources,
       (source, index) =>
         Effect.gen(function* () {
-          const filePath = yield* resolveProviderStatusCachePath({
-            cacheDir: config.providerStatusCacheDir,
-            instanceId: source.instanceId,
-          }).pipe(Effect.provideService(Path.Path, path));
           const fallbackProvider = fallbackByInstance.get(source.instanceId);
           if (fallbackProvider === undefined) {
             return undefined;
           }
+          const awaitingFirstCheck = awaitingBootInstances.has(bootInstances[index]!);
           // A completed check is seeded by the boot upsert instead, which persists it.
-          const placeholder = awaitingBootInstances.has(bootInstances[index]!)
-            ? fallbackProvider
-            : undefined;
-          return yield* readProviderStatusCache(filePath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.flatMap((cachedProvider) => {
-              if (cachedProvider === undefined) {
-                return Effect.succeed(placeholder);
-              }
-              const correlation = {
-                cachedProvider,
-                fallbackProvider,
-              } as const;
-              if (!isCachedProviderCorrelated(correlation)) {
-                return Effect.logWarning("provider status cache identity mismatch, ignoring", {
-                  path: filePath,
-                  instanceId: source.instanceId,
-                  cachedInstanceId: cachedProvider.instanceId ?? null,
-                  driver: source.driverKind,
-                  cachedDriver: cachedProvider.driver ?? null,
-                }).pipe(Effect.as(placeholder));
-              }
-              return Effect.succeed(hydrateCachedProvider(correlation));
-            }),
-          );
+          const seeded = yield* readCachedProviderOrPlaceholder({
+            instanceId: source.instanceId,
+            driverKind: source.driverKind,
+            fallbackProvider,
+            placeholder: awaitingFirstCheck ? fallbackProvider : undefined,
+          });
+          return seeded && awaitingFirstCheck ? markProviderChecking(seeded) : seeded;
         }),
       { concurrency: "unbounded" },
     ).pipe(
@@ -1242,11 +1258,59 @@ export const layer = Layer.effect(
             Effect.gen(function* () {
               const source = buildSnapshotSource(instance);
               const provider = yield* source.getSnapshot;
-              // Boot shows the cached status until this instance's first check publishes a result.
-              if (
-                awaitingBootInstances.has(instance) &&
-                (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false))
-              ) {
+              // Boot and rebuilds keep cached/previous status (marked checking) until the first check lands.
+              if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
+                if (awaitingBootInstances.has(instance)) {
+                  return yield* refreshCompatibility;
+                }
+                const correlated = yield* correlateSnapshotWithSource(source, provider);
+                const existing = (yield* Ref.get(providersRef)).find(
+                  (candidate) => candidate.instanceId === instance.instanceId,
+                );
+                const reusableExisting =
+                  existing !== undefined &&
+                  existing.driver === correlated.driver &&
+                  existing.availability !== "unavailable" &&
+                  existing.enabled === correlated.enabled &&
+                  existing.status === "ready"
+                    ? (() => {
+                        const {
+                          displayName: _prevDisplayName,
+                          accentColor: _prevAccentColor,
+                          ...existingBase
+                        } = existing;
+                        return {
+                          ...existingBase,
+                          ...(correlated.displayName !== undefined
+                            ? { displayName: correlated.displayName }
+                            : {}),
+                          ...(correlated.accentColor !== undefined
+                            ? { accentColor: correlated.accentColor }
+                            : {}),
+                        };
+                      })()
+                    : undefined;
+                const seeded =
+                  reusableExisting ??
+                  (rebuiltInstanceIds.has(instance.instanceId)
+                    ? correlated
+                    : ((yield* readCachedProviderOrPlaceholder({
+                        instanceId: source.instanceId,
+                        driverKind: source.driverKind,
+                        fallbackProvider: correlated,
+                        placeholder: correlated,
+                      })) ?? correlated));
+                // Re-check after async cache read so a completed probe is never overwritten.
+                if (
+                  !(yield* isCurrentInstance(instance)) ||
+                  !(yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false))
+                ) {
+                  return;
+                }
+                yield* upsertProviders([markProviderChecking(seeded)], {
+                  persist: false,
+                  replace: true,
+                });
                 return yield* refreshCompatibility;
               }
               yield* correlateSnapshotWithSource(source, provider).pipe(

@@ -192,8 +192,19 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
         lastEventLoopStall: _stall,
         hostPressure: _pressure,
         serverTime: _serverTime,
-        ...cacheable
+        ...rawCacheable
       } = config;
+      // Startup `checking` is transient; strip it so cached configs never stick in checking state.
+      const cacheable: ServerConfig = rawCacheable.providers.some(
+        (provider) => provider.checking !== undefined,
+      )
+        ? {
+            ...rawCacheable,
+            providers: rawCacheable.providers.map(
+              ({ checking: _checking, ...provider }) => provider,
+            ),
+          }
+        : rawCacheable;
       if (lastPersisted !== undefined && sameCacheValue(lastPersisted, cacheable)) {
         return true;
       }

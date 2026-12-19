@@ -1,7 +1,11 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
+import {
+  getProviderStatusKey,
+  getProviderSummary,
+  getProviderVersionAdvisoryPresentation,
+} from "./providerStatus";
 
 const provider: ServerProvider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -43,6 +47,21 @@ describe("getProviderSummary", () => {
       headline: "Not authenticated",
       detail: "Run codex login.",
     });
+  });
+
+  it("shows checking state instead of a stale error while startup check is in flight", () => {
+    const checkingError: ServerProvider = {
+      ...provider,
+      status: "error",
+      checking: true,
+      message: "Claude Code is not signed in.",
+    };
+    expect(getProviderStatusKey(checkingError)).toBe("neutral");
+    expect(getProviderSummary(checkingError)).toEqual({
+      headline: "Checking provider status",
+      detail: "Claude Code is not signed in.",
+    });
+    expect(getProviderStatusKey({ ...provider, checking: true })).toBe("ready");
   });
 });
 

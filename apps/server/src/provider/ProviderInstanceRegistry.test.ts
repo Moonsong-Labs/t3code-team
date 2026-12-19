@@ -1130,6 +1130,7 @@ describe("ProviderInstanceRegistry secret environment", () => {
       expect(yield* registry.getInstance(instanceId)).toBeUndefined();
       const [pending] = yield* registry.listUnavailable;
       expect(pending?.unavailableReason).toBe("Reading secrets…");
+      expect(pending?.checking).toBe(true);
 
       yield* Deferred.succeed(fixture.gate, undefined);
       yield* PubSub.take(changes);
