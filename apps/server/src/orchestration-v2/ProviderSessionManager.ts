@@ -2218,7 +2218,11 @@ export const layerWithOptions = (
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
             ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds);
+            : yield* hasListeningAgentServerFor(
+                entry.supersededByPrivateTurn === undefined
+                  ? entry.attachedThreadIds
+                  : new Set([...entry.attachedThreadIds, ...entry.supersededByPrivateTurn]),
+              );
           const hasPendingWork =
             hasPendingRuntimeWork ||
             hasListeningAgentServer ||
@@ -4188,18 +4192,17 @@ export const layerWithOptions = (
                   liveAfterLinks.attachedThreadIds.has(input.threadId);
                 if (authorSwitched || githubCredentialRotated || switchingToPrivate) {
                   if (
-                    !liveAfterLinks.supportsMultipleProviderThreads ||
-                    (liveAfterLinks.busyTurns.size === 0 &&
-                      liveAfterLinks.attachedThreadIds.size <= 1)
+                    (authorSwitched || githubCredentialRotated) &&
+                    (!liveAfterLinks.supportsMultipleProviderThreads ||
+                      (liveAfterLinks.busyTurns.size === 0 &&
+                        liveAfterLinks.attachedThreadIds.size <= 1))
                   ) {
                     yield* releaseEntry({
                       providerSessionId: previousSessionId,
                       reason: "manual_shutdown",
-                      detail: switchingToPrivate
-                        ? "Moving thread to a private provider session."
-                        : authorSwitched
-                          ? "Turn author changed; recycling warm provider session with rotated MCP and GitHub credentials."
-                          : "GitHub credential updated; recycling warm provider session.",
+                      detail: authorSwitched
+                        ? "Turn author changed; recycling warm provider session with rotated MCP and GitHub credentials."
+                        : "GitHub credential updated; recycling warm provider session.",
                       preserveTeamEphemeralTokens: true,
                     }).pipe(logReleaseFailure(previousSessionId));
                   } else {
@@ -4219,6 +4222,9 @@ export const layerWithOptions = (
                       return next;
                     });
                     yield* clearMcpSession(input.threadId, previousCredentialId);
+                    // A finished turn can still own background terminals. Let idle release
+                    // check their lifetime instead of terminating the process on a paste.
+                    if (switchingToPrivate) yield* scheduleIdleRelease(previousSessionId);
                   }
                 }
               }

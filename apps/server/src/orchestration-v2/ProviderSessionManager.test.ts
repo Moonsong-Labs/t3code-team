@@ -3702,6 +3702,53 @@ it.effect(
 );
 
 it.effect(
+  "switching a lone thread to private delivery preserves background commands until idle",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const backgroundWork = yield* Ref.make(true);
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("private-background");
+        const now = yield* DateTime.now;
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = {
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          actingMemberId: TeamMemberId.make("alice"),
+        };
+        const original = yield* manager.open(input);
+        const isolated = yield* manager.open({ ...input, isolateThread: true });
+        assert.notStrictEqual(original, isolated);
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* TestClock.adjust("1 minute");
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+        yield* Ref.set(backgroundWork, false);
+        yield* TestClock.adjust("1 minute");
+        assert.equal((yield* Ref.get(state)).closeCount, 2);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: CodexCapabilities,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
   "ProviderSessionManagerV2 isolates team_automation from a busy human member's multi-thread session and fails closed when GitHub broker startup fails",
   () =>
     Effect.gen(function* () {
