@@ -286,11 +286,7 @@ import {
   localSyncMirroredRunId,
   mirrorLocalThreadSnapshotToEventSink,
 } from "./TeamLocalSyncService.ts";
-import {
-  removeTeamProviderSecret,
-  teamProviderSecretKey,
-  writeTeamProviderSecret,
-} from "./TeamProviderSecrets.ts";
+import { removeTeamProviderSecret, writeTeamProviderSecret } from "./TeamProviderSecrets.ts";
 import * as TeamProviderManager from "./TeamProviderManager.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import { DEFAULT_GITHUB_PREPROMPT } from "./defaultGitHubPreprompt.ts";
@@ -14070,12 +14066,19 @@ const make = Effect.gen(function* () {
   const isValidHttpUrl = (value: string): boolean => {
     try {
       const parsed = new URL(value);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
+      return (
+        (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+        !parsed.username &&
+        !parsed.password &&
+        !parsed.search &&
+        !parsed.hash
+      );
     } catch {
       return false;
     }
   };
 
+  const providerMutationGate = yield* Semaphore.make(1);
   const upsertProvider = Effect.fn("TeamService.upsertProvider")(function* (input: {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamUpsertProviderInput;
@@ -14157,16 +14160,26 @@ const make = Effect.gen(function* () {
       });
     }
     const baseConfig = {};
-    let secretKey = existing?.secretKey ?? null;
+    const apiKeyHeader =
+      input.payload.apiKeyHeader !== undefined
+        ? input.payload.apiKeyHeader?.trim() || null
+        : (existing?.apiKeyHeader ?? null);
+    const apiKeyPrefix =
+      input.payload.apiKeyPrefix !== undefined
+        ? input.payload.apiKeyPrefix
+        : (existing?.apiKeyPrefix ?? null);
+    let secretKey = input.payload.clearSecret === true ? null : (existing?.secretKey ?? null);
     if (
-      input.payload.clearSecret === true &&
-      secretKey !== null &&
-      Option.isSome(secretStoreOption)
+      secretKey &&
+      input.payload.apiKey === undefined &&
+      (existing?.upstreamBaseUrl !== upstreamBaseUrl ||
+        existing.apiKeyHeader !== apiKeyHeader ||
+        existing.apiKeyPrefix !== apiKeyPrefix)
     ) {
-      yield* removeTeamProviderSecret(secretStoreOption.value, secretKey).pipe(
-        Effect.mapError(toInternalError),
-      );
-      secretKey = null;
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "Enter the API key again when changing the upstream URL or authentication header.",
+      });
     }
     if (input.payload.apiKey !== undefined) {
       if (!input.payload.apiKey.trim())
@@ -14179,7 +14192,9 @@ const make = Effect.gen(function* () {
           code: "internal",
           message: "Provider secret store is unavailable.",
         });
-      secretKey = teamProviderSecretKey(team.id, input.payload.providerInstanceId);
+      // Publish a fresh key reference together with its endpoint. In-flight requests
+      // using an old provider snapshot must never read the replacement credential.
+      secretKey = `team-provider-${team.id}-${yield* random.uuidV4().pipe(Effect.orDie)}`;
       yield* writeTeamProviderSecret(secretStoreOption.value, secretKey, {
         apiKey: input.payload.apiKey.trim(),
       }).pipe(Effect.mapError(toInternalError));
@@ -14202,27 +14217,37 @@ const make = Effect.gen(function* () {
             : (existing?.displayName ?? null),
         deliveryStrategy,
         upstreamBaseUrl: upstreamBaseUrl && upstreamBaseUrl.length > 0 ? upstreamBaseUrl : null,
-        apiKeyHeader:
-          input.payload.apiKeyHeader !== undefined
-            ? input.payload.apiKeyHeader?.trim() || null
-            : (existing?.apiKeyHeader ?? null),
-        apiKeyPrefix:
-          input.payload.apiKeyPrefix !== undefined
-            ? input.payload.apiKeyPrefix
-            : (existing?.apiKeyPrefix ?? null),
+        apiKeyHeader,
+        apiKeyPrefix,
         secretKey,
         config: baseConfig,
         enabled: secretKey !== null && (input.payload.enabled ?? existing?.enabled ?? true),
         updatedByMemberId: actor.id,
         now: nowIso,
       })
-      .pipe(Effect.mapError(toInternalError));
+      .pipe(
+        Effect.onError(() =>
+          secretKey && secretKey !== existing?.secretKey && Option.isSome(secretStoreOption)
+            ? removeTeamProviderSecret(secretStoreOption.value, secretKey).pipe(Effect.ignore)
+            : Effect.void,
+        ),
+        Effect.mapError(toInternalError),
+      );
 
+    if (
+      existing?.secretKey &&
+      existing.secretKey !== stored.secretKey &&
+      Option.isSome(secretStoreOption)
+    ) {
+      yield* removeTeamProviderSecret(secretStoreOption.value, existing.secretKey).pipe(
+        Effect.ignore,
+      );
+    }
     const publicProvider = TeamAssetsRepository.stripProviderSecretKey(stored);
     yield* publish({ version: 1, type: "providerUpserted", payload: publicProvider });
     yield* notifyProviderManagerChanged();
     return publicProvider;
-  });
+  }, providerMutationGate.withPermits(1));
 
   const deleteProvider = Effect.fn("TeamService.deleteProvider")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -14265,7 +14290,7 @@ const make = Effect.gen(function* () {
     return {
       deleted: true,
     } satisfies TeamDeleteProviderResult;
-  });
+  }, providerMutationGate.withPermits(1));
 
   const listProviderUsage = Effect.fn("TeamService.listProviderUsage")(function* (
     sessionId: AuthSessionId,

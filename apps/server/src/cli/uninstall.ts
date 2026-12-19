@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
+import { serviceLauncherDir } from "../serviceLauncher.ts";
 import * as BootService from "../cloud/bootService.ts";
 import {
   findPosixLauncher,
@@ -43,7 +44,7 @@ export interface UninstallPlan {
   readonly unknownHomeService: string | undefined;
   readonly versionsDir: string;
   readonly launchers: ReadonlyArray<string>;
-  readonly runtimeDir: string | undefined;
+  readonly runtimeDirs: ReadonlyArray<string>;
   readonly userdataDir: string;
 }
 
@@ -197,10 +198,12 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const servesThisHome = installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const runtimeRoot = path.dirname(versionsDir);
-  const sharedCache = yield* fs
-    .exists(path.join(runtimeRoot, "versions"))
-    .pipe(Effect.orElseSucceed(() => true));
-  const runtimeDir = sharedCache ? versionsDir : runtimeRoot;
+  const upstreamExists = (name: string) =>
+    fs.exists(path.join(runtimeRoot, name)).pipe(Effect.orElseSucceed(() => true));
+  const sharedCache = (yield* upstreamExists("versions")) || (yield* upstreamExists("launcher"));
+  const runtimeDirs = sharedCache
+    ? [versionsDir, serviceLauncherDir(input.baseDir)]
+    : [runtimeRoot];
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
   const plan: UninstallPlan = {
@@ -218,9 +221,9 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
         ...(yield* findUnrecordedLaunchers(versionsDir)),
       ]),
     ],
-    runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
-      ? runtimeDir
-      : undefined,
+    runtimeDirs: yield* Effect.filter(runtimeDirs, (dir) =>
+      fs.exists(dir).pipe(Effect.orElseSucceed(() => false)),
+    ),
     userdataDir: path.join(input.baseDir, "userdata"),
   };
   return plan;
@@ -242,7 +245,7 @@ export const uninstallCommand = Command.make("uninstall", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const config = yield* resolveCliAuthConfig(flags, logLevel, { prepareDirectories: false });
       return yield* runUninstall({ baseDir: config.baseDir, assumeYes: flags.yes }).pipe(
         Effect.provide(CliService.layer(config)),
       );
@@ -271,7 +274,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const service = yield* BootService.BootService;
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
-  if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
+  if (!plan.service && plan.launchers.length === 0 && plan.runtimeDirs.length === 0) {
     yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcess.IsExecutable)) {
       yield* Console.log(
@@ -285,8 +288,8 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   yield* Console.log("This will remove:");
   if (plan.service) yield* Console.log("  the background service (stopping it first)");
   for (const launcher of plan.launchers) yield* Console.log(`  the launcher at ${launcher}`);
-  if (plan.runtimeDir !== undefined) {
-    yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
+  for (const runtimeDir of plan.runtimeDirs) {
+    yield* Console.log(`  the runtime files under ${runtimeDir}`);
   }
   yield* Console.log(
     `Your projects, threads, and settings under ${plan.userdataDir} are kept. Delete that directory yourself if you want them gone too.`,
@@ -331,10 +334,9 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     );
     yield* Console.log(`Removed ${launcher}.`);
   }
-  if (plan.runtimeDir !== undefined) {
+  for (const runtimeDir of plan.runtimeDirs) {
     // Windows refuses to unlink this running executable; a detached shell removes it after exit.
     if (platform === "win32") {
-      const runtimeDir = plan.runtimeDir;
       const notScheduled = () =>
         new CliUninstallError({
           reason: `Could not schedule removal of ${runtimeDir}. Delete it yourself once this window is closed.`,
@@ -345,14 +347,13 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       yield* Console.log(`${runtimeDir} will be removed once t3 exits.`);
     } else {
       yield* fs
-        .remove(plan.runtimeDir, { recursive: true, force: true })
+        .remove(runtimeDir, { recursive: true, force: true })
         .pipe(
           Effect.mapError(
-            (cause) =>
-              new CliUninstallError({ reason: `Could not remove ${plan.runtimeDir}.`, cause }),
+            (cause) => new CliUninstallError({ reason: `Could not remove ${runtimeDir}.`, cause }),
           ),
         );
-      yield* Console.log(`Removed ${plan.runtimeDir}.`);
+      yield* Console.log(`Removed ${runtimeDir}.`);
     }
   }
   yield* Console.log("");

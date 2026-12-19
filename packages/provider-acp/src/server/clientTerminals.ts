@@ -14,7 +14,10 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
 import { ProcessSandbox, sanitizeHostEnvForSandboxLaunch } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { stripTeamGitHubAmbientEnv } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  stripTeamGitHubAmbientEnv,
+  TEAM_GITHUB_SANITIZE_ENV,
+} from "@t3tools/provider-core/server/instanceEnvironment";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 const MAX_LIVE_TERMINALS = 16;
@@ -32,8 +35,11 @@ const terminalRequestError = (message: string, cause?: unknown) =>
     cause === undefined ? {} : { cause },
   );
 
+const EMPTY_CHUNK = new Uint8Array(0);
+
 interface OutputBufferState {
   chunks: Array<Uint8Array>;
+  start: number;
   bytes: number;
   truncated: boolean;
   readonly limit: number;
@@ -42,17 +48,22 @@ interface OutputBufferState {
 function trimOutputStart(state: OutputBufferState, bytes: number): void {
   let remaining = Math.min(bytes, state.bytes);
   while (remaining > 0) {
-    const head = state.chunks[0]!;
+    const head = state.chunks[state.start]!;
     if (head.byteLength <= remaining) {
-      state.chunks.shift();
+      // Release the bytes immediately and let Buffer.concat skip the empty slots.
+      state.chunks[state.start++] = EMPTY_CHUNK;
       state.bytes -= head.byteLength;
       remaining -= head.byteLength;
     } else {
-      state.chunks[0] = head.subarray(remaining);
+      state.chunks[state.start] = head.subarray(remaining);
       state.bytes -= remaining;
       remaining = 0;
     }
     state.truncated = true;
+  }
+  if (state.start * 2 >= state.chunks.length) {
+    state.chunks = state.chunks.slice(state.start);
+    state.start = 0;
   }
 }
 
@@ -131,6 +142,7 @@ export interface AcpClientTerminalsOptions {
   readonly shellCommands?: boolean | undefined;
   readonly defaultCwd: string;
   readonly environment?: NodeJS.ProcessEnv | undefined;
+  readonly teamProtected?: boolean;
   readonly environmentForSession?:
     | ((sessionId: string) => NodeJS.ProcessEnv | undefined)
     | undefined;
@@ -254,17 +266,19 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             Object.entries(options.environment ?? (yield* HostProcess.Environment)).filter(
               ([name]) =>
                 !name.toUpperCase().startsWith("T3_ACP_MCP_") &&
+                !(options.teamProtected && name.toUpperCase().startsWith("T3_TEAM_GH_")) &&
                 name.toUpperCase() !== "T3CODE_THREAD_ID",
             ),
           );
           const sessionEnvironment = options.environmentForSession?.(request.sessionId);
-          if (sessionEnvironment !== undefined) {
-            stripTeamGitHubAmbientEnv(
-              inheritedEnvironment,
-              sessionEnvironment as Readonly<Record<string, string>>,
-              true,
-            );
-          }
+          // A native child session can lack thread credentials. It must still be isolated
+          // from the host, without inheriting a different session's broker token.
+          stripTeamGitHubAmbientEnv(
+            inheritedEnvironment,
+            options.teamProtected
+              ? { [TEAM_GITHUB_SANITIZE_ENV]: "1", ...sessionEnvironment }
+              : sessionEnvironment,
+          );
           const environment = mergeEnvironments(isWindows, [
             Object.entries(inheritedEnvironment),
             Object.entries(sessionEnvironment ?? {}),
@@ -351,6 +365,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
             commandLine: [request.command, ...(request.args ?? [])].join(" "),
             buffer: {
               chunks: [],
+              start: 0,
               bytes: 0,
               truncated: false,
               limit: Math.min(

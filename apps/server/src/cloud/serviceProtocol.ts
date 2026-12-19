@@ -13,7 +13,7 @@ export const isSupportedLauncherProtocol = (
   protocol === 3 || protocol === SERVICE_LAUNCHER_PROTOCOL;
 export const SERVICE_LAUNCHER_CONTEXT_ENV = "T3_SERVICE_LAUNCHER_CONTEXT";
 export const isSharedRuntimeExecutable = (file: string | undefined) =>
-  /[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/i.test(file ?? "");
+  /[\\/]runtime[\\/](?:versions[\\/][^\\/]+[\\/]|launcher[\\/])t3(?:\.exe)?$/i.test(file ?? "");
 export const SERVICE_ENV_FILE = "service.env";
 export const SERVICE_STATE_FILE = "service-state.json";
 /** Set by the unit or launch agent to its own file name, so the launcher can

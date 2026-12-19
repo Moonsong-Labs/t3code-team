@@ -18,7 +18,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.t3tools.t3code-team.dev.${devBundleIdSuffix || "local"}`
   : "com.t3tools.t3code-team";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-team-dev"] : ["t3code-team"];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

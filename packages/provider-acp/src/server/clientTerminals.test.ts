@@ -135,7 +135,11 @@ describe("AcpClientTerminals", () => {
           const created = yield* terminals.create({
             sessionId: "session",
             command: process.execPath,
-            args: ["-e", `process.stdout.write(${JSON.stringify(text)});`],
+            // One write per timer tick so the buffer trims across many chunks.
+            args: [
+              "-e",
+              `const t = ${JSON.stringify(text)}; let i = 0; const w = () => { if (i < t.length) { process.stdout.write(t[i++]); setTimeout(w); } }; w();`,
+            ],
             outputByteLimit: limit,
           });
           yield* terminals.waitForExit({ sessionId: "session", terminalId: created.terminalId });
@@ -145,9 +149,7 @@ describe("AcpClientTerminals", () => {
             terminalId: created.terminalId,
           });
           expect(output.truncated).toBe(true);
-          expect(output.output.endsWith("TAIL")).toBe(true);
-          expect(Buffer.byteLength(output.output)).toBeLessThanOrEqual(limit);
-          expect(output.output).not.toContain("\uFFFD");
+          expect(output.output).toBe(text.slice(-limit));
         }),
       ),
   );
@@ -326,11 +328,13 @@ describe("AcpClientTerminals", () => {
           environment: {
             ...process.env,
             GH_TOKEN: "HOST_LEAKED_GH_TOKEN",
+            T3_TEAM_GH_BROKER_TOKEN: "other-session",
             GITHUB_TOKEN: "HOST_LEAKED_GITHUB_TOKEN",
             GH_ENTERPRISE_TOKEN: "HOST_LEAKED_GHE_TOKEN",
             GITHUB_ENTERPRISE_TOKEN: "HOST_LEAKED_GITHUB_GHE_TOKEN",
             GH_HOST: "leaked.ghe.local",
           },
+          teamProtected: true,
           environmentForSession: (sessionId) =>
             sessionId === "team-session"
               ? {
@@ -369,6 +373,21 @@ describe("AcpClientTerminals", () => {
           broker: "t3ghs_session_token",
           author: "Alice Team",
         });
+        const unknown = yield* terminals.create({
+          sessionId: "unknown",
+          command: process.execPath,
+          args: [
+            "-e",
+            "console.log(JSON.stringify([process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.T3_TEAM_GH_BROKER_TOKEN]))",
+          ],
+        });
+        const request = { sessionId: "unknown", terminalId: unknown.terminalId };
+        yield* terminals.waitForExit(request);
+        expect(JSON.parse((yield* terminals.output(request)).output.trim())).toEqual([
+          null,
+          null,
+          null,
+        ]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
-  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   canMemberAccessTeamEnvironment,
   canMemberInterruptTeamTurn,
@@ -282,16 +281,13 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
     });
   }
 
-  const authorKind = payload.authorKind ?? "member";
-  if (authorKind === "team_automation") {
-    if (!isTeamAdminRole(auth.member.role) || !auth.scopes.includes(AuthAccessWriteScope)) {
-      return jsonResponse(403, {
-        code: "forbidden",
-        message:
-          "Only owner and admin sessions with access:write may issue team automation GitHub leases.",
-      });
-    }
-  } else if (
+  if (payload.authorKind === "team_automation") {
+    return jsonResponse(403, {
+      code: "forbidden",
+      message: "The team automation GitHub credential cannot be issued to a remote session.",
+    });
+  }
+  if (
     // Strictly bind human remote turn leases to the authenticated member — never allow spoofing another memberId.
     payload.authorMemberId !== undefined &&
     payload.authorMemberId !== null &&
@@ -342,32 +338,30 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
         message: "Target environment does not match the thread's execution environment.",
       });
     }
-    if (authorKind !== "team_automation") {
-      const viewOpt = yield* teamRepo
-        .getViewById(threadAttr.viewId)
-        .pipe(Effect.orElseSucceed(() => Option.none()));
-      const view =
-        Option.isSome(viewOpt) && viewOpt.value.teamId === auth.team.id ? viewOpt.value : null;
-      if (!canMemberReadTeamView(auth.member, view)) {
-        return jsonResponse(403, {
-          code: "forbidden",
-          message: "You do not have permission to access this thread's view.",
-        });
-      }
-      const postBlock = resolveTeamThreadPostBlockReason({
-        member: auth.member,
-        attribution: threadAttr,
-        view,
+    const viewOpt = yield* teamRepo
+      .getViewById(threadAttr.viewId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const view =
+      Option.isSome(viewOpt) && viewOpt.value.teamId === auth.team.id ? viewOpt.value : null;
+    if (!canMemberReadTeamView(auth.member, view)) {
+      return jsonResponse(403, {
+        code: "forbidden",
+        message: "You do not have permission to access this thread's view.",
       });
-      if (postBlock !== "ok") {
-        return jsonResponse(403, {
-          code: "forbidden",
-          message:
-            postBlock === "locked"
-              ? "This thread is locked and cannot issue member GitHub turn leases."
-              : "You do not have permission to run turns in this thread's view.",
-        });
-      }
+    }
+    const postBlock = resolveTeamThreadPostBlockReason({
+      member: auth.member,
+      attribution: threadAttr,
+      view,
+    });
+    if (postBlock !== "ok") {
+      return jsonResponse(403, {
+        code: "forbidden",
+        message:
+          postBlock === "locked"
+            ? "This thread is locked and cannot issue member GitHub turn leases."
+            : "You do not have permission to run turns in this thread's view.",
+      });
     }
   }
 
@@ -398,14 +392,7 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
         message: "Turn does not belong to the requested thread.",
       });
     }
-    if (authorKind === "team_automation") {
-      if (turnAttr.authorKind !== "team_automation") {
-        return jsonResponse(403, {
-          code: "forbidden",
-          message: "Turn is not attributed to team automation.",
-        });
-      }
-    } else if (turnAttr.authorKind !== "member" || turnAttr.authorMemberId !== auth.member.id) {
+    if (turnAttr.authorKind !== "member" || turnAttr.authorMemberId !== auth.member.id) {
       return jsonResponse(403, {
         code: "forbidden",
         message: "Cannot request a GitHub turn lease for a turn attributed to another author.",
@@ -413,7 +400,7 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
     }
   }
 
-  if (authorKind === "member" && Option.isSome(turnAttrOpt)) {
+  if (Option.isSome(turnAttrOpt)) {
     const scheduled = yield* teamRepo
       .isScheduledMemberTurnActive({
         threadId: payload.threadId,
@@ -435,8 +422,8 @@ const handleIssueRemoteLease = Effect.fn("TeamGitHubHttp.issue")(function* () {
     environmentId: payload.environmentId,
     threadId: payload.threadId,
     turnId: payload.turnId,
-    authorKind,
-    authorMemberId: authorKind === "team_automation" ? null : auth.member.id,
+    authorKind: "member",
+    authorMemberId: auth.member.id,
     issuingSessionId: auth.sessionId,
   });
   return jsonResponse(200, issued);

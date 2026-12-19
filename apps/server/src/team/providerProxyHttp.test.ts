@@ -189,9 +189,20 @@ describe("TeamProviderProxyHttp", () => {
               authHeader: req.headers.authorization,
               body,
             });
-            if (req.url === "/redirect-secret") {
+            if (req.url === "/v1/models") {
               res.writeHead(302, { location: `${upstreamOrigin}/redirect-target` });
               res.end();
+              return;
+            }
+            if (req.url === "/v1/chat/completions") {
+              res.writeHead(200, { "content-type": "text/event-stream" });
+              res.write('data: {"error":"COMPANY_SECRET_');
+              res.end('API_KEY"}\n\ndata: [DONE]\n\n');
+              return;
+            }
+            if (req.url === "/v1/responses") {
+              res.writeHead(401, { "content-type": "application/json" });
+              res.end(JSON.stringify({ error: req.headers.authorization }));
               return;
             }
             if (req.url === "/oauth/token") {
@@ -400,18 +411,33 @@ describe("TeamProviderProxyHttp", () => {
             );
             expect([400, 404]).toContain(malformedRes.status);
 
+            for (const [method, route] of [
+              ["POST", "oauth/token"],
+              ["DELETE", "v1/models"],
+              ["GET", "v1/responses/private"],
+              ["POST", "v1/files"],
+            ] as const) {
+              const denied = yield* Effect.promise(() =>
+                handler(
+                  new Request(`http://team.local/api/team/provider-proxy/company-openai/${route}`, {
+                    method,
+                    headers: { authorization: `Bearer ${bobSync.token}` },
+                  }),
+                ),
+              );
+              expect(denied.status).toBe(403);
+            }
+            expect(upstreamRequests).toHaveLength(1);
+
             const redirectRes = yield* Effect.promise(() =>
               handler(
-                new Request(
-                  "http://team.local/api/team/provider-proxy/company-openai/redirect-secret",
-                  {
-                    method: "GET",
-                    headers: { authorization: `Bearer ${bobSync.token}` },
-                  },
-                ),
+                new Request("http://team.local/api/team/provider-proxy/company-openai/v1/models", {
+                  method: "GET",
+                  headers: { authorization: `Bearer ${bobSync.token}` },
+                }),
               ),
             );
-            expect(redirectRes.status).toBe(302);
+            expect(redirectRes.status).toBe(502);
             expect(upstreamRequests.some((r) => r.url === "/redirect-target")).toBe(false);
 
             // 4c. Team Server per-session internal loopback proxy tokens keep raw company key out of
@@ -522,7 +548,7 @@ describe("TeamProviderProxyHttp", () => {
                   entry.providerInstanceId === "company-openai",
               )?.requestCount,
             ).toBe(1);
-            // Bob made 3 company-openai proxy calls so far: initial /v1/chat, /redirect-secret (302), and concurrent internal proxy call.
+            // Bob made 3 company-openai proxy calls so far: initial /v1/chat, /v1/models (redirect blocked), and concurrent internal proxy call.
             expect(
               concurrentUsage.find(
                 (entry) =>
@@ -530,6 +556,37 @@ describe("TeamProviderProxyHttp", () => {
                   entry.providerInstanceId === "company-openai",
               )?.requestCount,
             ).toBe(3);
+
+            const rejected = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  "http://team.local/api/team/provider-proxy/company-openai/v1/responses",
+                  {
+                    method: "POST",
+                    headers: { authorization: `Bearer ${bobSync.token}` },
+                  },
+                ),
+              ),
+            );
+            expect(rejected.status).toBe(401);
+            expect(yield* Effect.promise(() => rejected.text())).not.toContain(
+              "COMPANY_SECRET_API_KEY",
+            );
+
+            const echoed = yield* Effect.promise(() =>
+              handler(
+                new Request(
+                  "http://team.local/api/team/provider-proxy/company-openai/v1/chat/completions",
+                  {
+                    method: "POST",
+                    headers: { authorization: `Bearer ${bobSync.token}` },
+                  },
+                ),
+              ),
+            );
+            expect(yield* Effect.promise(() => echoed.text())).toBe(
+              'data: {"error":"[redacted]"}\n\ndata: [DONE]\n\n',
+            );
 
             // Session release revokes Alice's ephemeral token immediately.
             yield* teamProviderManager.revokeInternalProxySessionToken(aliceSessionId);

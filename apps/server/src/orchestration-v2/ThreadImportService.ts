@@ -82,11 +82,12 @@ export class ThreadImportService extends Context.Service<
   {
     readonly importThread: <E = never>(
       input: OrchestratorMcpThreadImportInput & {
+        readonly projectId: ProjectId;
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
         /** Prepares the thread's checkout, only when this import creates the thread. */
-        readonly workspace?: Effect.Effect<ImportedWorkspace, E>;
+        readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
         readonly beforeCreate?: (threadId: ThreadId) => Effect.Effect<void, E>;
         readonly rollbackCreate?: (threadId: ThreadId) => Effect.Effect<void>;
         readonly afterCreate?: (threadId: ThreadId) => Effect.Effect<void>;
@@ -145,7 +146,8 @@ const make = Effect.gen(function* () {
           .pipe(Effect.orElseSucceed(() => null));
         let landed = existing;
         if (existing === null) {
-          const workspace = input.workspace === undefined ? undefined : yield* input.workspace;
+          const workspace =
+            input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           if (input.beforeCreate !== undefined) {
             yield* input
               .beforeCreate(threadId)

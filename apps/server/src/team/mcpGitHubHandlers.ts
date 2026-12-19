@@ -187,6 +187,7 @@ const make = Effect.gen(function* () {
           const cred = team.credential;
           const resolvedHost = cred === null ? null : safeGitHubHost(cred.apiBaseUrl);
           const connected = cred !== null && resolvedHost !== null;
+          const shellAccess = connected && team.authorKind === "member";
           return {
             connected,
             authMethod: connected ? cred.authMethod : null,
@@ -198,9 +199,9 @@ const make = Effect.gen(function* () {
             defaultRepository: repo?.repository ?? null,
             ghCliInstalled,
             capabilities: {
-              git: connected,
-              ghCli: connected && ghCliInstalled,
-              ghApi: connected,
+              git: shellAccess,
+              ghCli: shellAccess && ghCliInstalled,
+              ghApi: shellAccess,
               issueTracker: connected,
               pullRequestTools,
             },

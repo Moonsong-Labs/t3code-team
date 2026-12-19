@@ -23,21 +23,21 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: (input) =>
     Effect.succeed({
@@ -51,14 +51,14 @@ const adapter = {
         status: "ready",
         cwd: input.runtimePolicy.cwd,
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
       },
       events: Stream.never,
-    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+    } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime),
+} as ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
@@ -136,7 +136,7 @@ const seedRunningTurn = Effect.fn("seedRunningTurn")(function* (
       status: "ready",
       cwd: "/repo",
       model: modelSelection.model,
-      capabilities: CodexProviderCapabilitiesV2,
+      capabilities: CodexProviderCapabilities,
       createdAt: now,
       updatedAt: now,
       lastError: null,
@@ -498,5 +498,39 @@ it.effect(
         (yield* orchestrator.getThreadShell(interrupted.threadId))?.pendingRuntimeRequest,
       );
       yield* orchestrator.awaitActiveSteerDelivery(interrupted.threadId);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a secured Team key waits for a new turn even through direct steer and promotion commands",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, runId } = yield* seedRunningTurn("team-secured-steer", true);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("key-steer"),
+        threadId,
+        messageId: MessageId.make("message:key-steer"),
+        text: "Use /t3-team/secrets/files/" + "a".repeat(32),
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "queued",
+      )!;
+      assert.isDefined(queued);
+      const rejected = yield* Effect.flip(
+        orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("key-promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: runId,
+        }),
+      );
+      assert.include(String(rejected.cause), "needs its own turn");
     }).pipe(Effect.provide(layerTest)),
 );

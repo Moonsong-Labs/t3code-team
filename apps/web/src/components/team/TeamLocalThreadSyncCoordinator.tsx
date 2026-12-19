@@ -27,7 +27,7 @@ import { useEffect, useRef } from "react";
 import { getClientSettings } from "~/hooks/useSettings";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { useProjects, useThreadShells } from "~/state/entities";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { environmentSessionStatesAtom, preparedConnectionsAtom } from "~/state/session";
@@ -137,7 +137,7 @@ function buildLocalSyncPayload(input: {
   readonly teamProjectId: TeamSyncLocalThreadInput["projectId"];
   readonly defaultViewId: TeamSyncLocalThreadInput["viewId"];
   readonly initialLocked?: boolean;
-  readonly shell: ReturnType<typeof useThreadShells>[number];
+  readonly shell: ReturnType<typeof useQuietThreadShells>[number];
 }): {
   readonly payload: TeamSyncLocalThreadInput;
   readonly hasLoadedDetail: boolean;
@@ -235,7 +235,7 @@ function isRunActive(status: string | null | undefined): boolean {
  * team thread stuck in `running`.
  */
 export function isLocalSyncDetailSettledForShell(
-  shell: Pick<ReturnType<typeof useThreadShells>[number], "deletedAt" | "latestRun">,
+  shell: Pick<ReturnType<typeof useQuietThreadShells>[number], "deletedAt" | "latestRun">,
   detail: {
     readonly runs: ReadonlyArray<{
       readonly id: string;
@@ -256,7 +256,7 @@ export function isLocalSyncDetailSettledForShell(
 }
 
 function buildShellFingerprint(input: {
-  readonly shell: ReturnType<typeof useThreadShells>[number];
+  readonly shell: ReturnType<typeof useQuietThreadShells>[number];
   readonly teamProjectId: TeamSyncLocalThreadInput["projectId"];
   readonly defaultViewId: TeamSyncLocalThreadInput["viewId"];
   readonly initialLocked?: boolean;
@@ -280,7 +280,7 @@ function buildShellFingerprint(input: {
 
 interface SyncEntry {
   readonly syncKey: string;
-  readonly shell: ReturnType<typeof useThreadShells>[number];
+  readonly shell: ReturnType<typeof useQuietThreadShells>[number];
   readonly localEnvironmentId: EnvironmentId;
   readonly localEnvironmentLabel: string;
   readonly teamEnvironmentId: EnvironmentId;
@@ -402,7 +402,7 @@ export function TeamLocalThreadSyncCoordinator() {
   const sessionStates = useAtomValue(environmentSessionStatesAtom(environmentIds));
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
-  const threadShells = useThreadShells();
+  const threadShells = useQuietThreadShells(true);
   const teamStates = useTeamStatesByEnvironment();
   const syncLocalThread = useAtomCommand(teamEnvironment.syncLocalThread, { reportFailure: false });
   const issueLocalSyncToken = useAtomCommand(teamEnvironment.issueLocalSyncToken, {

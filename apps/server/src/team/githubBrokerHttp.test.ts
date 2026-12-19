@@ -901,7 +901,19 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
           );
           expect(roSyncIssue.status).toBe(403);
 
-          // Admin session without access:write cannot issue team_automation leases
+          // Even the owner may only configure the automation account, never redeem its token.
+          expect(
+            (yield* callHandler(
+              "http://team.local/api/team/github-lease/issue",
+              {
+                environmentId: adminOnlyEnvId,
+                threadId: ThreadId.make("t-auto-owner"),
+                turnId: "turn-auto-owner",
+                authorKind: "team_automation",
+              },
+              aliceToken,
+            )).status,
+          ).toBe(403);
           const operateOnlyAlice = yield* sessionStore.issue({
             subject: "alice-op",
             scopes: ["orchestration:read", "orchestration:operate"],

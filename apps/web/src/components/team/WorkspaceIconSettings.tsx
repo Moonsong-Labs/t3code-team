@@ -9,16 +9,21 @@ import {
   type WorkspaceIcon,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { teamEnvironment } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { ProjectIconPickerDialog } from "../settings/ProjectIconPickerDialog";
 import { SettingsRow } from "../settings/settingsLayout";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { Input } from "../ui/input";
 import { WorkspaceAvatar } from "./WorkspaceAvatar";
+
+const ProjectIconPickerDialog = lazy(() =>
+  import("../settings/ProjectIconPickerDialog").then(({ ProjectIconPickerDialog }) => ({
+    default: ProjectIconPickerDialog,
+  })),
+);
 
 function WorkspaceImageUpload({
   name,
@@ -126,27 +131,31 @@ function WorkspaceIconRow({
                   {gt`Reset to default`}
                 </Button>
               ) : null}
-              <ProjectIconPickerDialog
-                current={icon?.kind === "image" ? null : icon}
-                projectName={name}
-                open={open}
-                onOpenChange={setOpen}
-                onSelect={save}
-                additionalTab={{
-                  label: gt`Image`,
-                  title: label,
-                  description: gt`Choose an icon, emoji, monogram, or image.`,
-                  selected: icon?.kind === "image",
-                  render: (close) => (
-                    <WorkspaceImageUpload
-                      name={name}
-                      current={icon?.kind === "image" ? icon.dataUrl : null}
-                      close={close}
-                      save={save}
-                    />
-                  ),
-                }}
-              />
+              {open && (
+                <Suspense fallback={null}>
+                  <ProjectIconPickerDialog
+                    current={icon?.kind === "image" ? null : icon}
+                    projectName={name}
+                    open={open}
+                    onOpenChange={setOpen}
+                    onSelect={save}
+                    additionalTab={{
+                      label: gt`Image`,
+                      title: label,
+                      description: gt`Choose an icon, emoji, monogram, or image.`,
+                      selected: icon?.kind === "image",
+                      render: (close) => (
+                        <WorkspaceImageUpload
+                          name={name}
+                          current={icon?.kind === "image" ? icon.dataUrl : null}
+                          close={close}
+                          save={save}
+                        />
+                      ),
+                    }}
+                  />
+                </Suspense>
+              )}
             </>
           ) : null}
         </div>

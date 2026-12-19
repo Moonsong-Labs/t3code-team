@@ -7,7 +7,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
-  AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   canMemberAccessTeamEnvironment,
   canMemberPostInTeamThread,
@@ -57,6 +56,7 @@ import { localSyncMirroredRunId } from "./TeamLocalSyncService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
+import * as SessionSecrets from "./sessionSecretDirectories.ts";
 import * as TeamService from "./TeamService.ts";
 
 // Stay below macOS's 104-byte and Linux's 108-byte sockaddr_un limits, including NUL.
@@ -1537,6 +1537,11 @@ export class TeamGitHubBroker extends Context.Service<
     readonly getSessionCredentialGeneration: (
       providerSessionId: ProviderSessionId,
     ) => Effect.Effect<number | null>;
+    readonly sessionSecretDirectory: (
+      providerSessionId: ProviderSessionId,
+      memberId: TeamMemberId,
+      threadId: ThreadId,
+    ) => Effect.Effect<string | null>;
     readonly prepareSessionEnvironment: (
       input: PrepareGitHubSessionEnvironmentInput,
     ) => Effect.Effect<Readonly<Record<string, string>>, TeamGitHubBrokerStartError>;
@@ -1630,7 +1635,6 @@ const make = Effect.gen(function* () {
 
   const isIssuingSessionActive = Effect.fn("TeamGitHubBroker.isIssuingSessionActive")(function* (
     sessionId: AuthSessionId | null,
-    authorKind: TeamGitHubTurnAuthorKind,
     nowMs: number,
   ): Effect.fn.Return<boolean> {
     if (sessionId === null) {
@@ -1649,8 +1653,7 @@ const make = Effect.gen(function* () {
     return (
       session.revokedAt === null &&
       DateTime.toEpochMillis(session.expiresAt) > nowMs &&
-      session.scopes.includes(AuthOrchestrationOperateScope) &&
-      (authorKind !== "team_automation" || session.scopes.includes(AuthAccessWriteScope))
+      session.scopes.includes(AuthOrchestrationOperateScope)
     );
   });
 
@@ -1744,6 +1747,8 @@ const make = Effect.gen(function* () {
       | "runnerScheduledTurn"
     >,
   ) {
+    // Remote leases can be redeemed for the raw token, even by the operator of a bound runner.
+    if (lease.authorKind !== "member" || lease.authorMemberId === null) return false;
     if (lease.runnerScheduledTurn !== undefined) {
       if (Option.isNone(teamServiceOption)) return false;
       if (!(yield* lease.runnerScheduledTurn.isRunnerBindingActive)) return false;
@@ -1795,7 +1800,6 @@ const make = Effect.gen(function* () {
         ) {
           return false;
         }
-        if (lease.authorKind !== "member") return true;
         if (lease.authorMemberId === null) return false;
         const member = yield* repo.getMemberById(lease.authorMemberId);
         if (
@@ -1817,7 +1821,7 @@ const make = Effect.gen(function* () {
       if (!authorized) return false;
     }
     const now = yield* Clock.currentTimeMillis;
-    return yield* isIssuingSessionActive(lease.issuingSessionId, lease.authorKind, now);
+    return yield* isIssuingSessionActive(lease.issuingSessionId, now);
   });
 
   const removeRemoteLease = (leaseId: string) =>
@@ -2179,6 +2183,11 @@ const make = Effect.gen(function* () {
       readonly authorKind: TeamGitHubTurnAuthorKind;
       readonly authorMemberId: TeamMemberId | null;
     }) {
+      if (
+        input.authorKind === "team_automation" &&
+        (input.threadId === undefined || input.authorMemberId !== null)
+      )
+        return null;
       const leases = yield* Ref.get(activeTurnLeasesRef);
       const now = yield* Clock.currentTimeMillis;
       // MCP credential IDs differ from provider session IDs; the immutable actor and thread bind this lease.
@@ -2267,6 +2276,8 @@ const make = Effect.gen(function* () {
     channel: SessionBrokerChannel,
     requestedThreadId?: string,
   ): Effect.fn.Return<ResolvedBrokerCredential | null> {
+    // Both shell helpers and direct broker calls return raw credentials to the caller.
+    if (channel.authorKind !== "member") return null;
     if (channel.mcpTurnId !== undefined) {
       const threadId = [...channel.attachedThreadIds][0];
       if (threadId === undefined || requestedThreadId !== threadId) return null;
@@ -2548,6 +2559,7 @@ const make = Effect.gen(function* () {
               }
               const sshGuardCommand =
                 platform === "win32" ? `"${sshGuardPath}"` : posixSingleQuote(sshGuardPath);
+              SessionSecrets.registerBrokerRoot(directory);
               return {
                 directory,
                 socketPath,
@@ -2570,6 +2582,7 @@ const make = Effect.gen(function* () {
       }),
       (owned) =>
         Effect.promise(async () => {
+          SessionSecrets.forgetSessionDirectories(owned.directory);
           await NodeFSP.rm(owned.directory, { recursive: true, force: true }).catch(
             () => undefined,
           );
@@ -2764,6 +2777,7 @@ const make = Effect.gen(function* () {
 
     return {
       endpoint,
+      directory: owned.directory,
       askpassPath: owned.askpassPath,
       binDir: owned.binDir,
       ghConfigDir: owned.ghConfigDir,
@@ -2786,6 +2800,21 @@ const make = Effect.gen(function* () {
           Effect.andThen(Scope.close(listenerScope, Exit.fail(listenerResult.failure))),
           Effect.as(null),
         );
+
+  const removeSessionDirectories = (tokens: ReadonlyArray<string>) =>
+    Effect.forEach(
+      tokens,
+      (token) =>
+        Effect.tryPromise({
+          try: () => SessionSecrets.removeSessionDirectory(token),
+          catch: () => "SessionDirectoryCleanupFailed" as const,
+        }).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("Could not remove revoked broker session directory."),
+          ),
+        ),
+      { discard: true },
+    );
 
   const channelHashForToken = (token: string): string => sha256Hex(token).slice(0, 12);
   const threadHashForId = (threadId: ThreadId): string => sha256Hex(String(threadId)).slice(0, 12);
@@ -3239,6 +3268,7 @@ const make = Effect.gen(function* () {
             cause: new Error("Active team GitHub credential is unavailable."),
           });
         }
+        if (input.authorKind === "team_automation") return { GIT_ASKPASS: "false" };
         const active = [...(yield* Ref.get(activeTurnLeasesRef)).values()].find(
           (lease) => lease.threadId === input.threadId,
         );
@@ -3338,6 +3368,28 @@ const make = Effect.gen(function* () {
       },
     ),
 
+    sessionSecretDirectory: Effect.fn("TeamGitHubBroker.sessionSecretDirectory")(
+      function* (providerSessionId, memberId, threadId) {
+        if (!listener) return null;
+        const channels = yield* Ref.get(channelsRef);
+        for (const channel of channels.values()) {
+          if (
+            channel.providerSessionId === providerSessionId &&
+            channel.authorKind === "member" &&
+            channel.authorMemberId === memberId &&
+            channel.attachedThreadIds.size === 1 &&
+            channel.attachedThreadIds.has(threadId)
+          ) {
+            const path = yield* Effect.promise(() =>
+              SessionSecrets.sessionDirectoryForChannel(listener.endpoint, channel.token),
+            );
+            return (yield* Ref.get(channelsRef)).get(channel.token) === channel ? path : null;
+          }
+        }
+        return null;
+      },
+    ),
+
     prepareSessionEnvironment: Effect.fn("TeamGitHubBroker.prepareSessionEnvironment")(
       function* (input) {
         yield* markMcpTeamContext(input);
@@ -3397,23 +3449,43 @@ const make = Effect.gen(function* () {
           authorMemberId: input.authorMemberId,
         });
         const brokerToken = `t3ghs_${NodeCrypto.randomBytes(32).toString("base64url")}`;
-        yield* Ref.update(channelsRef, (current) => {
-          const next = new Map(current);
-          for (const [existingToken, existingChannel] of next) {
-            if (existingChannel.providerSessionId === input.providerSessionId) {
-              next.delete(existingToken);
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (input.authorKind === "member" && input.authorMemberId !== null) {
+              yield* Effect.tryPromise({
+                try: () =>
+                  SessionSecrets.createSessionDirectory(
+                    listener.directory,
+                    listener.endpoint,
+                    brokerToken,
+                    uid,
+                  ),
+                catch: (cause) => new TeamGitHubBrokerStartError({ cause }),
+              });
             }
-          }
-          next.set(brokerToken, {
-            token: brokerToken,
-            providerSessionId: input.providerSessionId,
-            attachedThreadIds: new Set([input.threadId]),
-            authorKind: input.authorKind,
-            authorMemberId: input.authorMemberId,
-            credentialGeneration,
-          });
-          return next;
-        });
+            const replaced: string[] = [];
+            yield* Ref.update(channelsRef, (current) => {
+              const next = new Map(current);
+              for (const [existingToken, existingChannel] of next) {
+                if (existingChannel.providerSessionId === input.providerSessionId) {
+                  replaced.push(existingToken);
+                  next.delete(existingToken);
+                }
+              }
+              next.set(brokerToken, {
+                token: brokerToken,
+                providerSessionId: input.providerSessionId,
+                attachedThreadIds: new Set([input.threadId]),
+                authorKind: input.authorKind,
+                authorMemberId: input.authorMemberId,
+                credentialGeneration,
+              });
+              return next;
+            });
+
+            yield* removeSessionDirectories(replaced);
+          }),
+        );
 
         const isWin = platform === "win32";
         const currentPath = isWin
@@ -3538,19 +3610,26 @@ const make = Effect.gen(function* () {
     revokeSessionChannel: Effect.fn("TeamGitHubBroker.revokeSessionChannel")(
       function* (providerSessionId) {
         const revokedHashes = new Set<string>();
-        yield* Ref.update(channelsRef, (current) => {
-          let changed = false;
-          const next = new Map(current);
-          for (const [token, channel] of next) {
-            if (channel.providerSessionId === providerSessionId) {
-              revokedHashes.add(channelHashForToken(channel.token));
-              next.delete(token);
-              changed = true;
-            }
-          }
-          return changed ? next : current;
-        });
-        listener?.abortChannelRequests(providerSessionId);
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const revokedTokens: string[] = [];
+            yield* Ref.update(channelsRef, (current) => {
+              let changed = false;
+              const next = new Map(current);
+              for (const [token, channel] of next) {
+                if (channel.providerSessionId === providerSessionId) {
+                  revokedTokens.push(channel.token);
+                  revokedHashes.add(channelHashForToken(channel.token));
+                  next.delete(token);
+                  changed = true;
+                }
+              }
+              return changed ? next : current;
+            });
+            listener?.abortChannelRequests(providerSessionId);
+            yield* removeSessionDirectories(revokedTokens);
+          }),
+        );
         const removedLeases: Array<ActiveTurnLease> = [];
         yield* Ref.update(activeTurnLeasesRef, (current) => {
           let changed = false;
@@ -3964,15 +4043,7 @@ const make = Effect.gen(function* () {
       let credentialUpdatedAt: string | null = null;
       let shareSessionId: AuthSessionId | undefined;
       let shareSeq: number | undefined;
-      if (input.authorKind === "team_automation") {
-        const autoOpt = yield* githubRepoOption.value
-          .getAutomationCredential(input.teamId)
-          .pipe(Effect.orElseSucceed(() => Option.none()));
-        if (Option.isSome(autoOpt)) {
-          identity = TeamGitHubRepository.stripAutomationGitHubSecretKey(autoOpt.value);
-          credentialUpdatedAt = autoOpt.value.updatedAt;
-        }
-      } else if (input.authorMemberId !== null) {
+      if (input.authorMemberId !== null) {
         if (Option.isSome(teamRepoOption)) {
           const memberOpt = yield* teamRepoOption.value
             .getMemberById(input.authorMemberId)

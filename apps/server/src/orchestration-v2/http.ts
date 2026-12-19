@@ -270,12 +270,14 @@ export const layer = HttpApiBuilder.group(
         >[1]["anchorThreadId"],
         deferWork: boolean | DeferredWorkMode = false,
         pruneOffWindowMessages = false,
+        detachPrompt = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
             pruneOffWindowMessages,
+            detachPrompt,
             userTurnLimit:
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
@@ -440,6 +442,7 @@ export const layer = HttpApiBuilder.group(
             undefined,
             deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
             pruneOffWindowMessages,
+            args.query.historyGap === "1",
           ).pipe(traceLocalHandlerWork);
           const projection = Option.isSome(teamServiceOption)
             ? yield* adaptThreadProjectionForUpstreamCompat(
@@ -453,6 +456,7 @@ export const layer = HttpApiBuilder.group(
             projection,
             snapshotSequence: rawSnapshot.snapshotSequence,
             pruneOffWindowMessages,
+            detachedPrompt: rawSnapshot.detachedPrompt,
           });
           const payload = {
             snapshotSequence: rawSnapshot.snapshotSequence,
@@ -521,6 +525,7 @@ export const layer = HttpApiBuilder.group(
                     : args.query.deferWork === "1"
                       ? "deferred"
                       : undefined,
+              args.query.throughStart === "1",
             )
             .pipe(
               Effect.flatMap((page) =>
