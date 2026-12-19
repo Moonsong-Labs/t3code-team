@@ -391,7 +391,10 @@ const make = Effect.gen(function* () {
       if (destination === undefined)
         return yield* new SecretRequestError({ reason: "store_failed" });
       const projectId = records.thread.projectId;
-      const deliver = Effect.fn("SecretRequests.deliverFile")(function* (field: FieldName) {
+      const deliver = Effect.fn("SecretRequests.deliverFile")(function* (
+        field: FieldName,
+        optional = false,
+      ) {
         const ref = yield* refFor(input.threadId, item.id, field);
         const file = path.join(destination, ref.slice(SECRET_REF_PREFIX.length));
         // One use: the file counts as delivered only once the stored copy is gone. A retry with the
@@ -405,21 +408,26 @@ const make = Effect.gen(function* () {
           return yield* removeStored;
         }
         // The stored value goes only after the file is complete, so a failed write can retry.
-        const value = yield* readRef({ ref, projectId });
+        const value = yield* readRef({ ref, projectId }).pipe(
+          // Only a missing stored value can mean the user skipped an optional field.
+          Effect.catchIf(
+            (error) => optional && error.reason === "ref_unavailable",
+            () => Effect.undefined,
+          ),
+        );
+        if (value === undefined) return undefined;
         yield* writeSecretFile(destination, file, value, input.turnDirectory);
         return yield* removeStored;
       });
       const { fields } = item;
-      if (fields === undefined) return { file: yield* deliver(undefined) };
+      if (fields === undefined) {
+        const file = yield* deliver(undefined);
+        if (file === undefined) return yield* new SecretRequestError({ reason: "ref_unavailable" });
+        return { file };
+      }
       const files: Record<string, string> = {};
       for (const field of fields) {
-        const file = yield* deliver(field.name).pipe(
-          // An optional field the user left empty was never stored.
-          Effect.catchIf(
-            (error) => field.optional === true && error.reason === "ref_unavailable",
-            () => Effect.undefined,
-          ),
-        );
+        const file = yield* deliver(field.name, field.optional);
         if (file !== undefined) files[field.name] = file;
       }
       return { files };

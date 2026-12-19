@@ -681,28 +681,35 @@ it.effect("a Team file answer is discarded if its turn loses the private directo
       }
       return directory;
     });
-    yield* withService(
-      ({ service, storedValues }) =>
-        Effect.gen(function* () {
-          yield* service.answer({
-            threadId,
-            turnItemId,
-            answer: { type: "save", secret: "temporary" },
-          });
-          assert.isNotEmpty(yield* storedValues);
-          const failure = yield* Effect.flip(
-            service.saveToFile({
+    for (const optional of [false, true]) {
+      yield* withService(
+        ({ service, storedValues }) =>
+          Effect.gen(function* () {
+            yield* service.answer({
               threadId,
               turnItemId,
-              turnDirectory,
-            }),
-          );
-          assert.equal(failure.reason, "ref_unavailable");
-          assert.deepEqual(yield* storedValues, []);
-        }),
-      { delivery: "file" },
-    );
-    assert.deepEqual(yield* fs.readDirectory(directory), []);
+              answer: optional
+                ? { type: "save", values: { token: "temporary" } }
+                : { type: "save", secret: "temporary" },
+            });
+            assert.isNotEmpty(yield* storedValues);
+            const failure = yield* Effect.flip(
+              service.saveToFile({
+                threadId,
+                turnItemId,
+                turnDirectory,
+              }),
+            );
+            assert.equal(failure.reason, "ref_unavailable");
+            assert.deepEqual(yield* storedValues, []);
+          }),
+        {
+          delivery: "file",
+          ...(optional ? { fields: [{ name: "token", label: "Token", optional: true }] } : {}),
+        },
+      );
+      assert.deepEqual(yield* fs.readDirectory(directory), []);
+    }
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 

@@ -3901,6 +3901,7 @@ export const layer: Layer.Layer<
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+          const resolve = resolvePaste === undefined ? undefined : yield* resolvePaste;
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff.handoffs],
             deferInline: compact || slashCommand,
@@ -3998,7 +3999,6 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const resolve = resolvePaste === undefined ? undefined : yield* resolvePaste;
           const original = slashCommand ? userText : requestText;
           const resolved = resolve?.(original) ?? original;
           const text = slashCommand ? resolved : withInlineContext(context, resolved);
