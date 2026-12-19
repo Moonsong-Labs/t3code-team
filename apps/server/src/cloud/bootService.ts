@@ -47,6 +47,7 @@ import {
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
   serviceUnitProgramOf,
+  isSharedRuntimeExecutable,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -1690,8 +1691,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? [...(yield* readSchtasksProblems(Option.some(unit)))]
           : [...(yield* readLaunchdProblems())];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
-    if (/[\\/]runtime[\\/]versions[\\/]/.test(serviceUnitProgramOf(unit) ?? ""))
-      problems.push("shared-runtime");
+    if (isSharedRuntimeExecutable(serviceUnitProgramOf(unit))) problems.push("shared-runtime");
     return {
       supported: true,
       installed: true,

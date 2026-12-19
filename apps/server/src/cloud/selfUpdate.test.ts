@@ -26,7 +26,7 @@ import * as ServerSelfUpdate from "./selfUpdate.ts";
 interface HarnessOptions {
   readonly mode?: "web" | "desktop";
   readonly managed?: boolean;
-  readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL;
+  readonly launcherProtocol?: 3 | typeof SERVICE_LAUNCHER_PROTOCOL | null;
   readonly preflight?: "ready" | "blocked";
   readonly preflightDuration?: Duration.Input;
   readonly preflightStarted?: Deferred.Deferred<void>;
@@ -142,7 +142,10 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
   const managed = options.managed ?? true;
   const launcher = ServiceLauncherClient.ServiceLauncherClient.of({
     managed,
-    protocol: managed ? (options.launcherProtocol ?? SERVICE_LAUNCHER_PROTOCOL) : undefined,
+    protocol:
+      managed && options.launcherProtocol !== null
+        ? (options.launcherProtocol ?? SERVICE_LAUNCHER_PROTOCOL)
+        : undefined,
     requestUpdate:
       options.requestUpdate ??
       (() =>
@@ -221,6 +224,20 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
         expect(order).toEqual(["extract", "preflight", "accept"]);
       }),
+  );
+
+  it.effect("rejects a shared-cache launcher before staging or promotion", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, order, urls } = yield* makeHarness({ launcherProtocol: null });
+      for (const stageOnly of [true, false]) {
+        const failure = yield* selfUpdate
+          .update({ targetVersion: "1.1.0", stageOnly })
+          .pipe(Effect.flip);
+        expect(failure.reason).toContain("t3 service install");
+      }
+      expect(order).toEqual([]);
+      expect(urls).toEqual([]);
+    }),
   );
 
   // regression: #34502 a remote update never replaces the launcher, so it can be older than the server

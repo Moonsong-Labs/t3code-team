@@ -43,9 +43,11 @@ import {
 
 function TeamConnectionDialog({
   environment,
+  switchLabel,
   onSwitch,
 }: {
   readonly environment: EnvironmentPresentation;
+  readonly switchLabel: string;
   readonly onSwitch: () => void;
 }) {
   const gt = useGT();
@@ -74,7 +76,9 @@ function TeamConnectionDialog({
             </p>
           ) : null}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={onSwitch}>{gt`Join another team`}</Button>
+            <Button variant="outline" onClick={onSwitch}>
+              {switchLabel}
+            </Button>
             <DialogAction onClick={() => void retry(environmentId)}>{gt`Retry`}</DialogAction>
           </div>
         </DialogPanel>
@@ -141,7 +145,7 @@ function TeamUsageModeGateContent({
     }
     setSaving(false);
   };
-  if (directTeamWeb || !hydrated || !isReady) return null;
+  if (directTeamWeb || primaryTeamPending || !hydrated || !isReady) return null;
   const unconfigured = settings.usageModeConfiguredAt === null;
   if (
     !unconfigured &&
@@ -151,41 +155,48 @@ function TeamUsageModeGateContent({
   )
     return null;
 
-  const pending = environments.filter(
-    ({ connection, entry, environmentId }) =>
-      connection.phase !== "connected" &&
-      entry.enabled &&
-      (knownTeams.environmentIds.has(environmentId) ||
-        !knownTeams.resolvedEnvironmentIds.has(environmentId)),
-  );
-  const savedTeam =
-    pending.find(
-      ({ entry, environmentId, serverConfig, connection }) =>
-        knownTeams.environmentIds.has(environmentId) ||
-        serverConfig?.environment.teamConfigured === true ||
-        connection.teamSignInRequired ||
-        connectionRoutes(entry).some(
-          ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
-        ),
-    ) ??
-    (!unconfigured
-      ? pending.find(({ entry }) =>
-          // Older company-only catalogs did not distinguish URL invites from ordinary saved routes.
-          connectionRoutes(entry).some(
-            ({ profile }) =>
-              Option.isSome(profile) &&
-              (profile.value._tag === "SshConnectionProfile" ||
-                (!profile.value.learned && !profile.value.authorization)),
-          ),
-        )
-      : undefined);
   const requestedSetup =
     switching || inviteRequest !== undefined || pendingInvite !== null || joining;
   if (!requestedSetup) {
+    const pending = environments.filter(
+      ({ connection, entry, environmentId }) =>
+        connection.phase !== "connected" &&
+        entry.enabled &&
+        (knownTeams.environmentIds.has(environmentId) ||
+          !knownTeams.resolvedEnvironmentIds.has(environmentId)),
+    );
+    const boundTeam = pending.find(
+      ({ entry, environmentId, serverConfig, connection }) =>
+        knownTeams.environmentIds.has(environmentId) ||
+        (!unconfigured &&
+          (serverConfig?.environment.teamConfigured === true || connection.teamSignInRequired)) ||
+        connectionRoutes(entry).some(
+          ({ profile }) => Option.isSome(profile) && profile.value.teamMember,
+        ),
+    );
+    // Relay routes have no profile, and older URL invitations did not record membership.
+    const savedTeam =
+      boundTeam ??
+      (!unconfigured
+        ? pending.find(({ entry }) =>
+            connectionRoutes(entry).some(
+              ({ target, profile }) =>
+                target._tag === "RelayConnectionTarget" ||
+                (Option.isSome(profile) &&
+                  (profile.value._tag === "SshConnectionProfile" ||
+                    (!profile.value.learned && !profile.value.authorization))),
+            ),
+          )
+        : undefined);
     if (savedTeam && teams.length === 0) {
-      return <TeamConnectionDialog environment={savedTeam} onSwitch={() => setSwitching(true)} />;
+      return (
+        <TeamConnectionDialog
+          environment={savedTeam}
+          switchLabel={unconfigured ? gt`Choose how to use T3 Code Team` : gt`Join another team`}
+          onSwitch={() => setSwitching(true)}
+        />
+      );
     }
-    if (primaryTeamPending) return null;
     if (
       requireConnectedEnvironment &&
       !environments.some(({ connection }) => connection.phase === "connected")
@@ -322,7 +333,9 @@ function TeamUsageModeGateContent({
             </div>
           )}
           {switching && !joining ? (
-            <Button variant="outline" onClick={() => setSwitching(false)}>{gt`Back`}</Button>
+            <div className="mt-3">
+              <Button variant="outline" onClick={() => setSwitching(false)}>{gt`Back`}</Button>
+            </div>
           ) : null}
           {error ? (
             <p className="mt-3 text-sm text-destructive" role="alert">

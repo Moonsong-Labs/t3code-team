@@ -220,11 +220,15 @@ export function useUpdateEverything(
                 stageServers: () =>
                   new Map(
                     servers
-                      .filter(
-                        (server) =>
-                          machines.find((machine) => machine.environmentId === server.environmentId)
-                            ?.serverConfig?.environment.capabilities.serverUpdateStaging === true,
-                      )
+                      .filter((server) => {
+                        const capabilities = machines.find(
+                          (machine) => machine.environmentId === server.environmentId,
+                        )?.serverConfig?.environment.capabilities;
+                        return (
+                          capabilities?.serverUpdateStaging === true &&
+                          capabilities.teamRuntimeIsolation === true
+                        );
+                      })
                       .map((server) => [
                         server.environmentId,
                         stageServerUpdate({

@@ -1,5 +1,6 @@
 import { UpstreamMigrationSettings } from "./UpstreamSetup";
 import {
+  RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
   type ConnectionCatalogEntry,
@@ -57,7 +58,7 @@ vi.mock("./TeamWorkspaceBar", () => ({
 vi.mock("~/state/environments", () => ({
   useEnvironments: () => ({
     environments: environments.map((environment) => ({
-      entry: { enabled: true, profile: Option.none() },
+      entry: { enabled: true, target: { _tag: "PrimaryConnectionTarget" }, profile: Option.none() },
       ...environment,
     })),
     isReady: catalogReady,
@@ -175,6 +176,36 @@ describe("TeamUsageModeGate", () => {
     await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
   });
 
+  it("only falls back to a saved relay for a configured company-only workspace", async () => {
+    using _settings = resetSettings();
+    const environmentId = EnvironmentId.make("relay");
+    const label = "Saved relay";
+    environments = [
+      {
+        environmentId,
+        label,
+        entry: {
+          enabled: true,
+          profile: Option.none(),
+          target: new RelayConnectionTarget({ environmentId, label }),
+        },
+        connection: { phase: "error", error: "Transport error" },
+      },
+    ];
+    await using screen = await render(fixture());
+    await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+    settings = {
+      ...settings,
+      personalWorkspaceEnabled: true,
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    };
+    await screen.rerender(fixture());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    settings.personalWorkspaceEnabled = false;
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-connection-gate").getByText(label)).toBeVisible();
+  });
+
   it("keeps a saved SSH team recoverable through cold startup, transport failure and retry", async () => {
     using _settings = resetSettings();
     settings = {
@@ -199,8 +230,15 @@ describe("TeamUsageModeGate", () => {
       },
     };
     environments = [{ ...server, connection: { phase: "connecting", error: null } }];
+    const configuredAt = settings.usageModeConfiguredAt;
+    settings.usageModeConfiguredAt = null;
     await using screen = await render(fixture(true));
     const gate = page.getByTestId("team-connection-gate");
+    await gate.getByRole("button", { name: "Choose how to use T3 Code Team" }).click();
+    await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
+    await page.getByRole("button", { name: "Back" }).click();
+    settings.usageModeConfiguredAt = configuredAt;
+    await screen.rerender(fixture(true));
     await expect.element(gate.getByText(route.label)).toBeVisible();
     for (const phase of ["reconnecting", "error"] as const) {
       environments = [{ ...server, connection: { phase, error: "Transport error" } }];

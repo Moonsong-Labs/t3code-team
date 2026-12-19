@@ -586,6 +586,12 @@ export function desktopTrackMismatchText(mismatch: {
   )}.`;
 }
 
+const sharedRuntimeUpdateError = () =>
+  new ServerSelfUpdateError({
+    reason:
+      "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
+  });
+
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
@@ -1459,14 +1465,17 @@ export function createServerEnvironmentAtoms<R, E>(
               fromVersion,
               targetVersion,
             });
+            if (currentConfig?.environment.capabilities.serverSelfUpdate === undefined) {
+              return yield* new ServerSelfUpdateError({
+                reason:
+                  "Could not confirm that this server supports remote updates. Reconnect and try again.",
+              });
+            }
             // Only launcher updates carry an updateId. Read before the request so a ready from
             // after it can never pose as the accepting process.
-            if (currentConfig?.environment.capabilities.serverSelfUpdate === "boot-service") {
+            if (currentConfig.environment.capabilities.serverSelfUpdate === "boot-service") {
               if (currentConfig.environment.capabilities.teamRuntimeIsolation !== true) {
-                return yield* new ServerSelfUpdateError({
-                  reason:
-                    "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
-                });
+                return yield* sharedRuntimeUpdateError();
               }
               accepting = yield* environmentRegistry
                 .followStream(
@@ -2416,6 +2425,16 @@ export function createServerEnvironmentAtoms<R, E>(
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",
       tag: WS_METHODS.serverUpdateServer,
+      execute: (input, registry, environmentId) => {
+        const capabilities = registry.get(configValueAtom(environmentId))?.environment.capabilities;
+        if (
+          capabilities?.teamRuntimeIsolation !== true ||
+          capabilities.serverUpdateStaging !== true
+        ) {
+          return Effect.fail(sharedRuntimeUpdateError());
+        }
+        return requestGuarded(WS_METHODS.serverUpdateServer, { ...input, stageOnly: true });
+      },
     }),
     upsertKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:upsert-keybinding",

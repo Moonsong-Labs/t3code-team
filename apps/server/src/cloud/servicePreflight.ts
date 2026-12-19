@@ -15,6 +15,7 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   isSupportedLauncherProtocol,
+  isSharedRuntimeExecutable,
   SERVICE_LAUNCHER_PROTOCOL,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
@@ -46,7 +47,7 @@ export function runServicePreflight(input: {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
   // An old updater would commit this build to the shared cache, leaving the next boot without a Team runtime.
-  if (/[\\/]runtime[\\/]versions[\\/][^\\/]+[\\/]t3(?:\.exe)?$/.test(input.executablePath ?? "")) {
+  if (isSharedRuntimeExecutable(input.executablePath)) {
     return {
       status: "blocked",
       version,

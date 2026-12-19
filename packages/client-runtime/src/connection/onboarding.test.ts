@@ -651,6 +651,7 @@ describe("connection onboarding", () => {
               connectionId: "bearer:environment-paired",
               environmentId,
               label: "Old label",
+              teamMember: true,
               httpBaseUrl: "http://old.example.test/",
               wsBaseUrl: "ws://old.example.test/",
             }),
@@ -669,6 +670,7 @@ describe("connection onboarding", () => {
         profile: {
           environmentId,
           label: "Old label",
+          teamMember: true,
           httpBaseUrl: "http://100.65.180.100:3773/",
           wsBaseUrl: "ws://100.65.180.100:3773/",
         },

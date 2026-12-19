@@ -199,6 +199,7 @@ describe("accepted server update recovery", () => {
           serverVersion: "0.0.30",
           capabilities: {
             serverSelfUpdate: method,
+            serverUpdateStaging: method === "boot-service",
             ...(loss === "shared_cache" ? {} : { teamRuntimeIsolation: true }),
             serverSelfUpdateProgress: !("unary" in scenario),
           },
@@ -227,7 +228,10 @@ describe("accepted server update recovery", () => {
                 ),
               )
             : Stream.make(ready("0.0.30")).pipe(Stream.concat(Stream.never)),
-        [WS_METHODS.serverUpdateServer]: () => Effect.fail(trackMismatch),
+        [WS_METHODS.serverUpdateServer]: () => {
+          requested = true;
+          return Effect.fail(trackMismatch);
+        },
         [WS_METHODS.serverUpdateServerWithProgress]: () =>
           Stream.unwrap(
             Effect.sync(() => {
@@ -327,6 +331,18 @@ describe("accepted server update recovery", () => {
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
         if (loss === "shared_cache") {
+          const staged = yield* Effect.promise(() =>
+            runAtomCommand(
+              registry,
+              atoms.stageServerUpdate,
+              {
+                environmentId: TARGET.environmentId,
+                input: { targetVersion: "0.0.31", stageOnly: true },
+              },
+              { reportFailure: false, reportDefect: false },
+            ),
+          );
+          expect(AsyncResult.isFailure(staged)).toBe(true);
           expect(requested).toBe(false);
           expect(failed).toMatchObject({ message: expect.stringContaining("t3 service install") });
         }

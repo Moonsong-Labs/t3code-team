@@ -323,7 +323,8 @@ if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
           [ "$existing" = "${t3_home}/bin/t3" ]; then owned=true; fi
         ;;
     esac
-    if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
+    if [ -n "$existing_dir" ] && { version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir" ||
+      version_t3 "${existing_dir}/${existing##*/}" "${real_versions_dir%/*}/versions"; }; then
       owned=true
     fi
   fi

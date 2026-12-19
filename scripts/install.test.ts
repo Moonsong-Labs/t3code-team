@@ -326,13 +326,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
 });
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer checksum", () => {
-  it.each(
-    ["home\\data", "home\ndata"].flatMap((homeName) =>
-      [true, false].map((validChecksum) => ({ homeName, validChecksum })),
+  it.each([
+    ...["home\\data", "home\ndata"].flatMap((homeName) =>
+      [true, false].map((validChecksum) => ({ homeName, validChecksum, team: true })),
     ),
-  )(
+    { homeName: "upstream", validChecksum: true, team: false },
+  ])(
     "verifies home $homeName with valid checksum $validChecksum",
-    async ({ homeName, validChecksum }) => {
+    async ({ homeName, validChecksum, team }) => {
       const availableTools = ["sha256sum", "shasum"].filter(
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
@@ -375,7 +376,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
           await NodeFSP.mkdir(NodePath.join(root, stem));
           await NodeFSP.writeFile(
             NodePath.join(root, stem, "t3"),
-            `#!/bin/sh\nif [ "$*" = "__ssh-helper team-version" ]; then echo "t3code-team v1.2.3"; else echo "t3 v1.2.3"; fi\n`,
+            `#!/bin/sh\nif ${team} && [ "$*" = "__ssh-helper team-version" ]; then echo "t3code-team v1.2.3"; else echo "t3 v1.2.3"; fi\n`,
             { mode: 0o755 },
           );
           const archivePath = NodePath.join(root, archiveName);
@@ -417,7 +418,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             },
           );
           const versions = NodePath.join(home, "runtime/team-versions");
-          if (validChecksum) {
+          if (validChecksum && team) {
             expect(code, `${checksumTool}: ${output}`).toBe(0);
             expect(
               await NodeFSP.readFile(
@@ -432,7 +433,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             ).toBe("t3 v1.2.3");
           } else {
             expect(code).not.toBe(0);
-            expect(output).toContain("checksum mismatch");
+            expect(output).toContain(validChecksum ? "could not confirm" : "checksum mismatch");
             expect(output).not.toContain("Installed T3 Code");
             expect(await NodeFSP.readdir(versions)).toEqual([]);
           }
