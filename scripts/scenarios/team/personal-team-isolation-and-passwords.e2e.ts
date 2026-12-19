@@ -376,6 +376,54 @@ test("Personal Team isolates private projects, rejects team providers/skills/pro
     .getByRole("button", { name: "Leave a note", exact: true })
     .waitFor({ state: "visible" });
 
+  // Live project revocation: unassigning the shared project immediately removes it from Bob's live shell stream.
+  const revokeReady = Promise.withResolvers<void>();
+  let sawInitialSharedProject = false;
+  const revokedShell = callBearerRpc(origin, member.accessToken, (client) =>
+    client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({ requestCompletionMarker: true }).pipe(
+      Stream.tap((item) =>
+        Effect.sync(() => {
+          if (
+            item.kind === "snapshot" &&
+            item.snapshot.projects.some((project) => project.id === sharedProject.id)
+          ) {
+            sawInitialSharedProject = true;
+          }
+          if (item.kind === "synchronized") revokeReady.resolve();
+        }),
+      ),
+      Stream.takeUntil(
+        (item) =>
+          sawInitialSharedProject &&
+          item.kind === "snapshot" &&
+          item.resolvedRepositoryIdentityRoots === undefined &&
+          !item.snapshot.projects.some((project) => project.id === sharedProject.id),
+      ),
+      Stream.runCollect,
+    ),
+  );
+  await Promise.race([
+    revokeReady.promise,
+    revokedShell.then((result) => {
+      throw new Error(
+        `Personal Team shell stream ended before revocation: ${JSON.stringify(result)}`,
+      );
+    }),
+  ]);
+  expect(sawInitialSharedProject).toBe(true);
+  expect(
+    (
+      await callBearerRpc(origin, ownerToken, (client) =>
+        client["team.unassignProject"]({ projectId: sharedProject.id }),
+      )
+    ).ok,
+  ).toBe(true);
+  const revokedFrames = await revokedShell;
+  expect(revokedFrames.ok).toBe(true);
+  if (!revokedFrames.ok) throw new Error(revokedFrames.error);
+  const finalRevokedFrame = revokedFrames.result.at(-1);
+  expect(finalRevokedFrame?.kind === "snapshot" && finalRevokedFrame.snapshot.projects).toEqual([]);
+
   // 6. Password reset revokes Bob's live session immediately and allows reconnect with the new password.
   expect(
     (

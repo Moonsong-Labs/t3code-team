@@ -62,7 +62,7 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
           fi
           if test -f "$RUNNER_TEMP/changed-paths" && \
-            tr '\0' '\n' < "$RUNNER_TEMP/changed-paths" | grep -Eq '^(scripts/scenarios/team/|scripts/e2e\.team\.config\.ts$|\.github/workflows/teams-ci\.yml$)'; then
+            tr '\0' '\n' < "$RUNNER_TEMP/changed-paths" | grep -Eq '^(scripts/scenarios/(team/|(t3|start-app|shell)\.ts$)|scripts/e2e\.team\.config\.ts$|\.github/workflows/teams-ci\.yml$)'; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

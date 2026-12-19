@@ -346,14 +346,33 @@ test("follow/unfollow, per-member toast snooze isolation, mid-turn follow notifi
   expect(await bobThreadRow.getByRole("button", { name: "Wake thread now" }).count()).toBe(0);
 
   // Turn 3: While Alice snoozes (with desktop notifications enabled and window unfocused), Bob gets notified and Alice stays silent.
+  const readAliceReleaseRun = () =>
+    alice.page.evaluate(`(async () => {
+      const { readThreadShells } = await import("/src/state/entities.ts");
+      const entry = readThreadShells().find((s) => s.title.includes("Release checklist"));
+      const run = entry?.latestRun;
+      return run ? { runId: run.runId, status: run.status } : null;
+    })()`) as Promise<{ readonly runId: string; readonly status: string } | null>;
+  const beforeTurn3Run = await readAliceReleaseRun();
+  expect(beforeTurn3Run?.status).toBe("completed");
+
   await alice.clearNotifications();
   await bob.clearNotifications();
   await alice.setWindowFocused(false);
   await sendFollowUp("Third update while Alice snoozes");
   await expect.poll(async () => (await bob.notifications()).length).toBeGreaterThan(0);
-  await aliceThreadRow
-    .getByRole("button", { name: "Wake thread now" })
-    .waitFor({ state: "attached" });
+  await expect
+    .poll(
+      async () => {
+        const run = await readAliceReleaseRun();
+        return run !== null && run.runId !== beforeTurn3Run?.runId && run.status === "completed";
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  await alice.page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+  );
   expect(await alice.notifications()).toEqual([]);
 
   // Turn 4: Alice wakes (unsnoozes) the thread -> receives desktop notification (positive control for Alice's desktop notifications),

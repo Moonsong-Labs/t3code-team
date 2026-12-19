@@ -300,7 +300,7 @@ export interface StartedServerHandle {
   readonly stop: () => Promise<void>;
 }
 
-function startFakeTeamLlmServer(input: {
+async function startFakeTeamLlmServer(input: {
   readonly port: number;
   readonly expectedApiKey: string;
 }): Promise<FakeTeamLlmHandle & { readonly close: () => Promise<void> }> {
@@ -371,7 +371,7 @@ function startFakeTeamLlmServer(input: {
   });
 }
 
-function startFakeGitHubServer(input: {
+async function startFakeGitHubServer(input: {
   readonly port: number;
   readonly rootDir: string;
 }): Promise<FakeGitHubHandle & { readonly close: () => Promise<void> }> {

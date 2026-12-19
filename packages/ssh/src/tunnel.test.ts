@@ -2120,7 +2120,11 @@ describe("SSH host verification", () => {
           stderr: Stream.make(new TextEncoder().encode(stderr)),
         });
 
-        for (const platform of ["darwin", "win32"] as const) {
+        for (const [platform, mode] of [
+          ["darwin", "match"],
+          ["darwin", "swap"],
+          ["win32", "swap"],
+        ] as const) {
           let probes = 0;
           const captures: string[] = [];
           const spawner = ChildProcessSpawner.make((command) =>
@@ -2144,8 +2148,8 @@ describe("SSH host verification", () => {
                 captures.push(capture);
                 const windows = /^"[^"]+" "([^"]+\.cjs)"$/u.exec(helper);
                 assert.equal(Boolean(windows), platform === "win32");
-                // Probe 1 captures prompt and fails; probe 2 verifies exact match (returns answer on darwin, rejects swap on win32).
-                const swap = platform === "win32" && probes === 2;
+                // Probe 1 captures prompt and fails; probe 2 verifies exact-prompt match vs changed-fingerprint rejection.
+                const swap = mode === "swap" && probes === 2;
                 const key = swap ? fingerprint.replace("tdA", "kdA") : fingerprint;
                 const result = NodeChildProcess.spawnSync(
                   windows ? process.execPath : "sh",
@@ -2202,7 +2206,7 @@ describe("SSH host verification", () => {
           );
           assert.equal(probes, 2);
           for (const file of captures) assert.isFalse(NodeFS.existsSync(file));
-          if (platform === "win32") assert.include(error.message, "fingerprint changed");
+          if (mode === "swap") assert.include(error.message, "fingerprint changed");
         }
       }),
   );
