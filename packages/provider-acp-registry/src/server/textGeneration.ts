@@ -90,7 +90,7 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       if (request.onModelResolved) {
         const current =
           findModelConfigOption(yield* runtime.getConfigOptions)?.currentValue ?? sessionModel;
-        if (current) request.onModelResolved(current);
+        request.onModelResolved(current ?? null);
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
       yield* runtime

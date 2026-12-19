@@ -31,7 +31,7 @@ export type Operation = keyof ProviderTextGeneration;
 
 export interface Request<S extends Schema.Top> {
   readonly operation: Operation;
-  readonly onModelResolved?: (model: string) => void;
+  readonly onModelResolved?: (model: string | null) => void;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
@@ -159,7 +159,7 @@ export function fromRunner(
   const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
     `${name}.generatePrContent`,
   )(function* (input) {
-    let authorModel: string | undefined;
+    let authorModel: string | null | undefined;
     const generated = yield* run({
       operation: "generatePrContent",
       onModelResolved: (model) => {

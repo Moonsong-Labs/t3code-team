@@ -45,7 +45,8 @@ export interface PrContentGenerationInput {
 }
 
 export interface PrContentGenerationResult {
-  authorModel?: string;
+  /** Omitted when the requested model applies, null when the provider cannot identify it. */
+  authorModel?: string | null;
   title: string;
   body: string;
 }

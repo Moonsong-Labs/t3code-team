@@ -22,7 +22,7 @@ export const githubAuthorModel = Effect.fn("githubAuthorModel")(function* (
   );
 });
 
-export function githubBody(body: string, model: string | undefined): string {
+export function githubBody(body: string, model: string | null | undefined): string {
   const name = model
     ?.replaceAll(/[^\p{L}\p{N} ._:@/+[\]-]/gu, " ")
     .replaceAll(/(?<![\p{L}\p{N}])@/gu, " ")
@@ -37,17 +37,20 @@ export function githubBody(body: string, model: string | undefined): string {
   let inPre = false;
   const content = body
     .replaceAll(
-      /<\/?pre\b[^<>]*>|^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with ([^\r\n]+)(?:\r?\n){0,2}/gim,
+      /^ {0,3}<pre\b[^<>]*>|<\/pre\b[^<>]*>|^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with ([^\r\n]+)(?:\r?\n){0,2}/gim,
       (line, marker: string | undefined, rest: string, previous: string) => {
-        if (line.startsWith("<")) {
+        if (line.trimStart().startsWith("<")) {
           if (!fence) inPre = !line.startsWith("</");
           return line;
         }
         if (inPre) return line;
         if (!marker) {
-          const slug = /^[\p{L}\p{N}._:@/+[\]-]+(?: [\p{Lu}\p{N}][\p{L}\p{N}._:@/+[\]-]*)*$/u;
+          const slug =
+            /^[\p{L}\p{N}._:@/+[\]-]+(?: [\p{Lu}\p{N}][\p{L}\p{N}._:@/+[\]-]*)*(?: \p{Ll}+)?$/u;
           const prior = previous.trim();
-          return fence || (prior !== name && !slug.test(prior)) ? line : "";
+          return fence || (prior !== name && (!slug.test(prior) || prior.endsWith(".")))
+            ? line
+            : "";
         }
         if (!fence) {
           if (marker.startsWith("~") || !rest.includes("`")) fence = marker;

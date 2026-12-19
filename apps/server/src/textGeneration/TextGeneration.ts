@@ -191,7 +191,8 @@ export const make = Effect.gen(function* () {
           service.generatePrContent({ ...input, modelSelection }).pipe(
             Effect.map((result) => ({
               ...result,
-              authorModel: result.authorModel ?? modelSelection.model,
+              authorModel:
+                result.authorModel === undefined ? modelSelection.model : result.authorModel,
             })),
           ),
       );
