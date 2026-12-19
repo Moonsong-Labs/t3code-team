@@ -1053,13 +1053,13 @@ const signInOrigin = Effect.fn("teamTopology.signInOrigin")(function* (input: {
 
 let sharedBrowser: Browser | undefined;
 let sharedBrowserPromise: Promise<Browser> | undefined;
-let sharedBrowserCleanupRegistered = false;
 
 async function acquireSharedBrowser(): Promise<Browser> {
   if (sharedBrowser?.isConnected()) {
     return sharedBrowser;
   }
   if (!sharedBrowserPromise) {
+    // Playwright owns SIGINT/SIGTERM/exit teardown for launched browsers (handleSIGINT/SIGTERM default true).
     sharedBrowserPromise = chromium.launch({ headless: true }).then((browser) => {
       sharedBrowser = browser;
       browser.once("disconnected", () => {
@@ -1074,21 +1074,29 @@ async function acquireSharedBrowser(): Promise<Browser> {
       sharedBrowserPromise = undefined;
     });
   }
-  if (!sharedBrowserCleanupRegistered) {
-    sharedBrowserCleanupRegistered = true;
-    const closeSharedBrowser = () => {
-      const current = sharedBrowser;
-      sharedBrowser = undefined;
-      sharedBrowserPromise = undefined;
-      if (current?.isConnected()) {
-        void current.close().catch(() => undefined);
-      }
-    };
-    process.once("beforeExit", closeSharedBrowser);
-    process.once("SIGTERM", closeSharedBrowser);
-    process.once("SIGINT", closeSharedBrowser);
-  }
   return sharedBrowserPromise;
+}
+
+async function settleAllOrThrow<T extends readonly unknown[]>(promises: {
+  readonly [K in keyof T]: Promise<T[K]>;
+}): Promise<T> {
+  const results = await Promise.allSettled(promises);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+  return results.map((result) => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
+
+async function settleArrayOrThrow<T>(promises: ReadonlyArray<Promise<T>>): Promise<Array<T>> {
+  const results = await Promise.allSettled(promises);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+  return results.map((result) => (result as PromiseFulfilledResult<T>).value);
 }
 
 const createProjectWithOrigin = async (inputProject: {
@@ -1322,13 +1330,18 @@ export async function startTeamTopology(input: {
 
     const allMemberOrigins = memberAllocations.map((allocation) => allocation.origin);
 
-    const [fakeTeamLlm, fakeGitHub] = await Promise.all([
+    const fakeCloses: Array<() => Promise<void>> = [];
+    stack.defer(async () => {
+      await Promise.allSettled(fakeCloses.map((close) => close()));
+    });
+
+    const [fakeTeamLlm, fakeGitHub] = await settleAllOrThrow([
       llmPort !== undefined
         ? startFakeTeamLlmServer({
             port: llmPort,
             expectedApiKey: "TEAM_SECRET_KEY_M6",
           }).then((handle) => {
-            stack.defer(() => handle.close());
+            fakeCloses.push(() => handle.close());
             return handle;
           })
         : Promise.resolve(undefined),
@@ -1337,18 +1350,18 @@ export async function startTeamTopology(input: {
             port: ghPort,
             rootDir: runDir,
           }).then((handle) => {
-            stack.defer(() => handle.close());
+            fakeCloses.push(() => handle.close());
             return handle;
           })
         : Promise.resolve(undefined),
-    ]);
+    ] as const);
 
     const serverStops: Array<() => Promise<void>> = [];
     stack.defer(async () => {
       await Promise.allSettled(serverStops.map((stop) => stop()));
     });
 
-    const [startedTeamServer, startedExtras, startedMembers, browser] = await Promise.all([
+    const [startedTeamServer, startedExtras, startedMembers, browser] = await settleAllOrThrow([
       startT3ServerProcess({
         home: teamHome,
         port: teamServerPort,
@@ -1367,7 +1380,7 @@ export async function startTeamTopology(input: {
         serverStops.push(started.stop);
         return started;
       }),
-      Promise.all(
+      settleArrayOrThrow(
         extraAllocations.map((allocation) =>
           startT3ServerProcess({
             home: allocation.home,
@@ -1386,7 +1399,7 @@ export async function startTeamTopology(input: {
           }),
         ),
       ),
-      Promise.all(
+      settleArrayOrThrow(
         memberAllocations.map(async (allocation) => {
           if (!allocation.hasLocalServer) {
             return { allocation, localServer: undefined };
@@ -1419,7 +1432,7 @@ export async function startTeamTopology(input: {
         }),
       ),
       acquireSharedBrowser(),
-    ]);
+    ] as const);
 
     const proxyCloses: Array<() => Promise<void>> = [];
     stack.defer(async () => {
@@ -1431,9 +1444,9 @@ export async function startTeamTopology(input: {
       await Promise.allSettled(contextCloses.map((close) => close()));
     });
 
-    const [teamEnvId, extraRemoteEnvironments, memberEntries] = await Promise.all([
+    const [teamEnvId, extraRemoteEnvironments, memberEntries] = await settleAllOrThrow([
       runPromise(environmentId(startedTeamServer.origin)),
-      Promise.all(
+      settleArrayOrThrow(
         startedExtras.map(async ({ allocation, started }): Promise<TeamServerHandle> => {
           const extraEnvId = await runPromise(environmentId(started.origin));
           return {
@@ -1454,10 +1467,10 @@ export async function startTeamTopology(input: {
           };
         }),
       ),
-      Promise.all(
+      settleArrayOrThrow(
         startedMembers.map(
           async ({ allocation, localServer }): Promise<readonly [string, TeamMemberHandle]> => {
-            const [localEnvId, proxy, context] = await Promise.all([
+            const [localEnvId, proxy, context] = await settleAllOrThrow([
               localServer ? runPromise(environmentId(localServer.origin)) : Promise.resolve(""),
               startMemberOriginProxy({
                 ...(localServer ? {} : { preserveHost: true }),
@@ -1472,7 +1485,7 @@ export async function startTeamTopology(input: {
                 contextCloses.push(() => ctx.close());
                 return ctx;
               }),
-            ]);
+            ] as const);
             void proxy;
 
             await installMemberBrowserInitScripts(context, allocation.spec.usageMode);
@@ -1575,7 +1588,7 @@ export async function startTeamTopology(input: {
           },
         ),
       ),
-    ]);
+    ] as const);
 
     const memberHandles: Record<string, TeamMemberHandle> = Object.fromEntries(memberEntries);
 

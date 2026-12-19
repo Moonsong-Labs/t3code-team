@@ -665,6 +665,24 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
     .getByTestId("team-leave-note-button")
     .waitFor({ state: "visible", timeout: 10_000 });
 
+  // Verify Team Admin (Clara) cannot open a terminal on Bob's local-synced thread via direct WS RPC.
+  const terminalHijack = await callBearerRpc(
+    topology.teamServer.origin,
+    claraBearerToken,
+    (client) =>
+      client["terminal.open"]({
+        threadId: bobThreadId,
+        terminalId: "term-hijack-bob-local",
+        cwd: teamProjectDir,
+        cols: 80,
+        rows: 24,
+      }),
+  );
+  expect(terminalHijack.ok).toBe(false);
+  expect(terminalHijack.ok ? "" : terminalHijack.error).toMatch(
+    /local|environment|authorization|forbidden|permission/i,
+  );
+
   // Alice enters in-place Note Mode (no modal!) and sends an owner-authored note.
   await alice.page.getByTestId("team-leave-note-button").click();
   await alice.page

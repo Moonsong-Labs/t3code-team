@@ -786,6 +786,7 @@ describe("Team provider runtime installation & Codex seat OAuth polling", () => 
       }),
     );
     await expect.element(bannerScreen.getByText("Download failed.")).toBeVisible();
+    await bannerScreen.unmount();
 
     const remoteProvidersAtom = Atom.make<ReadonlyArray<ServerProvider>>([missingLocalAntigravity]);
     mockState.providersByEnvAtoms.set(envA, remoteProvidersAtom);

@@ -675,7 +675,7 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       ]),
     });
 
-    // 1. Personal mode (no connected teams): bar hidden, all entities visible.
+    // 1. Personal mode (no connected teams): all entities visible.
     const personalOnly = resolveSidebarWorkspaceState({
       states: new Map(),
       projects: projectMap,
@@ -683,7 +683,6 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       personalWorkspaceSetting: true,
       directTeamWeb: false,
     });
-    expect(personalOnly.showBar).toBe(false);
     expect(projects.filter(personalOnly.projectVisible).map((p) => p.id)).toEqual([
       "personal",
       "team-project",
@@ -701,7 +700,7 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
     expect(projects.filter(companyReconnecting.projectVisible)).toEqual([]);
     expect(threads.filter(companyReconnecting.threadVisible)).toEqual([]);
 
-    // 3. Sole company workspace (personal disabled): bar hidden, personal excluded.
+    // 3. Sole company workspace (personal disabled): personal excluded.
     const soleCompany = resolveSidebarWorkspaceState({
       states: new Map([[hubEnv, proState]]),
       projects: projectMap,
@@ -709,7 +708,6 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       personalWorkspaceSetting: false,
       directTeamWeb: false,
     });
-    expect(soleCompany.showBar).toBe(false);
     expect(soleCompany.activeTeam).toBe(teamId);
     expect(projects.filter(soleCompany.projectVisible).map((p) => p.id)).toEqual([
       "team-project",
@@ -720,7 +718,7 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       "thread:remote-project",
     ]);
 
-    // 4. Two company workspaces with personal disabled: bar shown, no "me", defaults to first team.
+    // 4. Two company workspaces with personal disabled: no "me", defaults to first team.
     const otherTeamId = TeamId.make("team-other");
     const twoCompanies = resolveSidebarWorkspaceState({
       states: new Map([
@@ -735,7 +733,6 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       personalWorkspaceSetting: false,
       directTeamWeb: false,
     });
-    expect(twoCompanies.showBar).toBe(true);
     expect(twoCompanies.personalEnabled).toBe(false);
     expect(twoCompanies.activeTeam).toBe(teamId);
 
@@ -767,7 +764,6 @@ describe("sidebar filter-mode atoms & workspace bar visibility predicates", () =
       directTeamWeb: false,
     });
     expect(creatorLocal.personalEnabled).toBe(true);
-    expect(creatorLocal.showBar).toBe(true);
     expect(projects.filter(creatorLocal.projectVisible).map((p) => p.id)).toEqual(["personal"]);
 
     const creatorDirectWeb = resolveSidebarWorkspaceState({

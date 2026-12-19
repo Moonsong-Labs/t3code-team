@@ -32,6 +32,7 @@ jobs:
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
       teams_e2e_configured: ${{ steps.teams_e2e.outputs.configured }}
+      teams_e2e_changed: ${{ steps.teams_e2e.outputs.changed }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -59,6 +60,12 @@ jobs:
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+          if test -f "$RUNNER_TEMP/changed-paths" && \
+            tr '\0' '\n' < "$RUNNER_TEMP/changed-paths" | grep -Eq '^(scripts/scenarios/team/|scripts/e2e\.team\.config\.ts$|\.github/workflows/teams-ci\.yml$)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
   lint:
@@ -371,7 +378,7 @@ jobs:
     if: >-
       !cancelled() &&
       needs.changes.outputs.teams_e2e_configured == 'true' &&
-      (needs.changes.outputs.test_server != 'false' || needs.changes.outputs.test_web != 'false')
+      (needs.changes.outputs.test_server != 'false' || needs.changes.outputs.test_web != 'false' || needs.changes.outputs.teams_e2e_changed == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -490,6 +497,6 @@ jobs:
             | all(to_entries[];
                 .value.result == "success"
                 or (.key == "test_teams_e2e" and .value.result == "skipped"
-                    and ($gates.teams_e2e_configured != "true" or ($gates.test_server == "false" and $gates.test_web == "false")))
+                    and ($gates.teams_e2e_configured != "true" or ($gates.test_server == "false" and $gates.test_web == "false" and $gates.teams_e2e_changed != "true")))
                 or (.value.result == "skipped"
                     and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null

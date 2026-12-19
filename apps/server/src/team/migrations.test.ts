@@ -113,11 +113,19 @@ describe("team sidecar migrations", () => {
         expect(
           (yield* Effect.result(sql`UPDATE team_workspaces SET team_type = 'personal'`))._tag,
         ).toBe("Failure");
+        yield* sql`DELETE FROM team_workspaces`;
+        const invalidTeamType = yield* Effect.result(
+          sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('invalid', 1, 'Invalid', 'view', 'other', 'now', 'now')`,
+        );
+        expect(invalidTeamType._tag).toBe("Failure");
+        if (invalidTeamType._tag === "Failure") {
+          expect(String(invalidTeamType.failure.reason.cause)).toContain("team_type");
+        }
         expect(
           (yield* Effect.result(
-            sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('invalid', 2, 'Invalid', 'view', 'other', 'now', 'now')`,
+            sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('valid', 1, 'Valid', 'view', 'personal', 'now', 'now')`,
           ))._tag,
-        ).toBe("Failure");
+        ).toBe("Success");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

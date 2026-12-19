@@ -2137,158 +2137,181 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
 
           // 1. Professional team: signed attachment, tool-output-image, and workspace-file URLs
           //    work initially, then revoke on View narrowing & member suspension.
-          const failClosedCheck = yield* Effect.gen(function* () {
-            const team = yield* TeamService.TeamService;
-            const sessions = yield* SessionStore.SessionStore;
-            const config = yield* ServerConfig.ServerConfig;
-            const signer = yield* AssetSigner.AssetSigner;
-            const fs = yield* FileSystem.FileSystem;
-            const path = yield* Path.Path;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const teamServices = yield* Layer.build(makeTeamLayer());
+              const failClosedCheck = yield* Effect.gen(function* () {
+                const team = yield* TeamService.TeamService;
+                const sessions = yield* SessionStore.SessionStore;
+                const config = yield* ServerConfig.ServerConfig;
+                const signer = yield* AssetSigner.AssetSigner;
+                const fs = yield* FileSystem.FileSystem;
+                const path = yield* Path.Path;
 
-            const alice = yield* sessions.issue({ subject: "alice-asset" });
-            yield* team.initializeTeam({
-              sessionId: alice.sessionId,
-              payload: { teamType: "professional", name: "Asset Team", ownerPseudo: "alice" },
-            });
-            const bobInvite = yield* team.createInvite({
-              sessionId: alice.sessionId,
-              payload: { role: "regular", prefilledPseudo: "bob" },
-            });
-            const bobJoined = yield* team.redeemInvite({
-              token: bobInvite.token,
-              pseudo: "bob",
-              client: { deviceType: "desktop" },
-            });
-            const bob = yield* sessions.verify(bobJoined.accessToken);
-            const carolInvite = yield* team.createInvite({
-              sessionId: alice.sessionId,
-              payload: { role: "regular", prefilledPseudo: "carol" },
-            });
-            const carolJoined = yield* team.redeemInvite({
-              token: carolInvite.token,
-              pseudo: "carol",
-              client: { deviceType: "desktop" },
-            });
-            const carol = yield* sessions.verify(carolJoined.accessToken);
+                const alice = yield* sessions.issue({ subject: "alice-asset" });
+                yield* team.initializeTeam({
+                  sessionId: alice.sessionId,
+                  payload: { teamType: "professional", name: "Asset Team", ownerPseudo: "alice" },
+                });
+                const bobInvite = yield* team.createInvite({
+                  sessionId: alice.sessionId,
+                  payload: { role: "regular", prefilledPseudo: "bob" },
+                });
+                const bobJoined = yield* team.redeemInvite({
+                  token: bobInvite.token,
+                  pseudo: "bob",
+                  client: { deviceType: "desktop" },
+                });
+                const bob = yield* sessions.verify(bobJoined.accessToken);
+                const carolInvite = yield* team.createInvite({
+                  sessionId: alice.sessionId,
+                  payload: { role: "regular", prefilledPseudo: "carol" },
+                });
+                const carolJoined = yield* team.redeemInvite({
+                  token: carolInvite.token,
+                  pseudo: "carol",
+                  client: { deviceType: "desktop" },
+                });
+                const carol = yield* sessions.verify(carolJoined.accessToken);
 
-            const staffOnly = yield* team.createView({
-              sessionId: alice.sessionId,
-              payload: {
-                name: "Staff Only",
-                readRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
-                postRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
-              },
-            });
+                const staffOnly = yield* team.createView({
+                  sessionId: alice.sessionId,
+                  payload: {
+                    name: "Staff Only",
+                    readRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
+                    postRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
+                  },
+                });
 
-            yield* team.recordThreadCreated({
-              sessionId: alice.sessionId,
-              threadId: screenshotItem.threadId,
-            });
-            const attachmentId = createAttachmentId(screenshotItem.threadId, "png")!;
-            yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
-            yield* fs.writeFile(
-              path.join(config.attachmentsDir, `${attachmentId}.png`),
-              screenshotPng,
-            );
-            const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-team-asset-" });
-            yield* fs.writeFileString(
-              path.join(workspaceRoot, "report.html"),
-              "<h1>team-secret</h1>",
-            );
-
-            const bobAttachment = parseSigned(
-              (yield* issueAssetUrl({
-                resource: { _tag: "attachment", attachmentId },
-                teamAccess: { sessionId: bob.sessionId },
-              })).relativeUrl,
-            );
-            const bobToolImage = parseSigned(
-              (yield* issueAssetUrl({
-                resource: {
-                  _tag: "tool-output-image",
+                yield* team.recordThreadCreated({
+                  sessionId: alice.sessionId,
                   threadId: screenshotItem.threadId,
-                  itemId: screenshotItem.id,
-                  index: 0,
-                },
-                teamAccess: { sessionId: bob.sessionId },
-              })).relativeUrl,
-            );
-            const bobWorkspace = parseSigned(
-              (yield* issueAssetUrl({
-                resource: {
-                  _tag: "workspace-file",
-                  threadId: screenshotItem.threadId,
-                  path: "report.html",
-                },
-                workspaceRoot,
-                teamAccess: { sessionId: bob.sessionId, threadId: screenshotItem.threadId },
-              })).relativeUrl,
-            );
-            const carolAttachment = parseSigned(
-              (yield* issueAssetUrl({
-                resource: { _tag: "attachment", attachmentId },
-                teamAccess: { sessionId: carol.sessionId },
-              })).relativeUrl,
-            );
+                });
+                const attachmentId = createAttachmentId(screenshotItem.threadId, "png")!;
+                const attachmentPath = path.join(config.attachmentsDir, `${attachmentId}.png`);
+                yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+                yield* fs.writeFile(attachmentPath, screenshotPng);
+                const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+                  prefix: "t3-team-asset-",
+                });
+                yield* fs.writeFileString(
+                  path.join(workspaceRoot, "report.html"),
+                  "<h1>team-secret</h1>",
+                );
 
-            // Initially readable by Bob and Carol.
-            expect(
-              yield* resolveAsset(bobAttachment.token, bobAttachment.relativePath),
-            ).not.toBeNull();
-            expect(
-              yield* resolveAsset(bobToolImage.token, bobToolImage.relativePath),
-            ).not.toBeNull();
-            expect(
-              yield* resolveAsset(bobWorkspace.token, bobWorkspace.relativePath),
-            ).not.toBeNull();
-            expect(
-              yield* resolveAsset(carolAttachment.token, carolAttachment.relativePath),
-            ).not.toBeNull();
+                const bobAttachment = parseSigned(
+                  (yield* issueAssetUrl({
+                    resource: { _tag: "attachment", attachmentId },
+                    teamAccess: { sessionId: bob.sessionId },
+                  })).relativeUrl,
+                );
+                const bobToolImage = parseSigned(
+                  (yield* issueAssetUrl({
+                    resource: {
+                      _tag: "tool-output-image",
+                      threadId: screenshotItem.threadId,
+                      itemId: screenshotItem.id,
+                      index: 0,
+                    },
+                    teamAccess: { sessionId: bob.sessionId },
+                  })).relativeUrl,
+                );
+                const bobWorkspace = parseSigned(
+                  (yield* issueAssetUrl({
+                    resource: {
+                      _tag: "workspace-file",
+                      threadId: screenshotItem.threadId,
+                      path: "report.html",
+                    },
+                    workspaceRoot,
+                    teamAccess: { sessionId: bob.sessionId, threadId: screenshotItem.threadId },
+                  })).relativeUrl,
+                );
+                const carolAttachment = parseSigned(
+                  (yield* issueAssetUrl({
+                    resource: { _tag: "attachment", attachmentId },
+                    teamAccess: { sessionId: carol.sessionId },
+                  })).relativeUrl,
+                );
 
-            // Capture an active-member URL signed for Alice to verify fail-closed without TeamService.
-            const aliceAttachment = parseSigned(
-              (yield* issueAssetUrl({
-                resource: { _tag: "attachment", attachmentId },
-                teamAccess: { sessionId: alice.sessionId },
-              })).relativeUrl,
-            );
-            expect(
-              yield* resolveAsset(aliceAttachment.token, aliceAttachment.relativePath),
-            ).not.toBeNull();
+                // Initially readable by Bob and Carol.
+                expect(
+                  yield* resolveAsset(bobAttachment.token, bobAttachment.relativePath),
+                ).not.toBeNull();
+                expect(
+                  yield* resolveAsset(bobToolImage.token, bobToolImage.relativePath),
+                ).not.toBeNull();
+                expect(
+                  yield* resolveAsset(bobWorkspace.token, bobWorkspace.relativePath),
+                ).not.toBeNull();
+                expect(
+                  yield* resolveAsset(carolAttachment.token, carolAttachment.relativePath),
+                ).not.toBeNull();
 
-            // Suspending Carol immediately invalidates her previously minted signed URL.
-            yield* team.updateMemberStatus({
-              sessionId: alice.sessionId,
-              payload: { memberId: carolJoined.member.id, status: "suspended" },
-            });
-            expect(
-              yield* resolveAsset(carolAttachment.token, carolAttachment.relativePath),
-            ).toBeNull();
+                // Capture an active-member URL signed for Alice to verify fail-closed without TeamService.
+                const aliceAttachment = parseSigned(
+                  (yield* issueAssetUrl({
+                    resource: { _tag: "attachment", attachmentId },
+                    teamAccess: { sessionId: alice.sessionId },
+                  })).relativeUrl,
+                );
+                expect(
+                  yield* resolveAsset(aliceAttachment.token, aliceAttachment.relativePath),
+                ).not.toBeNull();
 
-            // Narrowing the thread's View immediately invalidates Bob's previously minted URLs.
-            yield* team.setThreadView({
-              sessionId: alice.sessionId,
-              payload: { threadId: screenshotItem.threadId, viewId: staffOnly.id },
-            });
-            expect(yield* resolveAsset(bobAttachment.token, bobAttachment.relativePath)).toBeNull();
-            expect(yield* resolveAsset(bobToolImage.token, bobToolImage.relativePath)).toBeNull();
-            expect(yield* resolveAsset(bobWorkspace.token, bobWorkspace.relativePath)).toBeNull();
+                // Suspending Carol immediately invalidates her previously minted signed URL.
+                yield* team.updateMemberStatus({
+                  sessionId: alice.sessionId,
+                  payload: { memberId: carolJoined.member.id, status: "suspended" },
+                });
+                expect(
+                  yield* resolveAsset(carolAttachment.token, carolAttachment.relativePath),
+                ).toBeNull();
 
-            return { aliceAttachment, signer, config };
-          }).pipe(Effect.provide(makeTeamLayer()));
+                // Narrowing the thread's View immediately invalidates Bob's previously minted URLs.
+                yield* team.setThreadView({
+                  sessionId: alice.sessionId,
+                  payload: { threadId: screenshotItem.threadId, viewId: staffOnly.id },
+                });
+                expect(
+                  yield* resolveAsset(bobAttachment.token, bobAttachment.relativePath),
+                ).toBeNull();
+                expect(
+                  yield* resolveAsset(bobToolImage.token, bobToolImage.relativePath),
+                ).toBeNull();
+                expect(
+                  yield* resolveAsset(bobWorkspace.token, bobWorkspace.relativePath),
+                ).toBeNull();
 
-          // Fail CLOSED when TeamService is absent from context for a team-bound claim (even for an active owner URL).
-          const noTeamContext = Layer.mergeAll(
-            layerTest,
-            Layer.succeed(AssetSigner.AssetSigner, failClosedCheck.signer),
-            Layer.succeed(ServerConfig.ServerConfig, failClosedCheck.config),
+                return { aliceAttachment, attachmentPath, signer, config };
+              }).pipe(Effect.provide(teamServices));
+
+              // Fail CLOSED when TeamService is absent from context for a team-bound claim while the file is still on disk.
+              const noTeamContext = Layer.mergeAll(
+                layerTest,
+                Layer.succeed(AssetSigner.AssetSigner, failClosedCheck.signer),
+                Layer.succeed(ServerConfig.ServerConfig, failClosedCheck.config),
+              );
+              yield* Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                expect(yield* fs.exists(failClosedCheck.attachmentPath)).toBe(true);
+                expect(
+                  yield* resolveAsset(
+                    failClosedCheck.aliceAttachment.token,
+                    failClosedCheck.aliceAttachment.relativePath,
+                  ),
+                ).toBeNull();
+              }).pipe(Effect.provide(noTeamContext));
+
+              // Verify the exact same URL immediately resolves with the live TeamService context.
+              expect(
+                yield* resolveAsset(
+                  failClosedCheck.aliceAttachment.token,
+                  failClosedCheck.aliceAttachment.relativePath,
+                ).pipe(Effect.provide(teamServices)),
+              ).not.toBeNull();
+            }),
           );
-          expect(
-            yield* resolveAsset(
-              failClosedCheck.aliceAttachment.token,
-              failClosedCheck.aliceAttachment.relativePath,
-            ).pipe(Effect.provide(noTeamContext)),
-          ).toBeNull();
 
           // 2. Personal Team colleague is blocked at download time on attachment, tool-output-image, and workspace-file.
           yield* Effect.gen(function* () {

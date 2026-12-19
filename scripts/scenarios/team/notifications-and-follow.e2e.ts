@@ -306,6 +306,10 @@ test("follow/unfollow, per-member toast snooze isolation, mid-turn follow notifi
   await bob.page.getByTestId("team-me-filter-tab").click();
 
   await alice.open("/settings/general");
+  const aliceNotificationSelect = alice.page.getByLabel("Thread notifications");
+  await aliceNotificationSelect.waitFor({ state: "visible", timeout: 15_000 });
+  await aliceNotificationSelect.click();
+  await alice.page.getByRole("option", { name: "Notifications only" }).click();
   await alice.page.getByRole("switch", { name: "In-app notifications" }).click();
   await alice.open("/");
   await alice.page.getByTestId("team-colleagues-toggle").click();
@@ -341,18 +345,27 @@ test("follow/unfollow, per-member toast snooze isolation, mid-turn follow notifi
     .waitFor({ state: "attached" });
   expect(await bobThreadRow.getByRole("button", { name: "Wake thread now" }).count()).toBe(0);
 
-  // Turn 3: While Alice snoozes, Bob gets notified and Alice stays silent.
+  // Turn 3: While Alice snoozes (with desktop notifications enabled and window unfocused), Bob gets notified and Alice stays silent.
   await alice.clearNotifications();
   await bob.clearNotifications();
   await alice.setWindowFocused(false);
   await sendFollowUp("Third update while Alice snoozes");
   await expect.poll(async () => (await bob.notifications()).length).toBeGreaterThan(0);
-  expect(await alice.notifications()).toEqual([]);
   await aliceThreadRow
     .getByRole("button", { name: "Wake thread now" })
     .waitFor({ state: "attached" });
+  expect(await alice.notifications()).toEqual([]);
 
-  // Turn 4: Bob unfollows -> receives 0 notifications while live transcript still updates.
+  // Turn 4: Alice wakes (unsnoozes) the thread -> receives desktop notification (positive control for Alice's desktop notifications),
+  //         while Bob unfollows -> receives 0 notifications while live transcript still updates.
+  await alice.setWindowFocused(true);
+  await aliceThreadRow.getByRole("button", { name: "Wake thread now" }).click();
+  await expect
+    .poll(() => aliceThreadRow.getByRole("button", { name: "Wake thread now" }).count())
+    .toBe(0);
+  await alice.clearNotifications();
+  await alice.setWindowFocused(false);
+
   await bob.setWindowFocused(true);
   await followButton.click();
   await expect
@@ -371,6 +384,12 @@ test("follow/unfollow, per-member toast snooze isolation, mid-turn follow notifi
         .count();
     })
     .toBe(1);
+  await expect
+    .poll(async () => (await alice.notifications()).length, { timeout: 25_000 })
+    .toBeGreaterThanOrEqual(1);
+  expect(
+    (await alice.notifications()).some((n) => n.body.includes("charlie: Release checklist")),
+  ).toBe(true);
   expect(await bob.notifications()).toEqual([]);
 
   // PHASE 2: Charlie starts a held turn -> Bob follows mid-turn via Working shelf ->

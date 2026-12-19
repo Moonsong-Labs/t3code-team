@@ -413,9 +413,23 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
 
   // Direct URL navigation by Bob cannot load the restricted thread (server rejects subscribeThread).
   await bob.page.goto(`${bob.origin}${secretThreadPath}`, { waitUntil: "domcontentloaded" });
+  await bob.page
+    .getByTestId("team-colleagues-toggle")
+    .waitFor({ state: "visible", timeout: 15_000 });
   await expect
-    .poll(async () => (await bob.page.locator("body").textContent()) ?? "", { timeout: 15_000 })
-    .not.toContain("Secret roadmap");
+    .poll(
+      async () => {
+        const redirected = new URL(bob.page.url()).pathname !== secretThreadPath;
+        const failed = await bob.page
+          .getByText("Could not load this thread")
+          .isVisible()
+          .catch(() => false);
+        return redirected || failed;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  expect((await bob.page.locator("body").textContent()) ?? "").not.toContain("Secret roadmap");
   await bob.open("/");
   await selectTeamWorkspace(bob.page);
   if (

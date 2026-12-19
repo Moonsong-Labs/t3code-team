@@ -71,7 +71,6 @@ export function resolveSidebarWorkspaceState(input: {
     personalEnabled,
     activeTeam,
     enabled: !personalEnabled || teams.length > 0,
-    showBar: (personalEnabled ? 1 : 0) + teams.length >= 2,
     projectTeam,
     threadTeam,
     projectVisible: (project: SidebarWorkspaceProject) =>

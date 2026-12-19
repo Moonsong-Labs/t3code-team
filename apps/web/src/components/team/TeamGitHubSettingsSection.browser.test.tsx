@@ -215,7 +215,7 @@ describe("TeamGitHubSettingsSection", () => {
       onTestFinished(() => setTeamGitHubShareEnabled(teamId, true));
       if (scenario === "opted out") setTeamGitHubShareEnabled(teamId, false);
       const member = makeMember(teamId);
-      const section = (
+      const renderSection = () => (
         <TeamGitHubSettingsSection
           singleAccountMode
           teamId={teamId}
@@ -237,7 +237,7 @@ describe("TeamGitHubSettingsSection", () => {
           }}
         />
       );
-      await using screen = await render(section);
+      await using screen = await render(renderSection());
       const remember = screen.getByRole("switch", { name: /Remember my PAT/ });
       if (scenario === "opted out") await expect.element(remember).not.toBeChecked();
       else await expect.element(remember).toBeChecked();
@@ -253,7 +253,7 @@ describe("TeamGitHubSettingsSection", () => {
         input: { teamId },
       });
       await screen.rerender(<div />);
-      await screen.rerender(section);
+      await screen.rerender(renderSection());
       await expect.element(remember).toBeDisabled();
       await expect.element(screen.getByTestId("team-my-github-disconnect")).toBeDisabled();
       expect(isTeamGitHubShareEnabled(teamId)).toBe(false);
