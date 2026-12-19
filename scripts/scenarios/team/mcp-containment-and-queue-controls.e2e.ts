@@ -289,6 +289,8 @@ test("enforces Milestone 4 mid-turn queueing, creator-only Send now, explicit ow
       { pseudo: "bob", role: "regular" },
     ],
     teamServerSettingsPatch: {
+      // Count only member turns in the MCP probe.
+      promptSuggestionsEnabled: false,
       defaultModelSelection: { instanceId: "devReplay", model: "approval" },
       defaultRuntimeMode: "approval-required",
     },

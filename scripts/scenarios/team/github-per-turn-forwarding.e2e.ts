@@ -302,6 +302,8 @@ test("Milestone 7: per-turn GitHub identity forwarding, warm session recycle, an
   app,
 }) => {
   await using topology = await startTeamTopology({
+    // The probe performs side effects for every ACP prompt, including background suggestions.
+    teamServerSettingsPatch: { promptSuggestionsEnabled: false },
     fakeTeamLlm: true,
     viteUrl: app.baseUrl ?? "",
     members: [

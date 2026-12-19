@@ -363,6 +363,8 @@ test("Milestone 8: team and member scheduled-task permissions, attribution, and 
 
 async function checkSingleServer(viteUrl: string) {
   await using topology = await startTeamTopology({
+    // The probe performs side effects for every ACP prompt, including background suggestions.
+    teamServerSettingsPatch: { promptSuggestionsEnabled: false },
     fakeTeamLlm: true,
     viteUrl,
     members: [
@@ -690,9 +692,15 @@ async function checkSingleServer(viteUrl: string) {
     )
     .toContain("@acme-bot");
 
-  // 8. Alice edits "Daily Triage" to hold open + git push, runs it ->
-  //    proves dedicated Team Automation GitHub PAT (never human PAT), mid-turn dashed queue for modo
-  //    with NO Send now and NO Interrupt, and warm-session recycle when Charlie's follow-up turn runs!
+  // The bot may search through the server, but the shell must never receive its PAT.
+  const searchAsAutomation = (record: AutomationProbeRecord) =>
+    callMcpTool({
+      request: alice.page.request,
+      endpoint: record.mcpEndpoint!,
+      authorization: record.mcpAuthorization!,
+      toolName: "github_search",
+      args: { query: "auth", repository: "org/repo", kind: "issue", state: "open", limit: 3 },
+    });
   fakeGitHub.reset();
   await alice.open("/settings/scheduled-tasks");
   await alice.page.getByRole("button", { name: "Actions for Daily Triage" }).click();
@@ -713,9 +721,21 @@ async function checkSingleServer(viteUrl: string) {
   expect(autoBotRecord.gitAuthorName).toBe("Acme Automation");
   expect(autoBotRecord.gitAuthorEmail).toBe("bot@test.example");
   expect(autoBotRecord.commitStatus).toBe(0);
-  expect(autoBotRecord.pushStatus, autoBotRecord.pushStderr).toBe(0);
-  expect(fakeGitHub.gitRequests().some((r) => r.token === fakeGitHub.tokens.automation)).toBe(true);
-  expect(fakeGitHub.gitRequests().some((r) => r.token === fakeGitHub.tokens.alice)).toBe(false);
+  expect(autoBotRecord.hasStaticGhToken).toBe(false);
+  expect(autoBotRecord.hasStaticGitHubToken).toBe(false);
+  expect(autoBotRecord.ghTokenStatus).not.toBe(0);
+  expect(autoBotRecord.pushStatus).not.toBe(0);
+  expect(fakeGitHub.gitRequests()).toHaveLength(0);
+  const search = await searchAsAutomation(autoBotRecord);
+  expect(search.isError, search.text).toBe(false);
+  expect(search.text).toContain("Fix auth");
+  expect(search.text).not.toContain(fakeGitHub.tokens.automation);
+  expect(
+    fakeGitHub
+      .apiRequests()
+      .filter((r) => r.url.startsWith("/search/issues"))
+      .map((r) => r.token),
+  ).toEqual([fakeGitHub.tokens.automation]);
 
   // Charlie opens the EXACT active team-owned thread while automation turn is running and queues a follow-up.
   expect(autoBotRecord.t3ThreadId).toBeTruthy();
@@ -817,9 +837,10 @@ async function checkSingleServer(viteUrl: string) {
   // - The automation GitHub lease works.
   // - Charlie (modo) CANNOT interrupt a locked thread (no Interrupt button).
   // - Once Alice unlocks the thread, Charlie (modo) gets explicit Interrupt and clicking it IMMEDIATELY revokes the automation GitHub lease!
-  const askpassBeforeInterrupt = queryCapturedAskpass(elevAutoRecord, fakeGitHub.origin);
-  expect(askpassBeforeInterrupt.status).toBe(0);
-  expect(askpassBeforeInterrupt.stdout.trim()).toBe(fakeGitHub.tokens.automation);
+  expect(queryCapturedAskpass(elevAutoRecord, fakeGitHub.origin).status).not.toBe(0);
+  const beforeInterrupt = await searchAsAutomation(elevAutoRecord);
+  expect(beforeInterrupt.isError, beforeInterrupt.text).toBe(false);
+  expect(beforeInterrupt.text).toContain("Fix auth");
 
   expect(elevAutoRecord.t3ThreadId).toBeTruthy();
   await charlie.open(`/${topology.teamServer.environmentId}/${elevAutoRecord.t3ThreadId!}`);
@@ -843,8 +864,8 @@ async function checkSingleServer(viteUrl: string) {
   await charlieUnlockedInterruptBtn.click();
 
   await expect
-    .poll(() => queryCapturedAskpass(elevAutoRecord, fakeGitHub.origin).status, { timeout: 15_000 })
-    .not.toBe(0);
+    .poll(async () => (await searchAsAutomation(elevAutoRecord)).isError, { timeout: 15_000 })
+    .toBe(true);
 
   await charlie.open("/settings/scheduled-tasks");
   const releaseTask = charlie.page
@@ -924,6 +945,8 @@ async function checkSingleServer(viteUrl: string) {
 
 async function checkAttachedRunner(viteUrl: string) {
   await using topology = await startTeamTopology({
+    // The probe performs side effects for every ACP prompt, including background suggestions.
+    teamServerSettingsPatch: { promptSuggestionsEnabled: false },
     viteUrl,
     teamHubOnly: true,
     extraRemoteEnvironments: 1,
@@ -985,6 +1008,10 @@ async function checkAttachedRunner(viteUrl: string) {
         token: github.tokens.alice,
         apiBaseUrl: github.origin,
       });
+      yield* owner["team.setAutomationGitHub"]({
+        token: github.tokens.automation,
+        apiBaseUrl: github.origin,
+      });
       const state = yield* owner["team.getState"]({});
       if (!state.team || !state.currentMember) throw new Error("Missing runner schedule team.");
       const instanceId = makeTeamProviderInstanceId(state.team.id, probeInstanceId);
@@ -1031,7 +1058,7 @@ async function checkAttachedRunner(viteUrl: string) {
       const { task: teamTask } = yield* owner["scheduledTasks.upsert"]({
         ...scheduleInput,
         title: "Attached team automation",
-        prompt: "Run without a personal GitHub credential PROBE_TEAM_PROVIDER",
+        prompt: "Run without GitHub credentials PROBE_TEAM_PROVIDER DO_GIT_PUSH",
         schedule: { type: "interval", everyMs: 3_600_000 },
         modelSelection: {
           instanceId: makeTeamProviderInstanceId(state.team.id, proxyProviderId),
@@ -1144,8 +1171,16 @@ async function checkAttachedRunner(viteUrl: string) {
   );
   expect((await trigger()).status).toBe(409);
   await expect.poll(() => readProbeRecords(records).length, { timeout: 15_000 }).toBe(3);
-  expect(readProbeRecords(records)[2]?.gitAuthorName).not.toBe("Alice Owner");
-  expect(readProbeRecords(records)[2]?.providerProxyStatus).toBe(200);
+  const remoteAutomation = readProbeRecords(records)[2]!;
+  expect(remoteAutomation.gitAuthorName).not.toBe("Alice Owner");
+  expect(remoteAutomation.hasStaticGhToken).toBe(false);
+  expect(remoteAutomation.hasStaticGitHubToken).toBe(false);
+  expect(remoteAutomation.ghTokenStatus).not.toBe(0);
+  expect(remoteAutomation.pushStatus).not.toBe(0);
+  expect(github.gitRequests().some((request) => request.token === github.tokens.automation)).toBe(
+    false,
+  );
+  expect(remoteAutomation.providerProxyStatus).toBe(200);
   expect(
     llm.requests().some((request) => request.authorization === `Bearer ${llm.expectedApiKey}`),
   ).toBe(true);
