@@ -4275,11 +4275,19 @@ export const layerWithOptions = (
                   baseOccupiedByOtherMember)
                   ? principalSessionId
                   : baseSessionId;
+              const generationSessionId = (base: ProviderSessionId) =>
+                ProviderSessionId.make(
+                  `${base}${GHGEN_SESSION_SEPARATOR}${currentGitHubGen}:${nextRemoteIdentityKey ?? "local"}`,
+                );
+              const hasStaleThread = (id: ProviderSessionId) =>
+                currentSessions
+                  .get(sessionKey(id))
+                  ?.supersededByPrivateTurn?.has(input.threadId) === true;
+              // A busy shared process can redirect to a credential-generation fork below.
               const usePrivateSession =
                 isolateThread ||
-                currentSessions
-                  .get(sessionKey(sharedSessionId))
-                  ?.supersededByPrivateTurn?.has(input.threadId) === true;
+                hasStaleThread(sharedSessionId) ||
+                hasStaleThread(generationSessionId(principalSessionId ?? sharedSessionId));
               let effectiveProviderSessionId = usePrivateSession
                 ? sandboxThreadScopedSessionId(principalSessionId ?? baseSessionId, input.threadId)
                 : sharedSessionId;
@@ -4303,9 +4311,7 @@ export const layerWithOptions = (
                   const ghGenBase = usePrivateSession
                     ? effectiveProviderSessionId
                     : (principalSessionId ?? effectiveProviderSessionId);
-                  effectiveProviderSessionId = ProviderSessionId.make(
-                    `${ghGenBase}${GHGEN_SESSION_SEPARATOR}${currentGitHubGen}:${nextRemoteIdentityKey ?? "local"}`,
-                  );
+                  effectiveProviderSessionId = generationSessionId(ghGenBase);
                 }
               }
               const key = sessionKey(effectiveProviderSessionId);
@@ -5477,21 +5483,11 @@ export const layerWithOptions = (
               return;
             }
             if (detached.supportsMultipleProviderThreads) {
-              yield* unloadUnattachedProviderThreads({
-                providerSessionId: effectiveSessionId,
-                threadId: input.threadId,
-                runtime: detached.runtime,
-                unloadThread: detached.exposedRuntime.unloadThread,
-                providerThreads: detachedProviderThreads.filter(
-                  (providerThread) => providerThread.id !== handoff?.id,
-                ),
-                keepWithPendingWork: handoff !== undefined,
-              });
               const attachment = {
                 providerSessionId: effectiveSessionId,
                 threadId: input.threadId,
               };
-              yield* threadAttachment.withLock(
+              const syncBroker = threadAttachment.withLock(
                 threadAttachmentKey(attachment),
                 Effect.gen(function* () {
                   const live = (yield* Ref.get(sessions)).get(key);
@@ -5503,6 +5499,16 @@ export const layerWithOptions = (
                   }
                 }),
               );
+              yield* unloadUnattachedProviderThreads({
+                providerSessionId: effectiveSessionId,
+                threadId: input.threadId,
+                runtime: detached.runtime,
+                unloadThread: detached.exposedRuntime.unloadThread,
+                providerThreads: detachedProviderThreads.filter(
+                  (providerThread) => providerThread.id !== handoff?.id,
+                ),
+                keepWithPendingWork: handoff !== undefined,
+              }).pipe(Effect.ensuring(syncBroker));
             }
             yield* scheduleIdleRelease(effectiveSessionId);
           },

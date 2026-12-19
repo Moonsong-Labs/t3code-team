@@ -4021,6 +4021,28 @@ it.effect(
         });
         assert.include(String(aliceFork.providerSessionId), `::member:${aliceId}::ghgen:1:`);
 
+        // A busy base can redirect back to the generation fork after private eviction.
+        const openAlice = (isolateThread: boolean) =>
+          manager.open({
+            threadId: tAlice2,
+            providerSessionId: baseSessionId,
+            modelSelection,
+            runtimePolicy,
+            actingMemberId: aliceId,
+            isolateThread,
+          });
+        const isolated = yield* openAlice(true);
+        assert.notStrictEqual(isolated, aliceFork);
+        yield* manager.release({
+          providerSessionId: isolated.providerSessionId,
+          threadId: tAlice2,
+          actingMemberId: aliceId,
+          reason: "manual_shutdown",
+        });
+        const resumed = yield* openAlice(false);
+        assert.strictEqual(resumed.providerSessionId, isolated.providerSessionId);
+        assert.notStrictEqual(resumed, isolated);
+
         // Close Alice's old baseSessionId while Alice's ::ghgen:1 session stays live
         yield* manager.release({
           providerSessionId: aliceBase.providerSessionId,
