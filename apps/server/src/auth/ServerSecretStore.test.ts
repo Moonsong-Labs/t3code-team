@@ -79,7 +79,11 @@ const layerSecretFileModeFallback = (mode: number) =>
       stat: (path) =>
         fileSystem
           .stat(path)
-          .pipe(Effect.map((info) => (path.endsWith(".tmp") ? { ...info, mode } : info))),
+          .pipe(
+            Effect.map((info) =>
+              path.endsWith(".tmp") ? { ...info, mode: (info.mode & ~0o777) | mode } : info,
+            ),
+          ),
     })),
   );
 
@@ -129,6 +133,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
+  it.effect("does not mistake a blocked secrets directory for a duplicate secret", () =>
+    Effect.gen(function* () {
+      const store = yield* ServerSecretStore.ServerSecretStore;
+      const fs = yield* FileSystem.FileSystem;
+      const directory = store.directory;
+      if (directory === undefined) throw new Error("Missing test secrets directory");
+      yield* fs.remove(directory, { recursive: true });
+      yield* fs.writeFile(directory, new Uint8Array());
+      const error = yield* Effect.flip(store.create("test", new Uint8Array([1])));
+      assert.isFalse(ServerSecretStore.isSecretAlreadyExistsError(error));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
   it.effect.each([
     { mode: 0o600, expected: "Success" },
     { mode: 0o644, expected: "Failure" },
@@ -147,6 +164,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
 
       const result = yield* Effect.result(secretStore.set(key, value));
       assert.equal(result._tag, expected);
+      assert.deepEqual(yield* fileSystem.readDirectory(directory), [`${key}.bin`]);
       assert.deepEqual(
         yield* secretStore.get(key),
         Option.some(expected === "Success" ? value : previous),

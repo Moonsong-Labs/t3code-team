@@ -147,7 +147,10 @@ const isPlatformError = (value: unknown): value is PlatformError.PlatformError =
   Predicate.isTagged(value, "PlatformError");
 
 export const isSecretAlreadyExistsError = (error: SecretStoreError): boolean =>
-  "cause" in error && isPlatformError(error.cause) && error.cause.reason._tag === "AlreadyExists";
+  "cause" in error &&
+  isPlatformError(error.cause) &&
+  error.cause.reason._tag === "AlreadyExists" &&
+  error.cause.reason.method === "link";
 
 export class ServerSecretStore extends Context.Service<
   ServerSecretStore,
@@ -171,13 +174,13 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
 
-  const ensurePrivateMode = (target: string, mode: number, resource: string) =>
-    fileSystem.chmod(target, mode).pipe(
+  const secureTempFile = (target: string, resource: string) =>
+    fileSystem.chmod(target, 0o600).pipe(
       Effect.catch((cause) =>
         fileSystem.stat(target).pipe(
           Effect.option,
           Effect.flatMap((info) =>
-            Option.isSome(info) && (info.value.mode & 0o777) === mode
+            Option.isSome(info) && (info.value.mode & 0o777) === 0o600
               ? Effect.void
               : Effect.fail(new SecretStoreSecureError({ resource, cause })),
           ),
@@ -188,12 +191,13 @@ export const make = Effect.gen(function* () {
   const ensureSecretsDirectory = fileSystem
     .makeDirectory(serverConfig.secretsDir, { recursive: true, mode: 0o700 })
     .pipe(
-      Effect.andThen(
-        ensurePrivateMode(
-          serverConfig.secretsDir,
-          0o700,
-          `secrets directory ${serverConfig.secretsDir}`,
-        ),
+      Effect.andThen(fileSystem.chmod(serverConfig.secretsDir, 0o700)),
+      Effect.mapError(
+        (cause) =>
+          new SecretStoreSecureError({
+            resource: `secrets directory ${serverConfig.secretsDir}`,
+            cause,
+          }),
       ),
     );
   yield* ensureSecretsDirectory;
@@ -247,7 +251,7 @@ export const make = Effect.gen(function* () {
         return Effect.gen(function* () {
           yield* ensureSecretsDirectory;
           yield* fileSystem.writeFile(tempPath, value, { mode: 0o600 });
-          yield* ensurePrivateMode(tempPath, 0o600, `secret ${name}`);
+          yield* secureTempFile(tempPath, `secret ${name}`);
           yield* fileSystem.rename(tempPath, secretPath);
         }).pipe(
           Effect.catch((cause) =>
@@ -292,7 +296,7 @@ export const make = Effect.gen(function* () {
               yield* file.sync;
             }),
           );
-          yield* ensurePrivateMode(tempPath, 0o600, `secret ${name}`);
+          yield* secureTempFile(tempPath, `secret ${name}`);
           yield* fileSystem.link(tempPath, secretPath);
         }).pipe(
           Effect.ensuring(fileSystem.remove(tempPath).pipe(Effect.ignore)),
