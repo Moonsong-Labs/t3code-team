@@ -1486,8 +1486,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           yield* fs
             .makeDirectory(path.dirname(unitPath), { recursive: true })
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
-          // Files can match the new version even when activation fails; keep that install retryable.
-          yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
           const plan = planForUnit(existingUnit);
           const unit = manager.render(plan);
           const writeUnit = (contents: string) =>
@@ -1514,8 +1512,17 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               }
             }
             yield* writeUnit(unit);
-            yield* runSteps(manager.prepare).pipe(Effect.tapError(() => writeUnit(existingUnit)));
+            yield* runSteps(manager.prepare).pipe(
+              Effect.tapError(() =>
+                writeUnit(existingUnit).pipe(
+                  Effect.andThen(runSteps(manager.finalize)),
+                  Effect.ignore,
+                ),
+              ),
+            );
           }
+          // Files can match the new version even when activation fails; keep that install retryable.
+          yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
           yield* writeDurably(
             statePath,
             // oxlint-disable-next-line effecttsgo/global-json-in-effect -- fixed launcher-owned document.

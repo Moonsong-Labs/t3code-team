@@ -413,7 +413,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           control.failCommand =
             platform === "darwin"
               ? "launchctl bootout --wait gui/501/com.t3tools.t3code.service"
-              : "systemctl --user daemon-reload";
+              : "systemctl --user enable t3code.service";
         }
         const upstream = path.join(baseDir, "runtime", "versions", "1.2.4");
         yield* fs.makeDirectory(upstream, { recursive: true });
@@ -427,6 +427,14 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect((yield* newer.install().pipe(Effect.flip)).message).toContain("t3 service install");
         expect(yield* fs.readFileString(statePath)).toBe(state);
         expect(decodeServiceUnit(yield* fs.readFile(plan.unitPath))).toBe(legacy);
+        expect(
+          yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
+        ).toBe(false);
+        if (platform === "linux") {
+          expect(commands.lastIndexOf("systemctl --user daemon-reload")).toBeGreaterThan(
+            commands.indexOf("systemctl --user enable t3code.service"),
+          );
+        }
         expect(
           commands.some(
             (command) =>
@@ -1271,8 +1279,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       yield* fs.symlink(baseDir, linkedBaseDir);
       const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
       const legacy = path.join(baseDir, "runtime/versions/1.2.3");
-      yield* fs.makeDirectory(legacy, { recursive: true });
-      // The update runs through the link while PATH still names both caches by physical path.
+      // PATH keeps the physical spelling of both caches even after the legacy tree was removed.
       const updated = yield* makeService(
         `/usr/bin:${legacy}:${runtime.versionDir}:/bin`,
         "1.2.4",

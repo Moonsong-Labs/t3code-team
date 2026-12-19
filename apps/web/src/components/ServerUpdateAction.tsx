@@ -297,7 +297,11 @@ export function ServerUpdateAction({
   const serverVersion = environment?.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
-  const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
+  const updatesDenial =
+    managedUpdatesDenial(useManagedPolicy(environmentId), messages) ??
+    (environment && requiresTeamRuntimeMigration(environment.capabilities)
+      ? gt`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`
+      : undefined);
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
@@ -380,12 +384,6 @@ export function ServerUpdateAction({
 
   if (refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion)) {
     return <CrossTrackNote />;
-  }
-
-  if (environment && requiresTeamRuntimeMigration(environment.capabilities)) {
-    return (
-      <span className="text-muted-foreground text-xs">{gt`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`}</span>
-    );
   }
 
   const manualCommand =

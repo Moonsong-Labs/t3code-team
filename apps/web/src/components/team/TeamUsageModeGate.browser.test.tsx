@@ -207,7 +207,14 @@ describe("TeamUsageModeGate", () => {
     environments = [backend("local:secondary")];
     await using screen = await render(fixture());
     await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
-    environments = [backend("bearer:secondary")];
+    const connected = EnvironmentId.make("loading-team");
+    environments = [
+      backend("bearer:secondary"),
+      { environmentId: connected, connection: { phase: "connected" } },
+    ];
+    await screen.rerender(fixture());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    teamStates = new Map([[connected, EMPTY_TEAM_ENVIRONMENT_STATE]]);
     await screen.rerender(fixture());
     await expect.element(page.getByTestId("team-connection-gate")).toBeVisible();
   });
@@ -266,14 +273,14 @@ describe("TeamUsageModeGate", () => {
       },
     };
     environments = [{ ...server, connection: { phase: "connecting", error: null } }];
-    const configuredAt = settings.usageModeConfiguredAt;
     settings.usageModeConfiguredAt = null;
     await using screen = await render(fixture(true));
     const gate = page.getByTestId("team-connection-gate");
     await gate.getByRole("button", { name: "Choose how to use T3 Code Team" }).click();
     await expect.element(page.getByTestId("team-usage-mode-gate")).toBeVisible();
     await page.getByRole("button", { name: "Back" }).click();
-    settings.usageModeConfiguredAt = configuredAt;
+    await gate.getByRole("button", { name: "Choose how to use T3 Code Team" }).click();
+    await page.getByTestId("team-usage-company").click();
     await screen.rerender(fixture(true));
     await expect.element(gate.getByText(route.label)).toBeVisible();
     for (const phase of ["reconnecting", "error"] as const) {

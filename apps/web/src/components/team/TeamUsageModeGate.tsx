@@ -140,7 +140,7 @@ function TeamUsageModeGateContent({
         personalWorkspaceEnabled,
         usageModeConfiguredAt: new Date().toISOString(),
       });
-      if (personalWorkspaceEnabled) setSwitching(false);
+      setSwitching(false);
     } catch {
       setError(gt`Could not save your choice. Please try again.`);
     }
@@ -192,6 +192,17 @@ function TeamUsageModeGateContent({
       : undefined);
   if (!requestedSetup) {
     if (savedTeam && teams.length === 0) {
+      if (
+        environments.some(
+          ({ connection, entry, environmentId, serverConfig }) =>
+            entry.enabled &&
+            connection.phase === "connected" &&
+            serverConfig?.environment.teamConfigured !== false &&
+            !knownTeams.resolvedEnvironmentIds.has(environmentId) &&
+            !teamStates.has(environmentId),
+        )
+      )
+        return null;
       return (
         <TeamConnectionDialog
           environment={savedTeam}

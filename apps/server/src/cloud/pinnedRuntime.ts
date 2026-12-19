@@ -733,7 +733,9 @@ export const servicePathDirectories = Effect.fn("pinnedRuntime.servicePathDirect
   const canonical = (dir: string) =>
     fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
   const realTeam = yield* canonical(team);
-  const realLegacy = yield* canonical(legacy);
+  const realLegacy = yield* fs
+    .realPath(legacy)
+    .pipe(Effect.orElseSucceed(() => path.join(path.dirname(realTeam), "versions")));
   return yield* Effect.forEach(directories, (directory) =>
     Effect.gen(function* () {
       if (!path.isAbsolute(directory)) return directory;
