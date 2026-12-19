@@ -1770,21 +1770,30 @@ export const layer = Layer.effect(
       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
       if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
       const providerSource = buildSnapshotSource(instance);
-      const refreshResult = yield* instance.snapshot.refreshUsage({ fresh }).pipe(Effect.exit);
+      const result = yield* instance.snapshot.refreshUsage({ fresh }).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) {
+              return undefined;
+            }
+            return yield* providerSource.getSnapshot;
+          }),
+        ),
+        Effect.exit,
+      );
       if (!(yield* isCurrentInstance(instance))) return;
-      if (Exit.isFailure(refreshResult)) {
-        if (Cause.hasInterruptsOnly(refreshResult.cause)) return yield* Effect.interrupt;
-        yield* Effect.logWarning("provider usage limits refresh failed", refreshResult.cause).pipe(
+      if (Exit.isFailure(result)) {
+        if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+        yield* Effect.logWarning("provider usage limits refresh failed", result.cause).pipe(
           Effect.annotateLogs({
             instanceId: instance.instanceId,
-            failure: Cause.hasDies(refreshResult.cause) ? "defect" : "error",
+            failure: Cause.hasDies(result.cause) ? "defect" : "error",
           }),
         );
         return;
       }
-      if (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false)) return;
-      const snapshot = yield* providerSource.getSnapshot;
-      yield* correlateSnapshotWithSource(providerSource, snapshot).pipe(
+      if (result.value === undefined) return;
+      yield* correlateSnapshotWithSource(providerSource, result.value).pipe(
         Effect.flatMap((correlated) =>
           syncProvider(correlated, {
             onApply: () => {

@@ -509,6 +509,8 @@ export function resolveServerConfigValue(
  */
 const snapshotBasis = (provider: ServerProviderEntry | undefined) =>
   provider && {
+    driver: provider.driver,
+    ...(provider.continuation === undefined ? {} : { continuation: provider.continuation }),
     enabled: provider.enabled,
     models: provider.models,
     // The digest stands for the lists, which load with a snapshot and must not unseat it.

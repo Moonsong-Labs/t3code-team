@@ -109,6 +109,31 @@ describe("applyServerConfigProjection provider catalogs", () => {
     });
     expect(legacy.slashCommands).toBe(slashCommands);
     expect(legacy.loadedCatalogDigest).toBeUndefined();
+
+    // Switching accounts on the same instanceId must not attach the prior account's catalog.
+    const accountA = provider({
+      driver: "claudeAgent",
+      continuation: { groupKey: "claude:home-a" },
+      slashCommands,
+      skills,
+      catalogDigest: "d1",
+      loadedCatalogDigest: "d1",
+    });
+    const accountB = apply(projection([accountA]), {
+      type: "snapshot",
+      config: {
+        providers: [
+          sent({
+            driver: "claudeAgent",
+            continuation: { groupKey: "claude:home-b" },
+            catalogDigest: "d2",
+          }),
+        ],
+      },
+    });
+    expect(accountB.skills).toEqual([]);
+    expect(accountB.slashCommands).toEqual([]);
+    expect(accountB.loadedCatalogDigest).toBeUndefined();
   });
 });
 

@@ -131,7 +131,12 @@ function withHeldProviderCatalogs(
     if (provider.catalogDigest === undefined || provider.loadedCatalogDigest !== undefined) {
       return provider;
     }
-    const held = previous.find((candidate) => candidate.instanceId === provider.instanceId);
+    const held = previous.find(
+      (candidate) =>
+        candidate.instanceId === provider.instanceId &&
+        candidate.driver === provider.driver &&
+        candidate.continuation?.groupKey === provider.continuation?.groupKey,
+    );
     if (held === undefined) return provider;
     return {
       ...provider,

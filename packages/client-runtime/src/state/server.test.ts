@@ -555,4 +555,30 @@ describe("toCacheableServerConfig", () => {
     });
     expect(checkingReady.providers[0]).toEqual(readyProvider);
   });
+
+  it("drops fetched workspace snapshots when the provider continuation changes", () => {
+    const providerWithWorkspace: ServerProvider = {
+      ...readyProvider,
+      workspaceSnapshots: [
+        {
+          cwd: "/repo",
+          checkedAt: "2026-08-01T10:01:00.000Z",
+          slashCommands: [],
+          skills: [{ name: "account-a-skill", path: "/a", enabled: true }],
+        },
+      ],
+    };
+    const fetched = recordFetchedWorkspaceSnapshot(
+      [],
+      { instanceId: readyProvider.instanceId, cwd: "/repo", fresh: true },
+      [providerWithWorkspace],
+      readyProvider,
+    );
+    const configB = {
+      ...CONFIG,
+      providers: [{ ...readyProvider, continuation: { groupKey: "claude:home-b" } }],
+    };
+    const merged = withFetchedWorkspaceSnapshots(configB, fetched);
+    expect(merged.providers[0]?.workspaceSnapshots).toBeUndefined();
+  });
 });

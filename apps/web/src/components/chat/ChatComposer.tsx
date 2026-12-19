@@ -1326,13 +1326,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const noProviderAvailable =
     selectedProviderEntry === undefined && multipleModelSelections === null;
+  const requiresExactLockedInstance =
+    lockedProvider === "antigravity" &&
+    lockedInstanceId !== undefined &&
+    lockedContinuationGroupKey === null;
   const relevantProviderChecking =
     noProviderAvailable &&
     providerInstanceEntries.some((entry) => {
-      if (entry.snapshot.checking !== true) return false;
-      if (lockedInstanceId !== undefined) return entry.instanceId === lockedInstanceId;
-      if (lockedProvider !== null) return entry.driverKind === lockedProvider;
-      return true;
+      if (entry.snapshot.checking !== true || !entry.enabled) return false;
+      if (lockedProvider === null) return true;
+      if (entry.driverKind !== lockedProvider) return false;
+      if (requiresExactLockedInstance) return entry.instanceId === lockedInstanceId;
+      return (
+        lockedContinuationGroupKey === null ||
+        !entry.isAvailable ||
+        entry.continuationGroupKey === lockedContinuationGroupKey
+      );
     });
   const providerCatalogPending =
     noProviderAvailable && (!providerCatalogKnown || relevantProviderChecking);

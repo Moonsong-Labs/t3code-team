@@ -38,8 +38,9 @@ export function welcomeAgentState(
     settings !== null &&
     settings !== undefined &&
     !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId);
+  const disabled = disabledInSettings || !provider.enabled || provider.status === "disabled";
   if (provider.checking === true && provider.status !== "ready") {
-    return disabledInSettings && isProviderAvailable(provider) ? "disabled" : "checking";
+    return disabled && isProviderAvailable(provider) ? "disabled" : "checking";
   }
   if (!isProviderAvailable(provider)) return "attention";
   if (disabledInSettings) {
