@@ -283,6 +283,7 @@ import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as TeamAssetsRepository from "./team/TeamAssetsRepository.ts";
+import * as TeamPastedSecrets from "./team/TeamPastedSecrets.ts";
 import * as TeamGitHubBroker from "./team/TeamGitHubBroker.ts";
 import * as TeamGitHubHttp from "./team/githubBrokerHttp.ts";
 import * as RunnerScheduledTaskHttp from "./team/runnerScheduledTaskHttp.ts";
@@ -651,6 +652,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 );
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
+  Layer.provide(TeamRepository.layer.pipe(Layer.provide(layerPersistence))),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(layerServerSettings),
 );
@@ -974,7 +976,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(ProjectEnrichmentService.layer),
   Layer.provideMerge(Layer.mergeAll(NativeAppIconResolver.layer, layerProjectFaviconResolver)),
   Layer.provideMerge(layerRepositoryIdentityResolver),
-  Layer.provideMerge(CodexManagedTokenBroker.layer),
+  Layer.provideMerge(Layer.merge(CodexManagedTokenBroker.layer, TeamPastedSecrets.layer)),
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(
     TeamGitHubBroker.layer.pipe(

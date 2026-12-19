@@ -228,16 +228,16 @@ export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
   baseDir === null
     ? m(
         msg(
-          "Another T3 Code Team server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.",
+          "Another T3 Code Team server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3-team update`. If the older launcher cannot update, run `t3-team service uninstall` and optionally reinstall with `t3-team service install` from a current CLI. Pass `--base-dir` with the service's T3 home to each command. Then reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.",
         ),
       )
     : m(
-        msg`Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`t3 update\`. If the older launcher cannot update, run \`t3 service uninstall\` and optionally reinstall with \`t3 service install\` from a current CLI. Use \`npx t3@latest\` if \`t3\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server.`,
+        msg`Another T3 Code Team server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`t3-team update\`. If the older launcher cannot update, run \`t3-team service uninstall\` and optionally reinstall with \`t3-team service install\` from a current CLI. Pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.`,
       );
 
 /** `baseDir` is the T3 home itself, not its `userdata` state directory. */
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string => {
-  const uninstallCommand = `t3 service uninstall --base-dir "${baseDir}"`;
+  const uninstallCommand = `t3-team service uninstall --base-dir "${baseDir}"`;
   return Option.match(owner, {
     onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
@@ -257,10 +257,10 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: strin
       }
       return owner.serverVersion
         ? m(
-            msg`Another T3 Code Team server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a T3 Code Team app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another T3 Code Team server (for example \`t3-team serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a T3 Code Team app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.`,
           )
         : m(
-            msg`Another T3 Code Team server (for example \`t3 serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a T3 Code Team app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another T3 Code Team server (for example \`t3-team serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a T3 Code Team app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen T3 Code Team. You can also set a separate T3CODE_HOME and pair with the running server.`,
           );
     },
   });

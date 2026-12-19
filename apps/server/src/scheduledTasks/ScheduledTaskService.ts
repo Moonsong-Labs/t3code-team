@@ -74,6 +74,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as TeamService from "../team/TeamService.ts";
 import { isBwrapSandboxPathError } from "../team/bwrapSandbox.ts";
+import { makeScheduledTaskProtection } from "../team/scheduledTaskProtection.ts";
 import * as RunnerBinding from "../team/RunnerBinding.ts";
 import { syncRunnerProvider } from "../team/RunnerProviderSetup.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -583,31 +584,9 @@ export const layer = Layer.effect(
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamBwrapSandbox === true;
     const teamHubOnly =
       Option.isSome(serverConfigOption) && serverConfigOption.value.teamHubOnly === true;
-    const isTeamProtected = Effect.fn("ScheduledTaskService.isTeamProtected")(function* (
-      taskId?: ScheduledTaskId,
-    ) {
-      if (processSandbox.enabled) return true;
-      if (Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured())) {
-        return true;
-      }
-      if (
-        taskId !== undefined &&
-        Option.isSome(teamRepositoryOption) &&
-        (yield* teamRepositoryOption.value
-          .getRunnerTaskTeam(taskId)
-          .pipe(Effect.orElseSucceed(() => null))) !== null
-      ) {
-        return true;
-      }
-      const store = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
-      return (
-        Option.isSome(store) &&
-        (yield* RunnerBinding.readRunnerBinding(store.value).pipe(
-          Effect.map(Option.isSome),
-          Effect.orElseSucceed(() => true),
-        ))
-      );
-    });
+    const isTeamProtected = yield* makeScheduledTaskProtection(
+      Option.isSome(teamServiceOption) ? teamServiceOption.value.isTeamConfigured() : undefined,
+    );
     const validateExistingWorktreePath = Effect.fn(
       "ScheduledTaskService.validateExistingWorktreePath",
     )(function* (
@@ -677,10 +656,16 @@ export const layer = Layer.effect(
       webhookPolicyOrganization === undefined
         ? undefined
         : managedPolicyDeniedMessage(webhookPolicyOrganization, "webhook tasks");
-    const withPolicy = (task: ScheduledTask): ScheduledTask =>
-      webhookPolicyBlock !== undefined && task.schedule.type === "webhook"
-        ? { ...task, blockedByPolicy: webhookPolicyBlock }
-        : task;
+    const withPolicy = Effect.fnUntraced(function* (task: ScheduledTask) {
+      // Each Team turn has its own credential lease. Apply this on every read, including dispatch.
+      const current =
+        task.sendMode === "auto" && (yield* isTeamProtected(task.id))
+          ? { ...task, sendMode: "queue" as const }
+          : task;
+      return webhookPolicyBlock !== undefined && current.schedule.type === "webhook"
+        ? { ...current, blockedByPolicy: webhookPolicyBlock }
+        : current;
+    });
     const webhookPermits = yield* Ref.make<ReadonlyMap<ScheduledTaskId, Semaphore.Semaphore>>(
       new Map(),
     );
@@ -749,7 +734,7 @@ export const layer = Layer.effect(
       const origin = yield* readWebhookOrigin;
       return yield* Effect.forEach(
         rows,
-        (row) => decodeRow(row, origin).pipe(Effect.map(withPolicy)),
+        (row) => decodeRow(row, origin).pipe(Effect.flatMap(withPolicy)),
         { concurrency: 1 },
       );
     });
@@ -799,7 +784,7 @@ export const layer = Layer.effect(
       const row = rows[0];
       if (row === undefined) return null;
       return {
-        task: withPolicy(yield* decodeRow(row, yield* readWebhookOrigin)),
+        task: yield* withPolicy(yield* decodeRow(row, yield* readWebhookOrigin)),
         pendingMessageId: row.pending_outcome_message_id,
       };
     });
@@ -1529,11 +1514,7 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
-        // A scheduled Team turn owns a distinct credential lease and must never join another turn.
-        const boundMode =
-          scheduledTaskEffectiveSendMode(active) === "auto" && !(yield* isTeamProtected(active.id))
-            ? "auto"
-            : "queue";
+        const boundMode = scheduledTaskEffectiveSendMode(active);
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         const checksQueuedRun =
@@ -2559,6 +2540,11 @@ export const layer = Layer.effect(
         yield* requireFutureOnce({ enabled: input.enabled, schedule }, now, id);
       const gateScript =
         input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+      const sendMode =
+        input.sendMode === "auto" &&
+        (options?.teamMeta !== undefined || (yield* isTeamProtected(id)))
+          ? "queue"
+          : input.sendMode;
       const task: ScheduledTask = {
         id,
         title: input.title,
@@ -2569,7 +2555,7 @@ export const layer = Layer.effect(
         threadId,
         threadMode,
         // Omitted keeps the stored mode, so clients and tools that predate it keep it on re-save.
-        sendMode: input.sendMode ?? existingTask?.sendMode ?? "queue",
+        sendMode: sendMode ?? existingTask?.sendMode ?? "queue",
         workspaceStrategy,
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
@@ -2595,7 +2581,7 @@ export const layer = Layer.effect(
             yield* saveTask(
               task,
               input.requireExisting === true,
-              input.sendMode,
+              sendMode,
               scheduleUnchanged ? existingTask.schedule : null,
               threadId === null && input.unbindThread === true
                 ? (existingTask?.threadId ?? null)

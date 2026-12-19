@@ -1161,6 +1161,7 @@ export const ServerConfig = Schema.Struct({
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
   /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
   pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
+  teamPastedSecretPolicy: Schema.optionalKey(Schema.Literals(["turn", "blocked"])),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**

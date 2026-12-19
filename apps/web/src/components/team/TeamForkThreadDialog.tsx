@@ -35,6 +35,7 @@ import { useState } from "react";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
+import { withoutTeamKeyFiles } from "../chat/teamPastedSecrets";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useProjects, waitForThreadShell } from "~/state/entities";
@@ -86,13 +87,16 @@ function buildPortableHandoffSummary(input: {
   readonly sourceEnvironmentId: EnvironmentId;
   readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
 }): string {
-  const header = `[Forked from "${input.sourceThreadTitle}" (thread: ${input.sourceThreadId})]`;
+  const header = `[Forked from "${withoutTeamKeyFiles(input.sourceThreadTitle)}" (thread: ${input.sourceThreadId})]`;
   if (input.messages.length === 0) {
     return `${header}\n\n${m(msg("Continue work from the forked thread above."))}`;
   }
   const transcript = input.messages
     .slice(-12)
-    .map((entry) => `${entry.role === "assistant" ? "Assistant" : "User"}: ${entry.text.trim()}`)
+    .map(
+      (entry) =>
+        `${entry.role === "assistant" ? "Assistant" : "User"}: ${withoutTeamKeyFiles(entry.text.trim())}`,
+    )
     .filter((line) => line.length > 0)
     .join("\n\n");
   return `${header}\n\n${m(msg("Previous conversation context:"))}\n${transcript}\n\n${m(msg("Continue from here."))}`;

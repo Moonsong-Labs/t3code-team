@@ -1,3 +1,4 @@
+import { hasTeamPastedKey } from "./chat/teamPastedSecrets";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
@@ -1551,7 +1552,8 @@ export function planComposerTurn(input: {
     !input.keepFullHistory &&
     !COMPACT_COMMAND_PATTERN.test(input.messageText);
   const dispatchMode =
-    input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart")
+    hasTeamPastedKey(input.messageText) ||
+    (input.freshContext && (input.dispatchMode === "steer" || input.dispatchMode === "restart"))
       ? "queue"
       : input.dispatchMode;
   return {

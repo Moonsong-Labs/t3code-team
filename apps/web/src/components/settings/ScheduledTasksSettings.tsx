@@ -1908,6 +1908,10 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersSendMode =
+    teamState?.team == null &&
+    rpcEnvironmentId === environmentId &&
+    environment?.serverConfig?.environment.capabilities.scheduledTaskSendMode === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
@@ -2229,7 +2233,9 @@ function ScheduledTaskEditorForm({
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       // Only an edited mode is sent, so a stale form keeps a mode changed elsewhere.
-      ...(draft.sendMode === (task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
+      ...(!offersSendMode || draft.sendMode === (task?.sendMode ?? "queue")
+        ? {}
+        : { sendMode: draft.sendMode }),
       workspaceStrategy,
       modelSelection: selection,
       // Tasks have no mode picker; a mode above the administrator's ceiling would fail every run.
@@ -2445,8 +2451,7 @@ function ScheduledTaskEditorForm({
             }
           />
 
-          {draft.threadMode === "continue" &&
-          environment?.serverConfig?.environment.capabilities.scheduledTaskSendMode === true ? (
+          {draft.threadMode === "continue" && offersSendMode ? (
             <Field
               label={gt({ context: "how a scheduled task sends its prompt" })`Delivery`}
               htmlFor="scheduled-task-send-mode"

@@ -11,10 +11,6 @@ const decodeStoredSecret = Schema.decodeUnknownOption(
   Schema.fromJsonString(StoredTeamProviderSecret),
 );
 const encodeStoredSecret = Schema.encodeSync(Schema.fromJsonString(StoredTeamProviderSecret));
-export function teamProviderSecretKey(teamId: string, providerInstanceId: string): string {
-  const safeInstance = providerInstanceId.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return `team-provider-${teamId}-${safeInstance}`;
-}
 export const readTeamProviderSecret = Effect.fn("TeamProviderSecrets.readSecret")(function* (
   secrets: ServerSecretStore.ServerSecretStore["Service"],
   secretKey: string,

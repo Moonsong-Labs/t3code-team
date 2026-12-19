@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses mkdtemp/chmod/symlink/net/spawnSync to test canonical path resolution, Unix sockets, git worktrees, and optional real bwrap execution.
+import * as SessionSecrets from "./sessionSecretDirectories.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -1791,9 +1792,16 @@ it.effect(
             }),
         );
 
+        SessionSecrets.registerBrokerRoot(brokerDir);
+        const token = "t3ghs_test-alice";
+        const create = (key: string) =>
+          SessionSecrets.createSessionDirectory(brokerDir, socketPath, key, process.getuid?.());
+        const alice = yield* Effect.promise(() => create(token));
+        const bob = yield* Effect.promise(() => create("t3ghs_test-bob"));
         const brokerEnv: NodeJS.ProcessEnv = {
           ...hostEnv,
           T3_TEAM_GH_BROKER_ENDPOINT: socketPath,
+          T3_TEAM_GH_BROKER_TOKEN: token,
           T3_TEAM_GH_BROKER_NODE: nodeExecPath,
           GIT_ASKPASS: askpassPath,
           GH_CONFIG_DIR: ghConfigDir,
@@ -1820,9 +1828,12 @@ it.effect(
         expect(extracted.privateTmpfsDirs).toContain(ghRunsDir);
 
         const wrapped = yield* wrapCommandWithBwrap({
-          bwrapBinaryPath: "/usr/bin/bwrap",
+          bwrapBinaryPath: REAL_BWRAP_BINARY ?? "/usr/bin/bwrap",
           command: "/bin/sh",
-          args: ["-c", "true"],
+          args: [
+            "-c",
+            `test "$(cat '${alice}/turn')" = fixture && test ! -e '${bob}' && ! touch '${alice}/write'`,
+          ],
           cwd: wtDir,
           env: brokerEnv,
           ownStateDir,
@@ -1846,7 +1857,18 @@ it.effect(
           ]),
         );
         expect(tmpfsBinds).toContain(ghRunsDir);
+        expect(roBinds).toContain(alice);
+        expect(wrapped.args).not.toContain(bob);
+        if (REAL_BWRAP_BINARY !== null) {
+          NodeFS.writeFileSync(NodePath.join(alice, "turn"), "fixture", { mode: 0o600 });
+          const output = NodeChildProcess.spawnSync(wrapped.command, [...wrapped.args], {
+            encoding: "utf8",
+            timeout: 10_000,
+          });
+          expect(output.status, output.stderr).toBe(0);
+        }
       } finally {
+        SessionSecrets.forgetSessionDirectories(brokerDir);
         if (socketServer !== undefined) {
           yield* Effect.promise(
             () => new Promise<void>((resolve) => socketServer!.close(() => resolve())),

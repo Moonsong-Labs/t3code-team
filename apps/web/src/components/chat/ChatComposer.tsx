@@ -19,7 +19,10 @@ import {
   runtimeModeDenial,
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
-import { resolveProjectTeamAssignment } from "@t3tools/client-runtime/team";
+import {
+  resolveOwningTeamEnvironment,
+  resolveProjectTeamAssignment,
+} from "@t3tools/client-runtime/team";
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useTeamStatesByEnvironment } from "../../state/team";
@@ -347,6 +350,13 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
 import { appendPendingKeys, hasPendingKeys, isPendingKey, usePendingKeys } from "./pendingKeys";
+import {
+  hasTeamPastedKey,
+  pastedKeyAction,
+  teamKeyPasteBlocked,
+  teamKeyPolicy,
+  teamKeyTurnRequired,
+} from "./teamPastedSecrets";
 import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -765,7 +775,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCancelTeamNoteMode,
     composerInputDisabled = false,
     isPreparingWorktree,
-    canSteer,
+    canSteer: threadCanSteer,
     environmentUnavailable,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
@@ -1118,12 +1128,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     names.add(key.name);
     return false;
   });
+  const teamStatesByEnvironment = useTeamStatesByEnvironment();
+  const keyOwner = resolveOwningTeamEnvironment({
+    environmentId,
+    teamStates: teamStatesByEnvironment,
+  });
+  const attachedRunner = keyOwner !== null && keyOwner.teamEnvironmentId !== environmentId;
+  const keyServer = useAtomValue(serverEnvironment.configValueAtom(environmentId), (config) =>
+    teamKeyPolicy(config, keyOwner !== null),
+  );
+  const protectPastedKeys = keyServer !== "standalone";
   const supportsPastedSecretFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config?.pastedSecretFiles === true,
+    (config) => config?.pastedSecretFiles === true && !config.environment.capabilities.teamHubOnly,
   );
   const permitted = useAtomValue(serverEnvironment.storePastedSecret.permissionAtom(environmentId));
-  const canStorePastedSecrets = canOperateThread && permitted && supportsPastedSecretFiles;
+  const canStorePastedSecrets =
+    canOperateThread &&
+    permitted &&
+    supportsPastedSecretFiles &&
+    (!protectPastedKeys ||
+      (!attachedRunner &&
+        keyServer === "turn" &&
+        !teamNoteMode &&
+        !questionAttachmentTarget &&
+        !projectSelectionRequired &&
+        activeThreadId !== null));
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store pasted secret",
     // Failure causes can contain the key.
@@ -1132,7 +1162,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const [savingKeys, setSavingKeys] = useState(false);
   const savingRef = useRef(false);
+  const hasTeamKey = hasTeamPastedKey(activePendingProgress?.customAnswer ?? prompt);
+  const canSteer = threadCanSteer && !hasTeamKey;
   const attachmentBlockReason =
+    (hasTeamKey &&
+    (multipleModelSelections !== null || teamNoteMode || questionAttachmentTarget !== null)
+      ? m(teamKeyTurnRequired)
+      : null) ??
     (keys.length
       ? duplicateNames
         ? gt`Resolve duplicate key names before sending.`
@@ -1236,7 +1272,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ]);
 
   const allProjects = useProjects();
-  const teamStatesByEnvironment = useTeamStatesByEnvironment();
   const activeProjectEntity =
     activeProjectId !== null
       ? (allProjects.find(
@@ -3975,6 +4010,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const offerToStorePastedSecret = (
     clipboard: PastedComposerClipboard,
     data: DataTransfer,
+    pasteAsText: boolean,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
     const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
@@ -3993,7 +4029,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ) {
       return true;
     }
-    if (!canStorePastedSecrets) return false;
+    const action = pastedKeyAction({
+      protect: protectPastedKeys,
+      canStore: canStorePastedSecrets,
+      pasteAsText,
+    });
+    if (action === "plain") return false;
+    if (action === "block" && (attachedRunner || (keyServer === "blocked" && !keyOwner))) {
+      toastManager.add({
+        type: "warning",
+        title: gt`Key not pasted. Select a connected Team Server that supports private key delivery.`,
+      });
+      return true;
+    }
+    if (action === "block") {
+      toastManager.add({ type: "warning", title: m(teamKeyPasteBlocked) });
+      return true;
+    }
     setPendingKeys(
       (current) => appendPendingKeys(current, paste.secrets),
       requiresSelections ? composerDraftTargetKey : attachmentTargetKey,
@@ -4044,18 +4096,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const saveKeys = async () => {
     try {
       const saved = [];
+      const threadId = activeThreadId ?? routeThreadRef.threadId;
+      const matchesDraft = () => {
+        if (!draftId) return true;
+        const session = useComposerDraftStore.getState().getDraftSession(draftId);
+        return session?.environmentId === environmentId && session.threadId === threadId;
+      };
       for (const key of keys) {
+        if (!matchesDraft()) return;
         const result = await storeKey({
           environmentId,
-          input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
+          input: { threadId, value: key.value },
         });
         if (
           !composerMountedRef.current ||
           attachmentTargetKey !== attachmentTargetKeyRef.current ||
           !isPendingKey(attachmentTargetKey, key) ||
-          (draftId &&
-            useComposerDraftStore.getState().getDraftSession(draftId)?.environmentId !==
-              environmentId)
+          !matchesDraft()
         )
           return;
         if (result._tag !== "Success") {
@@ -4115,6 +4172,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const plainText = clipboardData.getData("text/plain");
     const paste = readClipboard(bypassAutoAttachment);
+    if (hasTeamPastedKey(paste.text)) {
+      toastManager.add({ type: "warning", title: m(teamKeyTurnRequired) });
+      return { handled: true };
+    }
     const pastedContext = Boolean(paste.context?.records.length);
     // A copied draft brings its pictures and files as records; the clipboard's copies would repeat them.
     const pastedContextHasFiles = Boolean(
@@ -4152,10 +4213,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return { handled: true };
     }
     const handledKeys =
-      !bypassAutoAttachment &&
+      (!bypassAutoAttachment || protectPastedKeys) &&
       offerToStorePastedSecret(
         paste,
         clipboardData,
+        bypassAutoAttachment,
         appendAtEnd ? null : readLiveComposerSelection(),
       );
     if (!pastedContextHasFiles) {
@@ -5316,11 +5378,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             {keys.length > 0 ? (
               <div className="px-3 pb-2">
                 <PastedSecretChips
+                  teamEnvironmentId={keyServer === "turn" && !attachedRunner ? environmentId : null}
                   items={keys}
                   savedNames={savedNames}
                   busy={savingKeys}
                   onRemove={removeKey}
-                  onPlain={pastePlainKey}
+                  onPlain={protectPastedKeys ? undefined : pastePlainKey}
                   onRename={renameKey}
                   onReplace={replaceKey}
                 />

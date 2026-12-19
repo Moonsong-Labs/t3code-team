@@ -18,6 +18,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   SecretRef,
+  TeamMemberId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -48,6 +49,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamPastedSecrets from "../team/TeamPastedSecrets.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -808,4 +810,50 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     yield* withService(() => Effect.void, { directory });
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("only the staging member's thread can claim pasted Team keys for one turn", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped();
+    const service = yield* TeamPastedSecrets.TeamPastedSecrets;
+    const memberId = TeamMemberId.make("alice");
+    const value = "fixture-secret";
+    const text = yield* service.stage({ memberId, threadId, value });
+    const input = { directory, memberId, threadId, text };
+    assert.isFalse(text.includes(value));
+    assert.deepEqual(yield* fs.readDirectory(directory), []);
+    for (const invalid of [
+      { ...input, memberId: TeamMemberId.make("bob") },
+      { ...input, threadId: ThreadId.make("other") },
+      { ...input, text: text + " /t3-team/secrets/files/" + "0".repeat(32) },
+    ]) {
+      assert.equal((yield* Effect.flip(service.deliver(invalid))).reason, "ref_unavailable");
+    }
+    const file = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const resolve = yield* service.deliver(input);
+        const path = resolve(text);
+        assert.notEqual(path, text);
+        assert.equal(yield* fs.readFileString(path), value);
+        assert.equal(resolve(text + " " + text), path + " " + path);
+        assert.equal((yield* Effect.flip(service.deliver(input))).reason, "ref_unavailable");
+        return path;
+      }),
+    );
+    assert.isFalse(yield* fs.exists(file));
+    const expired = yield* service.stage({ memberId, threadId, value });
+    yield* TestClock.adjust("25 hours");
+    assert.equal(
+      (yield* Effect.flip(service.deliver({ ...input, text: expired }))).reason,
+      "ref_unavailable",
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      TeamPastedSecrets.layer.pipe(
+        Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
 );

@@ -129,7 +129,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -9180,10 +9179,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
-              homeWidgetsAvailable: Option.exists(
-                yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
-                (flags) => flags.homeWidgets,
-              ),
+              homeWidgetsAvailable: turnInput.homeWidgetsAvailable === true,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(turnInput.teamTurnInstructions === undefined

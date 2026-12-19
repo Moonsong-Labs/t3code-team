@@ -29,6 +29,7 @@ import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
+import { makeScheduledTaskProtection } from "../team/scheduledTaskProtection.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
@@ -298,7 +299,6 @@ export const make = Effect.gen(function* () {
       oneTimeSchedules: true,
       freshContext: true,
       scheduledTaskThreadModes: true,
-      scheduledTaskSendMode: true,
       scheduledTaskGateScripts: true,
       npmReleaseLookup: true,
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
@@ -342,12 +342,18 @@ export const make = Effect.gen(function* () {
   // so they are read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last values read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
+  const isTeamProtected = yield* makeScheduledTaskProtection();
   const readRuntimeFields = Effect.all({
+    scheduledTaskSendMode: isTeamProtected().pipe(Effect.map((protectedTask) => !protectedTask)),
     agentActivityPublishing: readAgentActivityPublishingActive(secrets),
     alwaysOn: readAlwaysOn(secrets),
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
-  let lastRuntimeFields: RuntimeFields = { agentActivityPublishing: false, alwaysOn: undefined };
+  let lastRuntimeFields: RuntimeFields = {
+    scheduledTaskSendMode: false,
+    agentActivityPublishing: false,
+    alwaysOn: undefined,
+  };
   let pendingRead: Deferred.Deferred<RuntimeFields> | undefined;
   const startRead = Effect.suspend(() => {
     if (pendingRead !== undefined) return Effect.succeed(pendingRead);
@@ -390,10 +396,13 @@ export const make = Effect.gen(function* () {
   return ServerEnvironment.of({
     getEnvironmentId: Effect.succeed(environmentId),
     getDescriptor: Effect.gen(function* () {
-      const [{ label: machineLabel, machine }, { agentActivityPublishing, alwaysOn }, name] =
-        yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
-          concurrency: "unbounded",
-        });
+      const [
+        { label: machineLabel, machine },
+        { agentActivityPublishing, alwaysOn, scheduledTaskSendMode },
+        name,
+      ] = yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
+        concurrency: "unbounded",
+      });
       return {
         ...baseDescriptor,
         label: name || machineLabel,
@@ -403,7 +412,11 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
-        capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
+        capabilities: {
+          ...baseDescriptor.capabilities,
+          agentActivityPublishing,
+          scheduledTaskSendMode,
+        },
       };
     }),
   });

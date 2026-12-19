@@ -2,6 +2,11 @@ import {
   detectPastedSecret,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { teamEnvironment, useTeamEnvironmentState } from "../../state/team";
+import { sharedKeySettings } from "./teamPastedSecrets";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -23,11 +28,12 @@ export type PastedKey = {
 };
 
 interface PastedSecretChipsProps {
+  readonly teamEnvironmentId: EnvironmentId | null;
   readonly items: readonly PastedKey[];
   readonly savedNames: readonly string[];
   readonly busy: boolean;
   readonly onRemove: (id: number) => void;
-  readonly onPlain: (id: number) => void;
+  readonly onPlain: ((id: number) => void) | undefined;
   readonly onRename: (id: number, name: string) => void;
   readonly onReplace: (id: number) => void;
 }
@@ -85,7 +91,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
     !detectPastedSecret(name) &&
     !props.savedNames.includes(name) &&
     !props.items.some((key) => key.name === name);
-  if (confirming)
+  if (confirming && props.onPlain)
     return (
       <div className="space-y-2 text-xs">
         <p>
@@ -100,7 +106,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
             disabled={busy}
             variant="destructive"
             size="xs"
-            onClick={() => props.onPlain(item.id)}
+            onClick={() => props.onPlain?.(item.id)}
           >
             <T>Paste as is</T>
           </Button>
@@ -167,9 +173,28 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
           </Button>
         </div>
       ) : null}
+      {props.teamEnvironmentId ? (
+        <p className="font-medium">
+          <T>Private by default</T>
+        </p>
+      ) : null}
       <p className="text-muted-foreground">
-        {secretRequestPrivacyNote({ delivery: "file" }, messages)}
+        {props.onPlain ? (
+          secretRequestPrivacyNote({ delivery: "file" }, messages)
+        ) : (
+          <T>
+            Kept out of chat. The agent can read the private file only during the turn you send it
+            with.
+          </T>
+        )}
       </p>
+      {props.teamEnvironmentId ? (
+        <SharedKeySettings
+          environmentId={props.teamEnvironmentId}
+          busy={busy}
+          onChoose={() => props.onRemove(item.id)}
+        />
+      ) : null}
       <div className="flex flex-wrap justify-between gap-1">
         <Button
           type="button"
@@ -180,15 +205,68 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
         >
           <T>Remove</T>
         </Button>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          disabled={busy}
-          onClick={() => setConfirming(true)}
-        >
-          <T>Paste as is</T>
-        </Button>
+        {props.onPlain ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            <T>Paste as is</T>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function SharedKeySettings({
+  environmentId,
+  busy,
+  onChoose,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly busy: boolean;
+  readonly onChoose: () => void;
+}) {
+  const navigate = useNavigate();
+  const { team, currentMember } = useTeamEnvironmentState(environmentId);
+  const routes = sharedKeySettings({
+    environmentId,
+    teamType: team?.teamType,
+    member: currentMember,
+    providers: useAtomValue(teamEnvironment.upsertProvider.permissionAtom(environmentId)),
+    automation: useAtomValue(teamEnvironment.setAutomationGitHub.permissionAtom(environmentId)),
+  });
+  if (!routes.length) return null;
+  return (
+    <div className="space-y-2 border-t pt-2">
+      <p className="font-medium">
+        <T>Set up shared access</T>
+      </p>
+      <p className="text-muted-foreground">
+        <T>
+          Choosing a setting removes this key from the draft. Enter it again there. Authorized
+          teammates can use the provider or automation without seeing the key.
+        </T>
+      </p>
+      <div className="flex flex-wrap gap-1">
+        {routes.map((route) => (
+          <Button
+            key={route.hash}
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => {
+              onChoose();
+              void navigate(route);
+            }}
+          >
+            {route.hash === "teams-providers" ? <T>Team providers</T> : <T>GitHub automation</T>}
+          </Button>
+        ))}
       </div>
     </div>
   );

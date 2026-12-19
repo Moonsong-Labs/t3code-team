@@ -1,4 +1,9 @@
-import { ComposerContextRecord, EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts";
+import {
+  ComposerContextRecord,
+  EnvironmentId,
+  ForwardCompatibleArray,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,
@@ -27,6 +32,7 @@ const StashEntrySchema = Schema.Struct({
   createdAt: Schema.String,
   prompt: Schema.String,
   secretEnvironmentId: Schema.optionalKey(EnvironmentId),
+  secretThreadId: Schema.optionalKey(ThreadId),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerFileAttachment)),
   droppedImageNames: Schema.Array(Schema.String),

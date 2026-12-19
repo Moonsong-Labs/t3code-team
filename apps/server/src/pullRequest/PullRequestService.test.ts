@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { AuthSessionId, TeamMemberId, SourceControlProviderKind } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
@@ -35,6 +35,9 @@ import {
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
+import { sessionGitHubAccess, pullRequestViewerForSession } from "../team/sessionGitHubAccess.ts";
+import * as GitHubRequestPolicy from "@t3tools/source-control-github/server/GitHubRequestPolicy";
+import * as Redacted from "effect/Redacted";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
 function project(input: {
@@ -2282,6 +2285,86 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
       [1, 1, 1, 1],
     );
   }),
+);
+
+it.effect(
+  "pins Team artifact reads before account verification and isolates cached host reports",
+  () =>
+    Effect.gen(function* () {
+      const github = SourceControlProviderKind.make("github");
+      const viewer = Effect.gen(function* () {
+        const pin = yield* GitHubRequestPolicy.PinnedGitHubCredential;
+        if (!pin) return "host";
+        if (!GitHubRequestPolicy.matchesPinnedGitHubHost("github.com", pin))
+          return yield* unusable(github, "unauthenticated");
+        return Redacted.value(pin.token);
+      });
+      const reads: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(github, {
+            withVerifiedCredential: (_, use) =>
+              viewer.pipe(
+                Effect.flatMap((id) =>
+                  use({ accountId: id, viewer: id, credentialFingerprint: id }),
+                ),
+              ),
+            getChangeRequestArtifacts: () =>
+              viewer.pipe(
+                Effect.map((id) => {
+                  reads.push(id);
+                  return { items: [], hasNextPage: false };
+                }),
+              ),
+          }),
+        ],
+      });
+      let connected = true;
+      const access = sessionGitHubAccess(
+        {
+          isTeamConfigured: () => Effect.succeed(true),
+          resolveMemberIdForSession: (id) => Effect.succeedSome(TeamMemberId.make(id)),
+        },
+        undefined,
+        {
+          resolveMcpCredential: ({ authorMemberId }) =>
+            Effect.succeed(
+              connected && authorMemberId
+                ? {
+                    token: authorMemberId,
+                    authMethod: "pat" as const,
+                    githubLogin: authorMemberId,
+                    githubName: null,
+                    githubEmail: null,
+                    apiBaseUrl: "https://api.github.com",
+                  }
+                : null,
+            ),
+        },
+      );
+      const ref = {
+        projectId: ProjectId.make("p1"),
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+        page: 1,
+      };
+      const withViewer = pullRequestViewerForSession(AuthSessionId.make("alice"), service, access);
+      const read = (expectedAccountId?: string) => {
+        const input = { ...ref, expectedAccountId };
+        return withViewer(input, service.artifacts(input));
+      };
+      yield* service.artifacts(ref);
+      yield* read();
+      yield* read("alice");
+      yield* Effect.flip(read("host"));
+      connected = false;
+      for (const id of [undefined, "alice", "host"]) yield* Effect.flip(read(id));
+      expect(reads).toEqual(["host", "alice", "alice"]);
+    }),
 );
 
 it.effect("shares artifact reads only for the same page and revision", () =>

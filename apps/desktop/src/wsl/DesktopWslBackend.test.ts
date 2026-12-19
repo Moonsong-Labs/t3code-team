@@ -152,6 +152,8 @@ describe("DesktopWslBackend", () => {
       yield* recordOwnershipFailure({});
       const refusal = yield* backend.lastPreflightError;
       assert.include(Option.getOrThrow(refusal), "Another T3 Code Team server");
+      assert.include(Option.getOrThrow(refusal), "t3-team service uninstall");
+      assert.notInclude(Option.getOrThrow(refusal), "npx t3");
       yield* backend.reconcile;
       assert.equal(startCount, 1);
       assert.deepEqual(yield* backend.lastPreflightError, refusal);

@@ -3,6 +3,8 @@ import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
+  TeamId,
   EventId,
   MessageId,
   ProjectId,
@@ -38,6 +40,8 @@ import {
   makeScheduledTaskServiceLayer,
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
+import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
+import { writeRunnerBinding } from "../team/RunnerBinding.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -1712,4 +1716,48 @@ it.effect(
         );
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("reports queue for existing and new auto tasks on an attached runner", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const store = yield* ServerSecretStore;
+    const threadId = ThreadId.make("thread:runner");
+    const projectId = ProjectId.make("project:runner");
+    yield* seedThread(threadId, projectId);
+    const input: ScheduledTaskUpsertInput = {
+      id: ScheduledTaskId.make("task:runner"),
+      title: "Check progress",
+      prompt: "Check progress",
+      enabled: false,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId,
+      threadId,
+      sendMode: "auto",
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    };
+    const { task } = yield* service.upsert(input);
+    assert.equal(task.sendMode, "auto");
+    const ids = { teamId: TeamId.make("team"), environmentId: EnvironmentId.make("runner") };
+    yield* writeRunnerBinding(
+      store,
+      {
+        ...ids,
+        binding: { ...ids, teamServerUrl: "https://team.example", runnerSecret: "a".repeat(43) },
+      },
+      "peer",
+    );
+    assert.equal((yield* service.list()).tasks[0]?.sendMode, "queue");
+    assert.equal((yield* service.find(task.id))?.sendMode, "queue");
+    assert.equal(
+      (yield* service.upsert({ ...input, id: ScheduledTaskId.make("task:runner-new") })).task
+        .sendMode,
+      "queue",
+    );
+    yield* writeRunnerBinding(store, { ...ids, binding: null }, "peer");
+    assert.equal((yield* service.find(task.id))?.sendMode, "auto");
+  }).pipe(Effect.provide(makeScheduledTaskServiceLayer())),
 );

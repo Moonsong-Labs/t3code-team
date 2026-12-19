@@ -1,0 +1,107 @@
+import { SecretRequestError, type TeamMemberId, type ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
+import type * as Scope from "effect/Scope";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+const prefix = "/t3-team/secrets/files/";
+const reference = /\/t3-team\/secrets\/files\/[0-9a-f]{32}\b/g;
+const lifetime = 24 * 60 * 60 * 1000;
+type Owner = { readonly memberId: TeamMemberId; readonly threadId: ThreadId };
+type Pending = Owner & { readonly value: Redacted.Redacted<string>; readonly expires: number };
+
+export const hasTeamPastedSecret = (text: string) =>
+  text.includes(prefix) && text.search(reference) !== -1;
+
+export class TeamPastedSecrets extends Context.Service<
+  TeamPastedSecrets,
+  {
+    readonly stage: (
+      input: Owner & { readonly value: string },
+    ) => Effect.Effect<string, SecretRequestError>;
+    readonly deliver: (
+      input: Owner & { readonly directory: string; readonly text: string },
+    ) => Effect.Effect<(text: string) => string, SecretRequestError, Scope.Scope>;
+  }
+>()("t3/team/TeamPastedSecrets") {}
+
+export const layer = Layer.effect(
+  TeamPastedSecrets,
+  Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Drafts have no thread ACL yet. Keep only a non-redeemable placeholder in the transcript.
+    const pending = new Map<string, Pending>();
+    const sweep = Clock.currentTimeMillis.pipe(
+      Effect.map((now) => {
+        for (const [key, entry] of pending) if (entry.expires <= now) pending.delete(key);
+      }),
+    );
+    yield* sweep.pipe(Effect.repeat({ schedule: Schedule.spaced("1 hour") }), Effect.forkScoped);
+    const stage = Effect.fn("TeamPastedSecrets.stage")(function* ({
+      threadId,
+      memberId,
+      value,
+    }: Owner & { readonly value: string }) {
+      const key = prefix + (yield* random.uuidV4().pipe(Effect.orDie)).replaceAll("-", "");
+      const now = yield* Clock.currentTimeMillis;
+      yield* sweep;
+      if (
+        pending.size >= 4096 ||
+        [...pending.values()].filter((item) => item.memberId === memberId).length >= 128
+      )
+        return yield* new SecretRequestError({ reason: "store_failed" });
+      pending.set(key, {
+        threadId,
+        memberId,
+        value: Redacted.make(value),
+        expires: now + lifetime,
+      });
+      return key;
+    });
+    const deliver: TeamPastedSecrets["Service"]["deliver"] = Effect.fn("TeamPastedSecrets.deliver")(
+      function* (input) {
+        const keys = new Set(input.text.match(reference));
+        const now = yield* Clock.currentTimeMillis;
+        const values = new Map<string, Pending>();
+        // Validate the entire batch and claim it without yielding, even when two starts race.
+        for (const key of keys) {
+          const entry = pending.get(key);
+          if (
+            !entry ||
+            entry.expires <= now ||
+            entry.threadId !== input.threadId ||
+            entry.memberId !== input.memberId
+          )
+            return yield* new SecretRequestError({ reason: "ref_unavailable" });
+          values.set(key, entry);
+        }
+        for (const key of keys) pending.delete(key);
+        const directory = yield* fs
+          .makeTempDirectoryScoped({ directory: input.directory, prefix: "turn-" })
+          .pipe(
+            Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+          );
+        const paths = new Map<string, string>();
+        for (const [key, entry] of values) {
+          const file = path.join(directory, String(paths.size));
+          yield* fs
+            .writeFileString(file, Redacted.value(entry.value), { mode: 0o600, flag: "wx" })
+            .pipe(
+              Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
+            );
+          paths.set(key, file);
+        }
+        return (text: string) => text.replace(reference, (key) => paths.get(key) ?? key);
+      },
+    );
+    return TeamPastedSecrets.of({ stage, deliver });
+  }),
+);

@@ -718,6 +718,28 @@ describe("planComposerTurn", () => {
     }
   });
 
+  it("starts a separate turn for Team keys while leaving standalone delivery unchanged", () => {
+    const file = "a".repeat(32);
+    for (const dispatchMode of ["steer", "auto"] as const) {
+      const running = { ...base, isServerThread: true, phase: "running" as const, dispatchMode };
+      expect(
+        planComposerTurn({ ...running, messageText: `Use /t3-team/secrets/files/${file}` }),
+      ).toMatchObject({
+        turnDispatchMode: "queue",
+        shouldQueueBehindActiveRun: true,
+      });
+      expect(
+        planComposerTurn({
+          ...running,
+          messageText: `Use /home/me/.t3-team/secrets/files/${file}`,
+        }),
+      ).toMatchObject({
+        turnDispatchMode: dispatchMode,
+        shouldQueueBehindActiveRun: false,
+      });
+    }
+  });
+
   it("queues behind a running turn only when asked to", () => {
     const running = {
       ...base,

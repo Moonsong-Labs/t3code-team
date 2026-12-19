@@ -38,11 +38,6 @@
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
-  "f0c0472d40ded9c8": [
-    "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `",
-    ["flag"],
-    "`. Öffne T3 Code dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
   "68dbd62f14bec586": [
     "Der Hintergrunddienst von T3 Code Team verwendet dieses T3-Home (PID ",
     ["pid"],
@@ -62,6 +57,22 @@
     "). Stoppe ihn mit `",
     ["command"],
     "` und öffne T3 Code Team dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ],
+  "f66ff4f177b29ed5": [
+    "Ein anderer T3-Code-Server (zum Beispiel `t3-team serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
+    ["pid"],
+    ", Port ",
+    ["port"],
+    ", Version ",
+    ["version"],
+    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code Team erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  ],
+  "2cafd119a4c185d4": [
+    "Ein anderer T3-Code-Server (zum Beispiel `t3-team serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
+    ["pid"],
+    ", Port ",
+    ["port"],
+    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code Team erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "8d0e24a49eef1cd1": "Prüfe den Entwicklungsserver und versuche es erneut.",
   "84da4a267b180590": "Baue die Web-App in diesen Ordner. Das Fenster lädt neu, sobald index.html erscheint.",
@@ -192,6 +203,7 @@
   "65f3b974446a77d7": "Link kopieren",
   "699e785bd8e7ccee": "E-Mail-Adresse kopieren",
   "7b82ecc522028dbb": "Bild kopieren",
+  "5722315301583de6": "Ein anderer T3 Code Team-Server verwendet das T3-Home dieser WSL-Distribution oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe den Server, kopple ihn oder versuche in dieser Distribution `t3-team update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3-team service uninstall` aus und installiere ihn optional mit `t3-team service install` aus einer aktuellen CLI neu. Übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes.",
   "a99041bf11de0677": "Desktop-Konfiguration",
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
@@ -208,22 +220,11 @@
   ],
   "2c32d273582a7d2a": "T3 Code Team verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
   "256363c9d8568235": "Es wird auf das Windows-Backend ausgewichen, damit T3 Code Team sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
-  "1062a8ba0db1fefe": "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3 update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3 service uninstall` aus und installiere ihn optional mit `t3 service install` aus einer aktuellen CLI neu. Verwende `npx t3@latest`, wenn `t3` fehlt oder veraltet ist, und übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne T3 Code Team dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
-  "45881d8a8911c9a7": [
-    "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    ", Version ",
-    ["version"],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code Team erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
-  ],
-  "a41d579b310bd2de": [
-    "Ein anderer T3-Code-Server (zum Beispiel `t3 serve` oder einer, der über SSH gestartet wurde) verwendet dieses T3-Home (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    "). Wenn eine T3-Code-App auf einem anderen Rechner ihn über SSH gestartet hat, startet diese App ihn neu: Entferne oder trenne dort diese SSH-Umgebung oder beende diese App. Stoppe dann den Server und öffne T3 Code Team erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
+  "f9ff2dc7506b7865": "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3-team update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3-team service uninstall` aus und installiere ihn optional mit `t3-team service install` aus einer aktuellen CLI neu. Übergib jedem Befehl `--base-dir` mit dem T3-Home des Dienstes. Öffne T3 Code Team dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln.",
+  "d38f7c942b89265f": [
+    "Ein anderer T3-Code-Server, etwa der Hintergrunddienst, verwendet dieses Datenverzeichnis, oder ein älterer Hintergrunddienst ist dafür eingerichtet. Stoppe diesen Server oder versuche `t3-team update`. Wenn der ältere Launcher sich nicht aktualisieren kann, führe `t3-team service uninstall` aus und installiere ihn optional mit `t3-team service install` aus einer aktuellen CLI neu. Übergib jedem Befehl `",
+    ["flag"],
+    "`. Öffne T3 Code Team dann erneut. Du kannst auch ein separates T3CODE_HOME setzen und mit dem laufenden Server koppeln."
   ],
   "1237099ea0369727": "↑ Ziehe T3 Code Team in die Liste oben",
   "a594367d6b342c0d": "Ziehe T3 Code Team in die Systemeinstellungen oder klicke, um es im Finder anzuzeigen",

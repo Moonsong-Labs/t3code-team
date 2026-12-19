@@ -1,4 +1,5 @@
 import "../../composer-markdown-math";
+import { withoutTeamKeyFiles } from "./teamPastedSecrets";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
@@ -189,7 +190,7 @@ export function recallComposerMessage(
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
-        message.text,
+        withoutTeamKeyFiles(message.text),
         new Set([
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),

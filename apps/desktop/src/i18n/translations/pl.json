@@ -34,11 +34,6 @@
   "4b99117c06a10209": ["Wersja ", ["version"], ". Dzienniki: ", ["logDir"]],
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
-  "f0c0472d40ded9c8": [
-    "Inny serwer T3 Code, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
-    ["flag"],
-    "`. Następnie otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
-  ],
   "68dbd62f14bec586": [
     "Usługa w tle T3 Code Team korzysta z tego katalogu domowego T3 (PID ",
     ["pid"],
@@ -58,6 +53,22 @@
     "). Zatrzymaj ją poleceniem `",
     ["command"],
     "`, a następnie otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "f66ff4f177b29ed5": [
+    "Inny serwer T3 Code Team (na przykład `t3-team serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    ", wersja ",
+    ["version"],
+    "). Jeśli aplikacja T3 Code Team na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  ],
+  "2cafd119a4c185d4": [
+    "Inny serwer T3 Code Team (na przykład `t3-team serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Jeśli aplikacja T3 Code Team na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
   "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
@@ -188,6 +199,7 @@
   "65f3b974446a77d7": "Kopiuj link",
   "699e785bd8e7ccee": "Kopiuj adres e-mail",
   "7b82ecc522028dbb": "Kopiuj obraz",
+  "5722315301583de6": "Inny serwer T3 Code Team korzysta z katalogu domowego T3 tej dystrybucji WSL lub skonfigurowano dla niego starszą usługę w tle. Zatrzymaj serwer, sparuj się z nim lub wypróbuj w tej dystrybucji `t3-team update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3-team service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3-team service install` z aktualnego interfejsu CLI. Do każdego polecenia przekaż `--base-dir` z katalogiem domowym T3 usługi.",
   "a99041bf11de0677": "Konfiguracja pulpitu",
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
@@ -204,22 +216,11 @@
   ],
   "2c32d273582a7d2a": "Przy tym uruchomieniu T3 Code Team użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
   "256363c9d8568235": "Przechodzimy na backend Windows, aby T3 Code Team mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
-  "1062a8ba0db1fefe": "Inny serwer T3 Code Team, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym T3 usługi. Następnie otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
-  "45881d8a8911c9a7": [
-    "Inny serwer T3 Code Team (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", wersja ",
-    ["version"],
-    "). Jeśli aplikacja T3 Code Team na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
-  ],
-  "a41d579b310bd2de": [
-    "Inny serwer T3 Code Team (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego T3 (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Jeśli aplikacja T3 Code Team na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
+  "f9ff2dc7506b7865": "Inny serwer T3 Code Team, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3-team update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3-team service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3-team service install` z aktualnego interfejsu CLI. Do każdego polecenia przekaż `--base-dir` z katalogiem domowym T3 usługi. Następnie otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
+  "d38f7c942b89265f": [
+    "Inny serwer T3 Code Team, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3-team update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3-team service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3-team service install` z aktualnego interfejsu CLI. Do każdego polecenia przekaż `",
+    ["flag"],
+    "`. Następnie otwórz T3 Code Team ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
   "1237099ea0369727": "↑ Przeciągnij T3 Code Team na powyższą listę",
   "a594367d6b342c0d": "Przeciągnij T3 Code Team do Ustawień systemowych albo kliknij, aby pokazać go w Finderze",

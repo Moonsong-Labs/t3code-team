@@ -1749,7 +1749,7 @@ export function TeamGitHubSettingsSection({
         <SettingsRow
           id="teams-github-automation"
           title={gt`Team automation GitHub account (optional)`}
-          description={gt`Dedicated GitHub account used by team scheduled-task runs. Scheduled tasks never borrow a human member's token; when unconfigured, automation runs cleanly with no GitHub credentials.`}
+          description={gt`Scheduled tasks can use this account through authorized GitHub tools only. They cannot read the token or use it with git or gh in the shell. Without this account, scheduled tasks run without GitHub credentials.`}
           control={
             automationGitHubIdentity ? (
               <Badge variant="info" size="sm" data-testid="team-automation-github-status">

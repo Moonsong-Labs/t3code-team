@@ -150,6 +150,8 @@ Professional Teams use SSH access and have no member passwords, password login, 
 
 For Professional Teams, an **`owner` or `admin` configures authorized API credentials on the Team Server**. Teammates never enter those API keys on their laptops. Team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
 
+Use an upstream base URL without embedded credentials, query parameters, or fragments. Enter the key in **Company API key (write-only)**. Changing the upstream URL, authentication header, or header prefix requires entering the key again. The proxy accepts model discovery, inference, token counting, and embedding requests. Use the provider's own console for account management.
+
 Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Provider**:
 
 | Delivery strategy | When to use                                                                                                                                    | How it works                                                                                                                                 |

@@ -28,10 +28,20 @@ When an agent calls `request_secret`, T3 Code displays a private card in the thr
 
 ## When you paste API keys
 
-On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older servers paste everything as text.
+On web and desktop, paste one key per line, on its own or as `NAME=value`. Recognized keys appear as chips. Other lines stay in the draft, so check them before sending. Detection covers common key formats, including OpenRouter, Anthropic, OpenAI and GitHub. It can miss unfamiliar formats and keys embedded in prose. Public variables such as `VITE_*` are skipped. Older standalone servers can paste everything as text.
 
 - Select a chip to check the value, rename it or remove it. If two keys have the same name, rename one or choose **Replace existing** on the duplicate.
-- Choose **Secure key** or **Secure all** to save each key in a private file on the server. The agent can read the files for about 24 hours. Review your message before sending. It includes the names and file references. To switch machines, remove those references from the draft and secure the keys again on the new machine.
-- **Paste as is** puts the full key in your draft after confirmation. **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS) skips detection entirely.
+- Choose **Secure key** or **Secure all** to save each key in a private file on the server. On standalone servers, the agent can read the files for about 24 hours. Review your message before sending. It includes the names and file references. To switch machines, remove those references from the draft and secure the keys again on the new machine.
+- On standalone servers, **Paste as is** puts the full key in your draft after confirmation. **Ctrl+Shift+V** (**Cmd+Shift+V** on macOS) skips detection entirely.
 - If the agent is asking for a secret, pasting a single key fills an empty hidden field on that request. You still choose whether to save it.
 - If a question requires a minimum number of selections, pasted keys stay in your thread draft. Review them after you answer the question.
+
+## Private and shared keys on Team
+
+A key you secure in the composer is private by default. Send it in the original thread or draft with a single model. The server holds the key in memory for up to 24 hours before use. If the server restarts or the key expires, remove the reference and secure the key again.
+
+Only a turn you start in that thread can claim the key. The server deletes the file when the turn ends. The agent can read and copy its contents during the turn, so only use this option with an agent you trust. Team blocks recognized keys when private delivery is unavailable, including on attached runners. Pasting as plain text cannot override that protection.
+
+On a professional Team, owners and admins can instead open **Settings → Teams → Providers & GitHub**. Choose a Team model provider for model calls or the GitHub automation account for automated GitHub operations. You can also select a key chip and choose a shortcut under **Set up shared access**. This removes that key from the draft. Enter it again in settings so you can check the destination before saving.
+
+The server uses shared credentials for authorized operations. Members and agents do not receive the key. To stop sharing, clear the provider key or disconnect the automation account in the same settings.

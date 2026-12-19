@@ -1,5 +1,6 @@
 export interface TeamGitHubCapabilityBlockInput {
   readonly actorLabel: string;
+  readonly automation?: boolean;
   readonly connected: boolean;
   readonly host: string | null;
   readonly login: string | null;
@@ -87,5 +88,14 @@ export function formatTeamGitHubCapabilityBlock(input: TeamGitHubCapabilityBlock
     : [...BASE_GITHUB_MCP_TOOLS];
   const toolsLine = `- MCP tools available: ${tools.map((name) => `\`${name}\``).join(", ")}.`;
 
+  if (input.automation) {
+    return [
+      `## GitHub (${actorLabel})`,
+      input.connected ? authLine : "- No automation GitHub account is available for this turn.",
+      "- Use authorized MCP tools for GitHub. Shell git and gh have no access to the automation credential.",
+      repoLine,
+      toolsLine,
+    ].join("\n");
+  }
   return [`## GitHub (${actorLabel})`, authLine, gitLine, repoLine, cliLine, toolsLine].join("\n");
 }

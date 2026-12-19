@@ -1,5 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
+import { hasTeamPastedKey, teamKeyTurnRequired } from "./teamPastedSecrets";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -240,6 +241,13 @@ export function useComposerStash(input: {
 
   const currentEnvironment = useStableCallback(() => environmentId);
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
+    if (
+      hasTeamPastedKey(menuEntry.prompt) &&
+      menuEntry.secretThreadId !== routeThreadRef.threadId
+    ) {
+      toastManager.add({ type: "warning", title: m(teamKeyTurnRequired) });
+      return;
+    }
     const filesToVerify = menuEntry.files ?? [];
     if (
       (menuEntry.secretEnvironmentId !== undefined &&
@@ -750,9 +758,11 @@ export function useComposerStash(input: {
         id: entryId,
         createdAt: new Date().toISOString(),
         prompt,
-        ...(pastedSecretReferenceFiles(prompt).length
-          ? { secretEnvironmentId: environmentId }
-          : {}),
+        ...(hasTeamPastedKey(prompt)
+          ? { secretEnvironmentId: environmentId, secretThreadId: routeThreadRef.threadId }
+          : pastedSecretReferenceFiles(prompt).length
+            ? { secretEnvironmentId: environmentId }
+            : {}),
         attachments: [],
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],

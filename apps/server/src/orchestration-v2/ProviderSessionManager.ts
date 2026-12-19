@@ -294,6 +294,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly initialProviderItemIdentityVersion?: 2;
     /** Team member whose turn is opening this session; author changes recycle warm sessions and rotate MCP tokens. */
     readonly actingMemberId?: TeamMemberId | null;
+    readonly isolateThread?: boolean;
     /** Synthetic team-automation principal for scheduled-task turns; principal changes recycle warm sessions and rotate MCP tokens. */
     readonly teamAutomation?: McpTeamAutomationPrincipal | null;
     readonly runnerProviderProxyToken?: string;
@@ -4213,16 +4214,17 @@ export const layerWithOptions = (
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
               // Per-member Codex and Antigravity seat sessions ALWAYS isolate by principal so two members never share a profile process.
-              let effectiveProviderSessionId =
-                teamBwrapSandbox || processSandbox.enabled
-                  ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
-                  : principalSessionId !== undefined &&
-                      (isMemberCodexSession ||
-                        isAntigravitySeatSession ||
-                        existingPrincipalEntry !== undefined ||
-                        baseOccupiedByOtherMember)
-                    ? principalSessionId
-                    : baseSessionId;
+              const isolateThread =
+                teamBwrapSandbox || processSandbox.enabled || input.isolateThread === true;
+              let effectiveProviderSessionId = isolateThread
+                ? sandboxThreadScopedSessionId(baseSessionId, input.threadId)
+                : principalSessionId !== undefined &&
+                    (isMemberCodexSession ||
+                      isAntigravitySeatSession ||
+                      existingPrincipalEntry !== undefined ||
+                      baseOccupiedByOtherMember)
+                  ? principalSessionId
+                  : baseSessionId;
               // Never re-attach to a busy multi-thread session carrying a stale GitHub credential generation.
               const candidateEntry = currentSessions.get(sessionKey(effectiveProviderSessionId));
               if (
@@ -4240,10 +4242,9 @@ export const layerWithOptions = (
                     preserveTeamEphemeralTokens: true,
                   }).pipe(logReleaseFailure(effectiveProviderSessionId));
                 } else {
-                  const ghGenBase =
-                    teamBwrapSandbox || processSandbox.enabled
-                      ? effectiveProviderSessionId
-                      : (principalSessionId ?? effectiveProviderSessionId);
+                  const ghGenBase = isolateThread
+                    ? effectiveProviderSessionId
+                    : (principalSessionId ?? effectiveProviderSessionId);
                   effectiveProviderSessionId = ProviderSessionId.make(
                     `${ghGenBase}${GHGEN_SESSION_SEPARATOR}${currentGitHubGen}:${nextRemoteIdentityKey ?? "local"}`,
                   );

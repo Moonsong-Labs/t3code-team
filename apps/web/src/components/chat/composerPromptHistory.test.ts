@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { ScheduledTaskId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -24,6 +25,16 @@ function forward(position: ComposerPromptHistoryPosition | null, currentPrompt: 
 }
 
 describe("recallableComposerPrompt", () => {
+  it("recalls a Team key name without carrying its one-use file into another turn", () => {
+    const file = "a".repeat(32);
+    const team = pastedSecretReference("TEAM_KEY", `/t3-team/secrets/files/${file}`);
+    const local = pastedSecretReference("LOCAL_KEY", `/home/me/.t3-team/secrets/files/${file}`);
+    const history = buildComposerPromptHistoryEntries([
+      { id: "m1", role: "user", text: `Use ${team} and ${local}` },
+    ]);
+    expect(history[0]?.prompt.trim()).toBe(`Use TEAM_KEY and ${local}`);
+  });
+
   it("removes canonical references without restoring dangling chips", () => {
     const sent =
       "Look at [Terminal](t3-context://v1/terminal/term-1) please\n    indented  code\n![image](t3-context://v1/image/img-1)";

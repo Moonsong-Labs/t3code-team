@@ -51,6 +51,8 @@ import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
+  type SecretStorePastedInput,
+  SecretRequestError,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -182,6 +184,9 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import { readRunnerBinding } from "./team/RunnerBinding.ts";
+import { ServerSecretStore } from "./auth/ServerSecretStore.ts";
+import * as TeamPastedSecrets from "./team/TeamPastedSecrets.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -367,12 +372,10 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
-import * as TeamGitHubBroker from "./team/TeamGitHubBroker.ts";
 import {
-  safeGitHubHost,
-  withFailClosedTeamGitHubCredential,
-  withResolvedTeamGitHubCredential,
-} from "./team/mcpGitHubAccess.ts";
+  makeSessionGitHubAccess,
+  pullRequestViewerForSession,
+} from "./team/sessionGitHubAccess.ts";
 import * as TeamProviderManager from "./team/TeamProviderManager.ts";
 import * as TeamService from "./team/TeamService.ts";
 import {
@@ -1076,6 +1079,14 @@ export function sameProvidersIgnoringCheckedAt(
 function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
 }
+
+const isBoundPasteRunner = (store: Option.Option<ServerSecretStore["Service"]>) =>
+  Option.isSome(store)
+    ? readRunnerBinding(store.value).pipe(
+        Effect.map(Option.isSome),
+        Effect.orElseSucceed(() => true),
+      )
+    : Effect.succeed(false);
 
 const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(function* (input: {
   readonly threadId: ThreadId;
@@ -2481,6 +2492,7 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
+      const pasteStore = yield* Effect.serviceOption(ServerSecretStore);
       const environmentDescriptor = Effect.zipWith(
         serverEnvironment.getDescriptor,
         teamService.isTeamConfigured(),
@@ -2667,7 +2679,13 @@ export const layerServerConfigWsRpc = (options: {
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
-          pastedSecretFiles: true,
+          ...(environment.teamConfigured
+            ? config.teamHubOnly
+              ? { pastedSecretFiles: false, teamPastedSecretPolicy: "blocked" as const }
+              : { pastedSecretFiles: true, teamPastedSecretPolicy: "turn" as const }
+            : (yield* isBoundPasteRunner(pasteStore))
+              ? { pastedSecretFiles: false, teamPastedSecretPolicy: "blocked" as const }
+              : { pastedSecretFiles: true }),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },
@@ -4123,6 +4141,8 @@ const layerWsRpc = (
         const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
           new WorkflowRequestError({ message: error.message });
         const secretRequests = yield* SecretRequests.SecretRequests;
+        const pasteStore = yield* Effect.serviceOption(ServerSecretStore);
+        const teamPastes = yield* Effect.serviceOption(TeamPastedSecrets.TeamPastedSecrets);
         const feedbackStore = yield* FeedbackStore.FeedbackStore;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
@@ -4201,7 +4221,12 @@ const layerWsRpc = (
         const sourceControlRepositories =
           yield* SourceControlRepositoryService.SourceControlRepositoryService;
         const sourceControlSignIn = yield* SourceControlSignIn.SourceControlSignIn;
-        const withPullRequestViewer = pullRequests.withRoutingCredential;
+        const withSessionGitHubCredential = yield* makeSessionGitHubAccess;
+        const withPullRequestViewer = pullRequestViewerForSession(
+          currentSessionId,
+          pullRequests,
+          withSessionGitHubCredential,
+        );
         // The panel's reads for a pull request the user opened go out during a rate-limit pause.
         const openedPullRequestRead = Effect.provideService(
           SourceControlRateLimit.Interactive,
@@ -4222,54 +4247,22 @@ const layerWsRpc = (
         const teamProviderManagerOption = yield* Effect.serviceOption(
           TeamProviderManager.TeamProviderManager,
         );
-        const teamGitHubBrokerOption = yield* Effect.serviceOption(
-          TeamGitHubBroker.TeamGitHubBroker,
-        );
-        const withTeamMemberGitHubCredential = Effect.fn("Ws.withTeamMemberGitHubCredential")(
-          function* <A, E, R>(
-            effect: Effect.Effect<A, E, R>,
-            options?: { readonly tracker?: IssueTrackerKind },
-          ) {
-            const configured = yield* teamService
-              .isTeamConfigured()
-              .pipe(Effect.orElseSucceed(() => false));
-            if (!configured) return yield* effect;
-            const workspaceOpt =
-              teamRepository === undefined
-                ? Option.none()
-                : yield* teamRepository
-                    .getWorkspace()
-                    .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isSome(workspaceOpt) && workspaceOpt.value.teamType === "personal") {
-              return yield* effect;
-            }
-            const failClosed = () =>
-              options?.tracker === IssueTrackerKind.make("github")
-                ? Effect.fail(
-                    new IssueUnavailableError({
-                      reason: "unauthenticated",
-                      tracker: IssueTrackerKind.make("github"),
-                    }),
-                  )
-                : withFailClosedTeamGitHubCredential(effect);
-            if (Option.isNone(teamGitHubBrokerOption)) {
-              return yield* failClosed();
-            }
-            const memberOpt = yield* teamService
-              .resolveMemberIdForSession(currentSessionId)
-              .pipe(Effect.orElseSucceed(() => Option.none()));
-            if (Option.isNone(memberOpt)) {
-              return yield* failClosed();
-            }
-            const cred = yield* teamGitHubBrokerOption.value
-              .resolveMcpCredential({ authorKind: "member", authorMemberId: memberOpt.value })
-              .pipe(Effect.orElseSucceed(() => null));
-            if (cred === null || safeGitHubHost(cred.apiBaseUrl) === null) {
-              return yield* failClosed();
-            }
-            return yield* withResolvedTeamGitHubCredential(cred, effect);
-          },
-        );
+        const withTeamMemberGitHubCredential = <A, E, R>(
+          effect: Effect.Effect<A, E, R>,
+          options?: { readonly tracker?: IssueTrackerKind },
+        ) =>
+          withSessionGitHubCredential(
+            currentSessionId,
+            effect,
+            options?.tracker === IssueTrackerKind.make("github")
+              ? Effect.fail(
+                  new IssueUnavailableError({
+                    reason: "unauthenticated",
+                    tracker: IssueTrackerKind.make("github"),
+                  }),
+                )
+              : undefined,
+          );
         const assertTeamProviderAllowedForProject = makeTeamProviderCheck(
           currentSession,
           teamService,
@@ -5299,23 +5292,46 @@ const layerWsRpc = (
               ),
               Effect.andThen(secretRequests.answer(input)),
             ),
-          [WS_METHODS.secretsStorePasted]: (input) =>
-            Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-              Effect.andThen(teamService.assertCanPostInThread(currentSessionId, input.threadId)),
-              Effect.andThen(
-                teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
-              ),
-              Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
-              Effect.flatMap((requestKey) =>
-                secretRequests.savePasted({
-                  threadId: input.threadId,
-                  requestNamespace: "composer",
-                  requestKey,
-                  value: input.value,
-                }),
-              ),
-              Effect.map((file) => ({ file })),
-            ),
+          [WS_METHODS.secretsStorePasted]: Effect.fn("ws.secretsStorePasted")(function* (
+            input: SecretStorePastedInput,
+          ) {
+            if (yield* teamService.isTeamConfigured()) {
+              const member = yield* teamService.resolveMemberIdForSession(currentSessionId);
+              if (Option.isNone(member) || Option.isNone(teamPastes) || config.teamHubOnly === true)
+                return yield* new SecretRequestError({ reason: "store_failed" });
+              yield* teamService.assertActorCanExecuteLocally({
+                kind: "session",
+                sessionId: currentSessionId,
+              });
+              const thread = yield* threadManagement
+                .getThreadShell(input.threadId)
+                .pipe(
+                  Effect.mapError(
+                    (cause) => new SecretRequestError({ reason: "load_failed", cause }),
+                  ),
+                );
+              if (thread !== null) {
+                yield* teamService.assertCanPostInThread(currentSessionId, input.threadId);
+                yield* teamService.assertCanExecuteOnThreadEnvironment(
+                  currentSessionId,
+                  input.threadId,
+                );
+              }
+              return {
+                file: yield* teamPastes.value.stage({ ...input, memberId: member.value }),
+              };
+            }
+            if (yield* isBoundPasteRunner(pasteStore))
+              return yield* new SecretRequestError({ reason: "store_failed" });
+            const requestKey = yield* random.uuidV4().pipe(Effect.orDie);
+            return {
+              file: yield* secretRequests.savePasted({
+                ...input,
+                requestNamespace: "composer",
+                requestKey,
+              }),
+            };
+          }),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(teamService.assertCanPostInThread(currentSessionId, input.threadId)),
@@ -6045,11 +6061,16 @@ const layerWsRpc = (
                     Effect.forkScoped,
                   ),
             ),
-          [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
-          [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
-          [WS_METHODS.pullRequestsFilterOptions]: (input) => pullRequests.filterOptions(input),
-          [WS_METHODS.pullRequestsRoutingIdentity]: (input) => pullRequests.routingIdentity(input),
-          [WS_METHODS.pullRequestsRouting]: (input) => pullRequests.routing(input),
+          [WS_METHODS.pullRequestsList]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.list(input)),
+          [WS_METHODS.pullRequestsListStats]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.listStats(input)),
+          [WS_METHODS.pullRequestsFilterOptions]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.filterOptions(input)),
+          [WS_METHODS.pullRequestsRoutingIdentity]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.routingIdentity(input)),
+          [WS_METHODS.pullRequestsRouting]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.routing(input)),
           [WS_METHODS.pullRequestsSummary]: (input) =>
             withPullRequestViewer(input, pullRequests.summary(input)),
           [WS_METHODS.pullRequestsStack]: (input) =>
@@ -6166,21 +6187,23 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.setThreadResolution(input)),
           [WS_METHODS.pullRequestsSetReaction]: (input) =>
             withPullRequestViewer(input, pullRequests.setReaction(input)),
-          [WS_METHODS.pullRequestsReportState]: (input) => pullRequests.reportState(input),
+          [WS_METHODS.pullRequestsReportState]: (input) =>
+            withSessionGitHubCredential(currentSessionId, pullRequests.reportState(input)),
           [WS_METHODS.pullRequestsInvalidate]: (input) =>
-            pullRequests
-              .invalidate(input, { notifyReaders: true })
-              .pipe(
-                Effect.andThen(
-                  input.reference === undefined || input.filesViewedOnly === true
-                    ? Effect.void
-                    : resolvePullRequestSyncKey(input.reference).pipe(
-                        Effect.flatMap((key) =>
-                          key === null ? Effect.void : pullRequestSync.requestSync(key),
-                        ),
+            withSessionGitHubCredential(
+              currentSessionId,
+              pullRequests.invalidate(input, { notifyReaders: true }),
+            ).pipe(
+              Effect.andThen(
+                input.reference === undefined || input.filesViewedOnly === true
+                  ? Effect.void
+                  : resolvePullRequestSyncKey(input.reference).pipe(
+                      Effect.flatMap((key) =>
+                        key === null ? Effect.void : pullRequestSync.requestSync(key),
                       ),
-                ),
+                    ),
               ),
+            ),
           [WS_METHODS.pullRequestsSubscribeRefreshes]: (input) =>
             input.scoped === true
               ? pullRequests.subscribeRefreshEvents

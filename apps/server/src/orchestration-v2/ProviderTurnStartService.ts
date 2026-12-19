@@ -1,4 +1,9 @@
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as TeamPastedSecrets from "../team/TeamPastedSecrets.ts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import {
+  SecretRequestError,
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   repositoryCanonicalKeysOf,
@@ -595,6 +600,7 @@ export const layer: Layer.Layer<
     const teamProviderManagerOption = yield* Effect.serviceOption(
       TeamProviderManager.TeamProviderManager,
     );
+    const teamPastes = yield* Effect.serviceOption(TeamPastedSecrets.TeamPastedSecrets);
     const teamGitHubBrokerOption = yield* Effect.serviceOption(TeamGitHubBroker.TeamGitHubBroker);
     const teamGitHubRepoOption = yield* Effect.serviceOption(
       TeamGitHubRepository.TeamGitHubRepository,
@@ -2148,15 +2154,20 @@ export const layer: Layer.Layer<
               ? `team member: ${memberOpt.value.pseudo}`
               : "team member";
           }
-          const resolvedCred = Option.isSome(teamGitHubBrokerOption)
-            ? yield* teamGitHubBrokerOption.value
-                .resolveMcpCredential({
-                  authorKind: teamTurnPrincipal.kind,
-                  authorMemberId:
-                    teamTurnPrincipal.kind === "member" ? teamTurnPrincipal.memberId : null,
-                })
-                .pipe(Effect.orElseSucceed(() => null))
-            : null;
+          const resolvedCred =
+            teamTurnPrincipal.kind === "team_automation"
+              ? yield* teamGitHubRepoOption.value
+                  .getAutomationCredential(workspaceOpt.value.id)
+                  .pipe(
+                    Effect.map(Option.getOrNull),
+                    Effect.orElseSucceed(() => null),
+                  )
+              : Option.isSome(teamGitHubBrokerOption)
+                ? yield* teamGitHubBrokerOption.value.resolveMcpCredential({
+                    authorKind: "member",
+                    authorMemberId: teamTurnPrincipal.memberId,
+                  })
+                : null;
           if (resolvedCred !== null) {
             const resolvedHost = safeGitHubHost(resolvedCred.apiBaseUrl);
             if (resolvedHost !== null) {
@@ -2174,6 +2185,7 @@ export const layer: Layer.Layer<
             }
           }
           teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
+            automation: teamTurnPrincipal.kind === "team_automation",
             actorLabel,
             connected,
             host,
@@ -2208,6 +2220,7 @@ export const layer: Layer.Layer<
             identity !== null &&
             resolvedHost !== null;
           teamGitHubCapabilityText = formatTeamGitHubCapabilityBlock({
+            automation: remoteAuthorKind === "team_automation",
             actorLabel: remoteAuthorKind === "team_automation" ? "team automation" : "team member",
             connected,
             host: resolvedHost,
@@ -2228,8 +2241,11 @@ export const layer: Layer.Layer<
       const effectiveTurnPrepromptText = [teamGitHubCapabilityText, teamPrep.turnPrepromptText]
         .filter((part) => part !== "")
         .join("\n\n");
+      const hasTeamPaste =
+        isTeamConfigured && TeamPastedSecrets.hasTeamPastedSecret(providerMessage.text);
       const sessionResult = yield* Effect.result(
         providerSessions.open({
+          ...(hasTeamPaste ? { isolateThread: true } : {}),
           threadId: projection.thread.id,
           providerSessionId,
           modelSelection: run.modelSelection,
@@ -3842,6 +3858,48 @@ export const layer: Layer.Layer<
         deliveredItemIds,
         retryHandoff,
       };
+      const homeWidgetsAvailable =
+        !isTeamConfigured &&
+        !matchedRemoteTeamBinding &&
+        Option.exists(
+          yield* Effect.serviceOption(FeatureFlags.FeatureFlags),
+          (flags) => flags.homeWidgets,
+        );
+      let onTurnClosed = onRunnerTurnClosed;
+      let resolvePaste: Effect.Effect<(text: string) => string, SecretRequestError> | undefined;
+      if (hasTeamPaste) {
+        const scope = yield* Scope.make();
+        onTurnClosed = Scope.close(scope, Exit.void).pipe(
+          Effect.ensuring(onRunnerTurnClosed ?? Effect.void),
+        );
+        setRunnerTurnCleanup(onTurnClosed);
+        resolvePaste = yield* Effect.cached(
+          Effect.gen(function* () {
+            if (
+              !isTeamConfigured ||
+              actingMemberId === undefined ||
+              Option.isNone(teamPastes) ||
+              Option.isNone(teamGitHubBrokerOption)
+            ) {
+              return yield* new SecretRequestError({ reason: "ref_unavailable" });
+            }
+            const directory = yield* teamGitHubBrokerOption.value.sessionSecretDirectory(
+              activeProviderSessionId,
+              actingMemberId,
+              projection.thread.id,
+            );
+            if (!directory) return yield* new SecretRequestError({ reason: "ref_unavailable" });
+            return yield* teamPastes.value
+              .deliver({
+                directory,
+                memberId: actingMemberId,
+                threadId: projection.thread.id,
+                text: providerMessage.text,
+              })
+              .pipe(Scope.provide(scope));
+          }),
+        );
+      }
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
@@ -3922,7 +3980,10 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
+          const startInput = {
+            ...(noteContinuation ? promptedInput : turnInput),
+            homeWidgetsAvailable,
+          };
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
@@ -3937,7 +3998,10 @@ export const layer: Layer.Layer<
           // A resume that must be prompted still needs a request, or the agent has nothing to do.
           const requestText =
             turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-          const text = slashCommand ? userText : withInlineContext(context, requestText);
+          const resolve = resolvePaste === undefined ? undefined : yield* resolvePaste;
+          const original = slashCommand ? userText : requestText;
+          const resolved = resolve?.(original) ?? original;
+          const text = slashCommand ? resolved : withInlineContext(context, resolved);
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3959,9 +4023,9 @@ export const layer: Layer.Layer<
                   ...(codexTeamTurnInstructions === undefined
                     ? {}
                     : { teamTurnInstructions: codexTeamTurnInstructions }),
-                  ...(text === userText
+                  ...(text === resolved
                     ? {}
-                    : { inlineContextLength: text.length - userText.length }),
+                    : { inlineContextLength: text.length - resolved.length }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -4153,7 +4217,7 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession =
-        carriesPendingContext || carriesTeamTurnInstructions
+        carriesPendingContext || carriesTeamTurnInstructions || homeWidgetsAvailable || hasTeamPaste
           ? makeDeliverySession(session, startWithHandoffs)
           : session;
       const activateGitHubTurnLease =
@@ -4269,7 +4333,7 @@ export const layer: Layer.Layer<
               modelSelection: run.modelSelection,
               runtimePolicy: resolvedRuntimePolicy,
               ...(actingMemberId === undefined ? {} : { actingMemberId }),
-              ...(onRunnerTurnClosed === undefined ? {} : { onTurnClosed: onRunnerTurnClosed }),
+              ...(onTurnClosed === undefined ? {} : { onTurnClosed }),
               recycleSession: () =>
                 providerSessions
                   .release({

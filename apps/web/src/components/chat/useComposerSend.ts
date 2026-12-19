@@ -136,6 +136,7 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import { hasTeamPastedKey, teamKeyTurnRequired } from "./teamPastedSecrets";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -521,7 +522,11 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    const blockKeyRedirect = () => {
+      toastManager.add({ type: "warning", title: m(teamKeyTurnRequired) });
+    };
     if (isServerThread && activeThread && readTeamThreadNoteMode(routeThreadKey)) {
+      if (hasTeamPastedKey(promptAtSend)) return blockKeyRedirect();
       const noteBody = promptAtSend.trim();
       if (!noteBody) return;
       const teamCtx = readTeamThreadNotesForSend({
@@ -616,6 +621,8 @@ export function useComposerSend(input: ComposerSendInput) {
       onSideChat !== undefined && sideChatCommand !== null && sideChatDisabledReason === null;
     // An answer responds to the open request rather than starting a turn, so the new-message
     // guards below (loading, busy, provider) must not swallow it.
+    if ((answeringQuestion || startsSideChat) && hasTeamPastedKey(promptAtSend))
+      return blockKeyRedirect();
     if (answeringQuestion && !startsSideChat && !directAnnotation) {
       if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
         onAdvanceActivePendingUserInput();
@@ -777,6 +784,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
       const prompt = withReplyReference(sideChatCommand.prompt, replyTo);
+      if (hasTeamPastedKey(prompt)) return blockKeyRedirect();
       const { sendableTerminalContexts, hasSendableContent } = deriveComposerSendState({
         prompt,
         imageCount: sendCtx.images.length + sendCtx.files.length,
@@ -976,6 +984,14 @@ export function useComposerSend(input: ComposerSendInput) {
     const replyTo =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
     const promptForSend = withReplyReference(draftPrompt, replyTo);
+    const containsTeamKey = hasTeamPastedKey(promptForSend);
+    if (
+      containsTeamKey &&
+      (multipleModelSelections !== null ||
+        sendCtx.shownPendingApprovalIds.length > 0 ||
+        (queuedRunEdit.isEditing && dispatchMode === "steer"))
+    )
+      return blockKeyRedirect();
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     if (queuedRunEdit.isEditing) {
       // A queued message stays in its thread, so saving `/side` would send it to main.
@@ -1038,6 +1054,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ? parseCodexFeedbackCommand(trimmed)
         : null;
     if (feedbackCommand && multipleModelSelections === null) {
+      if (containsTeamKey) return blockKeyRedirect();
       if (!isServerThread || activeThread.activeProviderThreadId === null) {
         toastManager.add(
           stackedThreadToast({

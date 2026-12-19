@@ -38,11 +38,6 @@
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
-  "f0c0472d40ded9c8": [
-    "En annan T3 Code-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `",
-    ["flag"],
-    "` till varje kommando. Öppna sedan T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
   "68dbd62f14bec586": [
     "T3 Code Teams bakgrundstjänst använder den här T3-hemkatalogen (PID ",
     ["pid"],
@@ -62,6 +57,22 @@
     "). Stoppa den med `",
     ["command"],
     "` och öppna T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+  ],
+  "f66ff4f177b29ed5": [
+    "En annan T3 Code Team-server (till exempel `t3-team serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    ", version ",
+    ["version"],
+    "). Om en T3 Code Team-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+  ],
+  "2cafd119a4c185d4": [
+    "En annan T3 Code Team-server (till exempel `t3-team serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
+    ["pid"],
+    ", port ",
+    ["port"],
+    "). Om en T3 Code Team-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",
@@ -192,6 +203,7 @@
   "65f3b974446a77d7": "Kopiera länk",
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
+  "5722315301583de6": "En annan T3 Code Team-server använder T3-hemkatalogen i den här WSL-distributionen eller så finns en äldre bakgrundstjänst konfigurerad för den. Stoppa servern, parkoppla med den eller prova i distributionen `t3-team update`. Om den äldre startaren inte kan uppdatera kör du `t3-team service uninstall` och installerar eventuellt om med `t3-team service install` från ett aktuellt CLI. Skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando.",
   "a99041bf11de0677": "Skrivbordskonfiguration",
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
@@ -208,22 +220,11 @@
   ],
   "2c32d273582a7d2a": "T3 Code Team använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "256363c9d8568235": "Faller tillbaka på Windows-backend så att T3 Code Team kan öppnas. Aktivera WSL-backend igen i Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
-  "1062a8ba0db1fefe": "En annan T3 Code Team-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3 update`. Om den äldre startaren inte kan uppdatera kör du `t3 service uninstall` och installerar eventuellt om med `t3 service install` från ett aktuellt CLI. Använd `npx t3@latest` om `t3` saknas eller är inaktuellt, och skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
-  "45881d8a8911c9a7": [
-    "En annan T3 Code Team-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Om en T3 Code Team-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
-  "a41d579b310bd2de": [
-    "En annan T3 Code Team-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Om en T3 Code Team-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
+  "f9ff2dc7506b7865": "En annan T3 Code Team-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3-team update`. Om den äldre startaren inte kan uppdatera kör du `t3-team service uninstall` och installerar eventuellt om med `t3-team service install` från ett aktuellt CLI. Skicka med `--base-dir` med tjänstens T3-hemkatalog till varje kommando. Öppna sedan T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs.",
+  "d38f7c942b89265f": [
+    "En annan T3 Code Team-server, till exempel bakgrundstjänsten, använder den här datakatalogen, eller så är en äldre bakgrundstjänst konfigurerad för den. Stoppa den servern eller prova `t3-team update`. Om den äldre startaren inte kan uppdatera kör du `t3-team service uninstall` och installerar eventuellt om med `t3-team service install` från ett aktuellt CLI. Skicka med `",
+    ["flag"],
+    "` till varje kommando. Öppna sedan T3 Code Team igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
   "1237099ea0369727": "↑ Dra T3 Code Team till listan ovan",
   "a594367d6b342c0d": "Dra T3 Code Team till Systeminställningar eller klicka för att visa i Finder",
