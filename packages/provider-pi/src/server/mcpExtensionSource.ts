@@ -698,6 +698,21 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  let mcpInstructions: ((ctx: ExtensionContext) => string) | undefined;
+  // Keep guidance in the system prompt so leading slash commands still expand.
+  pi.on("before_agent_start", (event, ctx) => {
+    const model = ctx.model?.provider && ctx.model?.id ? (ctx.model.provider + "/" + ctx.model.id).replace(/\\s+/g, " ") : "";
+    const credit = ${JSON.stringify(GITHUB_ATTRIBUTION_INSTRUCTIONS)} + (model ? " Your model ID is " + model + "." : "");
+    const instructions = mcpInstructions ? mcpInstructions(ctx) + "\\n\\n" + credit : credit;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_orchestration = instructions;
+      return undefined;
+    }
+    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
+  });
+
   const endpoint = env(URL_ENV);
   const token = env(TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
@@ -876,22 +891,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
-  // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
+  mcpInstructions = (ctx) => {
     reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
     const prLinking =
       process.env[FORGE_TOOLS_ENV] === "0"
         ? PULL_REQUEST_LINKING_INSTRUCTIONS_WITHOUT_FORGE
         : PULL_REQUEST_LINKING_INSTRUCTIONS;
-    const instructions = orchestration + "\\n\\n" + prLinking + "\\n\\n" + ${JSON.stringify(GITHUB_ATTRIBUTION_INSTRUCTIONS)} + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
-    const sections = event.systemPromptOptions?.sections;
-    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
-      return undefined;
-    }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
-  });
+    return orchestration + "\\n\\n" + prLinking + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");
+  };
 }
 `;

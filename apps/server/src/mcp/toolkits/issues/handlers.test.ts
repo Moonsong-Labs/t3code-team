@@ -222,7 +222,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
             threadId: THREAD_ID,
             ordinal: 1,
             providerInstanceId: ProviderInstanceId.make("codex"),
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gateway/kimi-3[1m]",
+            },
             providerThreadId: null,
             userMessageId: MessageId.make("msg:issues:1"),
             rootNodeId: null,
@@ -581,7 +584,7 @@ describe("issue toolkit handlers", () => {
             readonly title: string;
             readonly body: string;
           }) => {
-            expect(body).toBe("Details\n\nco-authored by t3code-team with gpt-5");
+            expect(body).toBe("Details\n\nco-authored by t3code-team with gateway/kimi-3[1m]");
             calls.push(`create:${scope}:${title}`);
             return Effect.succeed({
               key: "13",

@@ -29,7 +29,7 @@ export function materializeReplayTranscriptRuntimeInstructions(
             ...part,
             text: part.text.replace(
               "No need to mention this otherwise.",
-              GITHUB_ATTRIBUTION_INSTRUCTIONS,
+              "No need to mention this otherwise. " + GITHUB_ATTRIBUTION_INSTRUCTIONS,
             ),
           };
         });

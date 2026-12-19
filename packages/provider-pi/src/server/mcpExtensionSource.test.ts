@@ -90,6 +90,21 @@ async function loadHooks(
 }
 
 describe("Pi orchestration prompt section", () => {
+  it("keeps the active model available for GitHub CLI posts without MCP", async () => {
+    const hooks = await loadHooks();
+    const start = hooks.get("before_agent_start") as (
+      event: { systemPrompt: string },
+      ctx: { model: { provider: string; id: string } },
+    ) => { systemPrompt: string };
+    const { systemPrompt } = start(
+      { systemPrompt: "base" },
+      { model: { provider: "example", id: "writer" } },
+    );
+    assert.include(systemPrompt, "co-authored by t3code-team with MODEL");
+    assert.include(systemPrompt, "example/writer");
+    assert.notInclude(systemPrompt, "orchestrator_capabilities");
+  });
+
   it.each([
     {
       name: "on Pi builds without prompt sections",

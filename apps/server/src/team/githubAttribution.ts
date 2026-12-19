@@ -24,7 +24,8 @@ export const githubAuthorModel = Effect.fn("githubAuthorModel")(function* (
 
 export function githubBody(body: string, model: string | undefined): string {
   const name = model
-    ?.replaceAll(/[^\p{L}\p{N} ._:/+[\]-]/gu, " ")
+    ?.replaceAll(/[^\p{L}\p{N} ._:@/+[\]-]/gu, " ")
+    .replaceAll(/(?<![\p{L}\p{N}])@/gu, " ")
     .replaceAll(/\s+/g, " ")
     .trim();
   if (!name || /(?:^|\/)(?:auto|default)$/i.test(name) || !body.trim()) return body;
@@ -34,9 +35,12 @@ export function githubBody(body: string, model: string | undefined): string {
   let fence: string | undefined;
   const content = body
     .replaceAll(
-      /^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with [^\r\n]+(?:\r?\n){0,2}/gim,
-      (line, marker: string | undefined, rest: string) => {
-        if (!marker) return fence ? line : "";
+      /^ {0,3}(`{3,}|~{3,})([^\r\n]*)|^co-authored by t3code-team with ([^\r\n]+)(?:\r?\n){0,2}/gim,
+      (line, marker: string | undefined, rest: string, previous: string) => {
+        if (!marker)
+          return fence || (previous !== name && !/^[\p{L}\p{N}._:@/+[\]-]+$/u.test(previous))
+            ? line
+            : "";
         if (!fence) {
           if (marker.startsWith("~") || !rest.includes("`")) fence = marker;
         } else if (marker.startsWith(fence) && !rest.trim()) {
