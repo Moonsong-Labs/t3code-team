@@ -67,6 +67,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
   "team-view",
   "team-lock",
   "team-unlock",
+  "copy-thread",
 ]);
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {

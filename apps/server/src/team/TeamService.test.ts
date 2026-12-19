@@ -6947,6 +6947,7 @@ describe("TeamService", () => {
         const mkTask = (id: ScheduledTaskId, title: string): ScheduledTask => ({
           id,
           title,
+          sendMode: "queue",
           prompt: "Prompt",
           enabled: true,
           schedule: { type: "webhook", signature: null },

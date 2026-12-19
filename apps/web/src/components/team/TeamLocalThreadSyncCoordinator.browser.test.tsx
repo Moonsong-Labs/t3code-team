@@ -76,7 +76,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => mockState.projects as never,
-  useThreadShells: () => mockState.threadShells as never,
+  useQuietThreadShells: () => mockState.threadShells as never,
 }));
 
 vi.mock(import("~/state/environments"), async (original) => ({
