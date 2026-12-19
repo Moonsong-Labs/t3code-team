@@ -9767,6 +9767,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 notification.update.sessionUpdate === "config_option_update" ||
                 notification.update.sessionUpdate === "current_mode_update"
               ) {
+                if (
+                  notification.update.sessionUpdate === "config_option_update" &&
+                  notification.sessionId === (yield* Ref.get(activeSessionId))
+                ) {
+                  const current = findModelConfigOption(
+                    yield* runtime.getConfigOptions,
+                  )?.currentValue;
+                  if (current && current !== (yield* Ref.getAndSet(configuredModel, current))) {
+                    const context = yield* Ref.get(activeTurn);
+                    if (context?.nativeThreadId === notification.sessionId) {
+                      yield* emitRunningTurn(context, current);
+                    }
+                  }
+                }
                 yield* publishSessionConfiguration(runtime);
               }
               const normalized = flavor.normalizeSessionUpdate?.(notification) ?? notification;
@@ -11191,7 +11205,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Ref.set(
             configuredModel,
             appliedModel ??
-              (requestedModel === "default" || requestedModel === "auto" || !requestedModel
+              (!requestedModel || /^(auto|default|antigravity-default)$/i.test(requestedModel)
                 ? (findModelConfigOption(effectiveConfigOptions)?.currentValue ??
                   startResult.sessionSetupResult.models?.currentModelId)
                 : requestedModel),
@@ -11320,6 +11334,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               }),
         });
+
+        const emitRunningTurn = (context: ActiveAcpTurn, model: string | undefined) => {
+          const runningTurn = providerTurnPayload(context, "running", null);
+          return emitProviderEvent({
+            type: "provider_turn.updated",
+            driver,
+            threadId: context.input.threadId,
+            providerTurn:
+              model && model !== context.input.modelSelection.model
+                ? { ...runningTurn, model }
+                : runningTurn,
+          });
+        };
 
         const terminalizeOpenSubagents = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
@@ -13078,16 +13105,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* Ref.set(activeTurn, context);
             yield* Ref.set(lastPromptedTurn, context);
             yield* Ref.set(stoppedRunQuarantine, false);
-            const runningTurn = providerTurnPayload(context, "running", null);
-            yield* emitProviderEvent({
-              type: "provider_turn.updated",
-              driver,
-              threadId: turnInput.threadId,
-              providerTurn:
-                model && model !== turnInput.modelSelection.model
-                  ? { ...runningTurn, model }
-                  : runningTurn,
-            });
+            yield* emitRunningTurn(context, yield* Ref.get(configuredModel));
             // ACP reports no goal state: a native /goal runs for as long as the prompt that set it.
             const goalCommand =
               (yield* readCapabilities).turns.supportsNativeGoals === true
