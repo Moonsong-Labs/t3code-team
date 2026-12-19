@@ -19,6 +19,7 @@ import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueServic
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { githubBody } from "../../../team/githubAttribution.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import {
   IssueLinkFailedError,
@@ -137,6 +138,11 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => null),
           Effect.map((shell) => shell ?? undefined),
         );
+  });
+
+  const issueBody = Effect.fn("IssuesToolkit.issueBody")(function* (tracker: string, body: string) {
+    if (tracker !== GITHUB_TRACKER || !body.trim()) return body;
+    return githubBody(body, (yield* callerThread())?.modelSelection.model);
   });
 
   const requireThread = Effect.fn("IssuesToolkit.requireThread")(function* (
@@ -407,7 +413,7 @@ const make = Effect.gen(function* () {
             repository: explicit.scope,
             projectId: explicit.projectId,
             title: input.title,
-            body: input.body ?? "",
+            body: yield* issueBody(explicit.tracker, input.body ?? ""),
             labels: input.labels ?? [],
             assignees: input.assignees ?? [],
           });
@@ -425,7 +431,7 @@ const make = Effect.gen(function* () {
         const created = yield* issues.create({
           ...scope,
           title: input.title,
-          body: input.body ?? "",
+          body: yield* issueBody(scope.tracker, input.body ?? ""),
           labels: input.labels ?? [],
           assignees: input.assignees ?? [],
         });
@@ -446,11 +452,15 @@ const make = Effect.gen(function* () {
             repository: target.scope,
             projectId: target.projectId,
             key: target.key,
-            body: input.body,
+            body: yield* issueBody(target.tracker, input.body),
             audience: input.audience,
           });
         } else {
-          yield* issues.comment({ ...refOf(target), body: input.body, audience: input.audience });
+          yield* issues.comment({
+            ...refOf(target),
+            body: yield* issueBody(target.tracker, input.body),
+            audience: input.audience,
+          });
         }
         return identityOf(target);
       }),

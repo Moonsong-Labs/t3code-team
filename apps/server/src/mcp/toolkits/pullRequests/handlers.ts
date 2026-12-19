@@ -61,6 +61,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { githubBody } from "../../../team/githubAttribution.ts";
 import * as TeamMcpAccess from "../../../team/mcpAccess.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
@@ -861,7 +862,13 @@ const make = Effect.gen(function* () {
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
       if (summary.headBranch !== thread.branch) return yield* new PullRequestBranchHasNoneError();
     }
-    return { thread, project, target, ref };
+    const formatBody = (body: string) =>
+      (project.repositoryIdentity?.provider === "github" &&
+        projectHost === target.host.toLowerCase()) ||
+      target.host.toLowerCase() === "github.com"
+        ? githubBody(body, thread.modelSelection.model)
+        : body;
+    return { thread, project, target, ref, formatBody };
   });
 
   const identityOf = (target: ResolvedTarget) => ({
@@ -1514,6 +1521,7 @@ const make = Effect.gen(function* () {
               projectId: project.id,
               title: input.title,
               body: input.body,
+              authorModel: thread.modelSelection.model,
               baseBranch: input.base,
               draft: input.draft,
               private: input.private,
@@ -1654,7 +1662,7 @@ const make = Effect.gen(function* () {
             detail: "Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.",
           });
         }
-        const { thread, target, ref } = yield* locate(input);
+        const { thread, target, ref, formatBody } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
@@ -1663,7 +1671,7 @@ const make = Effect.gen(function* () {
             .update({
               ...ref,
               ...(input.title === undefined ? {} : { title: input.title }),
-              ...(input.body === undefined ? {} : { body: input.body }),
+              ...(input.body === undefined ? {} : { body: formatBody(input.body) }),
             })
             .pipe(Effect.mapError(forgeFailure));
         }
@@ -1713,7 +1721,7 @@ const make = Effect.gen(function* () {
             detail: "resolved needs reviewThreadId.",
           });
         }
-        const { thread, target, ref } = yield* locate(input);
+        const { thread, target, ref, formatBody } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
@@ -1721,8 +1729,12 @@ const make = Effect.gen(function* () {
         if (input.body !== undefined) {
           yield* (
             reviewThreadId === undefined
-              ? pullRequests.comment({ ...ref, body: input.body })
-              : pullRequests.replyToThread({ ...ref, threadId: reviewThreadId, body: input.body })
+              ? pullRequests.comment({ ...ref, body: formatBody(input.body) })
+              : pullRequests.replyToThread({
+                  ...ref,
+                  threadId: reviewThreadId,
+                  body: formatBody(input.body),
+                })
           ).pipe(Effect.mapError(forgeFailure));
         }
         if (reviewThreadId !== undefined && input.resolved !== undefined) {
@@ -1756,7 +1768,7 @@ const make = Effect.gen(function* () {
               "Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.",
           });
         }
-        const { thread, target, ref } = yield* locate(input);
+        const { thread, target, ref, formatBody } = yield* locate(input);
         yield* TeamMcpAccess.assertCanPostInThread(thread.id).pipe(
           Effect.mapError((error) => new PullRequestForgeError({ detail: error.message })),
         );
@@ -1765,8 +1777,8 @@ const make = Effect.gen(function* () {
           .submitReview({
             ...ref,
             verdict: input.verdict,
-            body: input.body ?? "",
-            comments,
+            body: formatBody(input.body ?? ""),
+            comments: comments.map((comment) => ({ ...comment, body: formatBody(comment.body) })),
             ...(input.expectedHeadSha === undefined
               ? {}
               : { expectedHeadSha: input.expectedHeadSha }),
