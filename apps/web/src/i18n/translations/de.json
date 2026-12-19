@@ -8051,6 +8051,7 @@
     ["serverLabel"],
     " läuft? Sie wird auf diesem Rechner geschlossen und neu gestartet."
   ],
+  "ea95b5ca25c707a8": "Installiere die neueste T3 Code Team CLI auf dem Server und führe `t3 service install` aus.",
   "791034d8f578b489": "Update-Befehl kopieren",
   "e57d9acafee56822": "Neustart-Befehl kopieren",
   "bbcecf4812943489": "Aktualisieren",

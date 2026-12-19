@@ -953,6 +953,7 @@ read_default_runtime() {
     esac
   else
     # Once its server is gone, another OS account can listen on the recorded port.
+    DEFAULT_TEAM_SERVER=0
     DEFAULT_RUNTIME_INFO=""
   fi
 }

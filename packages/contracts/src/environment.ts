@@ -270,6 +270,25 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 
+type UpdateCapabilities = Pick<
+  ExecutionEnvironmentCapabilities,
+  "serverSelfUpdate" | "teamRuntimeIsolation" | "desktopAppUpdate"
+>;
+
+export function requiresTeamRuntimeMigration(capabilities: UpdateCapabilities): boolean {
+  return (
+    capabilities.serverSelfUpdate !== undefined &&
+    capabilities.serverSelfUpdate !== "desktop-managed" &&
+    capabilities.teamRuntimeIsolation !== true
+  );
+}
+
+export function supportsEnvironmentUpdate(capabilities: UpdateCapabilities): boolean {
+  return capabilities.serverSelfUpdate === "desktop-managed"
+    ? capabilities.desktopAppUpdate === true
+    : capabilities.serverSelfUpdate !== undefined && !requiresTeamRuntimeMigration(capabilities);
+}
+
 export const ExecutionEnvironmentDescriptor = Schema.Struct({
   environmentId: EnvironmentId,
   label: TrimmedNonEmptyString,

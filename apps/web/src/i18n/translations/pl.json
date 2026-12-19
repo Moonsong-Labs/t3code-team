@@ -8756,6 +8756,7 @@
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
+  "ea95b5ca25c707a8": "Zainstaluj najnowszą wersję T3 Code Team CLI na serwerze i uruchom `t3 service install`.",
   "791034d8f578b489": "Skopiuj polecenie aktualizacji",
   "e57d9acafee56822": "Skopiuj polecenie ponownego uruchomienia",
   "bbcecf4812943489": "Zaktualizuj",

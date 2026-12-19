@@ -1260,9 +1260,11 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const linkedBaseDir = path.join(home, "t3-link");
       yield* fs.symlink(baseDir, linkedBaseDir);
       const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
-      // The update runs through the link while PATH still names 1.2.3 by its physical path.
+      const legacy = path.join(baseDir, "runtime/versions/1.2.3");
+      yield* fs.makeDirectory(legacy, { recursive: true });
+      // The update runs through the link while PATH still names both caches by physical path.
       const updated = yield* makeService(
-        `/usr/bin:${runtime.versionDir}:/bin`,
+        `/usr/bin:${legacy}:${runtime.versionDir}:/bin`,
         "1.2.4",
         linkedBaseDir,
         false,

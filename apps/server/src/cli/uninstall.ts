@@ -196,7 +196,11 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
     status.supported && status.installed ? status.installedBaseDir : undefined;
   const servesThisHome = installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const runtimeDir = path.dirname(versionsDir);
+  const runtimeRoot = path.dirname(versionsDir);
+  const sharedCache = yield* fs
+    .exists(path.join(runtimeRoot, "versions"))
+    .pipe(Effect.orElseSucceed(() => true));
+  const runtimeDir = sharedCache ? versionsDir : runtimeRoot;
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
   const plan: UninstallPlan = {

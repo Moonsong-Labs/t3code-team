@@ -721,6 +721,36 @@ export function launcherOwnsVersionsDir(
   return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+// Only PATH migration should recognize the shared cache. It never establishes ownership.
+export const servicePathDirectories = Effect.fn("pinnedRuntime.servicePathDirectories")(function* (
+  directories: readonly string[],
+  versionDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const team = path.dirname(versionDir);
+  const legacy = path.join(path.dirname(team), "versions");
+  const canonical = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  const realTeam = yield* canonical(team);
+  const realLegacy = yield* canonical(legacy);
+  return yield* Effect.forEach(directories, (directory) =>
+    Effect.gen(function* () {
+      if (!path.isAbsolute(directory)) return directory;
+      if (
+        launcherOwnsVersionsDir(path, team, directory) ||
+        launcherOwnsVersionsDir(path, legacy, directory)
+      )
+        return versionDir;
+      const real = yield* canonical(directory);
+      return launcherOwnsVersionsDir(path, realTeam, real) ||
+        launcherOwnsVersionsDir(path, realLegacy, real)
+        ? versionDir
+        : directory;
+    }),
+  );
+});
+
 /**
  * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
  * update keeps passing that on. Point it at this runtime so agent shells run this `t3`.
@@ -733,17 +763,10 @@ export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePa
     const servicePath = environment.PATH;
     if (environment[SERVICE_LAUNCHER_CONTEXT_ENV] === undefined || servicePath === undefined)
       return;
-    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
     const { versionDir } = pinnedRuntimePaths(path, baseDir, version, platform);
     const delimiter = platform === "win32" ? ";" : ":";
-    environment.PATH = servicePath
-      .split(delimiter)
-      .map((directory) =>
-        directory !== "" && launcherOwnsVersionsDir(path, versionsDir, directory)
-          ? versionDir
-          : directory,
-      )
-      .join(delimiter);
+    const directories = yield* servicePathDirectories(servicePath.split(delimiter), versionDir);
+    environment.PATH = directories.join(delimiter);
   },
 );
 

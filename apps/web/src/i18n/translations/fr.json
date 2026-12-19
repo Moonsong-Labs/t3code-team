@@ -8041,6 +8041,7 @@
     ["serverLabel"],
     " ? Elle va se fermer et se relancer sur cette machine."
   ],
+  "ea95b5ca25c707a8": "Installez la dernière version de la CLI T3 Code Team sur le serveur et exécutez `t3 service install`.",
   "791034d8f578b489": "Copier la commande de mise à jour",
   "e57d9acafee56822": "Copier la commande de relance",
   "bbcecf4812943489": "Mettre à jour",

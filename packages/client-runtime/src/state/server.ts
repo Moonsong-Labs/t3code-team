@@ -25,6 +25,7 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
+  requiresTeamRuntimeMigration,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
@@ -608,7 +609,7 @@ const updateSession = Effect.fn("ServerUpdate.session")(function* (
   if (method === undefined || method !== capabilities.serverSelfUpdate) {
     return yield* unconfirmedUpdateError();
   }
-  if (method !== "desktop-managed" && capabilities.teamRuntimeIsolation !== true) {
+  if (requiresTeamRuntimeMigration(capabilities)) {
     return yield* sharedRuntimeUpdateError();
   }
   if (stageOnly && (method !== "boot-service" || capabilities.serverUpdateStaging !== true)) {
@@ -1485,10 +1486,7 @@ export function createServerEnvironmentAtoms<R, E>(
               return yield* unconfirmedUpdateError();
             }
             const capabilities = currentConfig.environment.capabilities;
-            if (
-              capabilities.serverSelfUpdate !== "desktop-managed" &&
-              capabilities.teamRuntimeIsolation !== true
-            ) {
+            if (requiresTeamRuntimeMigration(capabilities)) {
               return yield* sharedRuntimeUpdateError();
             }
             // Only launcher updates carry an updateId. Read before the request so a ready from

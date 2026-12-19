@@ -7985,6 +7985,7 @@
     ["serverLabel"],
     "? Ele será fechado e reaberto nessa máquina."
   ],
+  "ea95b5ca25c707a8": "Instale a versão mais recente da CLI do T3 Code Team no servidor e execute `t3 service install`.",
   "791034d8f578b489": "Copiar comando de atualização",
   "e57d9acafee56822": "Copiar comando de reinício",
   "bbcecf4812943489": "Atualizar",

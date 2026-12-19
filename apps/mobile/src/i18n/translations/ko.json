@@ -2322,6 +2322,7 @@
   "4a5322248e3eb6a1": "업데이트 필요",
   "df0efc81cb7bcfa1": ["버전 ", ["version"]],
   "004b2b37fbbf025e": [["organization"], "에서 관리합니다."],
+  "ea95b5ca25c707a8": "서버에 최신 T3 Code Team CLI를 설치하고 `t3 service install`을 실행하세요.",
   "8970e5abf453eb43": "이 머신의 데스크톱 앱은 종료 후 다시 실행되어 업데이트됩니다.",
   "513d89bb3dc1272b": [["organization"], "에서 도움 받기"],
   "785d723afe13e35d": "업데이트 확인",

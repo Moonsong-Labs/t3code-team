@@ -7322,6 +7322,7 @@
     ["serverLabel"],
     " 的 T3 Code 桌面应用吗？它将在那台机器上关闭并重新启动。"
   ],
+  "ea95b5ca25c707a8": "在服务器上安装最新版 T3 Code Team CLI，然后运行 `t3 service install`。",
   "791034d8f578b489": "复制更新命令",
   "e57d9acafee56822": "复制重启命令",
   "bbcecf4812943489": "更新",

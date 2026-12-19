@@ -100,8 +100,9 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const baseDir = path.join(home, ".t3");
         const entry = (version: string) =>
           path.join(baseDir, "runtime/team-versions", version, "t3");
+        const upstream = path.join(baseDir, "runtime/versions/0.1.0/t3");
         const installed = entry("0.1.0");
-        for (const executable of [installed, entry(packageJson.version)]) {
+        for (const executable of [installed, entry(packageJson.version), upstream]) {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
@@ -140,7 +141,8 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
         );
 
-        assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
+        assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime/team-versions")));
+        assert.isTrue(yield* fs.exists(upstream));
         assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
       }),
   );

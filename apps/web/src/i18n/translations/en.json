@@ -7846,6 +7846,7 @@
     ["serverLabel"],
     "? It will close and relaunch on that machine."
   ],
+  "ea95b5ca25c707a8": "Install the latest T3 Code Team CLI on the server and run `t3 service install`.",
   "791034d8f578b489": "Copy update command",
   "e57d9acafee56822": "Copy relaunch command",
   "bbcecf4812943489": "Update",

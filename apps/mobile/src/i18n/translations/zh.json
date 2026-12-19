@@ -2289,6 +2289,7 @@
   "4a5322248e3eb6a1": "需要更新",
   "df0efc81cb7bcfa1": ["版本 ", ["version"]],
   "004b2b37fbbf025e": ["由 ", ["organization"], " 管理。"],
+  "ea95b5ca25c707a8": "在服务器上安装最新版 T3 Code Team CLI，然后运行 `t3 service install`。",
   "8970e5abf453eb43": "此机器上的桌面应用会关闭并重新启动以完成更新。",
   "513d89bb3dc1272b": ["从 ", ["organization"], " 获取帮助"],
   "785d723afe13e35d": "检查更新",

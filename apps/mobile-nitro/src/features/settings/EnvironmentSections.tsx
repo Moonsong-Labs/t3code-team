@@ -22,6 +22,8 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import {
   AuthEnvironmentMaintainScope,
+  requiresTeamRuntimeMigration,
+  supportsEnvironmentUpdate,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -199,16 +201,6 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
   );
 }
 
-function supportsEnvironmentUpdate(capabilities: {
-  readonly serverSelfUpdate?: string | undefined;
-  readonly desktopAppUpdate?: boolean | undefined;
-}) {
-  return (
-    capabilities.serverSelfUpdate !== undefined &&
-    (capabilities.serverSelfUpdate !== "desktop-managed" || capabilities.desktopAppUpdate === true)
-  );
-}
-
 /** The T3 Code version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
@@ -310,9 +302,16 @@ export function ServerUpdateSection(props: {
           updatesDenial,
           updatesDenial === undefined ? status : undefined,
           notice,
-          capabilities?.serverSelfUpdate === "desktop-managed"
-            ? m(msg("The desktop app on this machine closes and relaunches to update."))
-            : undefined,
+          release?.targetVersion &&
+          !updatesDenial &&
+          capabilities &&
+          requiresTeamRuntimeMigration(capabilities)
+            ? m(
+                msg`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`,
+              )
+            : capabilities?.serverSelfUpdate === "desktop-managed"
+              ? m(msg("The desktop app on this machine closes and relaunches to update."))
+              : undefined,
         ]}
       />
       {supportUrl === undefined ? null : (

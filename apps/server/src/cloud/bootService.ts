@@ -28,10 +28,9 @@ import {
 } from "../serviceLauncher.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
-  pinnedRuntimeVersionsDir,
+  servicePathDirectories,
   PinnedRuntimeInstallError,
 } from "./pinnedRuntime.ts";
 import {
@@ -859,7 +858,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         };
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -901,14 +899,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // During an update, the running CLI and a PATH inherited from the service name the runtime
   // being replaced, possibly through another spelling of a symlinked T3 home. The service and
   // its agent shells should find the runtime it starts.
-  const realVersionsDir = yield* canonicalPath(versionsDir);
   // The npm launcher runs its default home's runtime even when installing for another home.
   const hostDirectory = path.dirname(host.execPath);
   const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
   const hostIsPinnedRuntime =
     pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
     path.resolve(host.execPath);
-  const pathDirectories = yield* Effect.forEach(
+  const pathDirectories = yield* servicePathDirectories(
     [
       ...xmlSafeInstallerDirectories,
       hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
@@ -919,13 +916,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       "/usr/sbin",
       "/sbin",
     ],
-    (directory) =>
-      Effect.map(canonicalPath(directory), (realDirectory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
-          ? runtimePaths.versionDir
-          : directory,
-      ),
+    runtimePaths.versionDir,
   );
   const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 

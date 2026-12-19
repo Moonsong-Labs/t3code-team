@@ -7923,6 +7923,7 @@
     ["serverLabel"],
     "? Den stängs och startas om på den datorn."
   ],
+  "ea95b5ca25c707a8": "Installera den senaste versionen av T3 Code Team CLI på servern och kör `t3 service install`.",
   "791034d8f578b489": "Kopiera uppdateringskommando",
   "e57d9acafee56822": "Kopiera omstartskommando",
   "bbcecf4812943489": "Uppdatera",

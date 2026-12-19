@@ -4,6 +4,7 @@ import {
   AuthEnvironmentMaintainScope,
   type AuthSessionState,
   sessionGrantsScope,
+  requiresTeamRuntimeMigration,
 } from "@t3tools/contracts";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { AsyncResult } from "effect/reactivity";
@@ -292,7 +293,8 @@ export function ServerUpdateAction({
   const gt = useGT();
   const messages = useMessages();
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
-  const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
+  const environment = useServerConfigs().get(environmentId)?.environment;
+  const serverVersion = environment?.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
@@ -378,6 +380,12 @@ export function ServerUpdateAction({
 
   if (refusedCrossing({ selfUpdate, targetVersion, channel }, serverVersion)) {
     return <CrossTrackNote />;
+  }
+
+  if (environment && requiresTeamRuntimeMigration(environment.capabilities)) {
+    return (
+      <span className="text-muted-foreground text-xs">{gt`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`}</span>
+    );
   }
 
   const manualCommand =

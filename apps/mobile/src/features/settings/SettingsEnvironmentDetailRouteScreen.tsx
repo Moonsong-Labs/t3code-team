@@ -6,6 +6,8 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthProvidersManageScope,
+  requiresTeamRuntimeMigration,
+  supportsEnvironmentUpdate,
   AuthOrchestrationReadScope,
   type EnvironmentId,
   type ServerProvider,
@@ -38,11 +40,7 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
-import {
-  canMaintainEnvironment,
-  canUpdateEnvironmentProvider,
-  supportsEnvironmentUpdate,
-} from "./environment-maintenance";
+import { canMaintainEnvironment, canUpdateEnvironmentProvider } from "./environment-maintenance";
 import { environmentReleaseCheckAtom, releaseCheckValue } from "./environmentUpdateCheck";
 
 export function SettingsEnvironmentDetailRouteScreen({
@@ -320,9 +318,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     !updatesDenial &&
                     !supportsEnvironmentUpdate(config.environment.capabilities) ? (
                       <Text className="text-sm text-foreground-muted">
-                        {capabilities?.serverSelfUpdate === "desktop-managed"
-                          ? gt`Update the desktop app on this machine.`
-                          : gt`Update and restart ${{ product: "T3 Code" }} on this machine.`}
+                        {requiresTeamRuntimeMigration(config.environment.capabilities)
+                          ? gt`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`
+                          : capabilities?.serverSelfUpdate === "desktop-managed"
+                            ? gt`Update the desktop app on this machine.`
+                            : gt`Update and restart ${{ product: "T3 Code" }} on this machine.`}
                       </Text>
                     ) : null}
                   </View>
