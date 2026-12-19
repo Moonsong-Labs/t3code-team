@@ -2407,7 +2407,7 @@ export const layerWithOptions = (
         readonly switchingToPrivate?: boolean;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       }) =>
-        Ref.update(sessions, (current) => {
+        Ref.modify(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
           if (
@@ -2415,7 +2415,7 @@ export const layerWithOptions = (
             entry.runtime !== input.runtime ||
             !entry.attachedThreadIds.has(input.threadId)
           ) {
-            return current;
+            return [false, current] as const;
           }
           const attachedThreadIds = new Set(entry.attachedThreadIds);
           attachedThreadIds.delete(input.threadId);
@@ -2423,6 +2423,8 @@ export const layerWithOptions = (
           loadedProviderThreadKeyByThread.delete(input.threadId);
           const actingMemberIdByThread = new Map(entry.actingMemberIdByThread);
           actingMemberIdByThread.delete(input.threadId);
+          const teamAutomationKeyByThread = new Map(entry.teamAutomationKeyByThread);
+          teamAutomationKeyByThread.delete(input.threadId);
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
@@ -2437,9 +2439,13 @@ export const layerWithOptions = (
             attachedThreadIds,
             loadedProviderThreadKeyByThread,
             actingMemberIdByThread,
+            teamAutomationKeyByThread,
           });
-          return updated;
-        }).pipe(Effect.andThen(detachBrokerThread(input)));
+          return [true, updated] as const;
+        }).pipe(
+          Effect.flatMap((removed) => (removed ? detachBrokerThread(input) : Effect.void)),
+          Effect.uninterruptible,
+        );
 
       const isProviderThreadLoaded = (input: {
         readonly providerSessionId: ProviderSessionId;
@@ -3009,18 +3015,17 @@ export const layerWithOptions = (
                         attachedThreadIds,
                       }),
                     ] as const;
-                  }),
+                  }).pipe(
+                    Effect.tap((detached) => (detached ? detachBrokerThread(input) : Effect.void)),
+                    Effect.uninterruptible,
+                  ),
                 ),
                 Effect.flatMap((detached) =>
                   detached
-                    ? detachBrokerThread(input).pipe(
-                        Effect.andThen(
-                          writeIdleDetachEvent({
-                            runtime: entry.runtime,
-                            threadId: input.threadId,
-                          }),
-                        ),
-                      )
+                    ? writeIdleDetachEvent({
+                        runtime: entry.runtime,
+                        threadId: input.threadId,
+                      })
                     : Effect.void,
                 ),
                 Effect.catchCause((cause) =>
@@ -5439,6 +5444,8 @@ export const layerWithOptions = (
               loadedProviderThreadKeyByThread.delete(input.threadId);
               const actingMemberIdByThread = new Map(entry.actingMemberIdByThread);
               actingMemberIdByThread.delete(input.threadId);
+              const teamAutomationKeyByThread = new Map(entry.teamAutomationKeyByThread);
+              teamAutomationKeyByThread.delete(input.threadId);
               const mcpCredentialIdByThread =
                 input.revokeMcpCredential === true
                   ? (() => {
@@ -5459,6 +5466,7 @@ export const layerWithOptions = (
                 attachedThreadIds,
                 loadedProviderThreadKeyByThread,
                 actingMemberIdByThread,
+                teamAutomationKeyByThread,
                 mcpCredentialIdByThread,
                 idleThreadUnloads,
               };
