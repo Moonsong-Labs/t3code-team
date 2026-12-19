@@ -222,7 +222,7 @@ if ((Test-Path (Join-Path $targetDir "t3.exe")) -and (Test-Path $marker) -and ((
     Remove-Item (Join-Path $staging $stem), (Join-Path $staging $archive), (Join-Path $staging "SHA256SUMS") -Recurse -Force
 
     $identity = & (Join-Path $staging "t3.exe") __ssh-helper team-version
-    if ($LASTEXITCODE -ne 0 -or $identity -ne "t3code-team v$version") { Fail "the downloaded executable could not confirm it is T3 Code Team v$version" }
+    if ($LASTEXITCODE -ne 0 -or $identity -isnot [string] -or $identity.Trim() -cne "t3code-team v$version") { Fail "the downloaded executable could not confirm it is T3 Code Team v$version" }
     Set-Content -Path (Join-Path $staging ".t3code-team-install-complete") -Value $version -NoNewline
 
     if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
@@ -247,7 +247,7 @@ if (Test-Path -LiteralPath $shim) {
   $ownedPrefix = [System.IO.Path]::GetFullPath($versionsDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
   if ($existingTarget) { $existingTarget = [System.IO.Path]::GetFullPath($existingTarget) }
   # Exactly <version>\t3.exe, never another program inside a version.
-  $legacyPrefix = [System.IO.Path]::GetFullPath((Join-Path $t3Home "runtime\versions")) + [System.IO.Path]::DirectorySeparatorChar
+  $legacyPrefix = [System.IO.Path]::GetFullPath((Join-Path $t3Home "runtime\versions")).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
   if ($existingTarget.StartsWith($legacyPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { $ownedPrefix = $legacyPrefix }
   $owned = $existingTarget.StartsWith($ownedPrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
     ($existingTarget.Substring($ownedPrefix.Length) -match '^[^\\/]+\\t3\.exe$')

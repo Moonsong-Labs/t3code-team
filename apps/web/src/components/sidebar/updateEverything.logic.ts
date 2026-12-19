@@ -97,6 +97,14 @@ export function resolveFleetTargetVersion(
     : appTarget;
 }
 
+function fleetUpdateCapability(config: NonNullable<UpdateEverythingMachine["serverConfig"]>) {
+  const method = resolveServerSelfUpdateCapability(config);
+  return method === "desktop-managed" ||
+    config.environment.capabilities.teamRuntimeIsolation === true
+    ? method
+    : null;
+}
+
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
  * release before it restarts, so no registry precheck runs here. */
@@ -126,7 +134,7 @@ export function collectServerUpdateTargets(
       skip(unavailable ?? resolve(msg("not connected")));
       continue;
     }
-    const selfUpdate = resolveServerSelfUpdateCapability(config);
+    const selfUpdate = fleetUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
       selfUpdate === "desktop-managed" ? undefined : targetVersion,
@@ -443,7 +451,7 @@ function trackSwitchMove(
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
     return { skip: resolve(msg("runs a preview build")) };
   }
-  const selfUpdate = resolveServerSelfUpdateCapability(config);
+  const selfUpdate = fleetUpdateCapability(config);
   if (selfUpdate === null) return { skip: resolve(msg("needs a manual update")) };
   if (selfUpdate !== "desktop-managed") return { selfUpdate };
   if (config.environment.capabilities.desktopAppChannelSwitch !== true) {

@@ -142,7 +142,7 @@ case "\${2:-}" in
     fi
     NOW="$(cat "$HOME/clock")"
     printf 'runtime %s\\n' "$NOW" >> "$HOME/events"
-    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" 4888
+    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" "$TEST_READY_PORT"
     elif [ "$TEST_PUBLISH_AFTER_FIRST_READ" = 1 ]; then
       mkdir -p "\${2%/*}"
       printf '{}' > "$2"
@@ -281,6 +281,7 @@ ${script}`,
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
+        TEST_READY_PORT: options.recordedKind === "managed" ? "5999" : "4888",
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
         TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",

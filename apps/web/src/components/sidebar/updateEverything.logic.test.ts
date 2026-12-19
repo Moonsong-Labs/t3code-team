@@ -31,6 +31,7 @@ function machine(
         capabilities: {
           repositoryIdentity: true,
           ...(selfUpdate ? { serverSelfUpdate: selfUpdate } : {}),
+          ...(selfUpdate === "boot-service" ? { teamRuntimeIsolation: true } : {}),
           ...(selfUpdate === "desktop-managed"
             ? { desktopAppUpdate: true, desktopAppChannelSwitch: true }
             : {}),
@@ -94,6 +95,7 @@ describe("collectServerUpdateTargets", () => {
         machine("current", "0.0.50", "boot-service"),
         machine("current-offline", "0.0.50", "boot-service", { connected: false }),
         machine("manual", "0.0.40", undefined),
+        machine("legacy", "0.0.40", "respawn"),
         withoutDesktopControl(machine("wsl-backend", "0.0.40", "desktop-managed")),
       ],
       "0.0.50",
@@ -110,6 +112,7 @@ describe("collectServerUpdateTargets", () => {
       ["no-scope", "no permission"],
       ["busy", "already updating"],
       ["manual", "needs a manual update"],
+      ["legacy", "needs a manual update"],
       ["wsl-backend", "update T3 Code on that machine"],
     ]);
   });

@@ -1513,6 +1513,20 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  it.effect("waits for a managed Team server to publish its identity after HTTP readiness", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        recordedKind: "managed",
+        readyAt: 200,
+      });
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.include(result.events, "probe 5999 0");
+      assert.include(result.events, "runtime 200");
+      assert.isFalse(result.events.some((event) => /^(kill|start) /.test(event)));
+    }),
+  );
+
   it.effect("reuses a recorded managed server without runtime metadata or an update wait", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {

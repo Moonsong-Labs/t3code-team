@@ -930,39 +930,55 @@ REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 # The loopback address the server listens on: 127.0.0.1, or ::1 for an adopted server.
 REMOTE_HOST="127.0.0.1"
+read_default_runtime() {
+  DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
+  DEFAULT_TEAM_SERVER=0
+  case "$DEFAULT_RUNTIME_INFO" in
+    *" t3code-team")
+      DEFAULT_TEAM_SERVER=1
+      DEFAULT_RUNTIME_INFO="\${DEFAULT_RUNTIME_INFO% *}"
+      ;;
+  esac
+  DEFAULT_RUNTIME_PID=""
+  DEFAULT_REMOTE_PORT=""
+  DEFAULT_REMOTE_HOST="127.0.0.1"
+  if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
+    DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
+    DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
+    case "$DEFAULT_REMOTE_PORT" in
+      *" "*)
+        DEFAULT_REMOTE_HOST="\${DEFAULT_REMOTE_PORT#* }"
+        DEFAULT_REMOTE_PORT="\${DEFAULT_REMOTE_PORT%% *}"
+        ;;
+    esac
+  else
+    # Once its server is gone, another OS account can listen on the recorded port.
+    DEFAULT_RUNTIME_INFO=""
+  fi
+}
 require_team_server() {
-  [ "$DEFAULT_TEAM_SERVER" = 1 ] && [ "$DEFAULT_RUNTIME_PID" = "$1" ] && return 0
+  # HTTP readiness can precede publication of the runtime record. Wait only
+  # for a missing record, never accept an unmarked record for the same PID.
+  if [ "$DEFAULT_RUNTIME_PID" != "$1" ]; then
+    RECORD_DEADLINE=$(($(date +%s) + @@T3_RUNTIME_RECORD_WAIT_SECONDS@@))
+    RECORD_TICKS=0
+    while [ "$RECORD_TICKS" -lt $((@@T3_RUNTIME_RECORD_WAIT_SECONDS@@ * 10)) ]; do
+      read_default_runtime
+      [ "$DEFAULT_RUNTIME_PID" != "$1" ] || break
+      [ "$(date +%s)" -lt "$RECORD_DEADLINE" ] || break
+      RECORD_TICKS=$((RECORD_TICKS + 1))
+      sleep 0.1
+    done
+  fi
+  [ "$DEFAULT_TEAM_SERVER" = 1 ] && [ "$DEFAULT_RUNTIME_PID" = "$1" ] &&
+    [ "$DEFAULT_REMOTE_PORT" = "$REMOTE_PORT" ] && [ "$DEFAULT_REMOTE_HOST" = "$REMOTE_HOST" ] && return 0
   printf 'The running server in %s could not be identified as T3 Code Team. It was left running. If it is a service, run \`t3 service install\` with the updated Team CLI on the host. Otherwise restart it with T3 Code Team and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
   exit 1
 }
 adopt_default_server() {
-DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
-DEFAULT_TEAM_SERVER=0
-case "$DEFAULT_RUNTIME_INFO" in
-  *" t3code-team")
-    DEFAULT_TEAM_SERVER=1
-    DEFAULT_RUNTIME_INFO="\${DEFAULT_RUNTIME_INFO% *}"
-    ;;
-esac
-DEFAULT_RUNTIME_PID=""
-DEFAULT_REMOTE_PORT=""
-DEFAULT_REMOTE_HOST="127.0.0.1"
+read_default_runtime
 ADOPTED_PID=""
-REMOTE_HOST="127.0.0.1"
-if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
-  DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
-  DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
-  case "$DEFAULT_REMOTE_PORT" in
-    *" "*)
-      DEFAULT_REMOTE_HOST="\${DEFAULT_REMOTE_PORT#* }"
-      DEFAULT_REMOTE_PORT="\${DEFAULT_REMOTE_PORT%% *}"
-      ;;
-  esac
-  REMOTE_HOST="$DEFAULT_REMOTE_HOST"
-else
-  # Once its server is gone, another OS account can listen on the recorded port.
-  DEFAULT_RUNTIME_INFO=""
-fi
+REMOTE_HOST="$DEFAULT_REMOTE_HOST"
 # The managed server runs on the default home, so it writes the default
 # runtime file too. When that file names the PID this launcher recorded as
 # managed, it describes our own server and its real port, not one to adopt.
@@ -1082,11 +1098,12 @@ fi
 if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
   for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
     [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
-    managed_server_running "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" || continue
+    SIBLING_PID="$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)"
+    managed_server_running "$SIBLING_PID" || continue
     REMOTE_PORT="$(cat "$SIBLING_DIR/port" 2>/dev/null || true)"
     REMOTE_HOST="127.0.0.1"
     if [ -n "$REMOTE_PORT" ] && wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
-      # An alias's launch record alone cannot prove which build is listening.
+      require_team_server "$SIBLING_PID"
       if ! adopt_default_server; then
         printf 'Another T3 server is starting in %s. Retry after it publishes its Team runtime record.\\n' "$DEFAULT_SERVER_HOME" >&2
         exit 1
