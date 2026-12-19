@@ -35,14 +35,14 @@ export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliI
   }
 }
 
-/** `<T3 home>/runtime/versions/<version>/t3`: the layout the install scripts and npm launcher share. */
+/** `<T3 home>/runtime/team-versions/<version>/t3`: the layout the install scripts and npm launcher share. */
 const standaloneRuntime = Effect.gen(function* () {
   const path = yield* Path.Path;
   if (!(yield* HostProcess.IsExecutable)) return Option.none();
   const executable = yield* HostProcess.ExecutablePath;
   const versionsDir = path.dirname(path.dirname(executable));
   const runtimeDir = path.dirname(versionsDir);
-  if (path.basename(versionsDir) !== "versions" || path.basename(runtimeDir) !== "runtime") {
+  if (path.basename(versionsDir) !== "team-versions" || path.basename(runtimeDir) !== "runtime") {
     return Option.none();
   }
   return Option.some({ executable, versionsDir, runtimeDir });
@@ -59,8 +59,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
     const script = windows
-      ? "irm https://t3.codes/install.ps1 | iex"
-      : "curl -fsSL https://t3.codes/install.sh | sh";
+      ? "irm https://raw.githubusercontent.com/Moonsong-Labs/t3code-team/main/scripts/install.ps1 | iex"
+      : "curl -fsSL https://raw.githubusercontent.com/Moonsong-Labs/t3code-team/main/scripts/install.sh | sh";
     return yield* new CliInstallError({
       reason: `Only the standalone t3 can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
@@ -124,6 +124,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       current.value !== undefined &&
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
+        isVersionExecutable(path, path.join(runtimeDir, "versions"), current.value) ||
+        isVersionExecutable(path, path.join(realVersionsDir, "../versions"), current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
         current.value === path.join(path.dirname(runtimeDir), "bin", name))
     )

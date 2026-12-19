@@ -14,6 +14,8 @@ const ConnectionProfileBase = {
   connectionId: Schema.String,
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** A Team invite/login owns this route. SSH must never mint a non-member pairing token for it. */
+  teamMember: Schema.optionalKey(Schema.Literal(true)),
 };
 
 export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnectionProfile>()(
@@ -42,8 +44,6 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
   {
     ...ConnectionProfileBase,
     target: DesktopSshEnvironmentTargetSchema,
-    /** Set when the saved token came from a Team invite/login so reconnects never mint a non-member SSH pairing token. */
-    teamMember: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 

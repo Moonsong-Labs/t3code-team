@@ -137,18 +137,18 @@ case "\${2:-}" in
     fi
     if [ -e "$HOME/started-server" ]; then
       printf 'record %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
-      printf '%s 5999' "$(cat "$HOME/started-server")"
+      printf '%s 5999 127.0.0.1 t3code-team' "$(cat "$HOME/started-server")"
       exit 0
     fi
     NOW="$(cat "$HOME/clock")"
     printf 'runtime %s\\n' "$NOW" >> "$HOME/events"
-    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s' "$TEST_SERVER_PID" 4888
+    if [ "$NOW" -ge "$TEST_READY_AT" ] || [ -e "$2" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" "$TEST_READY_PORT"
     elif [ "$TEST_PUBLISH_AFTER_FIRST_READ" = 1 ]; then
       mkdir -p "\${2%/*}"
       printf '{}' > "$2"
       rm -f "$HOME/.t3/runtime/desktop-update-in-progress"
       exit 1
-    elif [ -n "$TEST_INITIAL_PORT" ]; then printf '%s %s' "$TEST_SERVER_PID" "$TEST_INITIAL_PORT"
+    elif [ -n "$TEST_INITIAL_PORT" ]; then printf '%s %s 127.0.0.1 t3code-team' "$TEST_SERVER_PID" "$TEST_INITIAL_PORT"
     else exit 1; fi ;;
   */port)
     printf 'start %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
@@ -224,9 +224,9 @@ PATH=/usr/bin:/bin exec ps "$@"`,
     }
     if (options.archive) {
       executable("node", 'printf "unexpected host node invocation\\n" >&2; exit 1');
-      const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
+      const version = NodePath.join(home, ".t3/runtime/team-versions/1.2.3");
       NodeFS.mkdirSync(version, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
+      NodeFS.writeFileSync(NodePath.join(version, ".t3code-team-install-complete"), "1.2.3");
       NodeFS.writeFileSync(
         NodePath.join(home, "helper.ts"),
         `
@@ -281,6 +281,7 @@ ${script}`,
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
         TEST_READY_AT: String(options.readyAt ?? 1_000_000),
+        TEST_READY_PORT: options.recordedKind === "managed" ? "5999" : "4888",
         TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
         TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
         TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",

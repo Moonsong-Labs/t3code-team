@@ -8051,6 +8051,7 @@
     ["serverLabel"],
     " läuft? Sie wird auf diesem Rechner geschlossen und neu gestartet."
   ],
+  "ea95b5ca25c707a8": "Installiere die neueste T3 Code Team CLI auf dem Server und führe `t3 service install` aus.",
   "791034d8f578b489": "Update-Befehl kopieren",
   "e57d9acafee56822": "Neustart-Befehl kopieren",
   "bbcecf4812943489": "Aktualisieren",
@@ -23770,6 +23771,7 @@
       "v": "v"
     }
   ],
+  "aef34b0da8d18942": "Einem anderen Team beitreten",
   "0f022195f6141bf7": "Deine Auswahl konnte nicht gespeichert werden. Bitte erneut versuchen.",
   "4cf3fb268efad840": "Wie wirst du T3 Code nutzen?",
   "194a4eca3d7d92e9": "Unternehmensarbeitsbereich verbinden",

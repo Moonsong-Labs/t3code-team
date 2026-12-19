@@ -1,8 +1,9 @@
-import type {
-  EnvironmentId,
-  ServerConfig,
-  ServerInstallation,
-  ServerSelfUpdateCapability,
+import {
+  requiresTeamRuntimeMigration,
+  type EnvironmentId,
+  type ServerConfig,
+  type ServerInstallation,
+  type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
@@ -92,7 +93,9 @@ export function resolveServerConfigVersionMismatch(
 export function resolveServerSelfUpdateCapability(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
 ): ServerSelfUpdateCapability | null {
-  return serverConfig?.environment.capabilities.serverSelfUpdate ?? null;
+  const capabilities = serverConfig?.environment.capabilities;
+  if (!capabilities || requiresTeamRuntimeMigration(capabilities)) return null;
+  return capabilities.serverSelfUpdate ?? null;
 }
 
 export function supportsDesktopAppUpdate(

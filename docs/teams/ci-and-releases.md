@@ -109,7 +109,7 @@ Because `teams-release.yml` forwards `secrets: inherit` to upstream's `release-d
    - **Upstream base tracked in one place:** [`packages/shared/src/forkVersion.ts`](../../packages/shared/src/forkVersion.ts) (`UPSTREAM_T3CODE_VERSION` + `UPSTREAM_T3CODE_COMMIT`) is the single source of truth. It is surfaced automatically across:
      - **GitHub Release titles & notes** via [`scripts/resolve-team-release-metadata.ts`](../../scripts/resolve-team-release-metadata.ts) and [`.github/workflows/teams-release.yml`](../../.github/workflows/teams-release.yml) — e.g. tag `v0.1.0` publishes **`T3 Code Team v0.1.0 (upstream v0.1.14)`** with ``#### Based on upstream T3 Code v0.1.14 (`c0eed7328d`).``, and nightlies publish **`T3 Code Team Nightly 0.1.1-nightly.YYYYMMDD.N (upstream v0.1.14, <sha>)`**.
      - **Desktop / Web UI**: Settings → About shows `0.1.0 (upstream v0.1.14)` and copies the full label.
-     - **CLI (`t3 --version`)**: prints `t3 v0.1.0 (upstream v0.1.14)` in interactive terminals while keeping exact `t3 v0.1.0` on non-TTY stdout so `bootService` and SSH runners parse it unchanged.
+     - **CLI (`t3 --version`)**: prints `t3 v0.1.0 (upstream v0.1.14)` in interactive terminals while keeping exact `t3 v0.1.0` on non-TTY stdout for compatibility. SSH and service installation verify Team builds separately with `t3 __ssh-helper team-version`.
    - **Test build (safe draft):** Actions → **Teams Release** → `channel=preview`, `targets=mac-and-linux` (builds Apple Silicon macOS + Linux, skipping Intel macOS and Windows; optionally `skip_tests=true` for faster turnaround). Unsigned macOS `arm64` `.dmg`/`.zip` + Linux server `t3-*-linux-*.tar.gz` archives build with zero signing secrets.
    - **Nightly:** Actions → **Teams Release** → `channel=nightly` on `main`.
    - **Stable:** Actions → **Teams Release** → `channel=stable` on `main` (recommended for the first fork release: pass `version=0.1.0`; for subsequent releases leave `version` empty to promote the latest nightly). If tagging manually instead, verify no stale upstream tag exists locally first (`git rev-parse v0.1.0` — delete it with `git tag -d v0.1.0` if it points to an upstream commit) before running `git tag v0.1.0 origin/main && git push origin v0.1.0`.
@@ -119,3 +119,11 @@ Desktop update feeds, release notes and CLI upgrade links use
 <https://github.com/Moonsong-Labs/t3code-team/releases>. Local desktop builds also
 default to this repository when neither `T3CODE_DESKTOP_UPDATE_REPOSITORY` nor
 `GITHUB_REPOSITORY` is supplied. Mock update builds retain their local feed.
+
+## Migrating an existing Team service
+
+Services installed with the shared `runtime/versions` cache (including v0.1.15 and v0.1.16) need a one-time reinstall. Their launchers cannot safely select a Team build by version alone. Schedule a restart when the server is idle.
+
+As the service owner, install the new CLI from the **Moonsong-Labs/t3code-team** release and run `~/.local/bin/t3 service install` using the same T3 home and service options. If the updated desktop already downloaded that release over SSH, you can instead run `~/.t3/runtime/team-versions/<version>/t3 service install` directly. Use the numeric version without the leading `v`. Confirm that `t3 service status` reports a running service and reconnect the desktop.
+
+The service keeps its existing data and `runtime/service-state.json` location. Leave the old cache alone. Never copy binaries or completion markers from it into `runtime/team-versions`.

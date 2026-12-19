@@ -23,6 +23,7 @@ import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
+  encodeServiceTask,
   disabledServiceTask,
   parseServiceState,
   serviceTaskIsDisabled,
@@ -73,7 +74,7 @@ it.each([
       BootService.renderBootServiceTask(plan, windowsTaskOptions),
   ],
 ] as const)("reads the launcher back out of %s", (_, baseDir, render) => {
-  const program = `${baseDir}/runtime/versions/1.2.3/t3`;
+  const program = `${baseDir}/runtime/team-versions/1.2.3/t3`;
   expect(
     BootService.bootServiceProgramOf(
       render({ program: [program, "__service-launcher"], baseDir, logPath: "/log", unitPath: "" }),
@@ -212,7 +213,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       // A timed-out stop may still stop the service.
       if (
         command === "systemctl --user stop t3code.service" ||
-        command.startsWith("launchctl bootout --wait ")
+        (!failed && command.startsWith("launchctl bootout --wait "))
       ) {
         control.active = false;
       }
@@ -236,8 +237,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   "/etc/systemd/user",
                 ],
               })
-            : input.args[0] === "--version"
-              ? `t3 v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
+            : input.args[1] === "team-version"
+              ? `t3code-team v${/versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3"}\n`
               : input.command === SCHTASKS && input.args.includes("/XML")
                 ? control.task?.enabled === false
                   ? disabledServiceTask(control.task.xml)
@@ -255,20 +256,22 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
             ? 0x80070002
-            : failed ||
-                taskMissing ||
-                unitOutsideManager ||
-                ((command === "systemctl --user show-environment" || input.command === "busctl") &&
-                  (!control.managerReachable ||
-                    (control.busNeedsRuntimeDir && input.env?.XDG_RUNTIME_DIR === undefined))) ||
-                (input.command === "loginctl" &&
-                  input.args[0] === "show-user" &&
-                  control.linger === undefined) ||
-                (input.args[1] === "is-active" && !control.active) ||
-                (input.command === "launchctl" && input.args[0] === "print" && !control.active) ||
-                (input.args[1] === "is-enabled" && !control.enabled)
-              ? 1
-              : 0,
+            : input.command === "launchctl" && input.args[0] === "print" && !control.active
+              ? 113
+              : failed ||
+                  taskMissing ||
+                  unitOutsideManager ||
+                  ((command === "systemctl --user show-environment" ||
+                    input.command === "busctl") &&
+                    (!control.managerReachable ||
+                      (control.busNeedsRuntimeDir && input.env?.XDG_RUNTIME_DIR === undefined))) ||
+                  (input.command === "loginctl" &&
+                    input.args[0] === "show-user" &&
+                    control.linger === undefined) ||
+                  (input.args[1] === "is-active" && !control.active) ||
+                  (input.args[1] === "is-enabled" && !control.enabled)
+                ? 1
+                : 0,
         ),
         timedOut: false,
         stdoutTruncated: false,
@@ -378,7 +381,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect(error.message).toContain("last login session ends");
         expect(yield* fs.exists(before.unitPath)).toBe(false);
         expect(yield* fs.exists(statePath)).toBe(false);
-        expect(commands.some((command) => command.includes("--version"))).toBe(false);
+        expect(commands.some((command) => command.includes("team-version"))).toBe(false);
         expect(
           commands.some(
             (command) => command.includes("daemon-reload") || command.includes("restart"),
@@ -386,6 +389,88 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         ).toBe(false);
         expect(yield* fs.readFileString(before.logPath)).toContain("[linger-disabled]");
       }),
+  );
+
+  it.effect.each(["linux", "darwin", "win32"] as const)(
+    "leaves the old selection untouched if the launcher cannot be safely replaced on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, statePath, makeService, commands, control } =
+          yield* makeHarness(platform);
+        const path = yield* Path.Path;
+        const plan = yield* service.install();
+        const state = yield* fs.readFileString(statePath);
+        const legacy = decodeServiceUnit(yield* fs.readFile(plan.unitPath)).replaceAll(
+          "team-versions",
+          "versions",
+        );
+        if (platform === "win32") {
+          yield* fs.writeFile(plan.unitPath, encodeServiceTask(legacy));
+          control.task = { xml: legacy, enabled: true };
+          control.failCommand = `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`;
+        } else {
+          yield* fs.writeFileString(plan.unitPath, legacy);
+          control.failCommand =
+            platform === "darwin"
+              ? "launchctl bootout --wait gui/501/com.t3tools.t3code.service"
+              : "systemctl --user enable t3code.service";
+        }
+        const upstream = path.join(baseDir, "runtime", "versions", "1.2.4");
+        yield* fs.makeDirectory(upstream, { recursive: true });
+        yield* fs.writeFileString(path.join(upstream, ".install-complete"), "1.2.4");
+        yield* fs.writeFileString(
+          path.join(upstream, platform === "win32" ? "t3.exe" : "t3"),
+          "upstream",
+        );
+        const newer = yield* makeService(undefined, "1.2.4");
+        commands.length = 0;
+        expect((yield* newer.install().pipe(Effect.flip)).message).toContain("t3 service install");
+        expect(yield* fs.readFileString(statePath)).toBe(state);
+        expect(decodeServiceUnit(yield* fs.readFile(plan.unitPath))).toBe(legacy);
+        expect(
+          yield* fs.exists(path.join(path.dirname(statePath), SERVICE_RESTART_PENDING_FILE)),
+        ).toBe(false);
+        if (platform === "linux") {
+          expect(commands.lastIndexOf("systemctl --user daemon-reload")).toBeGreaterThan(
+            commands.indexOf("systemctl --user enable t3code.service"),
+          );
+        }
+        expect(
+          commands.some(
+            (command) =>
+              command.includes(" /Run ") ||
+              command.includes(" restart ") ||
+              command.startsWith("launchctl bootstrap "),
+          ),
+        ).toBe(false);
+        control.failCommand = undefined;
+        yield* newer.install();
+        expect((yield* newer.status).installedVersion).toBe("1.2.4");
+      }),
+  );
+
+  it.effect("repairs an existing same-version legacy service without changing its home", () =>
+    Effect.gen(function* () {
+      const { service, fs, statePath, runtime, makeService } = yield* makeHarness();
+      const plan = yield* service.install();
+      const unit = yield* fs.readFileString(plan.unitPath);
+      const state = yield* fs.readFileString(statePath);
+      const legacy = unit.replace("runtime/team-versions/", "runtime/versions/");
+      yield* fs.writeFileString(plan.unitPath, legacy);
+      const newer = yield* makeService(undefined, "1.2.4");
+      expect(yield* newer.install({ start: false }).pipe(Effect.flip)).toMatchObject({
+        problem: "shared-runtime",
+      });
+      expect(yield* newer.restart.pipe(Effect.flip)).toMatchObject({ problem: "shared-runtime" });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(legacy);
+      expect(yield* service.status).toMatchObject({ current: false, problems: ["shared-runtime"] });
+      yield* service.install();
+      expect(BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath))).toBe(
+        runtime.entryPath,
+      );
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+    }),
   );
 
   it.effect("enables lingering before installing and repairs stopped or disabled services", () =>
@@ -1193,9 +1278,10 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const linkedBaseDir = path.join(home, "t3-link");
       yield* fs.symlink(baseDir, linkedBaseDir);
       const installed = pinnedRuntimePaths(path, linkedBaseDir, "1.2.4", "darwin").versionDir;
-      // The update runs through the link while PATH still names 1.2.3 by its physical path.
+      const legacy = path.join(baseDir, "runtime/versions/1.2.3");
+      // PATH keeps the physical spelling of both caches even after the legacy tree was removed.
       const updated = yield* makeService(
-        `/usr/bin:${runtime.versionDir}:/bin`,
+        `/usr/bin:${legacy}:${runtime.versionDir}:/bin`,
         "1.2.4",
         linkedBaseDir,
         false,
@@ -1293,6 +1379,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     Effect.gen(function* () {
       const { service, control } = yield* makeHarness("darwin");
       yield* service.install();
+      control.active = false;
       control.failCommand = "launchctl bootout --wait gui/501/com.t3tools.t3code.service";
 
       yield* service.install();

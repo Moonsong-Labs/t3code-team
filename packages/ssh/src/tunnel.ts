@@ -501,8 +501,14 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
+T3_RUNTIME_DIR="$HOME/.t3/runtime/team-versions/$T3_ARCHIVE_VERSION"
+t3_runtime_ready() {
+  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.t3code-team-install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+}
+if t3_runtime_ready; then exec "$T3_RUNTIME_DIR/t3" "$@"; fi
+# Upstream prints the same --version, including through a legacy installer shim.
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" __ssh-helper team-version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3code-team v$T3_ARCHIVE_VERSION" ]; then
   # A matching host-provided runtime supports platforms such as musl Linux,
   # where the portable release archive cannot run.
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
@@ -511,13 +517,9 @@ fi
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
-T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
-t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
-}
 if ! t3_runtime_ready; then
-  mkdir -p "$HOME/.t3/runtime/versions"
-  T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+  mkdir -p "$HOME/.t3/runtime/team-versions"
+  T3_LOCK="$HOME/.t3/runtime/team-versions/.$T3_ARCHIVE_VERSION.install.lock"
   # uutils mkdir can report success on EEXIST, so use shell noclobber.
   # An empty lock gets a short grace period for its owner to publish a PID.
   T3_LOCK_WAITED=0
@@ -559,14 +561,14 @@ if ! t3_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
-  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
+  T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/team-versions/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
   t3_fetch() {
     if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with the t3code-team installer (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
@@ -591,10 +593,10 @@ if ! t3_runtime_ready; then
   rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
-    printf 'The t3 %s executable does not run on this host.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
+  if ! T3_IDENTITY="$("$T3_STAGING/t3" __ssh-helper team-version 2>/dev/null)" || [ "$T3_IDENTITY" != "t3code-team v$T3_ARCHIVE_VERSION" ]; then
+    printf 'The downloaded executable could not confirm it is T3 Code Team v%s on this host.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
   fi
-  printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.install-complete"
+  printf '%s\\n' "$T3_ARCHIVE_VERSION" > "$T3_STAGING/.t3code-team-install-complete"
   rm -rf "$T3_RUNTIME_DIR"
   mv "$T3_STAGING" "$T3_RUNTIME_DIR"
 fi
@@ -690,7 +692,7 @@ if [ "$T3_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Skip the preflight --version spawn on ordinary reuse
   # when this exact release archive is already installed on disk.
-  if [ -z "$T3_ARCHIVE_VERSION" ] || [ ! -x "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/t3" ] || [ "$(cat "$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION/.install-complete" 2>/dev/null || true)" != "$T3_ARCHIVE_VERSION" ]; then
+  if [ -z "$T3_ARCHIVE_VERSION" ] || [ ! -x "$HOME/.t3/runtime/team-versions/$T3_ARCHIVE_VERSION/t3" ] || [ "$(cat "$HOME/.t3/runtime/team-versions/$T3_ARCHIVE_VERSION/.t3code-team-install-complete" 2>/dev/null || true)" != "$T3_ARCHIVE_VERSION" ]; then
     "$RUNNER_NEXT" --version >/dev/null
     T3_ARCHIVE_PREFLIGHT_DONE=1
   fi
@@ -897,7 +899,8 @@ try {
     process.exit(1);
   }
   process.kill(pid, 0);
-  process.stdout.write(\`\${pid} \${port} \${host}\`);
+  const flavor = runtime.runtimeFlavor === "t3code-team" ? " t3code-team" : "";
+  process.stdout.write(\`\${pid} \${port} \${host}\${flavor}\`);
 } catch {
   process.exit(1);
 }
@@ -927,27 +930,56 @@ REMOTE_PORT="$(cat "$PORT_FILE" 2>/dev/null || true)"
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 # The loopback address the server listens on: 127.0.0.1, or ::1 for an adopted server.
 REMOTE_HOST="127.0.0.1"
-adopt_default_server() {
-DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
-DEFAULT_RUNTIME_PID=""
-DEFAULT_REMOTE_PORT=""
-DEFAULT_REMOTE_HOST="127.0.0.1"
-ADOPTED_PID=""
-REMOTE_HOST="127.0.0.1"
-if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
-  DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
-  DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
-  case "$DEFAULT_REMOTE_PORT" in
-    *" "*)
-      DEFAULT_REMOTE_HOST="\${DEFAULT_REMOTE_PORT#* }"
-      DEFAULT_REMOTE_PORT="\${DEFAULT_REMOTE_PORT%% *}"
+read_default_runtime() {
+  DEFAULT_RUNTIME_INFO="$(resolve_default_runtime_port 2>/dev/null || true)"
+  DEFAULT_TEAM_SERVER=0
+  case "$DEFAULT_RUNTIME_INFO" in
+    *" t3code-team")
+      DEFAULT_TEAM_SERVER=1
+      DEFAULT_RUNTIME_INFO="\${DEFAULT_RUNTIME_INFO% *}"
       ;;
   esac
-  REMOTE_HOST="$DEFAULT_REMOTE_HOST"
-else
-  # Once its server is gone, another OS account can listen on the recorded port.
-  DEFAULT_RUNTIME_INFO=""
-fi
+  DEFAULT_RUNTIME_PID=""
+  DEFAULT_REMOTE_PORT=""
+  DEFAULT_REMOTE_HOST="127.0.0.1"
+  if [ -n "$DEFAULT_RUNTIME_INFO" ] && pid_ours "\${DEFAULT_RUNTIME_INFO%% *}"; then
+    DEFAULT_RUNTIME_PID="\${DEFAULT_RUNTIME_INFO%% *}"
+    DEFAULT_REMOTE_PORT="\${DEFAULT_RUNTIME_INFO#* }"
+    case "$DEFAULT_REMOTE_PORT" in
+      *" "*)
+        DEFAULT_REMOTE_HOST="\${DEFAULT_REMOTE_PORT#* }"
+        DEFAULT_REMOTE_PORT="\${DEFAULT_REMOTE_PORT%% *}"
+        ;;
+    esac
+  else
+    # Once its server is gone, another OS account can listen on the recorded port.
+    DEFAULT_TEAM_SERVER=0
+    DEFAULT_RUNTIME_INFO=""
+  fi
+}
+require_team_server() {
+  # HTTP readiness can precede publication of the runtime record. Wait only
+  # for a missing record, never accept an unmarked record for the same PID.
+  if [ "$DEFAULT_RUNTIME_PID" != "$1" ]; then
+    RECORD_DEADLINE=$(($(date +%s) + @@T3_RUNTIME_RECORD_WAIT_SECONDS@@))
+    RECORD_TICKS=0
+    while [ "$RECORD_TICKS" -lt $((@@T3_RUNTIME_RECORD_WAIT_SECONDS@@ * 10)) ]; do
+      read_default_runtime
+      [ "$DEFAULT_RUNTIME_PID" != "$1" ] || break
+      [ "$(date +%s)" -lt "$RECORD_DEADLINE" ] || break
+      RECORD_TICKS=$((RECORD_TICKS + 1))
+      sleep 0.1
+    done
+  fi
+  [ "$DEFAULT_TEAM_SERVER" = 1 ] && [ "$DEFAULT_RUNTIME_PID" = "$1" ] &&
+    [ "$DEFAULT_REMOTE_PORT" = "$REMOTE_PORT" ] && [ "$DEFAULT_REMOTE_HOST" = "$REMOTE_HOST" ] && return 0
+  printf 'The running server in %s could not be identified as T3 Code Team. It was left running. If it is a service, run \`t3 service install\` with the updated Team CLI on the host. Otherwise restart it with T3 Code Team and retry.\\n' "$DEFAULT_SERVER_HOME" >&2
+  exit 1
+}
+adopt_default_server() {
+read_default_runtime
+ADOPTED_PID=""
+REMOTE_HOST="$DEFAULT_REMOTE_HOST"
 # The managed server runs on the default home, so it writes the default
 # runtime file too. When that file names the PID this launcher recorded as
 # managed, it describes our own server and its real port, not one to adopt.
@@ -958,6 +990,7 @@ if [ -n "$DEFAULT_REMOTE_PORT" ] && [ "$REMOTE_MANAGED" = "managed" ] && [ "$DEF
 elif [ -n "$DEFAULT_REMOTE_PORT" ]; then
   REMOTE_PORT="$DEFAULT_REMOTE_PORT"
   if wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
+    require_team_server "$DEFAULT_RUNTIME_PID"
     ADOPTED_PID="$DEFAULT_RUNTIME_PID"
     if [ "$REMOTE_MANAGED" = "managed" ]; then
       if managed_server_running "$REMOTE_PID"; then
@@ -1050,7 +1083,10 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
     printf 'Remote T3 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
     exit 1
   elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
+    require_team_server "$REMOTE_PID"
     REMOTE_MANAGED="external"
+  elif [ "$T3_ARCHIVE_MODE" = 1 ] || [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ]; then
+    require_team_server "$REMOTE_PID"
   fi
 else
   REMOTE_PID=""
@@ -1063,14 +1099,16 @@ fi
 if [ -z "$REMOTE_PORT" ] && [ -z "$DEFAULT_RUNTIME_INFO" ]; then
   for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
     [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
-    managed_server_running "$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)" || continue
+    SIBLING_PID="$(cat "$SIBLING_DIR/pid" 2>/dev/null || true)"
+    managed_server_running "$SIBLING_PID" || continue
     REMOTE_PORT="$(cat "$SIBLING_DIR/port" 2>/dev/null || true)"
     REMOTE_HOST="127.0.0.1"
     if [ -n "$REMOTE_PORT" ] && wait_ready "@@T3_REUSE_READY_TIMEOUT_MS@@"; then
-      REMOTE_MANAGED="external"
-      rm -f "$PID_FILE"
-      printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
-      printf 'external\\n' >"$MANAGED_FILE"
+      require_team_server "$SIBLING_PID"
+      if ! adopt_default_server; then
+        printf 'Another T3 server is starting in %s. Retry after it publishes its Team runtime record.\\n' "$DEFAULT_SERVER_HOME" >&2
+        exit 1
+      fi
     else
       REMOTE_PORT=""
     fi

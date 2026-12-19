@@ -63,7 +63,7 @@ export function pinnedRuntimeCommand(paths: PinnedRuntimePaths): {
 }
 
 export function pinnedRuntimeVersionsDir(path: Path.Path, baseDir: string): string {
-  return path.join(baseDir, PINNED_RUNTIME_DIR, "versions");
+  return path.join(baseDir, PINNED_RUNTIME_DIR, "team-versions");
 }
 
 export function pinnedRuntimePaths(
@@ -76,7 +76,7 @@ export function pinnedRuntimePaths(
   return {
     versionDir,
     entryPath: path.join(versionDir, platform === "win32" ? "t3.exe" : "t3"),
-    sentinelPath: path.join(versionDir, ".install-complete"),
+    sentinelPath: path.join(versionDir, ".t3code-team-install-complete"),
   };
 }
 
@@ -635,7 +635,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   const stagingPaths: PinnedRuntimePaths = {
     versionDir: stagingDir,
     entryPath: input.path.join(stagingDir, input.path.relative(paths.versionDir, paths.entryPath)),
-    sentinelPath: input.path.join(stagingDir, ".install-complete"),
+    sentinelPath: input.path.join(stagingDir, ".t3code-team-install-complete"),
   };
 
   return yield* Effect.gen(function* () {
@@ -721,6 +721,38 @@ export function launcherOwnsVersionsDir(
   return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+// Only PATH migration should recognize the shared cache. It never establishes ownership.
+export const servicePathDirectories = Effect.fn("pinnedRuntime.servicePathDirectories")(function* (
+  directories: readonly string[],
+  versionDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const team = path.dirname(versionDir);
+  const legacy = path.join(path.dirname(team), "versions");
+  const canonical = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  const realTeam = yield* canonical(team);
+  const realLegacy = yield* fs
+    .realPath(legacy)
+    .pipe(Effect.orElseSucceed(() => path.join(path.dirname(realTeam), "versions")));
+  return yield* Effect.forEach(directories, (directory) =>
+    Effect.gen(function* () {
+      if (!path.isAbsolute(directory)) return directory;
+      if (
+        launcherOwnsVersionsDir(path, team, directory) ||
+        launcherOwnsVersionsDir(path, legacy, directory)
+      )
+        return versionDir;
+      const real = yield* canonical(directory);
+      return launcherOwnsVersionsDir(path, realTeam, real) ||
+        launcherOwnsVersionsDir(path, realLegacy, real)
+        ? versionDir
+        : directory;
+    }),
+  );
+});
+
 /**
  * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
  * update keeps passing that on. Point it at this runtime so agent shells run this `t3`.
@@ -733,17 +765,10 @@ export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePa
     const servicePath = environment.PATH;
     if (environment[SERVICE_LAUNCHER_CONTEXT_ENV] === undefined || servicePath === undefined)
       return;
-    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
     const { versionDir } = pinnedRuntimePaths(path, baseDir, version, platform);
     const delimiter = platform === "win32" ? ";" : ":";
-    environment.PATH = servicePath
-      .split(delimiter)
-      .map((directory) =>
-        directory !== "" && launcherOwnsVersionsDir(path, versionsDir, directory)
-          ? versionDir
-          : directory,
-      )
-      .join(delimiter);
+    const directories = yield* servicePathDirectories(servicePath.split(delimiter), versionDir);
+    environment.PATH = directories.join(delimiter);
   },
 );
 
@@ -841,7 +866,7 @@ export const readPosixLauncherTarget = Effect.fn("cloud.pinned_runtime.read_posi
 
 /**
  * The `t3` launchers that may have started this executable on macOS or Linux: the legacy symlink
- * into this home's runtime/versions it was run through, if any, then, since a script execs the
+ * into this home's runtime/team-versions it was run through, if any, then, since a script execs the
  * executable and argv0 names it, every unedited {@link posixLauncherScript} that runs it, PATH first.
  */
 export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_launchers")(
@@ -1085,7 +1110,7 @@ const selectUnusedRuntimes = Effect.fn("cloud.pinned_runtime.select_unused")(fun
     }
     if (!isExactServiceVersion(version)) continue;
     const versionDir = path.join(versionsDir, version);
-    const sentinelPath = path.join(versionDir, ".install-complete");
+    const sentinelPath = path.join(versionDir, ".t3code-team-install-complete");
     const isLink = yield* fs.readLink(versionDir).pipe(Effect.isSuccess);
     const sentinel = yield* fs.readFileString(sentinelPath).pipe(Effect.option);
     const completedAt = yield* fs.stat(sentinelPath).pipe(

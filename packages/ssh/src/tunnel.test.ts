@@ -211,16 +211,23 @@ describe("ssh tunnel scripts", () => {
   });
 
   it.each([
-    { installed: ARCHIVE.archiveVersion, status: 0, reuses: true },
-    { installed: "9.9.9", status: 0, reuses: false },
+    { installed: ARCHIVE.archiveVersion, team: true, reuses: true },
+    { installed: ARCHIVE.archiveVersion, team: false, reuses: false },
+    { installed: "9.9.9", team: true, reuses: false },
   ])(
-    "reuses a host t3 only at exactly the requested version: installed $installed, status $status",
-    ({ installed, status, reuses }) => {
+    "reuses only the requested Team binary on PATH: installed $installed, Team $team",
+    ({ installed, team, reuses }) => {
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
       try {
         const bin = NodePath.join(root, "bin");
         NodeFS.mkdirSync(bin);
         NodeFS.mkdirSync(NodePath.join(root, "home"));
+        const legacy = NodePath.join(root, "home/.t3/runtime/versions", ARCHIVE.archiveVersion);
+        NodeFS.mkdirSync(legacy, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(legacy, "t3"), "#!/bin/sh\necho upstream\n", {
+          mode: 0o755,
+        });
+        NodeFS.writeFileSync(NodePath.join(legacy, ".install-complete"), ARCHIVE.archiveVersion);
         // A host the release archive cannot run on, so only reuse can succeed.
         NodeFS.writeFileSync(
           NodePath.join(bin, "uname"),
@@ -229,7 +236,7 @@ describe("ssh tunnel scripts", () => {
         );
         NodeFS.writeFileSync(
           NodePath.join(bin, "t3"),
-          `#!/bin/sh\ncase "$1" in --version) echo "t3 v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
+          `#!/bin/sh\ncase "$*" in --version) echo "t3 v${installed}" ;; "__ssh-helper team-version") ${team ? `echo "t3code-team v${installed}"` : "exit 1"} ;; *) echo "host t3 $*" ;; esac\n`,
           { mode: 0o755 },
         );
         const runner = NodePath.join(root, "run-t3.sh");
@@ -1037,7 +1044,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
     fs.mkdirSync(path.join(base, "userdata"), { recursive: true });
     fs.writeFileSync(
       path.join(base, "userdata", "server-runtime.json"),
-      JSON.stringify({ version: 1, pid: process.pid, port, origin }),
+      JSON.stringify({ version: 1, pid: process.pid, port, origin, runtimeFlavor: "t3code-team" }),
     );
   }
   console.log(port);
@@ -1315,6 +1322,7 @@ const canBind = (port) =>
           origin: "http://127.0.0.1:" + port,
           startedAt: new Date().toISOString(),
           serverVersion: version,
+          runtimeFlavor: "t3code-team",
         }),
       );
     });
@@ -1336,13 +1344,14 @@ const canBind = (port) =>
     try {
       const runtime = JSON.parse(fs.readFileSync(a, "utf8"));
       process.kill(runtime.pid, 0);
-      return process.stdout.write(runtime.pid + " " + runtime.port);
+      const flavor = runtime.runtimeFlavor === "t3code-team" ? " t3code-team" : "";
+      return process.stdout.write(runtime.pid + " " + runtime.port + " 127.0.0.1" + flavor);
     } catch {}
   } else if (helper === "keep-server") {
     try {
       const runtime = JSON.parse(fs.readFileSync(a, "utf8"));
       const order = runtime.serverVersion.localeCompare(version, "en", { numeric: true });
-      if (String(runtime.pid) === b && order >= 0) return;
+      if (String(runtime.pid) === b && (order > 0 || (order === 0 && runtime.runtimeFlavor === "t3code-team"))) return;
     } catch {}
   }
   process.exitCode = 1;
@@ -1395,7 +1404,7 @@ const canBind = (port) =>
       yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
       yield* fs.writeFileString(fakeT3, FAKE_T3);
       for (const version of versions) {
-        const runtimeDir = `${home}/.t3/runtime/versions/${version}`;
+        const runtimeDir = `${home}/.t3/runtime/team-versions/${version}`;
         yield* fs.makeDirectory(runtimeDir, { recursive: true });
         // The runner gets only HOME, so `node` would resolve on sh's default PATH, which may not have it.
         yield* fs.writeFileString(
@@ -1403,7 +1412,7 @@ const canBind = (port) =>
           `#!/bin/sh\nexec '${process.execPath}' '${fakeT3}' '${version}' "$@"\n`,
         );
         yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
-        yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
+        yield* fs.writeFileString(`${runtimeDir}/.t3code-team-install-complete`, `${version}\n`);
       }
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)
@@ -1434,9 +1443,36 @@ const canBind = (port) =>
           launchedPids.add(pid);
           return pid;
         });
-      return { connect, readManagedPid, readServerVersion };
+      return { connect, home, stateDir, readManagedPid, readServerVersion };
     });
 
+  for (const { kind, client } of [
+    { kind: "external", client: "0.1.16" },
+    { kind: "managed", client: "0.1.15" },
+  ]) {
+    it.live.skipIf(windowsHost)(
+      `leaves an unidentified ${kind} server running when ${client} cannot adopt it`,
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const { connect, home, stateDir } = yield* prepareLaunch(["0.1.15", "0.1.16"]);
+          const pid = yield* connect("0.1.16");
+          const file = `${home}/.t3/userdata/server-runtime.json`;
+          const runtime = JSON.parse(yield* fs.readFileString(file));
+          yield* fs.writeFileString(file, JSON.stringify({ ...runtime, runtimeFlavor: undefined }));
+          yield* fs.writeFileString(`${stateDir}/managed`, `${kind}\n`);
+          const launch = `${home}/launch.sh`;
+          yield* fs.writeFileString(
+            launch,
+            SshTunnel.buildRemoteLaunchScript({ archiveVersion: client }),
+          );
+          const result = yield* runScript(home, [launch, "test-state"]);
+          assert.equal(result.exitCode, 1);
+          assert.include(result.stderr, "t3 service install");
+          assert.isTrue(isAlive(pid));
+        }).pipe(Effect.provide(NodeServices.layer)),
+    );
+  }
   it.live.skipIf(windowsHost)(
     "a reconnect from an older client keeps a newer managed server running",
     () =>
@@ -1480,6 +1516,20 @@ describe("SSH launch during desktop update", () => {
       assert.deepEqual(result.output, { remotePort: 4888, serverKind: "external" });
       assert.equal(result.now, 2_000);
       assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
+  it.effect("waits for a managed Team server to publish its identity after HTTP readiness", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        recordedKind: "managed",
+        readyAt: 200,
+      });
+      assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
+      assert.include(result.events, "probe 5999 0");
+      assert.include(result.events, "runtime 200");
+      assert.isFalse(result.events.some((event) => /^(kill|start) /.test(event)));
     }),
   );
 

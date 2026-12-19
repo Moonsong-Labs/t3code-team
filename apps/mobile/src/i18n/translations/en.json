@@ -2372,6 +2372,7 @@
   "4a5322248e3eb6a1": "Update required",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
+  "ea95b5ca25c707a8": "Install the latest T3 Code Team CLI on the server and run `t3 service install`.",
   "8970e5abf453eb43": "The desktop app on this machine closes and relaunches to update.",
   "513d89bb3dc1272b": ["Get help from ", ["organization"]],
   "785d723afe13e35d": "Check for updates",

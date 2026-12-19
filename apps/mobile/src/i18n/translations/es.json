@@ -2398,6 +2398,7 @@
   "4a5322248e3eb6a1": "Actualización necesaria",
   "df0efc81cb7bcfa1": ["Versión ", ["version"]],
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
+  "ea95b5ca25c707a8": "Instala la última versión de la CLI de T3 Code Team en el servidor y ejecuta `t3 service install`.",
   "8970e5abf453eb43": "La app de escritorio de esta máquina se cierra y se vuelve a abrir para actualizarse.",
   "513d89bb3dc1272b": ["Obtener ayuda de ", ["organization"]],
   "785d723afe13e35d": "Buscar actualizaciones",

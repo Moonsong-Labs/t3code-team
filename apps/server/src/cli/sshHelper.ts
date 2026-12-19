@@ -106,7 +106,7 @@ const waitReady = Command.make("wait-ready", {
   ),
 );
 
-/** Prints `<pid> <port> <loopback host>` for a live default-home server, or exits 1. */
+/** Prints `<pid> <port> <loopback host> [t3code-team]` for a live default-home server, or exits 1. */
 const runtimePort = Command.make("runtime-port", {
   runtimeFile: Argument.String("runtime-file"),
 }).pipe(
@@ -118,6 +118,7 @@ const runtimePort = Command.make("runtime-port", {
           pid?: unknown;
           port?: unknown;
           origin?: unknown;
+          runtimeFlavor?: unknown;
         };
         const pid = Number(runtime.pid);
         const port = Number(runtime.port);
@@ -137,7 +138,8 @@ const runtimePort = Command.make("runtime-port", {
           return;
         }
         process.kill(pid, 0);
-        process.stdout.write(`${pid} ${port} ${host}`);
+        const flavor = runtime.runtimeFlavor === "t3code-team" ? " t3code-team" : "";
+        process.stdout.write(`${pid} ${port} ${host}${flavor}`);
       } catch {
         process.exitCode = 1;
       }
@@ -146,20 +148,26 @@ const runtimePort = Command.make("runtime-port", {
 );
 
 const decodeRunningServer = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, serverVersion: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Number,
+      serverVersion: Schema.String,
+      runtimeFlavor: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
 );
 
-/** True when the runtime file names `pid` and a server version at or above `ownVersion`. */
+/** Protect newer databases even for unknown builds. SSH separately checks Team identity before reuse. */
 export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
     onNone: () => false,
-    onSome: (runtime) =>
-      runtime.pid === pid &&
-      isExactServiceVersion(runtime.serverVersion) &&
-      compareExactServiceVersions(runtime.serverVersion, ownVersion) >= 0,
+    onSome: (runtime) => {
+      if (runtime.pid !== pid || !isExactServiceVersion(runtime.serverVersion)) return false;
+      const order = compareExactServiceVersions(runtime.serverVersion, ownVersion);
+      return order > 0 || (order === 0 && runtime.runtimeFlavor === "t3code-team");
+    },
   });
 
-/** Exits 0 when the managed server `pid` runs this version or a newer one, else 1. */
 const keepServer = Command.make("keep-server", {
   runtimeFile: Argument.String("runtime-file"),
   pid: Argument.Int("pid"),
@@ -205,6 +213,13 @@ const homeOwned = Command.make("home-owned", {
 export const sshHelperCommand = Command.make("__ssh-helper").pipe(
   Command.unlisted,
   Command.withSubcommands([
+    Command.make("team-version").pipe(
+      Command.withHandler(() =>
+        Effect.sync(() => {
+          process.stdout.write(`t3code-team v${packageJson.version}`);
+        }),
+      ),
+    ),
     pickPort,
     waitReady,
     runtimePort,

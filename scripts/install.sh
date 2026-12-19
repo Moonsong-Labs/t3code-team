@@ -2,7 +2,7 @@
 # Installs the T3 Code CLI from a GitHub Release archive. Needs only sh, tar,
 # sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://t3.codes/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Moonsong-Labs/t3code-team/main/scripts/install.sh | sh
 #
 # Environment:
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
@@ -12,7 +12,7 @@
 #   T3CODE_INSTALL_BIN_DIR   where the `t3` command goes (default: ~/.local/bin)
 #   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
-# The archive is unpacked into $T3CODE_HOME/runtime/versions/<version>, the
+# The archive is unpacked into $T3CODE_HOME/runtime/team-versions/<version>, the
 # same layout `t3 service install` uses, so the service reuses this download
 # instead of fetching the release again.
 set -eu
@@ -223,10 +223,10 @@ esac
 
 stem="t3-${version}-${platform}-${arch}"
 archive="${stem}.tar.gz"
-versions_dir="${t3_home}/runtime/versions"
+versions_dir="${t3_home}/runtime/team-versions"
 target_dir="${versions_dir}/${version}"
 
-if [ -f "${target_dir}/.install-complete" ] && [ "$(cat "${target_dir}/.install-complete")" = "$version" ]; then
+if [ -x "${target_dir}/t3" ] && [ "$(cat "${target_dir}/.t3code-team-install-complete" 2>/dev/null)" = "$version" ]; then
   step "Version ${version} is already downloaded."
 else
   mkdir -p "$versions_dir"
@@ -257,8 +257,9 @@ else
   step "Extracting T3 Code..."
   tar -xzf "${staging}/${archive}" -C "$staging" --strip-components=1
   rm -f "${staging}/${archive}" "${staging}/SHA256SUMS"
-  "${staging}/t3" --version >/dev/null || fail "the downloaded executable does not run"
-  printf '%s\n' "$version" > "${staging}/.install-complete"
+  identity="$("${staging}/t3" __ssh-helper team-version)" && [ "$identity" = "t3code-team v$version" ] ||
+    fail "the downloaded executable could not confirm it is T3 Code Team v$version"
+  printf '%s\n' "$version" > "${staging}/.t3code-team-install-complete"
 
   rm -rf "$target_dir"
   mv "$staging" "$target_dir"
@@ -317,11 +318,13 @@ if [ -e "${bin_dir}/t3" ] || [ -L "${bin_dir}/t3" ]; then
     case "$existing" in
       */./* | */../* | */. | */..) ;;
       *)
-        if version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
+        if version_t3 "$existing" "${t3_home}/runtime/versions" || version_t3 "$existing" "${real_versions_dir%/*}/versions" ||
+           version_t3 "$existing" "$versions_dir" || version_t3 "$existing" "$real_versions_dir" ||
           [ "$existing" = "${t3_home}/bin/t3" ]; then owned=true; fi
         ;;
     esac
-    if [ -n "$existing_dir" ] && version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir"; then
+    if [ -n "$existing_dir" ] && { version_t3 "${existing_dir}/${existing##*/}" "$real_versions_dir" ||
+      version_t3 "${existing_dir}/${existing##*/}" "${real_versions_dir%/*}/versions"; }; then
       owned=true
     fi
   fi

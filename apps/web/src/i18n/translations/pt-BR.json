@@ -7985,6 +7985,7 @@
     ["serverLabel"],
     "? Ele será fechado e reaberto nessa máquina."
   ],
+  "ea95b5ca25c707a8": "Instale a versão mais recente da CLI do T3 Code Team no servidor e execute `t3 service install`.",
   "791034d8f578b489": "Copiar comando de atualização",
   "e57d9acafee56822": "Copiar comando de reinício",
   "bbcecf4812943489": "Atualizar",
@@ -23697,6 +23698,7 @@
       "v": "v"
     }
   ],
+  "aef34b0da8d18942": "Entrar em outra equipe",
   "0f022195f6141bf7": "Não foi possível salvar sua escolha. Tente novamente.",
   "4cf3fb268efad840": "Como você usará o T3 Code?",
   "194a4eca3d7d92e9": "Conecte o espaço da sua empresa",

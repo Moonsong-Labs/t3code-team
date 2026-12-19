@@ -4,6 +4,7 @@ import {
   AuthEnvironmentMaintainScope,
   type AuthSessionState,
   sessionGrantsScope,
+  requiresTeamRuntimeMigration,
 } from "@t3tools/contracts";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import type { AsyncResult } from "effect/reactivity";
@@ -292,10 +293,15 @@ export function ServerUpdateAction({
   const gt = useGT();
   const messages = useMessages();
   const isDesktopAppUpdate = selfUpdate === "desktop-managed";
-  const serverVersion = useServerConfigs().get(environmentId)?.environment.serverVersion;
+  const environment = useServerConfigs().get(environmentId)?.environment;
+  const serverVersion = environment?.serverVersion;
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
-  const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
+  const updatesDenial =
+    managedUpdatesDenial(useManagedPolicy(environmentId), messages) ??
+    (environment && requiresTeamRuntimeMigration(environment.capabilities)
+      ? gt`Install the latest T3 Code Team CLI on the server and run \`t3 service install\`.`
+      : undefined);
   const update = useServerUpdate();
   const updatesInstall =
     installation?.kind === "npm-global" || installation?.kind === "t3-launcher";

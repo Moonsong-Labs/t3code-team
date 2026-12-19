@@ -7,9 +7,15 @@ import { assert, it } from "@effect/vitest";
 import { keepsRunningServer, probe } from "./sshHelper.ts";
 
 const runtime = (fields: Record<string, unknown>) =>
-  JSON.stringify({ version: 1, pid: 42, port: 3773, ...fields });
+  JSON.stringify({ version: 1, pid: 42, port: 3773, runtimeFlavor: "t3code-team", ...fields });
 
-it("keeps a same-or-newer server and replaces an older or unidentified one", () => {
+it("protects newer servers but replaces an unidentified same-version server", () => {
+  assert.isTrue(
+    keepsRunningServer(runtime({ serverVersion: "0.1.7", runtimeFlavor: undefined }), 42, "0.1.6"),
+  );
+  assert.isFalse(
+    keepsRunningServer(runtime({ serverVersion: "0.1.6", runtimeFlavor: undefined }), 42, "0.1.6"),
+  );
   assert.isTrue(keepsRunningServer(runtime({ serverVersion: "0.1.6" }), 42, "0.1.6"));
   assert.isTrue(
     keepsRunningServer(runtime({ serverVersion: "0.1.7-nightly.20261102.4080" }), 42, "0.1.6"),

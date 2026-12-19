@@ -131,6 +131,19 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     "true",
   );
 
+  // Reload with the saved Team route intact but its websocket ticket endpoint unreachable.
+  const ticket = `${topology.teamServer.origin}/api/auth/websocket-ticket/**`;
+  await bob.page.route(ticket, (route) => route.abort("failed"));
+  await bob.page.reload({ waitUntil: "domcontentloaded" });
+  const recovery = bob.page.getByTestId("team-connection-gate");
+  await recovery.getByRole("alert").waitFor({ state: "visible" });
+  expect(await companyGate.count()).toBe(0);
+  await bob.page.screenshot({ path: ".e2e/personal-team-connection-before-retry.png" });
+  await bob.page.unroute(ticket);
+  await recovery.getByRole("button", { name: "Retry" }).click();
+  await recovery.waitFor({ state: "hidden" });
+  await bob.page.getByTestId("team-colleagues-toggle").waitFor({ state: "visible" });
+
   // 4. Alice starts a thread on the Team Server through her browser UI.
   await alice.open("/");
   await selectTeamWorkspace(alice.page);
@@ -185,6 +198,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
       { timeout: 20_000 },
     )
     .toContain("bob: Bob personal task");
+  await bob.page.screenshot({ path: ".e2e/personal-team-connection-after-retry.png" });
 
   const bobSidebarWhileFiltered =
     (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "";

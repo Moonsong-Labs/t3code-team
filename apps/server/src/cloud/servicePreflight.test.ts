@@ -27,7 +27,9 @@ it.each([1])("blocks legacy launcher protocol %i with exact recovery steps", (la
   const reason = result.status === "blocked" ? result.reason : "";
   expect(reason).toMatch(new RegExp(`\\b${launcherProtocol}\\b`));
   expect(reason).toMatch(new RegExp(`\\b${SERVICE_LAUNCHER_PROTOCOL}\\b`));
-  expect(reason).toContain("curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=9.8.7 sh");
+  expect(reason).toContain(
+    "curl -fsSL https://raw.githubusercontent.com/Moonsong-Labs/t3code-team/v9.8.7/scripts/install.sh | T3CODE_VERSION=9.8.7 sh",
+  );
   expect(reason).toContain("~/.local/bin/t3 service install");
   expect(reason).toContain("t3 --version");
   expect(reason).toContain("which -a t3");
@@ -44,9 +46,19 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
         launcherProtocol,
         version: "9.8.7",
       }),
-    ).toEqual({ status: "ready", version: "9.8.7", launcherProtocol });
+    ).toEqual({ status: "ready", version: "9.8.7", launcherProtocol, teamRuntimeIsolation: true });
   },
 );
+
+it("refuses promotion by a legacy updater staging in the shared runtime cache", () => {
+  expect(
+    runServicePreflight({
+      databasePath: "/missing/state.sqlite",
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+      executablePath: "/home/user/.t3/runtime/versions/.staging-123/t3",
+    }),
+  ).toMatchObject({ status: "blocked", reason: expect.stringContaining("t3 service install") });
+});
 
 it.layer(NodeServices.layer)("service preflight database", (it) => {
   it.effect("blocks a database that a newer build migrated", () =>

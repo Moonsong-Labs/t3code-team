@@ -47,7 +47,7 @@ export interface UninstallPlan {
   readonly userdataDir: string;
 }
 
-/** Delete only launchers targeting this home's runtime/versions. */
+/** Delete only launchers targeting this home's runtime/team-versions. */
 export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(function* (input: {
   readonly launchedAs: string | undefined;
   readonly versionsDir: string;
@@ -62,7 +62,7 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   return yield* findPosixLauncher({ launchedAs: input.launchedAs, versionsDir: input.versionsDir });
 });
 
-/** Whether `launcher` is a link, unedited `t3` script, or unedited `t3.cmd` into this home's runtime/versions. */
+/** Whether `launcher` is a link, unedited `t3` script, or unedited `t3.cmd` into this home's runtime/team-versions. */
 const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
   launcher: string,
   versionsDir: string,
@@ -107,7 +107,7 @@ const ownsLauncher = Effect.fn("cli.uninstall.owns_launcher")(function* (
 
 /**
  * Launchers recorded in `runtime/launchers` by the install scripts and `t3 install` that still
- * point into this home's runtime/versions. npx can run a different version than the installed
+ * point into this home's runtime/team-versions. npx can run a different version than the installed
  * one, so the launcher this process started from does not always name them.
  */
 export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_launchers")(function* (
@@ -127,7 +127,7 @@ export const findRecordedLaunchers = Effect.fn("cli.uninstall.find_recorded_laun
 
 /**
  * The `t3` launchers in the install bin dir and on PATH that point into this home's
- * runtime/versions. Installs from before launchers were recorded left them unrecorded.
+ * runtime/team-versions. Installs from before launchers were recorded left them unrecorded.
  */
 const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launchers")(function* (
   versionsDir: string,
@@ -196,7 +196,11 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
     status.supported && status.installed ? status.installedBaseDir : undefined;
   const servesThisHome = installedBaseDir !== undefined && status.otherBaseDir === undefined;
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const runtimeDir = path.dirname(versionsDir);
+  const runtimeRoot = path.dirname(versionsDir);
+  const sharedCache = yield* fs
+    .exists(path.join(runtimeRoot, "versions"))
+    .pipe(Effect.orElseSucceed(() => true));
+  const runtimeDir = sharedCache ? versionsDir : runtimeRoot;
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
   const plan: UninstallPlan = {

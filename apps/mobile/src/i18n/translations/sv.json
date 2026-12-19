@@ -2380,6 +2380,7 @@
   "4a5322248e3eb6a1": "Uppdatering krävs",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
+  "ea95b5ca25c707a8": "Installera den senaste versionen av T3 Code Team CLI på servern och kör `t3 service install`.",
   "8970e5abf453eb43": "Skrivbordsappen på den här maskinen stängs och startas om för att uppdateras.",
   "513d89bb3dc1272b": ["Få hjälp från ", ["organization"]],
   "785d723afe13e35d": "Sök efter uppdateringar",

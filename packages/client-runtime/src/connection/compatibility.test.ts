@@ -53,8 +53,17 @@ describe("orchestration protocol compatibility", () => {
       orchestrationProtocolCompatibilityError({ ...older, capabilities });
 
     expect(
-      withCapabilities({ repositoryIdentity: true, serverSelfUpdate: "boot-service" }),
+      withCapabilities({
+        repositoryIdentity: true,
+        serverSelfUpdate: "boot-service",
+        teamRuntimeIsolation: true,
+      }),
     ).toMatchObject({ serverUpdateRequired: true });
+    for (const serverSelfUpdate of ["boot-service", "respawn"] as const) {
+      expect(withCapabilities({ repositoryIdentity: true, serverSelfUpdate })).not.toHaveProperty(
+        "serverUpdateRequired",
+      );
+    }
     expect(withCapabilities({ repositoryIdentity: true })).not.toHaveProperty(
       "serverUpdateRequired",
     );

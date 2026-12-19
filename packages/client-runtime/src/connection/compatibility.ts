@@ -7,6 +7,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   type ExecutionEnvironmentDescriptor,
+  supportsEnvironmentUpdate,
 } from "@t3tools/contracts";
 
 import { ConnectionBlockedError } from "./model.ts";
@@ -35,12 +36,8 @@ export function orchestrationProtocolCompatibilityError(
       });
 }
 
-function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
-  const { serverSelfUpdate, desktopAppUpdate } = descriptor.capabilities;
-  return (
-    serverSelfUpdate !== undefined &&
-    (serverSelfUpdate !== "desktop-managed" || desktopAppUpdate === true)
-  );
+export function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
+  return supportsEnvironmentUpdate(descriptor.capabilities);
 }
 
 export function appendOrchestrationProtocol(socketUrl: string): string {

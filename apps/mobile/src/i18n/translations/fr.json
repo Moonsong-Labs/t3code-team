@@ -2411,6 +2411,7 @@
   "4a5322248e3eb6a1": "Mise à jour requise",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
+  "ea95b5ca25c707a8": "Installez la dernière version de la CLI T3 Code Team sur le serveur et exécutez `t3 service install`.",
   "8970e5abf453eb43": "L’app de bureau de cette machine se ferme et se relance pour se mettre à jour.",
   "513d89bb3dc1272b": ["Obtenir de l’aide de ", ["organization"]],
   "785d723afe13e35d": "Rechercher des mises à jour",

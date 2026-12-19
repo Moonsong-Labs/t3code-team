@@ -96,10 +96,10 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://environment.example.test",
 });
 
-function session(client: WsRpcProtocolClient): RpcSession {
+function session(client: WsRpcProtocolClient, config = CONFIG): RpcSession {
   return {
     client,
-    initialConfig: Effect.succeed(CONFIG),
+    initialConfig: Effect.succeed(config),
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
@@ -174,6 +174,10 @@ describe("accepted server update recovery", () => {
     { loss: "track_mismatch", method: "desktop-managed", resumes: false },
     { loss: "track_mismatch", method: "desktop-managed", unary: true, resumes: false },
     { loss: "no_progress", resumes: false },
+    { loss: "shared_cache", resumes: false },
+    { loss: "legacy_session", resumes: false },
+    { loss: "legacy_session", unary: true, resumes: false },
+    { loss: "shared_cache", method: "respawn", resumes: false },
     { loss: "cancel", resumes: false },
     { loss: "socket", method: "respawn", resumes: true },
     { loss: "socket", method: "desktop-managed", resumes: false },
@@ -198,6 +202,8 @@ describe("accepted server update recovery", () => {
           serverVersion: "0.0.30",
           capabilities: {
             serverSelfUpdate: method,
+            serverUpdateStaging: method === "boot-service",
+            ...(loss === "shared_cache" ? {} : { teamRuntimeIsolation: true }),
             serverSelfUpdateProgress: !("unary" in scenario),
           },
         },
@@ -225,7 +231,10 @@ describe("accepted server update recovery", () => {
                 ),
               )
             : Stream.make(ready("0.0.30")).pipe(Stream.concat(Stream.never)),
-        [WS_METHODS.serverUpdateServer]: () => Effect.fail(trackMismatch),
+        [WS_METHODS.serverUpdateServer]: () => {
+          requested = true;
+          return Effect.fail(trackMismatch);
+        },
         [WS_METHODS.serverUpdateServerWithProgress]: () =>
           Stream.unwrap(
             Effect.sync(() => {
@@ -259,10 +268,24 @@ describe("accepted server update recovery", () => {
             ),
           ),
       } as unknown as WsRpcProtocolClient;
+      const liveConfig: ServerConfig =
+        loss === "legacy_session"
+          ? {
+              ...config,
+              environment: {
+                ...config.environment,
+                capabilities: {
+                  repositoryIdentity: true,
+                  serverSelfUpdate: "boot-service",
+                  serverUpdateStaging: true,
+                },
+              },
+            }
+          : config;
       const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
         target: TARGET,
         state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
+        session: yield* SubscriptionRef.make(Option.some(session(client, liveConfig))),
         prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
         connect: Effect.void,
         disconnect: Effect.void,
@@ -324,6 +347,22 @@ describe("accepted server update recovery", () => {
         expect(AsyncResult.isFailure(failure)).toBe(true);
         const failed = registry.get(serverUpdateStateAtom(TARGET.environmentId));
         expect(failed).toMatchObject({ status: "failed" });
+        if (loss === "shared_cache" || loss === "legacy_session") {
+          const staged = yield* Effect.promise(() =>
+            runAtomCommand(
+              registry,
+              atoms.stageServerUpdate,
+              {
+                environmentId: TARGET.environmentId,
+                input: { targetVersion: "0.0.31", stageOnly: true },
+              },
+              { reportFailure: false, reportDefect: false },
+            ),
+          );
+          expect(AsyncResult.isFailure(staged)).toBe(true);
+          expect(requested).toBe(false);
+          expect(failed).toMatchObject({ message: expect.stringContaining("t3 service install") });
+        }
         if (
           loss === "track_mismatch" &&
           AsyncResult.isFailure(failure) &&
@@ -923,7 +962,11 @@ describe("launcher update resume", () => {
     ...CONFIG,
     environment: {
       serverVersion: "0.0.30",
-      capabilities: { serverSelfUpdate: "boot-service", serverSelfUpdateProgress: true },
+      capabilities: {
+        serverSelfUpdate: "boot-service",
+        teamRuntimeIsolation: true,
+        serverSelfUpdateProgress: true,
+      },
     },
   } as unknown as ServerConfig;
 
@@ -988,10 +1031,7 @@ describe("launcher update resume", () => {
         ).pipe(Stream.concat(Stream.never), Stream.ensuring(reconnect));
       },
     } as unknown as WsRpcProtocolClient;
-    const updateSession = (): RpcSession => ({
-      ...session(client),
-      initialConfig: Effect.succeed(UPDATE_CONFIG),
-    });
+    const updateSession = () => session(client, UPDATE_CONFIG);
     const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
       target: TARGET,
       state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),

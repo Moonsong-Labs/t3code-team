@@ -71,11 +71,17 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
   });
 
 it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
-  it.effect("installs the verified release archive as the runtime executable", () =>
+  it.effect("ignores a same-version upstream install and replaces an unmarked Team cache", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-archive-" });
+      const legacy = path.join(baseDir, "runtime", "versions", version);
+      for (const dir of [legacy, pinnedRuntimePaths(path, baseDir, version, "linux").versionDir]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(path.join(dir, ".install-complete"), version);
+        yield* fs.writeFileString(path.join(dir, "t3"), "upstream");
+      }
       const requests: string[] = [];
       const commands: string[] = [];
       const paths = yield* ensurePinnedRuntimeInstalled({
@@ -94,6 +100,8 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
             Effect.orDie,
           ),
       });
+      assert.equal(yield* fs.readFileString(path.join(legacy, "t3")), "upstream");
+      assert.equal(yield* fs.readFileString(paths.entryPath), "#!/bin/sh\n");
       assert.equal(paths.entryPath, path.join(paths.versionDir, "t3"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [
@@ -410,7 +418,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.instanceOf(error, PinnedRuntimeInstallError);
       assert.equal(error.step, "verifying the t3 release archive checksum");
       assert.deepEqual(commands, []);
-      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
+      assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "team-versions")), []);
     }),
   );
 
@@ -523,7 +531,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-prune-" });
-    const versionsDir = path.join(baseDir, "runtime", "versions");
+    const versionsDir = path.join(baseDir, "runtime", "team-versions");
     const now = Duration.toMillis(Duration.days(1));
     yield* TestClock.setTime(now);
     const install = Effect.fn(function* (
@@ -534,7 +542,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       yield* fs.makeDirectory(directory, { recursive: true });
       yield* fs.writeFileString(path.join(directory, "t3"), "");
       if (completed === "never") return;
-      const sentinel = path.join(directory, ".install-complete");
+      const sentinel = path.join(directory, ".t3code-team-install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
       const at = completed === "just now" ? now : 0;
       yield* fs.utimes(sentinel, at, at);
@@ -635,7 +643,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       const alias = path.join(root, "alias");
       yield* Effect.promise(() => NodeFSP.symlink(baseDir, alias, "junction"));
       const shim = path.join(root, "t3.cmd");
-      const target = path.join(alias, "runtime", "versions", "1.0.0", "t3.exe");
+      const target = path.join(alias, "runtime", "team-versions", "1.0.0", "t3.exe");
       yield* fs.writeFileString(path.join(versionsDir, "1.0.0", "t3.exe"), "");
       yield* fs.writeFileString(shim, `@echo off\r\n"${target}" %*`);
       yield* fs.writeFileString(path.join(baseDir, "runtime", "launchers"), `${shim}\r\n`);
@@ -740,7 +748,7 @@ it.layer(NodeServices.layer)("pointServicePathAtRuntime", (it) => {
             Effect.provideService(HostProcess.Environment, environment),
           );
         }
-        assert.equal(service.PATH, "/home/user/.t3/runtime/versions/1.1.0:/usr/bin:/bin");
+        assert.equal(service.PATH, "/home/user/.t3/runtime/team-versions/1.1.0:/usr/bin:/bin");
         assert.equal(foreground.PATH, installedPath);
       }),
   );

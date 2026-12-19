@@ -25,6 +25,7 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
+  requiresTeamRuntimeMigration,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
@@ -585,6 +586,37 @@ export function desktopTrackMismatchText(mismatch: {
     },
   )}.`;
 }
+
+const sharedRuntimeUpdateError = () =>
+  new ServerSelfUpdateError({
+    reason:
+      "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
+  });
+
+const unconfirmedUpdateError = () =>
+  new ServerSelfUpdateError({
+    reason: "Could not confirm that this server supports remote updates. Reconnect and try again.",
+  });
+
+// A reconnect can replace the session after the UI selected an update target.
+const updateSession = Effect.fn("ServerUpdate.session")(function* (
+  method: ServerConfig["environment"]["capabilities"]["serverSelfUpdate"],
+  stageOnly = false,
+) {
+  const session = yield* currentSession();
+  const config = yield* session.initialConfig.pipe(Effect.mapError(unconfirmedUpdateError));
+  const capabilities = config.environment.capabilities;
+  if (method === undefined || method !== capabilities.serverSelfUpdate) {
+    return yield* unconfirmedUpdateError();
+  }
+  if (requiresTeamRuntimeMigration(capabilities)) {
+    return yield* sharedRuntimeUpdateError();
+  }
+  if (stageOnly && (method !== "boot-service" || capabilities.serverUpdateStaging !== true)) {
+    return yield* unconfirmedUpdateError();
+  }
+  return session;
+});
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
 
@@ -1425,15 +1457,6 @@ export function createServerEnvironmentAtoms<R, E>(
         const desktopReconnected = yield* Deferred.make<void>();
         let accepting: { readonly session: RpcSession; readonly at: string } | undefined;
         let acceptedAt: string | undefined;
-        // The baseline only describes the accepting process if the request rides its session,
-        // so the session read here is the one the request is sent on.
-        const acceptingSession = currentSession().pipe(
-          Effect.tap((session) =>
-            Effect.sync(() => {
-              acceptedAt = accepting?.session === session ? accepting.at : undefined;
-            }),
-          ),
-        );
         yield* Deferred.await(desktopCommitStarting).pipe(
           Effect.andThen(
             environmentRegistry.stateChanges(target.environmentId).pipe(
@@ -1459,9 +1482,16 @@ export function createServerEnvironmentAtoms<R, E>(
               fromVersion,
               targetVersion,
             });
+            if (currentConfig?.environment.capabilities.serverSelfUpdate === undefined) {
+              return yield* unconfirmedUpdateError();
+            }
+            const capabilities = currentConfig.environment.capabilities;
+            if (requiresTeamRuntimeMigration(capabilities)) {
+              return yield* sharedRuntimeUpdateError();
+            }
             // Only launcher updates carry an updateId. Read before the request so a ready from
             // after it can never pose as the accepting process.
-            if (currentConfig?.environment.capabilities.serverSelfUpdate === "boot-service") {
+            if (capabilities.serverSelfUpdate === "boot-service") {
               accepting = yield* environmentRegistry
                 .followStream(
                   target.environmentId,
@@ -1482,6 +1512,15 @@ export function createServerEnvironmentAtoms<R, E>(
                 );
             }
 
+            // The baseline only describes the accepting process if the request rides its session,
+            // so the session read here is the one the request is sent on.
+            const acceptingSession = updateSession(capabilities.serverSelfUpdate).pipe(
+              Effect.tap((session) =>
+                Effect.sync(() => {
+                  acceptedAt = accepting?.session === session ? accepting.at : undefined;
+                }),
+              ),
+            );
             const supportsProgress =
               currentConfig?.environment.capabilities.serverSelfUpdateProgress === true;
             let updateResult: ServerSelfUpdateResult;
@@ -2410,6 +2449,20 @@ export function createServerEnvironmentAtoms<R, E>(
     stageServerUpdate: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:stage-update",
       tag: WS_METHODS.serverUpdateServer,
+      execute: (input, registry, environmentId) => {
+        const capabilities = registry.get(configValueAtom(environmentId))?.environment.capabilities;
+        if (
+          capabilities?.teamRuntimeIsolation !== true ||
+          capabilities.serverUpdateStaging !== true
+        ) {
+          return Effect.fail(sharedRuntimeUpdateError());
+        }
+        return updateSession(capabilities.serverSelfUpdate, true).pipe(
+          Effect.flatMap((session) =>
+            requestInSession(session, WS_METHODS.serverUpdateServer, { ...input, stageOnly: true }),
+          ),
+        );
+      },
     }),
     upsertKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:upsert-keybinding",

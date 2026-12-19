@@ -28,10 +28,9 @@ import {
 } from "../serviceLauncher.ts";
 import {
   ensurePinnedRuntimeInstalled,
-  launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
-  pinnedRuntimeVersionsDir,
+  servicePathDirectories,
   PinnedRuntimeInstallError,
 } from "./pinnedRuntime.ts";
 import {
@@ -46,6 +45,8 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf as bootServiceBaseDirOf,
   serviceUnitEnvironmentValueOf,
+  serviceUnitProgramOf,
+  isSharedRuntimeExecutable,
   parseServiceState,
   serviceStateActiveVersion,
   serviceStateHasPendingUpdate,
@@ -285,20 +286,16 @@ export type BootServiceStep = {
 /** Must exceed systemd TimeoutStopSec and launchd ExitTimeOut (both 90s) to avoid shutdown races. */
 const STOP_STEP_TIMEOUT = Duration.seconds(120);
 
-interface BootServiceHandoff {
-  readonly prepare: ReadonlyArray<BootServiceStep>;
-  readonly restart: ReadonlyArray<BootServiceStep>;
-}
-
 export interface BootServiceManager {
   readonly kind: "systemd" | "launchd" | "schtasks";
   readonly unitPath: string;
   readonly render: (plan: BootServicePlan) => string;
   readonly stop: ReadonlyArray<BootServiceStep>;
+  readonly prepare: ReadonlyArray<BootServiceStep>;
   readonly activate: ReadonlyArray<BootServiceStep>;
   readonly restart: ReadonlyArray<BootServiceStep>;
   /** Queue a restart owned by the manager, since stopping would kill the caller. */
-  readonly handoff?: BootServiceHandoff;
+  readonly handoff?: ReadonlyArray<BootServiceStep>;
   readonly deactivate: ReadonlyArray<BootServiceStep>;
   readonly finalize: ReadonlyArray<BootServiceStep>;
 }
@@ -362,8 +359,8 @@ function systemdManager(input: {
         timeout: STOP_STEP_TIMEOUT,
       },
     ],
+    prepare: prepareActivation,
     activate: [
-      ...prepareActivation,
       {
         step: "starting the service",
         command: "systemctl",
@@ -378,16 +375,13 @@ function systemdManager(input: {
         args: ["--user", "restart", BOOT_SERVICE_UNIT_FILE],
       },
     ],
-    handoff: {
-      prepare: prepareActivation,
-      restart: [
-        {
-          step: "restarting the service",
-          command: "systemctl",
-          args: ["--user", "restart", "--no-block", BOOT_SERVICE_UNIT_FILE],
-        },
-      ],
-    },
+    handoff: [
+      {
+        step: "restarting the service",
+        command: "systemctl",
+        args: ["--user", "restart", "--no-block", BOOT_SERVICE_UNIT_FILE],
+      },
+    ],
     deactivate: [
       {
         step: "stopping the service",
@@ -428,6 +422,7 @@ function launchdManager(input: {
         timeout: STOP_STEP_TIMEOUT,
       },
     ],
+    prepare: [],
     activate: [
       // A persisted `launchctl disable` override refuses bootstrap; clear it.
       {
@@ -516,7 +511,8 @@ function schtasksManager(input: {
       }),
     stop,
     // Registration also enables the task.
-    activate: [register, run],
+    prepare: [register],
+    activate: [run],
     restart: [
       {
         step: "enabling the scheduled task",
@@ -527,18 +523,15 @@ function schtasksManager(input: {
     ],
     // Ending the task kills only its console host; the launcher sees the console close and
     // stops gracefully while the replacement waits for its lock.
-    handoff: {
-      prepare: [register],
-      restart: [
-        {
-          step: "ending the scheduled task",
-          command: schtasks,
-          args: ["/End", ...task],
-          optional: true,
-        },
-        { ...run, step: "restarting the service" },
-      ],
-    },
+    handoff: [
+      {
+        step: "ending the scheduled task",
+        command: schtasks,
+        args: ["/End", ...task],
+        optional: true,
+      },
+      { ...run, step: "restarting the service" },
+    ],
     deactivate: [...stop, { step: "removing the scheduled task", run: input.steps.remove }],
     finalize: [],
   };
@@ -652,9 +645,12 @@ export class BootServiceCommandError extends Schema.TaggedError<BootServiceComma
 
 export class BootServiceInstallError extends Schema.TaggedError<BootServiceInstallError>()(
   "BootServiceInstallError",
-  { cause: Schema.Defect() },
+  { cause: Schema.Defect(), migration: Schema.optional(Schema.Boolean) },
 ) {
   override get message(): string {
+    if (this.migration) {
+      return "Could not finish the Team service migration. Check the service log and retry `t3 service install` with the updated Team CLI.";
+    }
     return "Could not set up the T3 Code background service.";
   }
 }
@@ -666,6 +662,7 @@ const BootServiceProblem = Schema.Literals([
   "service-disabled",
   "service-stopped",
   "restart-pending",
+  "shared-runtime",
 ]);
 type BootServiceProblem = typeof BootServiceProblem.Type;
 
@@ -687,6 +684,8 @@ export function formatBootServiceProblem(
       return `The service is not enabled to start automatically. Run \`${commands.install}\` to repair it.`;
     case "service-stopped":
       return `The service is not running. Check the service log (on Linux, also \`systemctl --user status t3code.service\`), then run \`${commands.install}\`.`;
+    case "shared-runtime":
+      return `The service still uses the shared runtime cache. Run \`${commands.install}\` with the T3 Code Team CLI to migrate it.`;
     case "restart-pending":
       return `A newer version is installed but the service is still running the previous one. Run \`${commands.restart}\` to switch.`;
   }
@@ -859,7 +858,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         };
   const host = input.host ?? { execPath: hostExecPath };
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
-  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -901,14 +899,13 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // During an update, the running CLI and a PATH inherited from the service name the runtime
   // being replaced, possibly through another spelling of a symlinked T3 home. The service and
   // its agent shells should find the runtime it starts.
-  const realVersionsDir = yield* canonicalPath(versionsDir);
   // The npm launcher runs its default home's runtime even when installing for another home.
   const hostDirectory = path.dirname(host.execPath);
   const hostHome = path.dirname(path.dirname(path.dirname(hostDirectory)));
   const hostIsPinnedRuntime =
     pinnedRuntimePaths(path, hostHome, path.basename(hostDirectory), platform).entryPath ===
     path.resolve(host.execPath);
-  const pathDirectories = yield* Effect.forEach(
+  const pathDirectories = yield* servicePathDirectories(
     [
       ...xmlSafeInstallerDirectories,
       hostIsPinnedRuntime ? runtimePaths.versionDir : hostDirectory,
@@ -919,13 +916,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       "/usr/sbin",
       "/sbin",
     ],
-    (directory) =>
-      Effect.map(canonicalPath(directory), (realDirectory) =>
-        launcherOwnsVersionsDir(path, versionsDir, directory) ||
-        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
-          ? runtimePaths.versionDir
-          : directory,
-      ),
+    runtimePaths.versionDir,
   );
   const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
@@ -1167,10 +1158,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     runner.run({ command, args, timeout: Duration.seconds(5) }).pipe(Effect.option);
   const succeeded = (result: Option.Option<ProcessRunner.ProcessRunOutput>) =>
     Option.isSome(result) && result.value.code === 0;
-  const launchdJobLoaded = probe("launchctl", [
-    "print",
-    `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
-  ]).pipe(Effect.map(succeeded));
+  const LAUNCHCTL_SERVICE_NOT_FOUND = 113;
+  const launchdJob = probe("launchctl", ["print", `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`]);
+  const launchdJobLoaded = launchdJob.pipe(Effect.map(succeeded));
   const readLaunchdProblems = Effect.fn("cloud.boot_service.read_launchd_problems")(function* () {
     const [loaded, disabled] = yield* Effect.all(
       [launchdJobLoaded, probe("launchctl", ["print-disabled", `gui/${uid}`])],
@@ -1313,8 +1303,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? fs.remove(restartMarker, { force: true }).pipe(Effect.ignore)
           : Effect.void,
     );
-  const handOffRestart = (handoff: BootServiceHandoff) =>
-    runSteps(handoff.prepare).pipe(Effect.andThen(stopForRestart(handoff.restart, true)));
 
   const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
     readonly allowDowngrade?: boolean;
@@ -1369,7 +1357,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         runner
           .run({
             command: pinnedRuntimeCommand(runtime).command,
-            args: [...pinnedRuntimeCommand(runtime).args, "--version"],
+            args: [...pinnedRuntimeCommand(runtime).args, "__ssh-helper", "team-version"],
             timeout: Duration.seconds(30),
           })
           .pipe(
@@ -1381,8 +1369,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
                 }),
             ),
             Effect.flatMap((result) => {
-              const reportedVersion = /\bv(\S+)\s*$/.exec(result.stdout)?.[1];
-              return result.code === 0 && reportedVersion === input.cliVersion
+              return result.code === 0 &&
+                result.stdout.trim() === `t3code-team v${input.cliVersion}`
                 ? Effect.void
                 : Effect.fail(
                     new PinnedRuntimeInstallError({
@@ -1449,12 +1437,19 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
 
     // State first, then unit. The launcher acquires only one at a time, and a
     // failure to lock the unit must never prevent its durable update commit.
+    let migrating = false;
     const installedPlan = yield* withSelectionLock(
       statePath,
       withSelectionLock(
         unitPath,
         Effect.gen(function* () {
           const currentlyInstalled = yield* fs.exists(unitPath);
+          const existingUnit = currentlyInstalled ? yield* readUnit() : "";
+          // Until restart the legacy launcher resolves any new selection in the upstream cache.
+          const sharedRuntime = isSharedRuntimeExecutable(serviceUnitProgramOf(existingUnit));
+          if (!start && sharedRuntime) {
+            return yield* new BootServicePrerequisiteError({ problem: "shared-runtime" });
+          }
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
@@ -1491,9 +1486,43 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           yield* fs
             .makeDirectory(path.dirname(unitPath), { recursive: true })
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
+          const plan = planForUnit(existingUnit);
+          const unit = manager.render(plan);
+          const writeUnit = (contents: string) =>
+            writeDurably(
+              unitPath,
+              manager.kind === "schtasks" ? encodeServiceTask(contents) : contents,
+            );
+          // A legacy manager must load the Team launcher before a new selection becomes visible.
+          // Otherwise failed registration could restart the shared launcher on an upstream binary.
+          migrating = sharedRuntime;
+          if (migrating) {
+            if (manager.kind === "launchd") {
+              // bootout tolerates an already unloaded job. A still-loaded KeepAlive job
+              // could restart the shared launcher against our new selection.
+              const job = yield* launchdJob;
+              if (
+                Option.isNone(job) ||
+                job.value.timedOut ||
+                job.value.code !== LAUNCHCTL_SERVICE_NOT_FOUND
+              ) {
+                return yield* new BootServiceCommandError({
+                  step: "confirming the legacy launch agent is unloaded",
+                });
+              }
+            }
+            yield* writeUnit(unit);
+            yield* runSteps(manager.prepare).pipe(
+              Effect.tapError(() =>
+                writeUnit(existingUnit).pipe(
+                  Effect.andThen(runSteps(manager.finalize)),
+                  Effect.ignore,
+                ),
+              ),
+            );
+          }
           // Files can match the new version even when activation fails; keep that install retryable.
           yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
-          const plan = planForUnit(currentlyInstalled ? yield* readUnit() : "");
           yield* writeDurably(
             statePath,
             // oxlint-disable-next-line effecttsgo/global-json-in-effect -- fixed launcher-owned document.
@@ -1515,11 +1544,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
               return yield* new BootServiceUpdatePendingError();
             }
           }
-          const unit = manager.render(plan);
-          yield* writeDurably(
-            unitPath,
-            manager.kind === "schtasks" ? encodeServiceTask(unit) : unit,
-          );
+          if (!migrating) yield* writeUnit(unit);
           if (!start && manager.kind === "schtasks") yield* refreshWindowsTask(unit);
           return plan;
         }),
@@ -1527,8 +1552,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     ).pipe(
       Effect.tap(
         Effect.gen(function* () {
+          if (start && !migrating) yield* runSteps(manager.prepare);
           if (handoff !== undefined) {
-            yield* handOffRestart(handoff);
+            yield* stopForRestart(handoff, true);
           } else if (start) {
             yield* runSteps(manager.activate);
             yield* withSelectionLock(
@@ -1545,10 +1571,12 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         }),
       ),
       Effect.mapError((cause) =>
-        cause._tag === "PlatformError" ? new BootServiceInstallError({ cause }) : cause,
+        migrating || cause._tag === "PlatformError"
+          ? new BootServiceInstallError({ cause, migration: migrating })
+          : cause,
       ),
       Effect.tapError(() =>
-        installed && start && handoff === undefined
+        installed && start && !migrating && handoff === undefined
           ? runSteps(manager.restart).pipe(Effect.ignore)
           : Effect.void,
       ),
@@ -1564,14 +1592,18 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
     }
+    if (isSharedRuntimeExecutable(serviceUnitProgramOf(unit.value))) {
+      return yield* new BootServicePrerequisiteError({ problem: "shared-runtime" });
+    }
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.
     if (runningInsideService && manager.handoff !== undefined) {
-      yield* handOffRestart(manager.handoff);
+      yield* runSteps(manager.prepare);
+      yield* stopForRestart(manager.handoff, true);
       return "queued" as const;
     }
     yield* stopForRestart(manager.stop);
-    yield* runSteps(manager.activate).pipe(
+    yield* runSteps([...manager.prepare, ...manager.activate]).pipe(
       Effect.tapError(() => runSteps(manager.restart).pipe(Effect.ignore)),
     );
     yield* fs.remove(restartPendingPath, { force: true });
@@ -1686,6 +1718,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
           ? [...(yield* readSchtasksProblems(Option.some(unit)))]
           : [...(yield* readLaunchdProblems())];
     if (yield* fs.exists(restartPendingPath)) problems.push("restart-pending");
+    if (isSharedRuntimeExecutable(serviceUnitProgramOf(unit))) problems.push("shared-runtime");
     return {
       supported: true,
       installed: true,
