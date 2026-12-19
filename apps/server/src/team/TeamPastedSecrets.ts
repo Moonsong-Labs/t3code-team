@@ -33,6 +33,11 @@ export class TeamPastedSecrets extends Context.Service<
       turn: Turn,
       directory: Effect.Effect<string | null>,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly onTurnClose: (
+      threadId: ThreadId,
+      runId: RunId,
+      cleanup: Effect.Effect<void>,
+    ) => Effect.Effect<void, SecretRequestError>;
     readonly directoryFor: (turn: Turn) => Effect.Effect<string, SecretRequestError>;
     readonly stage: (
       input: Owner & { readonly value: string },
@@ -51,7 +56,7 @@ export const layer = Layer.effect(
     const path = yield* Path.Path;
     const turns = new Map<
       RunId,
-      Owner & { directory: Effect.Effect<string, SecretRequestError> }
+      Owner & { directory: Effect.Effect<string, SecretRequestError>; files: Scope.Scope }
     >();
     const bindTurn = Effect.fn("TeamPastedSecrets.bindTurn")(function* (
       turn: Turn,
@@ -80,6 +85,7 @@ export const layer = Layer.effect(
       );
       const entry = {
         ...turn,
+        files,
         directory: Effect.gen(function* () {
           const dir = yield* directory;
           if ((yield* resolve) !== path.dirname(dir))
@@ -97,6 +103,14 @@ export const layer = Layer.effect(
             yield* Scope.close(files, Exit.void);
           }),
       );
+    });
+    const onTurnClose: TeamPastedSecrets["Service"]["onTurnClose"] = Effect.fn(
+      "TeamPastedSecrets.onTurnClose",
+    )(function* (threadId, runId, cleanup) {
+      const entry = turns.get(runId);
+      if (!entry || entry.threadId !== threadId)
+        return yield* new SecretRequestError({ reason: "agent_stopped" });
+      yield* Scope.addFinalizer(entry.files, cleanup);
     });
     const directoryFor = Effect.fn("TeamPastedSecrets.directoryFor")(function* (turn: Turn) {
       const entry = turns.get(turn.runId);
@@ -170,6 +184,6 @@ export const layer = Layer.effect(
         return (text: string) => text.replace(reference, (key) => paths.get(key) ?? key);
       },
     );
-    return TeamPastedSecrets.of({ stage, deliver, bindTurn, directoryFor });
+    return TeamPastedSecrets.of({ stage, deliver, bindTurn, directoryFor, onTurnClose });
   }),
 );

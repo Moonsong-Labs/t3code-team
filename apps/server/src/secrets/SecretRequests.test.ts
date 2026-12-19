@@ -673,6 +673,37 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("closing a Team turn discards a saved file answer before the MCP waiter reads it", () =>
+  Effect.gen(function* () {
+    const pastes = yield* TeamPastedSecrets.TeamPastedSecrets;
+    const turn = { threadId, runId, memberId: TeamMemberId.make("alice") };
+    yield* withService(
+      ({ service, storedValues }) =>
+        Effect.gen(function* () {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              yield* pastes.bindTurn(turn, Effect.succeed(null));
+              yield* service.answer(
+                { threadId, turnItemId, answer: { type: "save", secret: "temporary" } },
+                () => Effect.succeed(true),
+                pastes.onTurnClose,
+              );
+              assert.isNotEmpty(yield* storedValues);
+            }),
+          );
+          assert.deepEqual(yield* storedValues, []);
+        }),
+      { delivery: "file" },
+    );
+  }).pipe(
+    Effect.provide(
+      TeamPastedSecrets.layer.pipe(
+        Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect("a Team file answer is discarded if its turn loses the private directory", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

@@ -3785,7 +3785,7 @@ it.effect(
         assert.strictEqual(preparedPrincipals[1]?.authorKind, "team_automation");
         assert.isNull(preparedPrincipals[1]?.authorMemberId);
 
-        // A non-secret turn can leave a private session warm but no longer active.
+        // Ordinary turns follow the private session once it advances the native thread.
         const openPrivate = (actingMemberId: TeamMemberId, isolateThread: boolean) =>
           manager.open({
             threadId: threadAlice,
@@ -3797,7 +3797,8 @@ it.effect(
           });
         const alicePrivate = yield* openPrivate(aliceId, true);
         const ordinary = yield* openPrivate(aliceId, false);
-        assert.notStrictEqual(ordinary.providerSessionId, alicePrivate.providerSessionId);
+        assert.notStrictEqual(aliceRuntime.providerSessionId, alicePrivate.providerSessionId);
+        assert.strictEqual(ordinary.providerSessionId, alicePrivate.providerSessionId);
         const bobId = TeamMemberId.make("member-bob-private");
         const bobPrivate = yield* openPrivate(bobId, true);
         assert.notStrictEqual(bobPrivate.providerSessionId, alicePrivate.providerSessionId);

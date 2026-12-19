@@ -14078,6 +14078,7 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const providerMutationGate = yield* Semaphore.make(1);
   const upsertProvider = Effect.fn("TeamService.upsertProvider")(function* (input: {
     readonly sessionId: AuthSessionId;
     readonly payload: TeamUpsertProviderInput;
@@ -14246,7 +14247,7 @@ const make = Effect.gen(function* () {
     yield* publish({ version: 1, type: "providerUpserted", payload: publicProvider });
     yield* notifyProviderManagerChanged();
     return publicProvider;
-  });
+  }, providerMutationGate.withPermits(1));
 
   const deleteProvider = Effect.fn("TeamService.deleteProvider")(function* (input: {
     readonly sessionId: AuthSessionId;
@@ -14289,7 +14290,7 @@ const make = Effect.gen(function* () {
     return {
       deleted: true,
     } satisfies TeamDeleteProviderResult;
-  });
+  }, providerMutationGate.withPermits(1));
 
   const listProviderUsage = Effect.fn("TeamService.listProviderUsage")(function* (
     sessionId: AuthSessionId,

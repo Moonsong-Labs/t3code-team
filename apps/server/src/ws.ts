@@ -5322,7 +5322,17 @@ const layerWsRpc = (
                 teamService.assertCanExecuteOnThreadEnvironment(currentSessionId, input.threadId),
               ),
               Effect.andThen(
-                secretRequests.answer(input, sessionOwnsTurn(teamService, currentSessionId)),
+                secretRequests.answer(
+                  input,
+                  sessionOwnsTurn(teamService, currentSessionId),
+                  (threadId, runId, cleanup) =>
+                    Effect.gen(function* () {
+                      if (!(yield* teamService.isTeamConfigured())) return;
+                      if (Option.isNone(teamPastes))
+                        return yield* new SecretRequestError({ reason: "agent_stopped" });
+                      yield* teamPastes.value.onTurnClose(threadId, runId, cleanup);
+                    }),
+                ),
               ),
             ),
           [WS_METHODS.secretsStorePasted]: Effect.fn("ws.secretsStorePasted")(function* (

@@ -4141,6 +4141,16 @@ export const layerWithOptions = (
                   return false;
                 },
               );
+              // Once a private turn has advanced the native thread, the shared runtime's
+              // loaded copy is stale. Keep subsequent turns on the private runtime.
+              const wasIsolated =
+                liveAfterLinks?.attachedThreadIds.has(input.threadId) === true &&
+                previousSessionId.includes(SANDBOX_THREAD_SESSION_SEPARATOR);
+              const isolateThread =
+                teamBwrapSandbox ||
+                processSandbox.enabled ||
+                input.isolateThread === true ||
+                wasIsolated;
               if (liveAfterLinks !== undefined) {
                 const previousAuthor = liveAfterLinks.actingMemberIdByThread.get(input.threadId);
                 const previousAutomationKey = liveAfterLinks.teamAutomationKeyByThread.get(
@@ -4155,7 +4165,11 @@ export const layerWithOptions = (
                   previousSessionId,
                   liveAfterLinks,
                 );
-                if (authorSwitched || githubCredentialRotated) {
+                const switchingToPrivate =
+                  isolateThread &&
+                  !wasIsolated &&
+                  liveAfterLinks.attachedThreadIds.has(input.threadId);
+                if (authorSwitched || githubCredentialRotated || switchingToPrivate) {
                   if (
                     !liveAfterLinks.supportsMultipleProviderThreads ||
                     (liveAfterLinks.busyTurns.size === 0 &&
@@ -4164,9 +4178,11 @@ export const layerWithOptions = (
                     yield* releaseEntry({
                       providerSessionId: previousSessionId,
                       reason: "manual_shutdown",
-                      detail: authorSwitched
-                        ? "Turn author changed; recycling warm provider session with rotated MCP and GitHub credentials."
-                        : "GitHub credential updated; recycling warm provider session.",
+                      detail: switchingToPrivate
+                        ? "Moving thread to a private provider session."
+                        : authorSwitched
+                          ? "Turn author changed; recycling warm provider session with rotated MCP and GitHub credentials."
+                          : "GitHub credential updated; recycling warm provider session.",
                       preserveTeamEphemeralTokens: true,
                     }).pipe(logReleaseFailure(previousSessionId));
                   } else {
@@ -4227,8 +4243,6 @@ export const layerWithOptions = (
               // sandbox mounts strictly one thread's worktree), or by canonical base + principal
               // (member or team_automation) so author switches never collide with another principal.
               // Per-member Codex and Antigravity seat sessions ALWAYS isolate by principal so two members never share a profile process.
-              const isolateThread =
-                teamBwrapSandbox || processSandbox.enabled || input.isolateThread === true;
               let effectiveProviderSessionId = isolateThread
                 ? sandboxThreadScopedSessionId(principalSessionId ?? baseSessionId, input.threadId)
                 : principalSessionId !== undefined &&

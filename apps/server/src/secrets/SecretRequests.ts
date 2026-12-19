@@ -8,6 +8,7 @@ import {
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
+  type RunId,
   type SecretReference,
   type SecretRequestAnswerInput,
   type ThreadId,
@@ -77,6 +78,11 @@ export class SecretRequests extends Context.Service<
     readonly answer: (
       input: SecretRequestAnswerInput,
       ownsTurn?: (threadId: ThreadId, runId: string) => Effect.Effect<boolean>,
+      onFileTurnClose?: (
+        threadId: ThreadId,
+        runId: RunId,
+        cleanup: Effect.Effect<void>,
+      ) => Effect.Effect<void, SecretRequestError>,
     ) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
@@ -164,6 +170,7 @@ const make = Effect.gen(function* () {
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
     input,
     ownsTurn,
+    onFileTurnClose,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
@@ -220,7 +227,19 @@ const make = Effect.gen(function* () {
               ),
             );
         }),
-      ).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+      ).pipe(
+        // Cancellation can stop the MCP waiter before it observes the saved card.
+        Effect.andThen(
+          item.delivery === "file" && onFileTurnClose
+            ? onFileTurnClose(
+                input.threadId,
+                item.runId,
+                Effect.asVoid(removeAnswered(input.threadId, item)),
+              )
+            : Effect.void,
+        ),
+        Effect.onError(() => removeAnswered(input.threadId, item)),
+      );
     }
     const secretStatus = values === undefined ? "declined" : "saved";
     yield* threadManagement
