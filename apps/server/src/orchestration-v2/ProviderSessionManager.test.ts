@@ -1501,6 +1501,70 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
   }),
 );
 
+it.effect("a late close cannot revoke the replacement's Team channel", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const scopeCloseReached = yield* Deferred.make<void>();
+    const scopeCloseGate = yield* Deferred.make<void>();
+    let channelOpen = false;
+    const teamServiceLayer = Layer.mock(TeamService.TeamService)({
+      isTeamConfigured: () => Effect.succeed(true),
+    });
+    const teamGitHubBrokerLayer = Layer.mock(TeamGitHubBroker.TeamGitHubBroker)({
+      getCredentialGeneration: () => Effect.succeed(0),
+      getSessionCredentialGeneration: () => Effect.succeed(0),
+      prepareSessionEnvironment: () =>
+        Effect.sync(() => {
+          channelOpen = true;
+          return { T3_TEAM_GH_SANITIZE: "1" };
+        }),
+      revokeSessionChannel: () =>
+        Effect.sync(() => {
+          channelOpen = false;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("team-reopen");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const open = manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+        actingMemberId: TeamMemberId.make("alice"),
+      });
+      yield* open;
+      const closing = yield* manager.close(providerSessionId).pipe(Effect.forkScoped);
+      yield* Deferred.await(scopeCloseReached);
+      yield* open.pipe(Effect.ensuring(Deferred.succeed(scopeCloseGate, undefined)));
+      yield* Fiber.join(closing);
+      assert.isTrue(channelOpen);
+      yield* manager.close(providerSessionId);
+      assert.isFalse(channelOpen);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          teamServiceLayer,
+          teamGitHubBrokerLayer,
+          hangSessionScopeClose: true,
+          scopeCloseReached,
+          scopeCloseGate,
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 cleans up an open interrupted mid-handshake", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

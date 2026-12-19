@@ -451,6 +451,7 @@ interface LiveSessionEntry {
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
   readonly openGeneration: number;
+  readonly revokeTeamCredentials: Effect.Effect<void>;
   readonly requestIdleRelease: Deferred.Deferred<void> | undefined;
   readonly superseded: Deferred.Deferred<void> | undefined;
   readonly busyTurns: ReadonlySet<string>;
@@ -885,6 +886,23 @@ export const layerWithOptions = (
       const nextSubscriberId = yield* Ref.make(0);
       const sessionOpen = yield* KeyedLock.make<ProviderSessionId>();
       const openGenerations = yield* Ref.make(0);
+      // A replacement may open under the same ID while the previous process is still draining.
+      // Both paths await the same one-shot revocation before the ID can own new credentials.
+      const credentialCleanup = new Map<string, Effect.Effect<void>>();
+      const makeCredentialCleanup = (id: ProviderSessionId, instanceId: ProviderInstanceId) =>
+        Effect.cached(
+          Effect.gen(function* () {
+            if (Option.isSome(teamGitHubBrokerOption)) {
+              yield* teamGitHubBrokerOption.value.revokeSessionChannel(id).pipe(Effect.ignore);
+            }
+            if (Option.isSome(teamProviderManagerOption) && isTeamProviderInstanceId(instanceId)) {
+              yield* teamProviderManagerOption.value
+                .revokeInternalProxySessionToken(id)
+                .pipe(Effect.ignore);
+            }
+            credentialCleanup.delete(sessionKey(id));
+          }),
+        ).pipe(Effect.map((cleanup) => Effect.uninterruptible(cleanup)));
       /** Kept until the latest open records its release, so an older release still sees it was replaced. */
       const latestOpenGeneration = new Map<string, number>();
       const threadAttachment = yield* KeyedLock.make<string>();
@@ -2156,28 +2174,7 @@ export const layerWithOptions = (
                           : clearMcpSession(threadId, mcpCredentialId);
                       },
                       { discard: true },
-                    ).pipe(
-                      Effect.andThen(() =>
-                        Option.isSome(teamGitHubBrokerOption)
-                          ? teamGitHubBrokerOption.value
-                              .revokeSessionChannel(entry.runtime.providerSessionId)
-                              .pipe(Effect.ignore)
-                          : Effect.void,
-                      ),
-                      Effect.andThen(() => {
-                        const instanceId = entry.runtime.providerSession.providerInstanceId;
-                        if (
-                          Option.isNone(teamProviderManagerOption) ||
-                          !isTeamProviderInstanceId(instanceId)
-                        ) {
-                          return Effect.void;
-                        }
-                        const revokeSessionToken = teamProviderManagerOption.value
-                          .revokeInternalProxySessionToken(entry.runtime.providerSessionId)
-                          .pipe(Effect.ignore);
-                        return revokeSessionToken;
-                      }),
-                    ),
+                    ).pipe(Effect.andThen(entry.revokeTeamCredentials)),
                   ),
                 ),
             }),
@@ -4650,6 +4647,8 @@ export const layerWithOptions = (
                   false) ||
                 (antigravitySeatSessionEnv?.GEMINI_HOME?.includes("team-automation-profiles") ??
                   false);
+              const previousCleanup = credentialCleanup.get(key);
+              if (previousCleanup) yield* previousCleanup;
               const teamProxySessionEnv =
                 input.runnerProviderProxyToken !== undefined
                   ? TeamProviderManager.teamProxySessionEnvironment(input.runnerProviderProxyToken)
@@ -4869,6 +4868,10 @@ export const layerWithOptions = (
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
+                revokeTeamCredentials: yield* makeCredentialCleanup(
+                  effectiveProviderSessionId,
+                  runtime.providerSession.providerInstanceId,
+                ),
                 requestIdleRelease,
                 superseded,
                 busyTurns: new Set(),
@@ -4882,6 +4885,7 @@ export const layerWithOptions = (
                 const updated = new Map(current);
                 updated.set(key, entry);
                 latestOpenGeneration.set(key, entry.openGeneration);
+                credentialCleanup.set(key, entry.revokeTeamCredentials);
                 return updated;
               });
               yield* Ref.update(activeSessionIdByThread, (current) =>
