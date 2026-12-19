@@ -175,6 +175,7 @@ describe("accepted server update recovery", () => {
     { loss: "track_mismatch", method: "desktop-managed", unary: true, resumes: false },
     { loss: "no_progress", resumes: false },
     { loss: "shared_cache", resumes: false },
+    { loss: "shared_cache", method: "respawn", resumes: false },
     { loss: "cancel", resumes: false },
     { loss: "socket", method: "respawn", resumes: true },
     { loss: "socket", method: "desktop-managed", resumes: false },

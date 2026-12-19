@@ -37,12 +37,8 @@ export function orchestrationProtocolCompatibilityError(
 
 export function canSelfUpdate(descriptor: ExecutionEnvironmentDescriptor): boolean {
   const { serverSelfUpdate, desktopAppUpdate } = descriptor.capabilities;
-  return (
-    serverSelfUpdate !== undefined &&
-    (serverSelfUpdate !== "boot-service" ||
-      descriptor.capabilities.teamRuntimeIsolation === true) &&
-    (serverSelfUpdate !== "desktop-managed" || desktopAppUpdate === true)
-  );
+  if (serverSelfUpdate === "desktop-managed") return desktopAppUpdate === true;
+  return serverSelfUpdate !== undefined && descriptor.capabilities.teamRuntimeIsolation === true;
 }
 
 export function appendOrchestrationProtocol(socketUrl: string): string {

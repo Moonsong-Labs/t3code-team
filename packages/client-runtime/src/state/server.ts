@@ -1471,12 +1471,16 @@ export function createServerEnvironmentAtoms<R, E>(
                   "Could not confirm that this server supports remote updates. Reconnect and try again.",
               });
             }
+            const capabilities = currentConfig.environment.capabilities;
+            if (
+              capabilities.serverSelfUpdate !== "desktop-managed" &&
+              capabilities.teamRuntimeIsolation !== true
+            ) {
+              return yield* sharedRuntimeUpdateError();
+            }
             // Only launcher updates carry an updateId. Read before the request so a ready from
             // after it can never pose as the accepting process.
-            if (currentConfig.environment.capabilities.serverSelfUpdate === "boot-service") {
-              if (currentConfig.environment.capabilities.teamRuntimeIsolation !== true) {
-                return yield* sharedRuntimeUpdateError();
-              }
+            if (capabilities.serverSelfUpdate === "boot-service") {
               accepting = yield* environmentRegistry
                 .followStream(
                   target.environmentId,

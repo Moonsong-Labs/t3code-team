@@ -390,14 +390,19 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
 
   it.effect("repairs an existing same-version legacy service without changing its home", () =>
     Effect.gen(function* () {
-      const { service, fs, statePath, runtime } = yield* makeHarness();
+      const { service, fs, statePath, runtime, makeService } = yield* makeHarness();
       const plan = yield* service.install();
       const unit = yield* fs.readFileString(plan.unitPath);
       const state = yield* fs.readFileString(statePath);
-      yield* fs.writeFileString(
-        plan.unitPath,
-        unit.replace("runtime/team-versions/", "runtime/versions/"),
-      );
+      const legacy = unit.replace("runtime/team-versions/", "runtime/versions/");
+      yield* fs.writeFileString(plan.unitPath, legacy);
+      const newer = yield* makeService(undefined, "1.2.4");
+      expect(yield* newer.install({ start: false }).pipe(Effect.flip)).toMatchObject({
+        problem: "shared-runtime",
+      });
+      expect(yield* newer.restart.pipe(Effect.flip)).toMatchObject({ problem: "shared-runtime" });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect(yield* fs.readFileString(plan.unitPath)).toBe(legacy);
       expect(yield* service.status).toMatchObject({ current: false, problems: ["shared-runtime"] });
       yield* service.install();
       expect(BootService.bootServiceProgramOf(yield* fs.readFileString(plan.unitPath))).toBe(

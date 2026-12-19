@@ -59,6 +59,11 @@ describe("orchestration protocol compatibility", () => {
         teamRuntimeIsolation: true,
       }),
     ).toMatchObject({ serverUpdateRequired: true });
+    for (const serverSelfUpdate of ["boot-service", "respawn"] as const) {
+      expect(withCapabilities({ repositoryIdentity: true, serverSelfUpdate })).not.toHaveProperty(
+        "serverUpdateRequired",
+      );
+    }
     expect(withCapabilities({ repositoryIdentity: true })).not.toHaveProperty(
       "serverUpdateRequired",
     );

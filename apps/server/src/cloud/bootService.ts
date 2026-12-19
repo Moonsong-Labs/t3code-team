@@ -1460,6 +1460,11 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         unitPath,
         Effect.gen(function* () {
           const currentlyInstalled = yield* fs.exists(unitPath);
+          const existingUnit = currentlyInstalled ? yield* readUnit() : "";
+          // Until restart the legacy launcher resolves any new selection in the upstream cache.
+          if (!start && isSharedRuntimeExecutable(serviceUnitProgramOf(existingUnit))) {
+            return yield* new BootServicePrerequisiteError({ problem: "shared-runtime" });
+          }
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
             const installedVersion = serviceStateActiveVersion(previousStateText.value);
@@ -1498,7 +1503,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
           // Files can match the new version even when activation fails; keep that install retryable.
           yield* fs.writeFileString(restartPendingPath, `${input.cliVersion}\n`, { mode: 0o600 });
-          const plan = planForUnit(currentlyInstalled ? yield* readUnit() : "");
+          const plan = planForUnit(existingUnit);
           yield* writeDurably(
             statePath,
             // oxlint-disable-next-line effecttsgo/global-json-in-effect -- fixed launcher-owned document.
@@ -1568,6 +1573,9 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const installedBaseDir = bootServiceBaseDirOf(unit.value);
     if (installedBaseDir === undefined || !(yield* isThisHome(installedBaseDir))) {
       return "skipped" as const;
+    }
+    if (isSharedRuntimeExecutable(serviceUnitProgramOf(unit.value))) {
+      return yield* new BootServicePrerequisiteError({ problem: "shared-runtime" });
     }
     // Writes no state, and the launcher lets an update transition in flight
     // finish before the queued stop tears it down.

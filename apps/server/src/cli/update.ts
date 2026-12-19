@@ -569,6 +569,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ? ""
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
   );
+  const sharedRuntime = serviceInstalled && status.problems?.includes("shared-runtime") === true;
   let restartService = false;
   if (serviceInstalled && !serviceCurrent) {
     yield* Console.log(
@@ -583,7 +584,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           initial: true,
         }),
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
-    } else {
+    } else if (!sharedRuntime) {
       yield* Console.log(
         "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
       );
@@ -685,7 +686,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.
   let servicePlan: BootService.BootServicePlan | undefined;
-  if (serviceInstalled && !serviceCurrent) {
+  if (serviceInstalled && !serviceCurrent && (restartService || !sharedRuntime)) {
     yield* Console.log(
       restartService
         ? "Restarting the background service..."
@@ -741,6 +742,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     yield* Console.log(`  Background service restarted on ${targetVersion}`);
   } else if (serviceInstalled && serviceCurrent) {
     yield* Console.log(`  Background service already on ${targetVersion}`);
+  } else if (sharedRuntime) {
+    const command = `${platform === "win32" ? "& " : ""}${hostShellWord(platform, runtime.entryPath)} service install --base-dir ${hostShellWord(platform, input.baseDir)}`;
+    yield* Console.log(
+      `  The service still uses the shared runtime cache and was left unchanged. To migrate and restart it, run \`${command}\`.`,
+    );
   } else if (serviceInstalled) {
     // A pending restart means the service already points at serviceVersion but runs an older one.
     const running =
