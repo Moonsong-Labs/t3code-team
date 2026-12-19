@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
+import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { environmentCatalog } from "~/connection/catalog";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useState } from "react";
@@ -184,7 +185,9 @@ function TeamUsageModeGateContent({
                 target._tag === "RelayConnectionTarget" ||
                 (Option.isSome(profile) &&
                   (profile.value._tag === "SshConnectionProfile" ||
-                    (!profile.value.learned && !profile.value.authorization))),
+                    (!isDesktopLocalConnectionTarget(target) &&
+                      !profile.value.learned &&
+                      !profile.value.authorization))),
             ),
           )
         : undefined);

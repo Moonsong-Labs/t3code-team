@@ -1,5 +1,7 @@
 import { UpstreamMigrationSettings } from "./UpstreamSetup";
 import {
+  BearerConnectionProfile,
+  BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionProfile,
   SshConnectionTarget,
@@ -174,6 +176,40 @@ describe("TeamUsageModeGate", () => {
     teamStates = new Map([[env, EMPTY_TEAM_ENVIRONMENT_STATE]]);
     await screen.rerender(fixture());
     await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
+  });
+
+  it("distinguishes a local desktop backend from a legacy saved URL", async () => {
+    using _settings = resetSettings();
+    settings = {
+      ...settings,
+      personalWorkspaceEnabled: false,
+      usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+    };
+    const environmentId = EnvironmentId.make("secondary");
+    const backend = (connectionId: string) => {
+      const route = { environmentId, label: "Secondary", connectionId };
+      return {
+        ...route,
+        entry: {
+          enabled: true,
+          target: new BearerConnectionTarget(route),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              ...route,
+              httpBaseUrl: "http://127.0.0.1:1234/",
+              wsBaseUrl: "ws://127.0.0.1:1234/",
+            }),
+          ),
+        },
+        connection: { phase: "error" as const, error: "Transport error" },
+      };
+    };
+    environments = [backend("local:secondary")];
+    await using screen = await render(fixture());
+    await expect.element(page.getByTestId("team-company-gate")).toBeVisible();
+    environments = [backend("bearer:secondary")];
+    await screen.rerender(fixture());
+    await expect.element(page.getByTestId("team-connection-gate")).toBeVisible();
   });
 
   it("only falls back to a saved relay for a configured company-only workspace", async () => {

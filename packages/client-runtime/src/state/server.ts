@@ -592,6 +592,31 @@ const sharedRuntimeUpdateError = () =>
       "Run `t3 service install` once with the new T3 Code Team CLI on the server to isolate its runtime from upstream.",
   });
 
+const unconfirmedUpdateError = () =>
+  new ServerSelfUpdateError({
+    reason: "Could not confirm that this server supports remote updates. Reconnect and try again.",
+  });
+
+// A reconnect can replace the session after the UI selected an update target.
+const updateSession = Effect.fn("ServerUpdate.session")(function* (
+  method: ServerConfig["environment"]["capabilities"]["serverSelfUpdate"],
+  stageOnly = false,
+) {
+  const session = yield* currentSession();
+  const config = yield* session.initialConfig.pipe(Effect.mapError(unconfirmedUpdateError));
+  const capabilities = config.environment.capabilities;
+  if (method === undefined || method !== capabilities.serverSelfUpdate) {
+    return yield* unconfirmedUpdateError();
+  }
+  if (method !== "desktop-managed" && capabilities.teamRuntimeIsolation !== true) {
+    return yield* sharedRuntimeUpdateError();
+  }
+  if (stageOnly && (method !== "boot-service" || capabilities.serverUpdateStaging !== true)) {
+    return yield* unconfirmedUpdateError();
+  }
+  return session;
+});
+
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);
 
 /** Gives a host's track mismatch marked text; older hosts send only the English `reason`. */
@@ -1431,15 +1456,6 @@ export function createServerEnvironmentAtoms<R, E>(
         const desktopReconnected = yield* Deferred.make<void>();
         let accepting: { readonly session: RpcSession; readonly at: string } | undefined;
         let acceptedAt: string | undefined;
-        // The baseline only describes the accepting process if the request rides its session,
-        // so the session read here is the one the request is sent on.
-        const acceptingSession = currentSession().pipe(
-          Effect.tap((session) =>
-            Effect.sync(() => {
-              acceptedAt = accepting?.session === session ? accepting.at : undefined;
-            }),
-          ),
-        );
         yield* Deferred.await(desktopCommitStarting).pipe(
           Effect.andThen(
             environmentRegistry.stateChanges(target.environmentId).pipe(
@@ -1466,10 +1482,7 @@ export function createServerEnvironmentAtoms<R, E>(
               targetVersion,
             });
             if (currentConfig?.environment.capabilities.serverSelfUpdate === undefined) {
-              return yield* new ServerSelfUpdateError({
-                reason:
-                  "Could not confirm that this server supports remote updates. Reconnect and try again.",
-              });
+              return yield* unconfirmedUpdateError();
             }
             const capabilities = currentConfig.environment.capabilities;
             if (
@@ -1501,6 +1514,15 @@ export function createServerEnvironmentAtoms<R, E>(
                 );
             }
 
+            // The baseline only describes the accepting process if the request rides its session,
+            // so the session read here is the one the request is sent on.
+            const acceptingSession = updateSession(capabilities.serverSelfUpdate).pipe(
+              Effect.tap((session) =>
+                Effect.sync(() => {
+                  acceptedAt = accepting?.session === session ? accepting.at : undefined;
+                }),
+              ),
+            );
             const supportsProgress =
               currentConfig?.environment.capabilities.serverSelfUpdateProgress === true;
             let updateResult: ServerSelfUpdateResult;
@@ -2437,7 +2459,11 @@ export function createServerEnvironmentAtoms<R, E>(
         ) {
           return Effect.fail(sharedRuntimeUpdateError());
         }
-        return requestGuarded(WS_METHODS.serverUpdateServer, { ...input, stageOnly: true });
+        return updateSession(capabilities.serverSelfUpdate, true).pipe(
+          Effect.flatMap((session) =>
+            requestInSession(session, WS_METHODS.serverUpdateServer, { ...input, stageOnly: true }),
+          ),
+        );
       },
     }),
     upsertKeybinding: createEnvironmentRpcCommand(runtime, {

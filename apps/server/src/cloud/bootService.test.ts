@@ -23,6 +23,7 @@ import { pinnedRuntimePaths } from "./pinnedRuntime.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
   decodeServiceUnit,
+  encodeServiceTask,
   disabledServiceTask,
   parseServiceState,
   serviceTaskIsDisabled,
@@ -385,6 +386,48 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
           ),
         ).toBe(false);
         expect(yield* fs.readFileString(before.logPath)).toContain("[linger-disabled]");
+      }),
+  );
+
+  it.effect.each(["linux", "win32"] as const)(
+    "leaves the old selection untouched if the Team launcher fails to register on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const { service, fs, baseDir, statePath, makeService, commands, control } =
+          yield* makeHarness(platform);
+        const path = yield* Path.Path;
+        const plan = yield* service.install();
+        const state = yield* fs.readFileString(statePath);
+        const legacy = decodeServiceUnit(yield* fs.readFile(plan.unitPath)).replaceAll(
+          "team-versions",
+          "versions",
+        );
+        if (platform === "win32") {
+          yield* fs.writeFile(plan.unitPath, encodeServiceTask(legacy));
+          control.task = { xml: legacy, enabled: true };
+          control.failCommand = `${SCHTASKS} /Create /XML ${plan.unitPath} /TN t3code-PC-theo /F`;
+        } else {
+          yield* fs.writeFileString(plan.unitPath, legacy);
+          control.failCommand = "systemctl --user daemon-reload";
+        }
+        const upstream = path.join(baseDir, "runtime", "versions", "1.2.4");
+        yield* fs.makeDirectory(upstream, { recursive: true });
+        yield* fs.writeFileString(path.join(upstream, ".install-complete"), "1.2.4");
+        yield* fs.writeFileString(
+          path.join(upstream, platform === "win32" ? "t3.exe" : "t3"),
+          "upstream",
+        );
+        const newer = yield* makeService(undefined, "1.2.4");
+        commands.length = 0;
+        expect((yield* newer.install().pipe(Effect.flip)).message).toContain("t3 service install");
+        expect(yield* fs.readFileString(statePath)).toBe(state);
+        expect(decodeServiceUnit(yield* fs.readFile(plan.unitPath))).toBe(legacy);
+        expect(
+          commands.some((command) => command.includes(" /Run ") || command.includes(" restart ")),
+        ).toBe(false);
+        control.failCommand = undefined;
+        yield* newer.install();
+        expect((yield* newer.status).installedVersion).toBe("1.2.4");
       }),
   );
 
