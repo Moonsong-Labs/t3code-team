@@ -1,10 +1,9 @@
-import { msg, plural, part } from "gt-react";
+import { useMessages, msg, plural, part } from "gt-react";
 import {
   thrownErrorMessage,
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
   type ModelSelection,
@@ -76,6 +75,7 @@ interface MultipleModelSendInput {
  * user has moved on, through a "Restore prompt" toast.
  */
 export function useMultipleModelSend(input: MultipleModelSendInput) {
+  const m = useMessages();
   const {
     environmentId,
     routeThreadKey,
@@ -152,7 +152,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       const context = buildOutgoingMessageContext(
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
-      const title = deriveComposerSendTitle(sendSnapshot);
+      const title = deriveComposerSendTitle(sendSnapshot, m);
       clearComposerDraftContent(composerDraftTarget);
       if (currentRouteThreadKeyRef.current === routeThreadKey) {
         promptRef.current = "";

@@ -6462,6 +6462,26 @@ describe("TeamService", () => {
           },
         });
         expect(provider.hasSecret).toBe(true);
+        expect(JSON.stringify(provider)).not.toContain("secret");
+        for (const upstreamBaseUrl of [
+          "https://other.example",
+          "https://user:pass@llm.example",
+          "https://llm.example?key=public",
+        ]) {
+          const changed = yield* Effect.result(
+            team.upsertProvider({
+              sessionId: aliceSession.sessionId,
+              payload: {
+                providerInstanceId: provider.providerInstanceId,
+                driver: provider.driver,
+                deliveryStrategy: "proxy",
+                upstreamBaseUrl,
+                ...(upstreamBaseUrl.includes("llm.example") ? { apiKey: "replacement" } : {}),
+              },
+            }),
+          );
+          expect(changed._tag).toBe("Failure");
+        }
 
         // Modo Charlie CAN create pure-Markdown skills & pre-prompts, but executable scripts are rejected!
         const badSkillExit = yield* Effect.exit(
@@ -6947,6 +6967,7 @@ describe("TeamService", () => {
         const mkTask = (id: ScheduledTaskId, title: string): ScheduledTask => ({
           id,
           title,
+          sendMode: "queue",
           prompt: "Prompt",
           enabled: true,
           schedule: { type: "webhook", signature: null },

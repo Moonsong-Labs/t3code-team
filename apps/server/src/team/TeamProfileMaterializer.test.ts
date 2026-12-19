@@ -139,6 +139,7 @@ describe("TeamProfileMaterializer", () => {
           const discovered = yield* discoverAntigravitySkills({
             cwd: workspaceDir,
             userHome: fakeHome,
+            expandsHome: true,
             profileDirectory: paths.profileDir,
           });
           const byName = new Map(discovered.map((s) => [s.name, s]));
@@ -389,6 +390,7 @@ describe("TeamProfileMaterializer", () => {
           const discovered1 = yield* discoverAntigravitySkills({
             cwd: workspaceDir,
             userHome: fakeHome,
+            expandsHome: true,
             profileDirectory: paths.profileDir,
           });
           const byName1 = new Map(discovered1.map((s) => [s.name, s]));
@@ -455,6 +457,7 @@ describe("TeamProfileMaterializer", () => {
           const discovered2 = yield* discoverAntigravitySkills({
             cwd: workspaceDir,
             userHome: fakeHome,
+            expandsHome: true,
             profileDirectory: paths.profileDir,
           });
           const byName2 = new Map(discovered2.map((s) => [s.name, s]));

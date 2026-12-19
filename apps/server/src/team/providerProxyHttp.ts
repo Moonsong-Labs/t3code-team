@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import {
   FetchHttpClient,
   HttpClient,
@@ -40,23 +41,50 @@ const NO_STORE_HEADERS = {
   pragma: "no-cache",
 } as const;
 
-const HOP_BY_HOP_AND_AUTH_HEADERS = new Set([
-  "accept-encoding",
-  "connection",
-  "keep-alive",
-  "proxy-authenticate",
-  "proxy-authorization",
-  "te",
-  "trailers",
-  "transfer-encoding",
-  "upgrade",
-  "host",
-  "content-length",
-  "authorization",
-  "x-api-key",
-  "x-goog-api-key",
-  "cookie",
+// A proxy token permits inference and model discovery only. In particular it must
+// never authorize account, key management, file, or stored conversation APIs.
+const MODEL_HEADERS = new Set([
+  "accept",
+  "content-type",
+  "content-encoding",
+  "anthropic-version",
+  "anthropic-beta",
+  "openai-beta",
+  "x-goog-api-client",
+  "x-client-request-id",
+  "idempotency-key",
 ]);
+
+function isModelRequest(method: string, subpath: string) {
+  const route = subpath.replace(/^\/(?:v1(?:beta\d*|alpha\d*)?\/)?/, "");
+  if (method === "GET") return /^models(?:\/[a-zA-Z0-9._-]+)?\/?$/.test(route);
+  if (method !== "POST") return false;
+  return (
+    /^(?:chat(?:\/completions)?|completions|responses(?:\/(?:compact|input_tokens))?|messages(?:\/count_tokens)?|embeddings)\/?$/.test(
+      route,
+    ) ||
+    /^(?:publishers\/google\/)?models\/[a-zA-Z0-9._-]+:(?:generateContent|streamGenerateContent|countTokens|embedContent|batchEmbedContents)\/?$/.test(
+      route,
+    )
+  );
+}
+
+// Gateways can echo auth failures in a successful SSE response. Retain only a
+// possible key prefix between chunks, so complete events stream without delay.
+function redactProviderKey(secret: string) {
+  return Stream.mapAccum(
+    () => "",
+    (carry, chunk: string) => {
+      const text = (carry + chunk).replaceAll(secret, "[redacted]");
+      let start = text.indexOf(secret[0]!, Math.max(0, text.length - secret.length + 1));
+      while (start >= 0 && !secret.startsWith(text.slice(start))) {
+        start = text.indexOf(secret[0]!, start + 1);
+      }
+      return start < 0 ? ["", [text]] : [text.slice(start), [text.slice(0, start)]];
+    },
+    { onHalt: (carry) => (carry ? [carry] : []) },
+  );
+}
 
 function safeDecodeURIComponent(value: string): string | null {
   try {
@@ -77,7 +105,13 @@ function resolveSafeUpstreamUrl(
   } catch {
     return null;
   }
-  if (base.protocol !== "http:" && base.protocol !== "https:") {
+  if (
+    (base.protocol !== "http:" && base.protocol !== "https:") ||
+    base.username ||
+    base.password ||
+    base.search ||
+    base.hash
+  ) {
     return null;
   }
   if (subpath.includes("\\") || subpath.includes("\0")) {
@@ -482,14 +516,25 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
     return jsonErrorResponse(400, "invalid_input", "Invalid proxy subpath for upstream provider.");
   }
 
+  const method = request.method.toUpperCase();
+  if (!isModelRequest(method, subpath)) {
+    return jsonErrorResponse(403, "forbidden", "Only model requests are permitted.");
+  }
+
   const storedSecret = provider.secretKey
     ? yield* readTeamProviderSecret(secrets, provider.secretKey).pipe(
         Effect.orElseSucceed(() => null),
       )
     : null;
 
-  const method = request.method.toUpperCase();
-  const hasBody = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
+  if (!storedSecret?.apiKey?.trim()) {
+    return jsonErrorResponse(
+      503,
+      "not_configured",
+      "The model provider credential is unavailable.",
+    );
+  }
+  const hasBody = method === "POST";
   const bodyBytes = hasBody
     ? yield* request.arrayBuffer.pipe(
         Effect.map((buf) => new Uint8Array(buf)),
@@ -498,25 +543,21 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
     : undefined;
 
   const injectedHeaderLower = (provider.apiKeyHeader ?? "authorization").trim().toLowerCase();
-  let outbound = HttpClientRequest.make(
-    method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS" | "HEAD",
-  )(targetUrl);
+  let outbound = hasBody ? HttpClientRequest.post(targetUrl) : HttpClientRequest.get(targetUrl);
   for (const [key, value] of Object.entries(request.headers)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (HOP_BY_HOP_AND_AUTH_HEADERS.has(lower) || lower === injectedHeaderLower) continue;
+    if (!MODEL_HEADERS.has(lower) || lower === injectedHeaderLower) continue;
     outbound = HttpClientRequest.setHeader(outbound, key, value);
   }
-  if (storedSecret?.apiKey) {
-    const headerName = provider.apiKeyHeader ?? "authorization";
-    const defaultPrefix = headerName.trim().toLowerCase() === "authorization" ? "Bearer " : "";
-    const headerPrefix = provider.apiKeyPrefix ?? defaultPrefix;
-    outbound = HttpClientRequest.setHeader(
-      outbound,
-      headerName,
-      `${headerPrefix}${storedSecret.apiKey}`,
-    );
-  }
+  const headerName = provider.apiKeyHeader ?? "authorization";
+  const defaultPrefix = headerName.trim().toLowerCase() === "authorization" ? "Bearer " : "";
+  const headerPrefix = provider.apiKeyPrefix ?? defaultPrefix;
+  outbound = HttpClientRequest.setHeader(
+    outbound,
+    headerName,
+    `${headerPrefix}${storedSecret.apiKey}`,
+  );
   if (bodyBytes !== undefined && bodyBytes.byteLength > 0) {
     const contentType = request.headers["content-type"] ?? "application/json";
     outbound = HttpClientRequest.bodyUint8Array(outbound, bodyBytes, contentType);
@@ -563,15 +604,33 @@ const handleProviderProxy = Effect.fn("TeamProviderProxyHttp.proxy")(function* (
     })
     .pipe(Effect.ignore);
 
+  // Upstream errors can echo the rejected API key, including on an invalid login.
+  if (upstream.status < 200 || upstream.status >= 300) {
+    return jsonErrorResponse(
+      upstream.status >= 400 ? upstream.status : 502,
+      "upstream_error",
+      "The team model provider rejected the request.",
+    );
+  }
   const responseHeaders: Record<string, string> = { ...NO_STORE_HEADERS };
   const upstreamContentType = upstream.headers["content-type"];
-  if (typeof upstreamContentType === "string") {
+  if (
+    typeof upstreamContentType === "string" &&
+    !upstreamContentType.includes(storedSecret.apiKey)
+  ) {
     responseHeaders["content-type"] = upstreamContentType;
   }
-  return HttpServerResponse.stream(upstream.stream, {
-    status: upstream.status,
-    headers: responseHeaders,
-  });
+  return HttpServerResponse.stream(
+    upstream.stream.pipe(
+      Stream.decodeText(),
+      redactProviderKey(storedSecret.apiKey),
+      Stream.encodeText,
+    ),
+    {
+      status: upstream.status,
+      headers: responseHeaders,
+    },
+  );
 });
 
 const handleAssetsDelta = Effect.fn("TeamProviderProxyHttp.assetsDelta")(function* () {

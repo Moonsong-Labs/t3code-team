@@ -1,0 +1,36 @@
+import { AuthPreviewOperateScope, EnvironmentHttpApi } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+
+import {
+  annotateEnvironmentRequest,
+  failEnvironmentInternal,
+  failEnvironmentOperationForbidden,
+  requireEnvironmentScope,
+} from "../auth/http.ts";
+import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { canOperateThreadPreview } from "./access.ts";
+import * as ThreadBrowser from "./ThreadBrowser.ts";
+
+export const layer = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "preview",
+  Effect.fnUntraced(function* (handlers) {
+    const threadBrowser = yield* ThreadBrowser.ThreadBrowser;
+    return handlers.handle(
+      "open",
+      Effect.fn("environment.preview.open")(function* (args) {
+        yield* annotateEnvironmentRequest(args.endpoint.name);
+        const session = yield* requireEnvironmentScope(AuthPreviewOperateScope);
+        if (!(yield* canOperateThreadPreview(session.sessionId, args.payload.threadId))) {
+          return yield* failEnvironmentOperationForbidden("team_thread_access_denied");
+        }
+        return yield* threadBrowser.open(args.payload).pipe(
+          Effect.map((target) => ({ target })),
+          traceLocalHandlerWork,
+          Effect.catch((cause) => failEnvironmentInternal("preview_open_failed", cause)),
+        );
+      }),
+    );
+  }),
+);

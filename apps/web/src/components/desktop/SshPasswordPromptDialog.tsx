@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { msg, T, useGT, Var } from "gt-react";
+import { type M, msg, T, useGT, Var } from "gt-react";
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { m } from "../../i18n/messages";
@@ -39,7 +39,7 @@ function formatRemainingSeconds(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function getPromptErrorMessage(error: unknown): string {
+function getPromptErrorMessage(error: unknown, m: M): string {
   const message = thrownErrorMessage(error, m) ?? m(msg("SSH verification prompt failed."));
   return message.includes("expired") || message.includes("no longer pending")
     ? m(msg("This SSH verification prompt expired. Try connecting again."))
@@ -145,7 +145,7 @@ function useSshPrompt<Answer>(
     if (AsyncResult.isSuccess(result) || answer === null) {
       removeSshPrompt(requestId);
     } else {
-      setResponseError(getPromptErrorMessage(Cause.squash(result.cause)));
+      setResponseError(getPromptErrorMessage(Cause.squash(result.cause), m));
     }
     isRespondingRef.current = false;
     setIsResponding(false);

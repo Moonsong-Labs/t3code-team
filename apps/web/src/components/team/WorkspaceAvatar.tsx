@@ -1,8 +1,5 @@
 import { sanitizeWorkspaceImage, type WorkspaceIcon } from "@t3tools/contracts";
-import { createElement } from "react";
-import { lucideIconByName } from "~/lib/lucideIconByName";
-import { cn } from "~/lib/utils";
-import { projectIconColorClassName } from "~/projectIconOptions";
+import { ProjectIconGlyph } from "../ProjectFavicon";
 import { ProjectMonogram } from "../ProjectMonogram";
 
 function initials(name: string) {
@@ -28,19 +25,15 @@ export function WorkspaceAvatar({
 }) {
   const imageDataUrl = icon?.kind === "image" ? icon.dataUrl : null;
   const image = imageDataUrl === null ? null : sanitizeWorkspaceImage(imageDataUrl);
-  const lucide = icon?.kind === "lucide" ? lucideIconByName(icon.name) : null;
   return (
     <span
       aria-hidden="true"
-      className={cn(
-        "flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold",
-        icon?.kind === "lucide" && projectIconColorClassName(icon.color),
-      )}
+      className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold"
     >
       {image ? (
         <img alt="" src={image} className="size-full object-cover" />
-      ) : lucide ? (
-        createElement(lucide, { className: "size-4" })
+      ) : icon?.kind === "lucide" ? (
+        <ProjectIconGlyph icon={icon} className="size-4" />
       ) : icon?.kind === "emoji" ? (
         <span className="text-base">{icon.emoji}</span>
       ) : icon?.kind === "monogram" ? (

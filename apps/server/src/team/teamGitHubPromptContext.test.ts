@@ -59,6 +59,24 @@ describe("formatTeamGitHubCapabilityBlock", () => {
     expect(block).toContain("`ci_rerun`");
   });
 
+  it("only advertises MCP tools for an automation account", () => {
+    const block = formatTeamGitHubCapabilityBlock({
+      automation: true,
+      actorLabel: "team automation",
+      connected: true,
+      host: "github.com",
+      login: "bot",
+      authMethod: "pat",
+      needsReconnect: false,
+      projectRepository: "acme/app",
+      ghCliInstalled: true,
+      hasPullRequestTools: true,
+    });
+    expect(block).toContain("`pull_request_read`");
+    expect(block).not.toContain("pre-authenticated");
+    expect(block).not.toContain("injected automatically");
+  });
+
   it("reports disconnected and reconnect states accurately", () => {
     const reconnect = formatTeamGitHubCapabilityBlock({
       actorLabel: "team member: alice",

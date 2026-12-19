@@ -21,7 +21,7 @@ import {
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useProjects } from "../../state/entities";
 import {
-  useEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
@@ -39,6 +39,7 @@ import { toastManager } from "../ui/toast";
 import { Switch } from "../ui/switch";
 import { resolveDefaultModelSettingsPresentation } from "./ProjectDefaultsSettings.logic";
 import type { ProjectSettingsCategory } from "./ProjectSettingsPanel";
+import { ProjectSourceControlAccountRow } from "./SourceControlAccountSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -73,7 +74,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const allProjects = useProjects();
   const teamStates = useTeamStatesByEnvironment();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const providersByEnvironment = useEnvironmentProviders();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const representative = target
     ? environments.find((environment) => environment.environmentId === target.environmentId)
     : undefined;
@@ -146,6 +147,13 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
   const mixedMergeMethod = useScopedSettingsMixed(["pullRequestMergeMethod"]);
   const modelSource = useScopedSettingSource(["defaultModelSelection"]);
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  // A repository's account is a setting of its environment, so its checkouts there share one row.
+  const accountTargets = targets.flatMap((candidate, index) =>
+    candidate.projectId === null ||
+    targets.findIndex((other) => other.environmentId === candidate.environmentId) !== index
+      ? []
+      : [{ ...candidate, projectId: candidate.projectId }],
+  );
   const unavailable = connectedEnvironments.length === 0;
   const effective = target
     ? resolveProjectSettings(target.settings, null, null, null).settings
@@ -238,6 +246,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
                 models={activeEntry.models}
                 model={selection.model}
                 modelOptions={selection.options ?? []}
+                closeOnClick={false}
                 allowPromptInjectedEffort={false}
                 triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
                 onModelOptionsChange={(options) =>
@@ -476,6 +485,16 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         </>
       ) : (
         <>
+          {isProjectScope
+            ? accountTargets.map((candidate) => (
+                <ProjectSourceControlAccountRow
+                  key={candidate.environmentId}
+                  environmentId={candidate.environmentId}
+                  projectId={candidate.projectId}
+                  environmentLabel={accountTargets.length > 1 ? candidate.label : null}
+                />
+              ))
+            : null}
           <SettingsRow
             serverScoped
             settingKeys={["defaultAutoPull"]}

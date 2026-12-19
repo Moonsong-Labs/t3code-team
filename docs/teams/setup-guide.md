@@ -150,6 +150,8 @@ Professional Teams use SSH access and have no member passwords, password login, 
 
 For Professional Teams, an **`owner` or `admin` configures authorized API credentials on the Team Server**. Teammates never enter those API keys on their laptops. Team projects automatically provision isolated `team:<teamId>:*` profiles and never fall back to personal subscriptions.
 
+Use an upstream base URL without embedded credentials, query parameters, or fragments. Enter the key in **Company API key (write-only)**. Changing the upstream URL, authentication header, or header prefix requires entering the key again. The proxy accepts model discovery, inference, token counting, and embedding requests. Use the provider's own console for account management.
+
 Open **Settings → Teams → Providers & GitHub → Team Providers → + Add Provider**:
 
 | Delivery strategy | When to use                                                                                                                                    | How it works                                                                                                                                 |
@@ -305,6 +307,7 @@ Members can optionally override their **Git author name** and **Git author email
 Team-owned scheduled tasks (`scheduled: <title>`, created by `owner`/`admin`) **never** borrow a human member's GitHub credentials.
 
 - If your team-owned scheduled tasks need GitHub access (e.g. triaging issues or opening automated PRs), configure a dedicated bot/service account fine-grained PAT under **Team Automation GitHub Account** in **Settings → Teams → Providers & GitHub**.
+- Only Team-owned tasks running on the Team server use the bot account. The server handles authorized GitHub API calls, including issues, reviews, CI and pull requests for published branches. Shell commands and remote runners never receive the bot token. Use a member account for authenticated Git fetches and pushes.
 - If you leave it unconfigured, team-owned scheduled tasks still run cleanly with **no GitHub credentials** (ideal for read-only analysis, checks, or reporting).
 - In Split Hub/Runner mode, member-owned scheduled tasks (`<pseudo> (scheduled): <title>`) automatically use the creator's own GitHub connection (auto-refreshed offline via the GitHub App `refresh_token`).
 

@@ -19,6 +19,9 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
 
@@ -321,6 +324,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
             Layer.provideMerge(ServerSettings.layerTest()),
             Layer.provide(ServerSecretStore.layer),
             Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+          ),
+        ),
+      );
+    }),
+  );
+
+  it.effect("stops advertising scheduled steering when a team is configured", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped();
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const environment = yield* ServerEnvironment.ServerEnvironment;
+        expect((yield* environment.getDescriptor).capabilities.scheduledTaskSendMode).toBe(true);
+        yield* sql`INSERT INTO team_workspaces (id, name, default_view_id, created_at, updated_at)
+          VALUES ('test', 'Team', 'default', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`;
+        expect((yield* environment.getDescriptor).capabilities.scheduledTaskSendMode).toBe(false);
+      }).pipe(
+        Effect.provide(
+          layerServerEnvironment(baseDir).pipe(
+            Layer.provideMerge(
+              TeamRepository.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+            ),
           ),
         ),
       );

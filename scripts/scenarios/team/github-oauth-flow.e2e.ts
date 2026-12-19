@@ -278,6 +278,8 @@ test("Milestone 7 Phase 7b: GitHub App OAuth + PKCE, RFC 8628 device flow, autom
   app,
 }) => {
   await using topology = await startTeamTopology({
+    // The probe performs side effects for every ACP prompt, including background suggestions.
+    teamServerSettingsPatch: { promptSuggestionsEnabled: false },
     viteUrl: app.baseUrl ?? "",
     members: [
       { pseudo: "alice", role: "owner" },

@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as SessionSecrets from "./sessionSecretDirectories.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -591,6 +592,7 @@ function assertLexicalPathNotForbidden(input: {
 }): BwrapSandboxPathError | undefined {
   const { candidate, role, ownStateRoots, foreignForbiddenRoots } = input;
   if (
+    SessionSecrets.overlapsSessionDirectories(candidate) ||
     FORBIDDEN_MOUNT_OVERWRITE_ROOTS.has(candidate) ||
     isSameOrAncestor(candidate, SANDBOX_SCRATCH_HOME)
   ) {
@@ -2062,6 +2064,15 @@ export const wrapCommandWithBwrap = Effect.fn("bwrapSandbox.wrapCommand")(functi
         }
       }
     }
+  }
+
+  const endpoint = input.env?.T3_TEAM_GH_BROKER_ENDPOINT;
+  const token = input.env?.T3_TEAM_GH_BROKER_TOKEN;
+  if (endpoint?.startsWith("/") && token?.startsWith("t3ghs_")) {
+    const directory = yield* Effect.promise(() =>
+      SessionSecrets.sessionDirectoryForChannel(endpoint, token),
+    );
+    if (directory !== null) helperPaths.push(directory);
   }
 
   const prefixArgs = buildBwrapPrefixArgs({

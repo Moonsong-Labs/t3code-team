@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { shouldDeferElectronClerkMount } from "./deferredElectronClerk";
+import { shouldDeferElectronClerkMount } from "./shouldDeferElectronClerkMount";
 
 describe("shouldDeferElectronClerkMount", () => {
   it("defers Clerk mount on fresh desktop boot with no persisted Clerk tokens", () => {

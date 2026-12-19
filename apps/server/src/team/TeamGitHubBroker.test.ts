@@ -12,9 +12,11 @@ import {
   AuthSessionId,
   EnvironmentId,
   ProviderSessionId,
+  ProjectId,
+  ScheduledTaskId,
   RunId,
   ProviderInstanceId,
-  type TeamMemberId,
+  TeamMemberId,
   TeamEnvironmentRecordId,
   ThreadId,
   TeamId,
@@ -370,6 +372,80 @@ describe("TeamGitHubBroker", () => {
       ),
     ).toBe(false);
   });
+
+  it.live("isolates broker secret directories by member, session and thread", () =>
+    Effect.gen(function* () {
+      const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+      const platform = yield* HostProcess.Platform;
+      const threadId = ThreadId.make("private-thread");
+      const other = ThreadId.make("other-thread");
+      const alice = TeamMemberId.make("alice");
+      const bob = TeamMemberId.make("bob");
+      const session = ProviderSessionId.make("session");
+      const otherSession = ProviderSessionId.make("other-session");
+      const prepare = (providerSessionId: ProviderSessionId, authorMemberId: TeamMemberId) =>
+        broker.prepareSessionEnvironment({
+          providerSessionId,
+          threadId,
+          authorKind: "member",
+          authorMemberId,
+        });
+      const env = yield* prepare(session, alice);
+      yield* prepare(otherSession, bob);
+      const dir = (yield* broker.sessionSecretDirectory(session, alice, threadId))!;
+      const otherDir = (yield* broker.sessionSecretDirectory(otherSession, bob, threadId))!;
+      expect(dir).toBeTruthy();
+      expect(otherDir).toBeTruthy();
+      expect(dir).not.toBe(otherDir);
+      expect(yield* broker.sessionSecretDirectory(session, bob, threadId)).toBeNull();
+      expect(yield* broker.sessionSecretDirectory(session, alice, other)).toBeNull();
+      yield* broker.attachThreadToSessionChannel({ providerSessionId: session, threadId: other });
+      expect(yield* broker.sessionSecretDirectory(session, alice, threadId)).toBeNull();
+      yield* broker.detachThreadFromSessionChannel({ providerSessionId: session, threadId: other });
+      expect(yield* broker.sessionSecretDirectory(session, alice, threadId)).toBe(dir);
+      if (platform === "linux") {
+        expect((yield* Effect.promise(() => NodeFSP.stat(dir))).mode & 0o777).toBe(0o700);
+        const cwd = yield* Effect.acquireRelease(
+          Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "secret-wt-"))),
+          (p) => Effect.promise(() => NodeFSP.rm(p, { recursive: true, force: true })),
+        );
+        const wrap = (extraRwBinds: string[] = []) =>
+          BwrapSandbox.wrapCommandWithBwrap({
+            bwrapBinaryPath: "bwrap",
+            command: "/bin/sh",
+            args: [],
+            cwd,
+            env,
+            extraRwBinds,
+          });
+        const wrapped = yield* wrap();
+        expect(wrapped.args).toContain(dir);
+        expect(wrapped.args[wrapped.args.indexOf(dir) - 1]).toBe("--ro-bind");
+        expect(wrapped.args).not.toContain(otherDir);
+        expect(wrapped.args).not.toContain(NodePath.dirname(dir));
+        expect((yield* Effect.result(wrap([otherDir])))._tag).toBe("Failure");
+        expect((yield* Effect.result(wrap([NodePath.dirname(dir)])))._tag).toBe("Failure");
+        yield* Effect.promise(async () => {
+          await NodeFSP.rmdir(dir);
+          await NodeFSP.symlink(otherDir, dir);
+        });
+        expect(yield* broker.sessionSecretDirectory(session, alice, threadId)).toBeNull();
+        expect((yield* wrap()).args).not.toContain(otherDir);
+        yield* Effect.promise(() => NodeFSP.unlink(dir));
+      }
+      yield* prepare(otherSession, alice);
+      expect(yield* broker.sessionSecretDirectory(otherSession, bob, threadId)).toBeNull();
+      const replacement = (yield* broker.sessionSecretDirectory(otherSession, alice, threadId))!;
+      expect(replacement).not.toBe(otherDir);
+      expect(yield* Effect.promise(() => NodeFSP.stat(otherDir).catch(() => null))).toBeNull();
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(NodePath.join(replacement, "turn"), "test", { mode: 0o600 }),
+      );
+      yield* broker.revokeSessionChannel(otherSession);
+      expect(yield* broker.sessionSecretDirectory(otherSession, alice, threadId)).toBeNull();
+      expect(yield* Effect.promise(() => NodeFSP.stat(replacement).catch(() => null))).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(TeamGitHubBroker.layer)),
+  );
 
   it.live(
     "fails closed for a persisted local team project before any broker session exists",
@@ -1191,7 +1267,7 @@ describe("TeamGitHubBroker", () => {
         );
         expect(bobSetAuto._tag).toBe("Failure");
 
-        // Owner configures team automation GitHub account -> automation turn gets PAT_BOT
+        // The automation account is available only inside the server for this turn.
         yield* teamService.setAutomationGitHub({
           sessionId: ownerSession.sessionId,
           payload: { token: "PAT_BOT", apiBaseUrl: fakeGitHub.baseUrl },
@@ -1203,18 +1279,78 @@ describe("TeamGitHubBroker", () => {
           authorKind: "team_automation",
           authorMemberId: null,
         });
-        expect((yield* runHelper("gh", ["auth", "token"], autoEnv)).stdout.trim()).toBe("PAT_BOT");
-
+        const automation = {
+          threadId,
+          authorKind: "team_automation" as const,
+          authorMemberId: null,
+        };
+        const configuredEnv = applyProviderSessionEnvironmentOverride(
+          process.env,
+          yield* broker.prepareSessionEnvironment({
+            ...automation,
+            providerSessionId: autoSessionId,
+          }),
+        );
+        for (const command of [
+          runHelper("gh", ["auth", "token"], configuredEnv),
+          runHelper(
+            configuredEnv.GIT_ASKPASS!,
+            [`Password for '${fakeGitHub.baseUrl}':`],
+            configuredEnv,
+          ),
+        ]) {
+          const denied = yield* command;
+          expect(denied.status).not.toBe(0);
+          expect(denied.stdout).toBe("");
+          expect(denied.stderr).not.toContain("PAT_BOT");
+        }
         expect(
-          (yield* broker.resolveMcpCredential({
-            threadId,
+          yield* broker.resolveMcpCredential({
             authorKind: "team_automation",
             authorMemberId: null,
-          }))?.token,
-        ).toBe("PAT_BOT");
+          }),
+        ).toBeNull();
+        expect(yield* Effect.scoped(broker.prepareMcpGitEnvironment(automation))).toEqual({
+          GIT_ASKPASS: "false",
+        });
+        expect((yield* teamService.getState(bobSessionId)).automationGitHubIdentity).toBeNull();
+        expect(
+          (yield* Effect.result(teamService.clearAutomationGitHub({ sessionId: bobSessionId })))
+            ._tag,
+        ).toBe("Failure");
+
+        const readAsBot = pinTeamGitHubTool(
+          "pull_request_read",
+          GitHubRequestPolicy.PinnedGitHubCredential.pipe(
+            Effect.map((pin) => pin && Redacted.value(pin.token)),
+          ),
+        ).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...aliceMcpScope,
+            thread: {
+              threadId,
+              providerSessionId: autoSessionId,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              teamAutomation: {
+                teamId: init.team.id,
+                projectId: ProjectId.make("project"),
+                viewId: init.team.defaultViewId,
+                environmentId: aliceMcpScope.environmentId,
+                taskId: ScheduledTaskId.make("scheduled"),
+                mcpAccessLevel: "elevated",
+              },
+            },
+          }),
+        );
+        expect(yield* readAsBot).toBe("PAT_BOT");
+        expect(
+          (yield* Effect.result(callPinned("pull_request_read", aliceId, aliceSessionId)))._tag,
+        ).toBe("Failure");
 
         // Clearing automation account immediately revokes active automation turn lease
         yield* teamService.clearAutomationGitHub({ sessionId: ownerSession.sessionId });
+        expect(yield* broker.resolveMcpCredential(automation)).toBeNull();
+        expect((yield* Effect.result(readAsBot))._tag).toBe("Failure");
         expect((yield* runHelper("gh", ["auth", "token"], autoEnv)).status).not.toBe(0);
 
         // Member suspension immediately revokes active turn lease
@@ -1281,6 +1417,26 @@ describe("TeamGitHubBroker", () => {
           updatedAt: "2026-11-26T12:00:00.000Z",
         });
         const threadId = ThreadId.make("thread-remote-1");
+        yield* teamService.setAutomationGitHub({
+          sessionId: ownerSession.sessionId,
+          payload: { token: "PAT_BOT", apiBaseUrl: fakeGitHub.baseUrl },
+        });
+        expect(
+          yield* broker.issueRemoteTurnLease({
+            teamId: init.team.id,
+            environmentId: envId,
+            threadId,
+            turnId: "turn-automation",
+            authorKind: "team_automation",
+            authorMemberId: null,
+          }),
+        ).toEqual({
+          hasCredential: false,
+          leaseId: null,
+          leaseToken: null,
+          expiresAt: null,
+          identity: null,
+        });
         const issued = yield* broker.issueRemoteTurnLease({
           teamId: init.team.id,
           environmentId: envId,
@@ -2205,17 +2361,29 @@ describe("TeamGitHubBroker", () => {
               ownStateDir: bwrapStateDir,
             });
             if (bwrapCheck.status === 0) {
-              const bwrapRun = yield* runHelper(
-                wrapped.command,
-                [...wrapped.args],
-                wrapped.hostEnv ?? bwrapEnv,
+              const runInSandbox = () =>
+                runHelper(wrapped.command, [...wrapped.args], wrapped.hostEnv ?? bwrapEnv);
+              const inactive = yield* runInSandbox();
+              expect(inactive.status).toBe(0);
+              expect(inactive.stdout).toMatch(/^ASK_OUT=$/m);
+              yield* broker.activateLocalTurnLease({
+                threadId: threadB,
+                turnId: "turn-ghe-sandbox",
+                providerSessionId: ProviderSessionId.make("ps-ghe-ssh"),
+                authorKind: "member",
+                authorMemberId: init.owner.id,
+              });
+              const bwrapRun = yield* runInSandbox().pipe(
+                Effect.ensuring(
+                  broker.revokeTurnLease({ threadId: threadB, turnId: "turn-ghe-sandbox" }),
+                ),
               );
               expect(bwrapRun.status).toBe(0);
               expect(bwrapRun.stdout).toContain(
                 `GIT_BIN=${NodePath.join(brokerDir, "bin", "git")}`,
               );
               expect(bwrapRun.stdout).toContain(`GH_BIN=${NodePath.join(brokerDir, "bin", "gh")}`);
-              expect(bwrapRun.stdout).toContain("ASK_OUT=PAT_BOB");
+              expect(bwrapRun.stdout).toContain("ASK_OUT=PAT_GHE_CORP");
               expect(bwrapRun.stdout).toContain("GH_CFG_RO");
               expect(bwrapRun.stdout).toContain("GH_RUNS_WRITABLE");
               // Private tmpfs gh-runs must NEVER leak onto the host directory!
