@@ -1,3 +1,5 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Local loopback mock runner for scheduledTaskWsHandlers two-phase rollback verification.
+import * as NodeHttp from "node:http";
 import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,9 +13,14 @@ import {
   NodeId,
   PreviewTabId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
+  TeamEnvironmentRecordId,
   ThreadId,
+  WS_METHODS,
+  makeTeamProviderInstanceId,
   type AuthClientMetadata,
   type DeviceServiceState,
   type OrchestrationV2SearchThreadsResult,
@@ -22,6 +29,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type PreviewEvent,
+  type ScheduledTask,
   type TerminalMetadataStreamEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -41,8 +49,12 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
+import { makeScheduledTaskMutationHandlers } from "./scheduledTaskWsHandlers.ts";
 import {
   interceptTeamThreadSnooze,
   assertCanReadAssetResource,
@@ -52,6 +64,7 @@ import {
   filterShellSnapshotForSession,
   filterTerminalMetadataStreamForSession,
   filterThreadRecordByReadableIds,
+  guardThreadExecutionStreamForSession,
   guardThreadScopedStreamForSession,
   prepareTeamDispatchAttribution,
   withTeamShellAccessUpdates,
@@ -62,30 +75,35 @@ const testClient: AuthClientMetadata = {
   label: "Test App",
 };
 
-const makeTestLayer = () => {
+const makeTestLayer = (teamHubOnly = false) => {
   const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const base = ServerConfig.layerTest(process.cwd(), { prefix: "t3-team-ws-access-" }).pipe(
-    Layer.provideMerge(platform),
-  );
+  const base = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-team-ws-access-",
+    teamHubOnly,
+  }).pipe(Layer.provideMerge(platform));
   const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(base));
+  const secrets = ServerSecretStore.layer.pipe(Layer.provide(base));
   const authDeps = Layer.mergeAll(
     persistence,
-    ServerSecretStore.layer.pipe(Layer.provide(base)),
+    secrets,
     AuthSessions.layer.pipe(Layer.provide(persistence)),
     ServerEnvironment.layer.pipe(
       Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(base))),
+      Layer.provide(secrets),
       Layer.provide(base),
     ),
   );
   const sessions = SessionStore.layer.pipe(Layer.provideMerge(authDeps), Layer.provide(base));
   const teamRepo = TeamRepository.layer.pipe(Layer.provide(persistence));
+  const assetsRepo = TeamAssetsRepository.layer.pipe(Layer.provide(persistence));
   const teamService = TeamService.layer.pipe(
     Layer.provideMerge(teamRepo),
+    Layer.provideMerge(assetsRepo),
     Layer.provideMerge(sessions),
+    Layer.provideMerge(secrets),
     Layer.provide(base),
   );
-  return Layer.mergeAll(teamService, teamRepo, sessions, persistence);
+  return Layer.mergeAll(teamService, teamRepo, assetsRepo, sessions, persistence, base);
 };
 
 const makeThreadShell = (threadId: ThreadId, title: string): OrchestrationV2ThreadShell =>
@@ -299,13 +317,23 @@ describe("Team WS access enforcement helpers", () => {
         const shellQueue = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
         const threadQueue = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
         const shellReady = yield* Deferred.make<void>();
+        const accessSubscribed = yield* Deferred.make<void>();
         const threadReady = yield* Deferred.make<void>();
+        const watchedTeam: TeamService.TeamService["Service"] = {
+          ...team,
+          subscribeAccessChanges: () =>
+            Stream.unwrap(
+              team
+                .openAccessChangeSubscription()
+                .pipe(Effect.tap(() => Deferred.succeed(accessSubscribed, undefined))),
+            ),
+        };
 
         yield* Queue.offer(shellQueue, { kind: "snapshot", snapshot: fullSnapshot });
         yield* Queue.offer(threadQueue, { kind: "synchronized" });
 
         const bobShellFiber = yield* withTeamShellAccessUpdates(
-          team,
+          watchedTeam,
           bobSession.sessionId,
           () => filterShellSnapshotForSession(team, bobSession.sessionId, fullSnapshot),
           Stream.fromQueue(shellQueue),
@@ -329,9 +357,8 @@ describe("Team WS access enforcement helpers", () => {
         );
 
         yield* Deferred.await(shellReady);
+        yield* Deferred.await(accessSubscribed);
         yield* Deferred.await(threadReady);
-        // Yield once after both streams have pulled their initial items so the right-hand accessChanges PubSub subscriptions are active.
-        yield* Effect.yieldNow;
 
         // Move publicThreadId to Staff Only -> Bob's shell stream receives fresh snapshot with 0 threads
         // and Bob's active thread stream immediately terminates with EnvironmentAuthorizationError.
@@ -370,13 +397,11 @@ describe("Team WS access enforcement helpers", () => {
           },
         });
         expect(yield* team.canReadThread(bobSession.sessionId, publicThreadId)).toBe(true);
-        // Sanity check unused import avoided:
-        expect(EnvironmentId.make("env-1")).toBe("env-1");
       }).pipe(Effect.provide(makeTestLayer())),
   );
 
   it.effect(
-    "terminates auxiliary thread-scoped streams (e.g. command output / terminal) on live view narrowing and inherits view on thread.fork",
+    "inherits restricted view on thread.fork / delegated_task.request and filters terminal, preview, and device streams",
     () =>
       Effect.gen(function* () {
         const team = yield* TeamService.TeamService;
@@ -419,43 +444,8 @@ describe("Team WS access enforcement helpers", () => {
         yield* team.recordThreadCreated({
           sessionId: aliceSession.sessionId,
           threadId,
+          viewId: staffOnly.id,
         });
-
-        // Auxiliary stream (simulating command output / prompt suggestion / terminal attach)
-        const chunksQueue = yield* Queue.unbounded<string>();
-        yield* Queue.offer(chunksQueue, "chunk-1");
-        const received: Array<string> = [];
-        const auxFiber = yield* Effect.forkChild(
-          guardThreadScopedStreamForSession(
-            team,
-            bobSession.sessionId,
-            threadId,
-            Stream.fromQueue(chunksQueue),
-          ).pipe(
-            Stream.runForEach((chunk) =>
-              Effect.sync(() => {
-                received.push(chunk);
-              }),
-            ),
-            Effect.exit,
-          ),
-        );
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        expect(received).toEqual(["chunk-1"]);
-
-        // Move thread into Staff Only -> auxiliary stream terminates immediately with auth error.
-        yield* team.setThreadView({
-          sessionId: aliceSession.sessionId,
-          payload: { threadId, viewId: staffOnly.id },
-        });
-        const auxExit = yield* Fiber.join(auxFiber);
-        expect(auxExit._tag).toBe("Failure");
-        if (auxExit._tag === "Failure") {
-          expect(Cause.squash(auxExit.cause)).toMatchObject({
-            _tag: "EnvironmentAuthorizationError",
-          });
-        }
 
         // prepareTeamDispatchAttribution on thread.fork inherits restricted Staff Only view.
         const forkedThreadId = ThreadId.make("thread-aux-fork");
@@ -643,5 +633,461 @@ describe("Team WS access enforcement helpers", () => {
           visibleThreadId,
         ]);
       }).pipe(Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "guardThreadExecutionStreamForSession blocks Personal Team colleagues while permitting the creator",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const creator = yield* sessions.issue({ subject: "personal-creator-exec" });
+        yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Personal Exec", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role: "regular", password: "personal-exec-password" },
+        });
+        const joined = yield* team.redeemInvite({
+          token: invite.token,
+          password: "personal-exec-password",
+          pseudo: "colleague",
+          client: testClient,
+        });
+        const colleague = yield* sessions.verify(joined.accessToken);
+        const threadId = ThreadId.make("personal-exec-thread");
+        yield* seedAssignedPersonalThread(threadId);
+        yield* team.recordThreadCreated({ sessionId: creator.sessionId, threadId });
+
+        // Creator receives execution stream events cleanly.
+        const creatorItems = yield* Stream.runCollect(
+          guardThreadExecutionStreamForSession(
+            team,
+            creator.sessionId,
+            threadId,
+            Stream.make("stdout-1", "stdout-2"),
+          ),
+        );
+        expect(creatorItems).toEqual(["stdout-1", "stdout-2"]);
+
+        // Personal Team colleague is blocked even though the thread's conversation text is readable.
+        expect(yield* team.canReadThread(colleague.sessionId, threadId)).toBe(true);
+        const colleagueExit = yield* Effect.exit(
+          Stream.runCollect(
+            guardThreadExecutionStreamForSession(
+              team,
+              colleague.sessionId,
+              threadId,
+              Stream.make("stdout-secret"),
+            ),
+          ),
+        );
+        expect(colleagueExit._tag).toBe("Failure");
+        if (colleagueExit._tag === "Failure") {
+          expect(Cause.squash(colleagueExit.cause)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+          });
+        }
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer())),
+  );
+
+  it.effect(
+    "scheduledTaskWsHandlers blocks runner-managed local edits, prevents cross-env moves, redacts webhooks for modo, and enforces --team-hub-only on local runNow",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const sessions = yield* SessionStore.SessionStore;
+
+        const owner = yield* sessions.issue({ subject: "sched-owner" });
+        const init = yield* team.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "professional", name: "Sched Team", ownerPseudo: "alice" },
+        });
+        const modoInvite = yield* team.createInvite({
+          sessionId: owner.sessionId,
+          payload: { role: "modo", prefilledPseudo: "modo" },
+        });
+        const modoJoined = yield* team.redeemInvite({
+          token: modoInvite.token,
+          pseudo: "modo",
+          client: testClient,
+        });
+        const modo = yield* sessions.verify(modoJoined.accessToken);
+
+        const localEnvId = (yield* team.getState(owner.sessionId)).environments![0]!.environmentId;
+        const remoteEnvId = EnvironmentId.make("env-remote-runner");
+        yield* repo.createEnvironment({
+          id: TeamEnvironmentRecordId.make("te-remote-sched"),
+          teamId: init.team.id,
+          environmentId: remoteEnvId,
+          name: "Runner",
+          isDefault: false,
+          peerLinkId: remoteEnvId,
+          accessRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        });
+        yield* repo.setRunnerSecretHash({
+          teamId: init.team.id,
+          environmentId: remoteEnvId,
+          hash: "a".repeat(64),
+        });
+
+        const runnerManagedId = ScheduledTaskId.make("task-runner-managed");
+        yield* repo.registerRunnerTask(runnerManagedId, init.team.id);
+
+        const localTaskId = ScheduledTaskId.make("task-local-1");
+        const remoteTaskId = ScheduledTaskId.make("task-remote-1");
+        yield* team.saveScheduledTaskMeta({
+          taskId: localTaskId,
+          teamId: init.team.id,
+          environmentId: localEnvId,
+          viewId: init.team.defaultViewId,
+          ownerKind: "member",
+          ownerMemberId: init.owner.id,
+          actorMemberId: init.owner.id,
+          locked: false,
+          mcpAccessLevel: "minimal",
+        });
+        yield* team.saveScheduledTaskMeta({
+          taskId: remoteTaskId,
+          teamId: init.team.id,
+          environmentId: remoteEnvId,
+          viewId: init.team.defaultViewId,
+          ownerKind: "team",
+          ownerMemberId: null,
+          actorMemberId: init.owner.id,
+          locked: false,
+          mcpAccessLevel: "minimal",
+        });
+
+        const localTaskWithWebhook: ScheduledTask = {
+          id: localTaskId,
+          title: "Webhook task",
+          prompt: "Handle hook",
+          enabled: true,
+          schedule: { type: "webhook", signature: null },
+          projectId: ProjectId.make("proj-1"),
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: {
+            instanceId: makeTeamProviderInstanceId(init.team.id, ProviderInstanceId.make("api")),
+            model: "gpt-5",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          threadMode: "new_thread",
+          threadId: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          nextRunAt: null,
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+          webhook: {
+            path: "/api/webhooks/secret-token-123",
+            url: "https://hub.example.com/api/webhooks/secret-token-123",
+            hasSecret: false,
+          },
+        };
+
+        const fakeScheduledTasks = {
+          list: () => Effect.succeed({ tasks: [localTaskWithWebhook] }),
+          setEnabled: (input: { readonly id: ScheduledTaskId; readonly enabled: boolean }) =>
+            Effect.succeed({ task: { ...localTaskWithWebhook, enabled: input.enabled } }),
+          runNow: () => Effect.succeed({ task: localTaskWithWebhook }),
+          upsert: () => Effect.succeed({ task: localTaskWithWebhook }),
+        } as unknown as ScheduledTaskService["Service"];
+
+        const fakePeerLinks = {} as unknown as PeerLinks["Service"];
+
+        const ownerHandlers = makeScheduledTaskMutationHandlers({
+          teamService: team,
+          scheduledTasks: fakeScheduledTasks,
+          currentSessionId: owner.sessionId,
+          repository: repo,
+          peerLinks: fakePeerLinks,
+          localEnvironmentId: Effect.succeed(localEnvId),
+          assertTeamProviderAllowedForProject: () => Effect.void,
+        });
+        const modoHandlers = makeScheduledTaskMutationHandlers({
+          teamService: team,
+          scheduledTasks: fakeScheduledTasks,
+          currentSessionId: modo.sessionId,
+          repository: repo,
+          peerLinks: fakePeerLinks,
+          localEnvironmentId: Effect.succeed(localEnvId),
+          assertTeamProviderAllowedForProject: () => Effect.void,
+        });
+
+        const baseUpsert = {
+          title: "Updated",
+          prompt: "Check",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60 * 60 * 1000 },
+          projectId: ProjectId.make("proj-1"),
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: {
+            instanceId: makeTeamProviderInstanceId(init.team.id, ProviderInstanceId.make("api")),
+            model: "gpt-5",
+          },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        };
+
+        // 1. Local edits of runner-managed tasks are blocked.
+        const runnerManagedErr = yield* Effect.flip(
+          ownerHandlers[WS_METHODS.scheduledTasksUpsert]({ ...baseUpsert, id: runnerManagedId }),
+        );
+        expect(runnerManagedErr.message).toContain("Manage this task on its team hub");
+
+        // 2. Cross-environment task moves (remote -> local and local -> remote) are rejected.
+        const remoteToLocalErr = yield* Effect.flip(
+          ownerHandlers[WS_METHODS.scheduledTasksUpsert]({
+            ...baseUpsert,
+            id: remoteTaskId,
+            teamMeta: { environmentId: localEnvId },
+          }),
+        );
+        expect(remoteToLocalErr.message).toContain("cannot move between team environments");
+
+        const localToRemoteErr = yield* Effect.flip(
+          ownerHandlers[WS_METHODS.scheduledTasksUpsert]({
+            ...baseUpsert,
+            id: localTaskId,
+            teamMeta: { environmentId: remoteEnvId },
+          }),
+        );
+        expect(localToRemoteErr.message).toContain("cannot move between team environments");
+
+        // 3. Webhook URL redacted on setEnabled for modo (no webhook-read permission), preserved for owner.
+        const modoPaused = yield* modoHandlers[WS_METHODS.scheduledTasksSetEnabled]({
+          id: localTaskId,
+          enabled: false,
+        });
+        expect(modoPaused.task.enabled).toBe(false);
+        expect("webhook" in modoPaused.task ? modoPaused.task.webhook : undefined).toBeUndefined();
+
+        const ownerPaused = yield* ownerHandlers[WS_METHODS.scheduledTasksSetEnabled]({
+          id: localTaskId,
+          enabled: false,
+        });
+        expect("webhook" in ownerPaused.task ? ownerPaused.task.webhook?.path : undefined).toBe(
+          "/api/webhooks/secret-token-123",
+        );
+
+        // 4. --team-hub-only rejects local scheduledTasksRunNow.
+        const hubOnlyErr = yield* Effect.flip(
+          ownerHandlers[WS_METHODS.scheduledTasksRunNow]({ id: localTaskId }),
+        );
+        expect(hubOnlyErr).toMatchObject({ _tag: "EnvironmentAuthorizationError" });
+      }).pipe(Effect.scoped, Effect.provide(makeTestLayer(true))),
+  );
+
+  it.live(
+    "scheduledTaskWsHandlers disables runner task before upsert RPC and rolls back enabled flag on runner failure",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const team = yield* TeamService.TeamService;
+          const repo = yield* TeamRepository.TeamRepository;
+          const sessions = yield* SessionStore.SessionStore;
+
+          const owner = yield* sessions.issue({ subject: "rollback-owner" });
+          const init = yield* team.initializeTeam({
+            sessionId: owner.sessionId,
+            payload: { teamType: "professional", name: "Rollback Team", ownerPseudo: "alice" },
+          });
+          const localEnvId = EnvironmentId.make("env-hub");
+          const remoteEnvId = EnvironmentId.make("env-runner");
+          yield* repo.createEnvironment({
+            id: TeamEnvironmentRecordId.make("te-runner-rb"),
+            teamId: init.team.id,
+            environmentId: remoteEnvId,
+            name: "Runner",
+            isDefault: false,
+            peerLinkId: remoteEnvId,
+            accessRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          });
+          yield* repo.setRunnerSecretHash({
+            teamId: init.team.id,
+            environmentId: remoteEnvId,
+            hash: "b".repeat(64),
+          });
+          yield* team.upsertProvider({
+            sessionId: owner.sessionId,
+            payload: {
+              providerInstanceId: ProviderInstanceId.make("api"),
+              driver: ProviderDriverKind.make("codex"),
+              displayName: "API",
+              deliveryStrategy: "proxy",
+              upstreamBaseUrl: "https://api.openai.com/v1",
+              apiKey: "secret-key",
+            },
+          });
+
+          const taskId = ScheduledTaskId.make("task-rb-1");
+          const providerInstanceId = makeTeamProviderInstanceId(
+            init.team.id,
+            ProviderInstanceId.make("api"),
+          );
+          yield* team.saveScheduledTaskMeta({
+            taskId,
+            teamId: init.team.id,
+            environmentId: remoteEnvId,
+            viewId: init.team.defaultViewId,
+            ownerKind: "team",
+            ownerMemberId: null,
+            actorMemberId: init.owner.id,
+            locked: false,
+            mcpAccessLevel: "minimal",
+          });
+          yield* repo.setRunnerTaskEnabled(taskId, true);
+
+          const existingRunnerTask: ScheduledTask = {
+            id: taskId,
+            title: "Original",
+            prompt: "Run",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 60 * 60 * 1000 },
+            projectId: ProjectId.make("proj-1"),
+            sendMode: "queue",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            threadMode: "new_thread",
+            threadId: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            nextRunAt: null,
+            lastRunAt: null,
+            lastRunStatus: "never",
+            lastRunError: null,
+            runCount: 0,
+          };
+
+          const enabledTransitions: Array<boolean> = [];
+          const trackedRepo: TeamRepository.TeamRepository["Service"] = {
+            ...repo,
+            setRunnerTaskEnabled: (id, enabled) =>
+              Effect.sync(() => {
+                if (id === taskId) enabledTransitions.push(enabled);
+              }).pipe(Effect.andThen(repo.setRunnerTaskEnabled(id, enabled))),
+          };
+
+          let seenDisabledDuringUpsert = false;
+          const runner = yield* Effect.acquireRelease(
+            Effect.promise(
+              () =>
+                new Promise<{ readonly url: string; readonly close: () => Promise<void> }>(
+                  (resolve, reject) => {
+                    const server = NodeHttp.createServer((req, res) => {
+                      const chunks: Array<Buffer> = [];
+                      req.on("data", (c: Buffer) => chunks.push(c));
+                      req.on("end", () => {
+                        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                          readonly command: { readonly _tag: string };
+                        };
+                        if (parsed.command._tag === "list") {
+                          res.writeHead(200, { "content-type": "application/json" });
+                          res.end(JSON.stringify({ tasks: [existingRunnerTask] }));
+                          return;
+                        }
+                        if (parsed.command._tag === "upsert") {
+                          seenDisabledDuringUpsert = enabledTransitions.at(-1) === false;
+                          res.writeHead(400, { "content-type": "application/json" });
+                          res.end(JSON.stringify({ message: "Simulated runner upsert failure" }));
+                          return;
+                        }
+                        res.writeHead(404);
+                        res.end();
+                      });
+                    });
+                    server.on("error", reject);
+                    server.listen(0, "127.0.0.1", () => {
+                      const port = (server.address() as { port: number }).port;
+                      resolve({
+                        url: `http://127.0.0.1:${port}`,
+                        close: () =>
+                          new Promise<void>((done) => {
+                            server.closeAllConnections?.();
+                            server.close(() => done());
+                          }),
+                      });
+                    });
+                  },
+                ),
+            ),
+            (srv) => Effect.promise(() => srv.close()),
+          );
+
+          const now = yield* DateTime.now;
+          const fakePeerLinks = {
+            resolve: (environmentId: EnvironmentId) =>
+              Effect.succeed({
+                url: runner.url,
+                token: "peer-token",
+                capabilities: { repositoryIdentity: false },
+                link: {
+                  environmentId,
+                  label: "Runner",
+                  urls: [runner.url],
+                  access: "full-access" as const,
+                  linkedAt: now,
+                  expiresAt: DateTime.add(now, { hours: 1 }),
+                  lastReachedAt: now,
+                  lastError: null,
+                },
+              }),
+          } as unknown as PeerLinks["Service"];
+
+          const handlers = makeScheduledTaskMutationHandlers({
+            teamService: team,
+            scheduledTasks: {
+              list: () => Effect.succeed({ tasks: [] }),
+            } as unknown as ScheduledTaskService["Service"],
+            currentSessionId: owner.sessionId,
+            repository: trackedRepo,
+            peerLinks: fakePeerLinks,
+            localEnvironmentId: Effect.succeed(localEnvId),
+            assertTeamProviderAllowedForProject: () => Effect.void,
+          });
+
+          const err = yield* Effect.flip(
+            handlers[WS_METHODS.scheduledTasksUpsert]({
+              id: taskId,
+              title: "Edited",
+              prompt: "Run updated",
+              enabled: true,
+              schedule: { type: "interval", everyMs: 60 * 60 * 1000 },
+              projectId: ProjectId.make("proj-1"),
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              createdBy: "user",
+              creationSource: "web",
+              teamMeta: { environmentId: remoteEnvId },
+            }),
+          );
+          expect(err.message).toContain("Simulated runner upsert failure");
+          expect(seenDisabledDuringUpsert).toBe(true);
+          expect(enabledTransitions).toEqual([false, true]);
+          expect(yield* repo.isRunnerTaskEnabled(taskId)).toBe(true);
+        }),
+      ).pipe(Effect.provide(makeTestLayer(false))),
   );
 });

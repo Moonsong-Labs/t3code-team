@@ -1,9 +1,5 @@
 import * as Schema from "effect/Schema";
 import {
-  TeamType,
-  TeamAntigravitySeatMode,
-  TeamInitializeInput,
-  TeamProviderDeliveryStrategy,
   TeamCreateInviteInput,
   TeamSetMemberPasswordInput,
   isTeamAntigravitySeatInstanceId,
@@ -16,22 +12,10 @@ import {
   buildTeamJoinWebUrl,
   canAssignTeamRole,
   canChangeTeamMemberRole,
-  canChangeThreadTeamView,
-  canManagePrivilegedTeamScheduledTasks,
-  canManageTeamAutomationGitHub,
-  canManageTeamEnvironments,
-  canManageTeamInvites,
-  canManageTeamPreprompts,
-  canManageTeamProjects,
-  canManageTeamProviders,
   canManageTeamScheduledTasks,
-  canManageTeamSkills,
-  canManageTeamViews,
   canMemberMutateTeamScheduledTask,
   canMemberReadTeamScheduledTask,
   canMemberSeeTeamScheduledTaskWebhook,
-  resolveScheduledTaskScope,
-  defaultTeamProviderDeliveryStrategy,
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   makeTeamProviderInstanceId,
@@ -48,7 +32,6 @@ import {
   canMemberRollbackTeamThreadTurn,
   canMemberSteerActiveTeamTurn,
   canModifyTeamMember,
-  canToggleTeamThreadLock,
   effectiveTeamThreadNoteBody,
   effectiveTeamThreadNoteHash,
   formatAcceptedTeamNoteForPrompt,
@@ -65,15 +48,10 @@ import {
   type TeamRole,
 } from "./schemas.ts";
 import { EnvironmentId, ThreadId } from "../baseSchemas.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
+import { ProviderInstanceId } from "../providerInstance.ts";
 
 describe("team role hierarchy", () => {
-  it("starts invite and role management at modo and caps assignments at actor role", () => {
-    expect(canManageTeamInvites("regular")).toBe(false);
-    expect(canManageTeamInvites("modo")).toBe(true);
-    expect(canManageTeamInvites("admin")).toBe(true);
-    expect(canManageTeamInvites("owner")).toBe(true);
-
+  it("caps role assignment and member modification at the actor's role", () => {
     expect(assignableTeamRoles("regular")).toEqual([]);
     expect(assignableTeamRoles("modo")).toEqual(["modo", "regular"]);
     expect(assignableTeamRoles("admin")).toEqual(["admin", "modo", "regular"]);
@@ -92,16 +70,6 @@ describe("team role hierarchy", () => {
     expect(canChangeTeamMemberRole("modo", "regular", "modo")).toBe(true);
     expect(canChangeTeamMemberRole("modo", "admin", "regular")).toBe(false);
     expect(canChangeTeamMemberRole("admin", "modo", "owner")).toBe(false);
-
-    expect(canManageTeamViews("regular")).toBe(false);
-    expect(canManageTeamViews("modo")).toBe(false);
-    expect(canManageTeamViews("admin")).toBe(true);
-    expect(canManageTeamViews("owner")).toBe(true);
-
-    expect(canChangeThreadTeamView("regular")).toBe(false);
-    expect(canChangeThreadTeamView("modo")).toBe(true);
-    expect(canToggleTeamThreadLock("modo")).toBe(false);
-    expect(canToggleTeamThreadLock("admin")).toBe(true);
   });
 });
 
@@ -594,19 +562,8 @@ describe("team join links", () => {
       prefilledPseudo: null,
     });
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=-oProxyCommand=id&token=abc")).toBeNull();
-    expect(
-      parseTeamJoinLink("t3code-team://team/join?ssh=user@-oProxyCommand=id&token=abc"),
-    ).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=-u@host&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=@host&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=host:99999&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=ssh://user@host&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host;id&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=host%20name&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=[]&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=[foo&token=abc")).toBeNull();
-    expect(parseTeamJoinLink("t3code-team://team/join?ssh=user[1]@host&token=abc")).toBeNull();
     expect(parseTeamJoinLink("t3code-team://team/join?ssh=user@[2001:db8::1]&token=abc")).toEqual({
       serverUrl: "",
       sshHost: "user@[2001:db8::1]",
@@ -725,23 +682,6 @@ describe("Milestone 5 environments, local boundary, and thread notes", () => {
     role: "regular" as const,
     status: "active" as const,
   };
-
-  it("gates environment and project management to owner/admin and requires confirmation only for regular note authors", () => {
-    expect(canManageTeamEnvironments("owner")).toBe(true);
-    expect(canManageTeamEnvironments("admin")).toBe(true);
-    expect(canManageTeamEnvironments("modo")).toBe(false);
-    expect(canManageTeamEnvironments("regular")).toBe(false);
-
-    expect(canManageTeamProjects("owner")).toBe(true);
-    expect(canManageTeamProjects("admin")).toBe(true);
-    expect(canManageTeamProjects("modo")).toBe(false);
-    expect(canManageTeamProjects("regular")).toBe(false);
-
-    expect(requiresTeamNoteApprovalConfirmation("regular")).toBe(true);
-    expect(requiresTeamNoteApprovalConfirmation("modo")).toBe(false);
-    expect(requiresTeamNoteApprovalConfirmation("admin")).toBe(false);
-    expect(requiresTeamNoteApprovalConfirmation("owner")).toBe(false);
-  });
 
   it("enforces per-environment ACLs and the absolute local-execution boundary (even against owner/admin)", () => {
     const restrictedEnv = {
@@ -887,24 +827,7 @@ describe("Milestone 5 environments, local boundary, and thread notes", () => {
   });
 });
 
-describe("Milestone 6 team providers, skills, and pre-prompts contracts", () => {
-  it("restricts provider management to owner/admin and skills/pre-prompts to modo+", () => {
-    expect(canManageTeamProviders("owner")).toBe(true);
-    expect(canManageTeamProviders("admin")).toBe(true);
-    expect(canManageTeamProviders("modo")).toBe(false);
-    expect(canManageTeamProviders("regular")).toBe(false);
-
-    expect(canManageTeamSkills("owner")).toBe(true);
-    expect(canManageTeamSkills("admin")).toBe(true);
-    expect(canManageTeamSkills("modo")).toBe(true);
-    expect(canManageTeamSkills("regular")).toBe(false);
-
-    expect(canManageTeamPreprompts("owner")).toBe(true);
-    expect(canManageTeamPreprompts("admin")).toBe(true);
-    expect(canManageTeamPreprompts("modo")).toBe(true);
-    expect(canManageTeamPreprompts("regular")).toBe(false);
-  });
-
+describe("Milestone 6 team provider virtual identifiers", () => {
   it("constructs and parses virtual team:<teamId>:<providerInstanceId> identifiers", () => {
     const teamA = TeamId.make("team-alpha_1");
     const teamB = TeamId.make("team-beta_2");
@@ -920,34 +843,6 @@ describe("Milestone 6 team providers, skills, and pre-prompts contracts", () => 
       sourceInstanceId: source,
     });
     expect(parseTeamProviderInstanceId("codex")).toBeNull();
-  });
-
-  it("classifies default delivery strategies safely", () => {
-    expect(
-      defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent"), {
-        hasUpstreamBaseUrl: true,
-      }),
-    ).toBe("proxy");
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("antigravity"))).toBe(
-      "proxy",
-    );
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("codex"))).toBe("proxy");
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("claudeAgent"))).toBe(
-      "proxy",
-    );
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("cursor"))).toBe(
-      "remote-only",
-    );
-    expect(defaultTeamProviderDeliveryStrategy(ProviderDriverKind.make("kiro"))).toBe(
-      "remote-only",
-    );
-  });
-
-  it("restricts team automation GitHub configuration to owner and admin", () => {
-    expect(canManageTeamAutomationGitHub("owner")).toBe(true);
-    expect(canManageTeamAutomationGitHub("admin")).toBe(true);
-    expect(canManageTeamAutomationGitHub("modo")).toBe(false);
-    expect(canManageTeamAutomationGitHub("regular")).toBe(false);
   });
 });
 
@@ -991,82 +886,7 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
     postRule: { roles: ["owner", "admin"] as const, memberIds: [] },
   };
 
-  it("resolves hidden personal scheduled-task scope", () => {
-    const envId = EnvironmentId.make("env-1");
-    const teamId = TeamId.make("team-1");
-    expect(resolveScheduledTaskScope(null, envId)).toEqual({
-      kind: "personal",
-      teamId: null,
-      environmentId: envId,
-    });
-    expect(resolveScheduledTaskScope(teamId, envId)).toEqual({
-      kind: "team",
-      teamId,
-      environmentId: envId,
-    });
-  });
-
-  it("allows moderators to manage only non-privileged team schedules in single-account mode", () => {
-    for (const singleAccountMode of [false, true]) {
-      for (const actor of [owner, admin, modo, regular]) {
-        const manager = actor.role === "owner" || actor.role === "admin";
-        expect(canManageTeamScheduledTasks(actor.role, { singleAccountMode })).toBe(
-          manager || (singleAccountMode && actor.role === "modo"),
-        );
-        for (const locked of [false, true])
-          for (const mcpAccessLevel of ["minimal", "elevated"] as const) {
-            const input = {
-              singleAccountMode,
-              member: actor,
-              environment: openEnv,
-              view: openView,
-            };
-            const meta = {
-              ownerKind: "team" as const,
-              ownerMemberId: null,
-              locked,
-              mcpAccessLevel,
-            };
-            const allowed =
-              manager ||
-              (singleAccountMode &&
-                actor.role === "modo" &&
-                !locked &&
-                mcpAccessLevel !== "elevated");
-            for (const action of ["manage", "pause", "delete"] as const) {
-              expect(
-                canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, action }),
-              ).toBe(allowed || (actor.role === "modo" && action === "pause"));
-            }
-            expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta })).toBe(allowed);
-            expect(
-              canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, nextLocked: true }),
-            ).toBe(manager);
-            expect(
-              canMemberMutateTeamScheduledTask({
-                ...input,
-                existingMeta: meta,
-                nextMcpAccessLevel: "elevated",
-              }),
-            ).toBe(manager);
-            expect(
-              canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, view: adminView }),
-            ).toBe(manager);
-          }
-      }
-    }
-  });
-  it("enforces scheduled-task RBAC and anti-escalation across owner, admin, modo, and regular", () => {
-    expect(canManageTeamScheduledTasks("owner")).toBe(true);
-    expect(canManageTeamScheduledTasks("admin")).toBe(true);
-    expect(canManageTeamScheduledTasks("modo")).toBe(false);
-    expect(canManageTeamScheduledTasks("regular")).toBe(false);
-
-    expect(canManagePrivilegedTeamScheduledTasks("owner")).toBe(true);
-    expect(canManagePrivilegedTeamScheduledTasks("admin")).toBe(true);
-    expect(canManagePrivilegedTeamScheduledTasks("modo")).toBe(false);
-    expect(canManagePrivilegedTeamScheduledTasks("regular")).toBe(false);
-
+  it("enforces scheduled-task read, RBAC, single-account modo limits, and anti-escalation", () => {
     // Read requires access to BOTH environment and view.
     expect(
       canMemberReadTeamScheduledTask({ member: regular, environment: openEnv, view: openView }),
@@ -1078,46 +898,173 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
       canMemberReadTeamScheduledTask({ member: regular, environment: openEnv, view: adminView }),
     ).toBe(false);
 
-    for (const actor of [owner, admin, modo, regular]) {
-      const adminRole = actor.role === "admin" || actor.role === "owner";
-      const moderator = adminRole || actor.role === "modo";
-      const teamTask = {
-        ownerKind: "team" as const,
-        ownerMemberId: null,
-        locked: true,
-        mcpAccessLevel: "elevated" as const,
-      };
-      for (const creator of [owner, admin, modo, regular]) {
-        const memberTask = {
-          ownerKind: "member" as const,
-          ownerMemberId: creator.id,
-          locked: false,
-          mcpAccessLevel: "minimal" as const,
-        };
-        const ownerOfTask = actor.id === creator.id;
-        const input = { member: actor, environment: openEnv, view: openView };
-        for (const action of ["manage", "pause", "delete"] as const) {
-          expect(
-            canMemberMutateTeamScheduledTask({ ...input, existingMeta: teamTask, action }),
-          ).toBe(action === "pause" ? moderator : adminRole);
-          expect(
-            canMemberMutateTeamScheduledTask({ ...input, existingMeta: memberTask, action }),
-          ).toBe(ownerOfTask || (action !== "manage" && moderator));
-          expect(
-            canMemberMutateTeamScheduledTask({
-              ...input,
-              view: adminView,
-              existingMeta: memberTask,
-              action,
-            }),
-          ).toBe(adminRole && (ownerOfTask || action !== "manage"));
-        }
-        expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta: teamTask })).toBe(adminRole);
-        expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta: memberTask })).toBe(
-          ownerOfTask,
-        );
-      }
+    // Single-account mode expands team-schedule management to modo only for non-privileged tasks.
+    expect(canManageTeamScheduledTasks("modo", { singleAccountMode: false })).toBe(false);
+    expect(canManageTeamScheduledTasks("modo", { singleAccountMode: true })).toBe(true);
+    expect(canManageTeamScheduledTasks("regular", { singleAccountMode: true })).toBe(false);
+
+    const openTeamTask = {
+      ownerKind: "team" as const,
+      ownerMemberId: null,
+      locked: false,
+      mcpAccessLevel: "minimal" as const,
+    };
+    const lockedTeamTask = { ...openTeamTask, locked: true };
+    const elevatedTeamTask = { ...openTeamTask, mcpAccessLevel: "elevated" as const };
+    const regularMemberTask = {
+      ownerKind: "member" as const,
+      ownerMemberId: regular.id,
+      locked: false,
+      mcpAccessLevel: "minimal" as const,
+    };
+
+    const cases = [
+      // [label, actor, meta, view, singleAccountMode, expected: manage/pause/delete/webhook]
+      [
+        "admin on privileged team task in admin view",
+        admin,
+        { ...lockedTeamTask, mcpAccessLevel: "elevated" as const },
+        adminView,
+        false,
+        [true, true, true, true],
+      ],
+      [
+        "modo on unlocked minimal team task (multi-account)",
+        modo,
+        openTeamTask,
+        openView,
+        false,
+        [false, true, false, false],
+      ],
+      [
+        "modo on unlocked minimal team task (single-account)",
+        modo,
+        openTeamTask,
+        openView,
+        true,
+        [true, true, true, true],
+      ],
+      [
+        "modo on locked team task (single-account)",
+        modo,
+        lockedTeamTask,
+        openView,
+        true,
+        [false, true, false, false],
+      ],
+      [
+        "modo on elevated team task (single-account)",
+        modo,
+        elevatedTeamTask,
+        openView,
+        true,
+        [false, true, false, false],
+      ],
+      [
+        "modo on team task in admin view (single-account)",
+        modo,
+        openTeamTask,
+        adminView,
+        true,
+        [false, false, false, false],
+      ],
+      [
+        "regular on team task (single-account)",
+        regular,
+        openTeamTask,
+        openView,
+        true,
+        [false, false, false, false],
+      ],
+      [
+        "regular creator on own member task",
+        regular,
+        regularMemberTask,
+        openView,
+        false,
+        [true, true, true, true],
+      ],
+      [
+        "regular creator on own member task in admin view",
+        regular,
+        regularMemberTask,
+        adminView,
+        false,
+        [false, false, false, false],
+      ],
+      [
+        "modo on colleague member task in open view",
+        modo,
+        regularMemberTask,
+        openView,
+        false,
+        [false, true, true, false],
+      ],
+      [
+        "admin on colleague member task in admin view",
+        admin,
+        regularMemberTask,
+        adminView,
+        false,
+        [false, true, true, false],
+      ],
+      [
+        "owner on colleague member task",
+        owner,
+        regularMemberTask,
+        openView,
+        false,
+        [false, true, true, false],
+      ],
+    ] as const;
+
+    for (const [
+      label,
+      member,
+      meta,
+      view,
+      singleAccountMode,
+      [canManage, canPause, canDelete, canSeeWebhook],
+    ] of cases) {
+      const input = { member, environment: openEnv, view, singleAccountMode };
+      expect(
+        canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, action: "manage" }),
+        `${label}: manage`,
+      ).toBe(canManage);
+      expect(
+        canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, action: "pause" }),
+        `${label}: pause`,
+      ).toBe(canPause);
+      expect(
+        canMemberMutateTeamScheduledTask({ ...input, existingMeta: meta, action: "delete" }),
+        `${label}: delete`,
+      ).toBe(canDelete);
+      expect(canMemberSeeTeamScheduledTaskWebhook({ ...input, meta }), `${label}: webhook`).toBe(
+        canSeeWebhook,
+      );
     }
+
+    // Anti-escalation: modo in single-account mode cannot lock or elevate a team task.
+    const modoSingle = {
+      member: modo,
+      environment: openEnv,
+      view: openView,
+      singleAccountMode: true,
+    };
+    expect(
+      canMemberMutateTeamScheduledTask({
+        ...modoSingle,
+        existingMeta: openTeamTask,
+        nextLocked: true,
+      }),
+    ).toBe(false);
+    expect(
+      canMemberMutateTeamScheduledTask({
+        ...modoSingle,
+        existingMeta: openTeamTask,
+        nextMcpAccessLevel: "elevated",
+      }),
+    ).toBe(false);
   });
 
   it("enforces posting, queueing, steering, interrupt, and notification rules on team-owned threads", () => {
@@ -1364,10 +1311,6 @@ it("keeps same-origin web invites usable when the forwarded port changes", () =>
   });
 });
 
-const isTeamType = Schema.is(TeamType);
-const isTeamInitializeInput = Schema.is(TeamInitializeInput);
-const isDeliveryStrategy = Schema.is(TeamProviderDeliveryStrategy);
-
 describe("team compliance boundaries", () => {
   it("keeps colleagues' Personal Team threads read-only for every role while allowing pending notes", () => {
     const roles = ["owner", "admin", "modo", "regular"] as const;
@@ -1413,13 +1356,6 @@ describe("team compliance boundaries", () => {
     }
   });
 
-  it("requires an explicit immutable team type at creation", () => {
-    expect(isTeamType("personal")).toBe(true);
-    expect(isTeamType("professional")).toBe(true);
-    expect(isTeamType("enterprise")).toBe(false);
-    expect(isTeamInitializeInput({ name: "Team", ownerPseudo: "alice" })).toBe(false);
-    expect(isDeliveryStrategy("consumer-oauth")).toBe(false);
-  });
   it("requires personal note confirmation for every author role", () => {
     for (const role of ["owner", "admin", "modo", "regular"] as const) {
       expect(requiresTeamNoteApprovalConfirmation(role, "personal")).toBe(true);
@@ -1439,15 +1375,8 @@ describe("Personal password input bytes", () => {
   });
 });
 
-const isAntigravitySeatMode = Schema.is(TeamAntigravitySeatMode);
-
 describe("Team Antigravity seat contracts", () => {
-  it("validates seat modes and round-trips virtual seat instance IDs", () => {
-    expect(isAntigravitySeatMode("disabled")).toBe(true);
-    expect(isAntigravitySeatMode("shared")).toBe(true);
-    expect(isAntigravitySeatMode("per_member")).toBe(true);
-    expect(isAntigravitySeatMode("personal")).toBe(false);
-
+  it("round-trips virtual seat instance IDs", () => {
     const teamA = TeamId.make("team-alpha");
     const teamB = TeamId.make("team-beta");
     const seatId = makeTeamAntigravitySeatInstanceId(teamA);

@@ -1,16 +1,9 @@
-import { requiresTeamNoteApprovalConfirmation } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  effectiveTeamThreadNoteBody,
-  effectiveTeamThreadNoteHash,
-  type EnvironmentId,
-  type TeamMember,
-  type TeamThreadNote,
-} from "@t3tools/contracts";
+import type { EnvironmentId, TeamMember, TeamThreadNote } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   CheckIcon,
@@ -35,6 +28,10 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { TeamNoteConfirmDialog } from "./TeamNoteConfirmDialog";
+import {
+  resolveAcceptedNoteDispatch,
+  resolveTeamThreadNoteCardState,
+} from "./TeamThreadNoteCard.logic";
 
 type PendingConfirmation =
   | { readonly kind: "accept"; readonly text: string }
@@ -73,14 +70,22 @@ export function TeamThreadNoteCard({
   const [showOriginal, setShowOriginal] = useState(false);
   const [confirmation, setConfirmation] = useState<PendingConfirmation | null>(null);
 
-  const effectiveBody = effectiveTeamThreadNoteBody(note);
-  const isAuthor = currentMember !== null && currentMember.id === note.authorMemberId;
-  const canAuthorDelete = isAuthor && note.status === "pending";
   const noteTeam = useTeamEnvironmentState(teamEnvironmentId);
-  const needsConfirmation = requiresTeamNoteApprovalConfirmation(
-    note.authorRole,
-    noteTeam.team?.teamType ?? "personal",
-  );
+  const {
+    effectiveBody,
+    expectedAcceptHash,
+    expectedEditOriginalHash,
+    canAuthorDelete,
+    needsConfirmation,
+    canShowAcceptAndSend,
+  } = resolveTeamThreadNoteCardState({
+    note,
+    currentMember,
+    teamType: noteTeam.team?.teamType,
+    isComposerEmpty,
+    isThreadRunning,
+    hasDispatchHandler: onDispatchAcceptedNote !== undefined,
+  });
   const isRejected = note.status === "rejected";
   const isConsumed = note.status === "consumed";
   const isEdited = note.editedBody !== null;
@@ -117,13 +122,18 @@ export function TeamThreadNoteCard({
   };
 
   const executeAccept = async (sendImmediately: boolean) => {
-    const updated = await runResolve("accepted", effectiveTeamThreadNoteHash(note));
+    const updated = await runResolve("accepted", expectedAcceptHash);
     if (!updated) return;
-    if ((sendImmediately || isThreadRunning) && onDispatchAcceptedNote) {
+    const { dispatch, queueBehindActive } = resolveAcceptedNoteDispatch({
+      sendImmediately,
+      isThreadRunning,
+      hasDispatchHandler: onDispatchAcceptedNote !== undefined,
+    });
+    if (dispatch && onDispatchAcceptedNote) {
       setBusy(true);
       await onDispatchAcceptedNote({
         note: updated,
-        queueBehindActive: isThreadRunning,
+        queueBehindActive,
       }).finally(() => {
         setBusy(false);
       });
@@ -137,18 +147,23 @@ export function TeamThreadNoteCard({
       input: {
         noteId: note.id,
         editedBody: nextBody,
-        expectedOriginalContentHash: note.originalContentHash,
+        expectedOriginalContentHash: expectedEditOriginalHash,
         status: "accepted",
       },
     });
     setBusy(false);
     if (result._tag === "Success") {
       setEditing(false);
-      if (isThreadRunning && onDispatchAcceptedNote) {
+      const { dispatch, queueBehindActive } = resolveAcceptedNoteDispatch({
+        sendImmediately: false,
+        isThreadRunning,
+        hasDispatchHandler: onDispatchAcceptedNote !== undefined,
+      });
+      if (dispatch && onDispatchAcceptedNote) {
         setBusy(true);
         await onDispatchAcceptedNote({
           note: result.value,
-          queueBehindActive: true,
+          queueBehindActive,
         }).finally(() => {
           setBusy(false);
         });
@@ -302,7 +317,7 @@ export function TeamThreadNoteCard({
                         {busy ? <Spinner size="xs" /> : <CheckIcon />}
                         {isThreadRunning ? <T>Accept & Queue</T> : <T>Accept</T>}
                       </Button>
-                      {isComposerEmpty && !isThreadRunning && onDispatchAcceptedNote ? (
+                      {canShowAcceptAndSend ? (
                         <Button
                           type="button"
                           size="xs"

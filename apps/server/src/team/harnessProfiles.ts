@@ -64,7 +64,7 @@ const TEAM_ANTIGRAVITY_SKILLS_DIRNAME = "team-skills";
 const TEAM_ANTIGRAVITY_OAUTH_TOKEN_FILENAME = "antigravity-oauth-token";
 const TEAM_ANTIGRAVITY_ACP_DIRNAME = "antigravity-acp";
 
-export const DEFAULT_TEAM_HARNESS_PROFILE: HarnessProfileSpec = {
+const DEFAULT_TEAM_HARNESS_PROFILE: HarnessProfileSpec = {
   driver: "default",
   profileEnvVar: "T3_TEAM_PROFILE_DIR",
   setsHomePathConfig: false,
@@ -80,7 +80,7 @@ export const DEFAULT_TEAM_HARNESS_PROFILE: HarnessProfileSpec = {
   personalSkillLayout: { kind: "none" },
 };
 
-export const TEAM_HARNESS_PROFILES: Readonly<Record<string, HarnessProfileSpec>> = {
+const TEAM_HARNESS_PROFILES: Readonly<Record<string, HarnessProfileSpec>> = {
   antigravity: {
     driver: "antigravity",
     profileEnvVar: "GEMINI_HOME",

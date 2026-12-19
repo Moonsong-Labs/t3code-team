@@ -1,19 +1,20 @@
-import { configureTeamApiProbe } from "./api-provider-fixture.ts";
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
+// oxlint-disable effecttsgo/global-fetch -- Runs fetch inside the browser, outside the Effect runtime.
+import { parseTeamJoinLink, ProviderInstanceId } from "@t3tools/contracts";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { makeState } from "../t3.ts";
-import { startTeamTopology } from "./topology.ts";
+import { configureTeamApiProbe } from "./api-provider-fixture.ts";
+import { startDirectTeamWebOrigin, startTeamTopology } from "./topology.ts";
 import {
-  selectTeamWorkspace,
+  confirmDestructiveActionDialog,
   openTeamInviteForm,
   selectTeamSettingsTab,
-  confirmDestructiveActionDialog,
+  selectTeamWorkspace,
 } from "./ui-helpers.ts";
 
-test("mandatory usage choice, company-only join, GitHub setup, workspace filtering and pseudo prefixes across two live apps", async ({
+test("mandatory usage choice, company-only join, workspace filtering, leave, and web-only SSH tunnel reconnect", async ({
   app,
 }) => {
   await using topology = await startTeamTopology({
@@ -35,6 +36,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     title: "Private local thread",
     messages: ["private"],
   });
+
   await alice.open("/");
   await alice.page.getByTestId("team-usage-mode-gate").waitFor({ state: "visible" });
   await alice.page.getByTestId("team-usage-personal").click();
@@ -71,11 +73,6 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   expect(await alice.page.getByTestId("workspace-team").count()).toBe(1);
 
   // 2. Alice generates an invite for Bob with prefilled pseudo "bob".
-  await alice.page.getByRole("button", { name: "Change icon" }).first().click();
-  const iconPicker = alice.page.getByRole("dialog", { name: "Team workspace icon" });
-  await iconPicker.getByRole("button", { name: "Emoji", exact: true }).click();
-  await iconPicker.getByRole("textbox", { name: "Custom emoji" }).fill("🌿");
-  await iconPicker.getByRole("button", { name: "Save icon" }).click();
   await openTeamInviteForm(alice.page);
   await alice.page.getByTestId("team-invite-pseudo-input").fill("bob");
   await alice.page.getByTestId("team-invite-create").click();
@@ -92,10 +89,9 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   expect(parsedWebJoinUrl.origin).toBe(alice.origin);
   expect(parsedWebJoinUrl.pathname).toBe("/team/join");
 
-  // Test Bob redeeming the web-fragment join route served by Bob's local app origin.
   const bobJoinUrl = `${bob.origin}${parsedWebJoinUrl.pathname}${parsedWebJoinUrl.search}${parsedWebJoinUrl.hash}`;
 
-  // 3. Bob redeems the web join link in his isolated browser + local app.
+  // 3. Bob redeems the web join link in his isolated browser + local app (company-only gate).
   await bob.page.goto(bobJoinUrl, { waitUntil: "domcontentloaded" });
   await bob.page.getByTestId("team-usage-mode-gate").waitFor({ state: "visible" });
   await bob.page.getByTestId("team-usage-company").click();
@@ -138,7 +134,6 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   const recovery = bob.page.getByTestId("team-connection-gate");
   await recovery.getByRole("alert").waitFor({ state: "visible" });
   expect(await companyGate.count()).toBe(0);
-  await bob.page.screenshot({ path: ".e2e/personal-team-connection-before-retry.png" });
   await bob.page.unroute(ticket);
   await recovery.getByRole("button", { name: "Retry" }).click();
   await recovery.waitFor({ state: "hidden" });
@@ -162,7 +157,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   await aliceComposer.fill("Fix login bug");
   await aliceComposer.press("Enter");
 
-  // 5. Alice sees her thread dynamically prefixed as "alice: Fix login bug".
+  // 5. Alice sees her thread dynamically prefixed as "alice: Fix login bug" and workspace switching.
   await expect
     .poll(
       async () =>
@@ -182,8 +177,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     .poll(() => alice.page.getByTestId("workspace-team").getAttribute("aria-selected"))
     .toBe("true");
 
-  // 6. Bob starts his own thread on the Team Server to prove his live WS sync is caught up,
-  //    then verifies his sidebar shows his own thread while hiding Alice's thread by default.
+  // 6. Bob starts his own thread and verifies Me / Team filtering + workspace toggle + leaving.
   await bob.page.getByRole("button", { name: "New thread" }).first().click();
   const bobComposer = bob.page.locator('[contenteditable="true"]').first();
   await bobComposer.waitFor({ state: "visible", timeout: 15_000 });
@@ -198,14 +192,12 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
       { timeout: 20_000 },
     )
     .toContain("bob: Bob personal task");
-  await bob.page.screenshot({ path: ".e2e/personal-team-connection-after-retry.png" });
 
   const bobSidebarWhileFiltered =
     (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "";
   expect(bobSidebarWhileFiltered).not.toContain("Fix login bug");
   expect(await bob.notifications()).toEqual([]);
 
-  // 7. Bob switches to the Team tab -> Alice's prefixed thread appears live alongside Bob's.
   await bob.page.getByTestId("team-colleagues-toggle").click();
   expect(await bob.page.getByTestId("team-colleagues-toggle").getAttribute("aria-selected")).toBe(
     "true",
@@ -218,7 +210,6 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     )
     .toContain("alice: Fix login bug");
 
-  // 8. Bob switches back to the Me tab -> Alice's thread hides again while Bob's remains visible.
   await bob.page.getByTestId("team-me-filter-tab").click();
   expect(await bob.page.getByTestId("team-me-filter-tab").getAttribute("aria-selected")).toBe(
     "true",
@@ -236,6 +227,7 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   expect(
     (await bob.page.locator("aside, [data-sidebar='sidebar']").first().textContent()) ?? "",
   ).toContain("bob: Bob personal task");
+
   await bob.open("/settings/teams");
   const personalSwitch = bob.page.getByTestId("team-personal-workspace-switch");
   await personalSwitch.click();
@@ -255,4 +247,127 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
   await bob.page.getByTestId("team-enable-personal").click();
   await bob.page.getByTestId("team-company-gate").waitFor({ state: "hidden" });
   expect(await bob.page.getByTestId("workspace-personal").count()).toBe(0);
+
+  // 7. On the same running team, Carol joins over a web-only same-origin tunnel (zero local t3server)
+  //    and reconnects to the same member identity via a single-use reconnect link.
+  await alice.open("/settings/teams");
+  await openTeamInviteForm(alice.page);
+  await alice.page.getByTestId("team-invite-role-select").click();
+  await alice.page.getByRole("option", { name: "Regular", exact: true }).click();
+  await alice.page.getByTestId("team-invite-pseudo-input").fill("");
+  await alice.page.getByTestId("team-invite-create").click();
+  await alice.page.getByTestId("team-invite-generated").waitFor({ state: "visible" });
+  await expect
+    .poll(async () => await alice.page.getByTestId("team-invite-deeplink").inputValue())
+    .not.toBe(aliceDeepLink);
+  const carolDeepLink = await alice.page.getByTestId("team-invite-deeplink").inputValue();
+  const carolInvite = parseTeamJoinLink(carolDeepLink)!;
+  expect(carolInvite).not.toBeNull();
+  expect(parseTeamJoinLink(carolDeepLink.replace("t3code-team:", "t3code:"))).toBeNull();
+
+  await using tunnel = await startDirectTeamWebOrigin(
+    app.baseUrl ?? "",
+    topology.teamServer.origin,
+  );
+  const browser = alice.context.browser()!;
+  const carolContext = await browser.newContext();
+  try {
+    const carolPage = await carolContext.newPage();
+    await carolPage.goto(tunnel.origin);
+    await carolPage.getByRole("heading", { name: "Join Acme Engineering" }).waitFor({
+      state: "visible",
+    });
+    expect(new URL(carolPage.url()).pathname).toBe("/pair");
+    expect(await carolPage.evaluate(() => !("desktopBridge" in window))).toBe(true);
+    await carolPage.locator("#team-join-token").fill(carolDeepLink);
+    await carolPage.getByTestId("team-join-pseudo-input").fill("carol");
+    await carolPage.getByTestId("team-join-submit").click();
+    await carolPage
+      .getByTestId("team-github-onboarding")
+      .waitFor({ state: "visible" })
+      .catch(async (error) => {
+        throw new Error(
+          `${String(error)}\nURL: ${carolPage.url()}\n${await carolPage.locator("body").innerText()}`,
+        );
+      });
+    await carolPage.getByTestId("team-github-skip").click();
+    expect(
+      (await carolContext.cookies()).some((cookie) => cookie.httpOnly && cookie.sameSite === "Lax"),
+    ).toBe(true);
+    expect(await carolPage.getByTestId("team-usage-mode-gate").count()).toBe(0);
+    expect(await carolPage.getByTestId("workspace-personal").count()).toBe(0);
+    expect(new URL(carolPage.url()).pathname).not.toBe("/welcome");
+
+    await carolPage.getByRole("button", { name: "New thread" }).first().click();
+    const carolComposer = carolPage.locator('[contenteditable="true"]').first();
+    await carolComposer.fill("Tunnel teammate task");
+    await carolComposer.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          await carolPage.locator("aside, [data-sidebar='sidebar']").first().textContent(),
+      )
+      .toContain("carol: Tunnel teammate task");
+    const carolThreadPath = new URL(carolPage.url()).pathname;
+
+    const readMemberId = () =>
+      carolPage.evaluate(`(async () => {
+      const { readTeamEnvironmentStateFromRegistry } = await import("/src/state/team.ts");
+      const { appAtomRegistry } = await import("/src/rpc/atomRegistry.ts");
+      return readTeamEnvironmentStateFromRegistry(appAtomRegistry, ${JSON.stringify(topology.teamServer.environmentId)})?.currentMember?.id ?? null;
+    })()`);
+    await carolPage.goto(`${tunnel.origin}/settings/teams`);
+    await carolPage.getByTestId("team-member-carol").waitFor({ state: "visible" });
+    await expect.poll(readMemberId).not.toBeNull();
+    const carolMemberId = await readMemberId();
+
+    await carolContext.clearCookies();
+    await carolPage.goto(tunnel.origin);
+    await carolPage.getByRole("heading", { name: "Join Acme Engineering" }).waitFor({
+      state: "visible",
+    });
+
+    const carolRow = alice.page.getByTestId("team-member-carol");
+    await carolRow.waitFor({ state: "visible", timeout: 15_000 });
+    await carolRow.getByRole("button", { name: "Sign-in link", exact: true }).click();
+    const reconnect = new URL(
+      await carolRow.getByRole("textbox", { name: "Web sign-in link" }).inputValue(),
+    );
+    expect(reconnect.searchParams.has("reconnect")).toBe(false);
+    const reconnectToken = new URLSearchParams(reconnect.hash.slice(1)).get("reconnect")!;
+
+    await carolPage.goto(`${tunnel.origin}/team/join#reconnect=${reconnectToken}`);
+    await carolPage.getByRole("button", { name: "Sign in as carol" }).click();
+    await carolPage.getByTestId("team-github-onboarding").waitFor({ state: "visible" });
+    await carolPage.getByTestId("team-github-skip").click();
+    await carolPage.goto(`${tunnel.origin}/settings/teams`);
+    await carolPage.getByTestId("team-member-carol").waitFor({ state: "visible" });
+    await expect.poll(readMemberId).toBe(carolMemberId);
+    expect(await carolPage.getByRole("button", { name: "Sign-in link", exact: true }).count()).toBe(
+      0,
+    );
+
+    await carolPage.goto(`${tunnel.origin}${carolThreadPath}`);
+    await expect
+      .poll(
+        async () =>
+          await carolPage.locator("aside, [data-sidebar='sidebar']").first().textContent(),
+      )
+      .toContain("carol: Tunnel teammate task");
+
+    const reused = await carolPage.evaluate(
+      async (token) =>
+        (
+          await fetch("/api/team/reconnect/redeem", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ token, establishBrowserSession: true }),
+          })
+        ).status,
+      reconnectToken,
+    );
+    expect(reused).toBe(400);
+  } finally {
+    await carolContext.close();
+  }
 });

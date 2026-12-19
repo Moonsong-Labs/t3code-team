@@ -1055,6 +1055,11 @@ export class TeamService extends Context.Service<
     }) => Effect.Effect<void>;
     readonly clearRelayRecipientBinding: () => Effect.Effect<void>;
     readonly subscribeNotificationEvents?: () => Stream.Stream<TeamNotificationTriggerEvent>;
+    readonly openNotificationEventsSubscription?: () => Effect.Effect<
+      Stream.Stream<TeamNotificationTriggerEvent>,
+      never,
+      Scope.Scope
+    >;
     readonly recordThreadCreated: (input: {
       readonly sessionId: AuthSessionId;
       readonly threadId: ThreadId;
@@ -10377,12 +10382,12 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const subscribeNotificationEvents = () =>
-    Stream.unwrap(
-      PubSub.subscribe(notificationTriggersPubSub).pipe(
-        Effect.map((subscription) => Stream.fromSubscription(subscription)),
-      ),
+  const openNotificationEventsSubscription = () =>
+    PubSub.subscribe(notificationTriggersPubSub).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
     );
+
+  const subscribeNotificationEvents = () => Stream.unwrap(openNotificationEventsSubscription());
 
   const resolveDefaultViewIdForProject = Effect.fn("TeamService.resolveDefaultViewIdForProject")(
     function* (team: TeamWorkspace, projectId: ProjectId | undefined, explicitViewId?: TeamViewId) {
@@ -17870,6 +17875,7 @@ const make = Effect.gen(function* () {
     bindRelayRecipientForSession,
     clearRelayRecipientBinding,
     subscribeNotificationEvents,
+    openNotificationEventsSubscription,
     recordThreadCreated,
     prepareThreadAttribution,
     prepareThreadInheritedFromParent,

@@ -14,7 +14,6 @@ import {
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
-  secretRequestPrivacyLabel,
   secretRequestPrivacyNote,
   secretRequestReasonParts,
   configuredSecretSources,
@@ -80,30 +79,15 @@ describe("secretRequestAnswerInput", () => {
 });
 
 describe("secretRequestPrivacyNote", () => {
-  it("limits the Team file badge and explanation to one turn without changing secret references", () => {
-    const file = { delivery: "file" } as const;
-    expect(secretRequestPrivacyLabel(file)).toBe("Agent access for 24h");
-    expect(secretRequestPrivacyNote(file)).toContain("24 hours");
-    expect(secretRequestPrivacyLabel(file, undefined, true)).toBe("Agent access this turn");
-    expect(secretRequestPrivacyNote(file, undefined, true)).toContain(
-      "private file only during this turn",
-    );
-    expect(
-      secretRequestPrivacyNote(
-        { ...file, fields: [{ name: "key", label: "Key" }] },
-        undefined,
-        true,
-      ),
-    ).toContain("private files only during this turn");
-    expect(secretRequestPrivacyLabel({}, undefined, true)).toBe("Hidden from agent");
+  it("does not promise to hide a value that the agent's commands can read", () => {
+    expect(secretRequestPrivacyNote({})).toBe("Stored securely, never shown to the agent");
     expect(secretRequestPrivacyNote({}, undefined, true)).toBe(
       "Stored securely, never shown to the agent",
     );
-  });
-
-  it("does not promise to hide a value that the agent's commands can read", () => {
-    expect(secretRequestPrivacyNote({})).toBe("Stored securely, never shown to the agent");
     expect(secretRequestPrivacyNote({ delivery: "file" })).not.toContain("never shown");
+    const teamFileNote = secretRequestPrivacyNote({ delivery: "file" }, undefined, true);
+    expect(teamFileNote).not.toContain("never shown");
+    expect(teamFileNote).not.toContain("24 hours");
   });
 });
 

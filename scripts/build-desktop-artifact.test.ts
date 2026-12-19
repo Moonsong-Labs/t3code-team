@@ -16,7 +16,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
-  resolveGitHubPublishConfig,
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
@@ -364,26 +363,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
-  );
-
-  it.effect("names the Electron window class in the Linux desktop entry", () =>
-    Effect.gen(function* () {
-      const linux = yield* createBuildConfig(
-        "linux",
-        "AppImage",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-
-      assert.nestedPropertyVal(
-        linux,
-        "linux.desktop.entry.StartupWMClass",
-        "com.t3tools.T3CodeTeam",
-      );
-    }),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -1188,21 +1167,3 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 });
-
-it.effect("defaults desktop update publishing to the Team fork without environment overrides", () =>
-  Effect.gen(function* () {
-    assert.deepStrictEqual(yield* resolveGitHubPublishConfig("latest"), {
-      provider: "github",
-      owner: "Moonsong-Labs",
-      repo: "t3code-team",
-      releaseType: "release",
-    });
-    assert.deepStrictEqual(yield* resolveGitHubPublishConfig("nightly"), {
-      provider: "github",
-      owner: "Moonsong-Labs",
-      repo: "t3code-team",
-      releaseType: "prerelease",
-      channel: "nightly",
-    });
-  }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
-);

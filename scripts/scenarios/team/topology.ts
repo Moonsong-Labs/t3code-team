@@ -29,12 +29,13 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 import { TEAM_APP_DIR, TEAM_SCENARIOS_HOME } from "../../e2e.team.config.ts";
 import { run, ScenarioError } from "../shell.ts";
 import { prepareHome, SCENARIO_MACHINE_ENV, start } from "../start-app.ts";
-import { environmentId, makeState, runPromise } from "../t3.ts";
+import { environmentId, runPromise } from "../t3.ts";
 
 export interface TeamMemberSpec {
   readonly pseudo: string;
   readonly role: TeamRole;
   readonly usageMode?: "personal" | "unconfigured";
+  readonly localServer?: boolean;
 }
 
 export interface RecordedBrowserNotification {
@@ -54,6 +55,7 @@ export interface TeamMemberHandle {
   readonly origin: string;
   readonly localServerOrigin: string;
   readonly localEnvironmentId: string;
+  readonly devAuthToken: string;
   readonly home: string;
   readonly context: BrowserContext;
   readonly page: Page;
@@ -76,6 +78,7 @@ export interface TeamServerHandle {
   readonly origin: string;
   readonly home: string;
   readonly pairingToken: string;
+  readonly devAuthToken: string;
   readonly environmentId: string;
   readonly project: (
     title: string,
@@ -118,6 +121,7 @@ export interface RecordedFakeGitHubApiRequest {
 export interface RecordedFakePullRequest {
   readonly number: number;
   readonly title: string;
+  readonly body: string;
   readonly authorLogin: string;
   readonly token: string;
 }
@@ -296,7 +300,7 @@ export interface StartedServerHandle {
   readonly stop: () => Promise<void>;
 }
 
-function startFakeTeamLlmServer(input: {
+async function startFakeTeamLlmServer(input: {
   readonly port: number;
   readonly expectedApiKey: string;
 }): Promise<FakeTeamLlmHandle & { readonly close: () => Promise<void> }> {
@@ -367,7 +371,7 @@ function startFakeTeamLlmServer(input: {
   });
 }
 
-function startFakeGitHubServer(input: {
+async function startFakeGitHubServer(input: {
   readonly port: number;
   readonly rootDir: string;
 }): Promise<FakeGitHubHandle & { readonly close: () => Promise<void> }> {
@@ -755,10 +759,17 @@ function startFakeGitHubServer(input: {
         }
         if (req.method === "POST" && pathname === "/repos/org/repo/pulls") {
           let title = "Untitled PR";
+          let body = "";
           try {
-            const parsed = JSON.parse(bodyText) as { readonly title?: string };
+            const parsed = JSON.parse(bodyText) as {
+              readonly title?: string;
+              readonly body?: string;
+            };
             if (typeof parsed.title === "string" && parsed.title.length > 0) {
               title = parsed.title;
+            }
+            if (typeof parsed.body === "string") {
+              body = parsed.body;
             }
           } catch {
             // ignore
@@ -766,6 +777,7 @@ function startFakeGitHubServer(input: {
           const pr: RecordedFakePullRequest = {
             number: createdPullRequests.length + 1,
             title,
+            body,
             authorLogin: user.login,
             token: token!,
           };
@@ -775,6 +787,59 @@ function startFakeGitHubServer(input: {
             JSON.stringify({
               number: pr.number,
               title: pr.title,
+              body: pr.body,
+              html_url: `http://github.localhost:${input.port}/org/repo/pull/${pr.number}`,
+              user: { login: user.login },
+            }),
+          );
+          return;
+        }
+        if (req.method === "POST" && pathname === "/repos/org/repo/issues") {
+          let title = "Untitled Issue";
+          let body = "";
+          try {
+            const parsed = JSON.parse(bodyText) as {
+              readonly title?: string;
+              readonly body?: string;
+            };
+            if (typeof parsed.title === "string" && parsed.title.length > 0) {
+              title = parsed.title;
+            }
+            if (typeof parsed.body === "string") {
+              body = parsed.body;
+            }
+          } catch {
+            // ignore
+          }
+          const issueNumber = apiRequests.filter(
+            (entry) => entry.method === "POST" && entry.url === "/repos/org/repo/issues",
+          ).length;
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              number: issueNumber,
+              title,
+              body,
+              html_url: `http://github.localhost:${input.port}/org/repo/issues/${issueNumber}`,
+              user: { login: user.login },
+            }),
+          );
+          return;
+        }
+        if (req.method === "POST" && /^\/repos\/org\/repo\/issues\/\d+\/comments$/.test(pathname)) {
+          let body = "";
+          try {
+            const parsed = JSON.parse(bodyText) as { readonly body?: string };
+            if (typeof parsed.body === "string") body = parsed.body;
+          } catch {
+            // ignore
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              id: apiRequests.length,
+              body,
+              html_url: `http://github.localhost:${input.port}${pathname}#issuecomment-${apiRequests.length}`,
               user: { login: user.login },
             }),
           );
@@ -986,6 +1051,191 @@ const signInOrigin = Effect.fn("teamTopology.signInOrigin")(function* (input: {
   }));
 }, Effect.provide(FetchHttpClient.layer));
 
+let sharedBrowser: Browser | undefined;
+let sharedBrowserPromise: Promise<Browser> | undefined;
+
+async function acquireSharedBrowser(): Promise<Browser> {
+  if (sharedBrowser?.isConnected()) {
+    return sharedBrowser;
+  }
+  if (!sharedBrowserPromise) {
+    // Playwright owns SIGINT/SIGTERM/exit teardown for launched browsers (handleSIGINT/SIGTERM default true).
+    sharedBrowserPromise = chromium.launch({ headless: true }).then((browser) => {
+      sharedBrowser = browser;
+      browser.once("disconnected", () => {
+        if (sharedBrowser === browser) {
+          sharedBrowser = undefined;
+          sharedBrowserPromise = undefined;
+        }
+      });
+      return browser;
+    });
+    sharedBrowserPromise.catch(() => {
+      sharedBrowserPromise = undefined;
+    });
+  }
+  return sharedBrowserPromise;
+}
+
+async function settleAllOrThrow<T extends readonly unknown[]>(promises: {
+  readonly [K in keyof T]: Promise<T[K]>;
+}): Promise<T> {
+  const results = await Promise.allSettled(promises);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+  return results.map((result) => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
+
+async function settleArrayOrThrow<T>(promises: ReadonlyArray<Promise<T>>): Promise<Array<T>> {
+  const results = await Promise.allSettled(promises);
+  for (const result of results) {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+  }
+  return results.map((result) => (result as PromiseFulfilledResult<T>).value);
+}
+
+const createProjectWithOrigin = async (inputProject: {
+  readonly serverHome: string;
+  readonly serverOrigin: string;
+  readonly devAuthToken: string;
+  readonly title: string;
+  readonly files?: Readonly<Record<string, string | Uint8Array>>;
+  readonly options?: TeamProjectOptions;
+}): Promise<string> => {
+  const originUrl = inputProject.options?.gitOriginUrl;
+  return runPromise(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const id1 = yield* randomUuid;
+      const id2 = yield* randomUuid;
+      yield* fs.makeDirectory(path.join(inputProject.serverHome, "workspaces"), {
+        recursive: true,
+      });
+      const parent = yield* fs.makeTempDirectory({
+        directory: path.join(inputProject.serverHome, "workspaces"),
+        prefix: "w-",
+      });
+      const workspace = path.join(parent, inputProject.title);
+      for (const [file, content] of Object.entries({
+        "README.md": "",
+        ...inputProject.files,
+      })) {
+        yield* fs.makeDirectory(path.dirname(path.join(workspace, file)), { recursive: true });
+        yield* typeof content === "string"
+          ? fs.writeFileString(path.join(workspace, file), content)
+          : fs.writeFile(path.join(workspace, file), content);
+      }
+      const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
+      const author = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
+      yield* git(["init", "--quiet", "--initial-branch=main"]);
+      if (originUrl !== undefined) {
+        const configuredOrigin = inputProject.options?.gitConfiguredOriginUrl ?? originUrl;
+        yield* git(["remote", "add", "origin", configuredOrigin]);
+        if (configuredOrigin !== originUrl) {
+          yield* git(["config", `url.${originUrl}.insteadOf`, configuredOrigin]);
+        }
+      }
+      yield* git(["add", "--all"]);
+      yield* git([...author, "commit", "--quiet", "--message", "Initial commit"]);
+      const client = yield* HttpApiClient.make(EnvironmentHttpApi, {
+        baseUrl: inputProject.serverOrigin,
+      });
+      yield* client.projects.mutate({
+        headers: { authorization: `Bearer ${inputProject.devAuthToken}` },
+        payload: {
+          type: "project.create",
+          commandId: CommandId.make(id1),
+          projectId: ProjectId.make(id2),
+          title: inputProject.title,
+          workspaceRoot: workspace,
+        },
+      });
+      return workspace;
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+};
+
+async function installMemberBrowserInitScripts(
+  context: BrowserContext,
+  usageMode: TeamMemberSpec["usageMode"],
+): Promise<void> {
+  await context.addInitScript(() => {
+    const key = "t3code:client-settings:v1";
+    const current = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(
+      key,
+      JSON.stringify({ ...current, onboardingCompletedAt: "2026-01-01T00:00:00.000Z" }),
+    );
+  });
+  if (usageMode !== "unconfigured") {
+    await context.addInitScript(() => {
+      const key = "t3code:client-settings:v1";
+      const current = JSON.parse(localStorage.getItem(key) ?? "{}");
+      if (current.usageModeConfiguredAt == null) {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            ...current,
+            personalWorkspaceEnabled: true,
+            usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+          }),
+        );
+      }
+    });
+  }
+
+  await context.addInitScript(() => {
+    const recorded: Array<{
+      readonly title: string;
+      readonly body: string;
+      readonly tag: string;
+    }> = [];
+    Object.defineProperty(globalThis, "__t3RecordedNotifications", {
+      value: recorded,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "__t3WindowFocusedOverride", {
+      value: null,
+      configurable: true,
+      writable: true,
+    });
+    const originalHasFocus = Document.prototype.hasFocus;
+    Document.prototype.hasFocus = function hasFocus() {
+      const override = (
+        globalThis as unknown as { readonly __t3WindowFocusedOverride?: boolean | null }
+      ).__t3WindowFocusedOverride;
+      if (typeof override === "boolean") return override;
+      return originalHasFocus.call(this);
+    };
+    class MockNotification extends EventTarget {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      readonly title: string;
+      readonly body: string;
+      readonly tag: string;
+      constructor(title: string, options?: { readonly body?: string; readonly tag?: string }) {
+        super();
+        this.title = title;
+        this.body = options?.body ?? "";
+        this.tag = options?.tag ?? "";
+        recorded.push({ title: this.title, body: this.body, tag: this.tag });
+      }
+      close() {}
+    }
+    Object.defineProperty(globalThis, "Notification", {
+      value: MockNotification,
+      configurable: true,
+      writable: true,
+    });
+  });
+}
+
 export async function startTeamTopology(input: {
   readonly viteUrl: string;
   readonly members: ReadonlyArray<TeamMemberSpec>;
@@ -1015,372 +1265,345 @@ export async function startTeamTopology(input: {
       );
     });
 
-    let fakeTeamLlm: (FakeTeamLlmHandle & { readonly close: () => Promise<void> }) | undefined;
-    if (input.fakeTeamLlm) {
-      const llmPort = await Effect.runPromise(reservePort);
-      fakeTeamLlm = await startFakeTeamLlmServer({
-        port: llmPort,
-        expectedApiKey: "TEAM_SECRET_KEY_M6",
-      });
-      stack.defer(() => fakeTeamLlm!.close());
-    }
-
-    let fakeGitHub: (FakeGitHubHandle & { readonly close: () => Promise<void> }) | undefined;
-    if (input.fakeGitHub) {
-      const ghPort = await Effect.runPromise(reservePort);
-      fakeGitHub = await startFakeGitHubServer({
-        port: ghPort,
-        rootDir: runDir,
-      });
-      stack.defer(() => fakeGitHub!.close());
-    }
-
-    const teamServerPort = await Effect.runPromise(reservePort);
-    const memberAllocations = await Promise.all(
-      input.members.map(async (spec) => {
-        const localServerPort = await Effect.runPromise(reservePort);
-        const proxyPort = await Effect.runPromise(reservePort);
-        const rawToken = (await Effect.runPromise(randomUuid)).replaceAll("-", "");
-        return {
-          spec,
-          localServerPort,
-          proxyPort,
-          origin: `http://127.0.0.1:${proxyPort}`,
-          home: `${runDir}/member-${spec.pseudo}`,
-          devAuthToken: `${rawToken}${rawToken}`,
-        };
-      }),
-    );
-
-    const allMemberOrigins = memberAllocations.map((allocation) => allocation.origin);
-    const teamHome = `${runDir}/team-server`;
-    const teamRawToken = (await Effect.runPromise(randomUuid)).replaceAll("-", "");
-    const startedTeamServer = await startT3ServerProcess({
-      home: teamHome,
-      port: teamServerPort,
-      devUrl: allMemberOrigins[0] ?? input.viteUrl,
-      allowedOrigins: allMemberOrigins,
-      devAuthToken: `${teamRawToken}${teamRawToken}`,
-      environmentLabel: "Team Server",
-      ...(input.teamHubOnly === true ? { extraArgs: ["--team-hub-only"] } : {}),
-      ...(fakeGitHub === undefined
-        ? {}
-        : { extraEnv: { T3_TEAM_GITHUB_ALLOWED_API_ORIGINS: fakeGitHub.origin } }),
-      ...(input.teamServerSettingsPatch === undefined
-        ? {}
-        : { settingsPatch: input.teamServerSettingsPatch }),
-    });
-    stack.defer(() => startedTeamServer.stop());
-    const teamEnvId = await runPromise(environmentId(startedTeamServer.origin));
-    const teamStateApi = makeState(teamHome);
-
-    const createProjectWithOrigin = async (inputProject: {
-      readonly stateApi: ReturnType<typeof makeState>;
-      readonly serverHome: string;
-      readonly serverOrigin: string;
-      readonly devAuthToken: string;
-      readonly title: string;
-      readonly files?: Readonly<Record<string, string | Uint8Array>>;
-      readonly options?: TeamProjectOptions;
-    }): Promise<string> => {
-      if (!inputProject.options?.gitOriginUrl) {
-        return inputProject.stateApi.state.project(inputProject.title, inputProject.files ?? {});
+    // Reserve all ports sequentially upfront so parallel server spawns never collide.
+    const reservedPorts = new Set<number>();
+    const reserveUniquePort = async (): Promise<number> => {
+      for (let attempt = 0; attempt < 32; attempt += 1) {
+        const port = await Effect.runPromise(reservePort);
+        if (!reservedPorts.has(port)) {
+          reservedPorts.add(port);
+          return port;
+        }
       }
-      const originUrl = inputProject.options.gitOriginUrl;
-      return runPromise(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const id1 = yield* randomUuid;
-          const id2 = yield* randomUuid;
-          yield* fs.makeDirectory(path.join(inputProject.serverHome, "workspaces"), {
-            recursive: true,
-          });
-          const parent = yield* fs.makeTempDirectory({
-            directory: path.join(inputProject.serverHome, "workspaces"),
-            prefix: "w-",
-          });
-          const workspace = path.join(parent, inputProject.title);
-          for (const [file, content] of Object.entries({
-            "README.md": "",
-            ...inputProject.files,
-          })) {
-            yield* fs.makeDirectory(path.dirname(path.join(workspace, file)), { recursive: true });
-            yield* typeof content === "string"
-              ? fs.writeFileString(path.join(workspace, file), content)
-              : fs.writeFile(path.join(workspace, file), content);
-          }
-          const git = (args: ReadonlyArray<string>) => run("git", args, { cwd: workspace });
-          const author = ["-c", "user.name=Scenario", "-c", "user.email=scenario@example.invalid"];
-          yield* git(["init", "--quiet", "--initial-branch=main"]);
-          const configuredOrigin = inputProject.options?.gitConfiguredOriginUrl ?? originUrl;
-          yield* git(["remote", "add", "origin", configuredOrigin]);
-          if (configuredOrigin !== originUrl) {
-            yield* git(["config", `url.${originUrl}.insteadOf`, configuredOrigin]);
-          }
-          yield* git(["add", "--all"]);
-          yield* git([...author, "commit", "--quiet", "--message", "Initial commit"]);
-          const client = yield* HttpApiClient.make(EnvironmentHttpApi, {
-            baseUrl: inputProject.serverOrigin,
-          });
-          yield* client.projects.mutate({
-            headers: { authorization: `Bearer ${inputProject.devAuthToken}` },
-            payload: {
-              type: "project.create",
-              commandId: CommandId.make(id1),
-              projectId: ProjectId.make(id2),
-              title: inputProject.title,
-              workspaceRoot: workspace,
-            },
-          });
-          return workspace;
-        }).pipe(Effect.provide(FetchHttpClient.layer)),
-      );
+      throw new Error("Failed to reserve unique loopback port");
+    };
+    const nextToken = async (): Promise<string> => {
+      const raw = (await Effect.runPromise(randomUuid)).replaceAll("-", "");
+      return `${raw}${raw}`;
     };
 
-    const extraRemoteEnvironments: Array<TeamServerHandle> = [];
+    const llmPort = input.fakeTeamLlm ? await reserveUniquePort() : undefined;
+    const ghPort = input.fakeGitHub ? await reserveUniquePort() : undefined;
+    const teamServerPort = await reserveUniquePort();
+    const teamDevAuthToken = await nextToken();
+    const teamHome = `${runDir}/team-server`;
+
     const extraCount = input.extraRemoteEnvironments ?? 0;
+    const extraAllocations: Array<{
+      readonly index: number;
+      readonly port: number;
+      readonly home: string;
+      readonly devAuthToken: string;
+    }> = [];
     for (let i = 0; i < extraCount; i += 1) {
-      const extraPort = await Effect.runPromise(reservePort);
-      const extraHome = `${runDir}/remote-env-${i + 1}`;
-      const extraRawToken = (await Effect.runPromise(randomUuid)).replaceAll("-", "");
-      const extraDevAuthToken = `${extraRawToken}${extraRawToken}`;
-      const startedExtra = await startT3ServerProcess({
-        home: extraHome,
-        port: extraPort,
-        devUrl: allMemberOrigins[0] ?? input.viteUrl,
-        allowedOrigins: allMemberOrigins,
-        devAuthToken: extraDevAuthToken,
-        environmentLabel: `Remote Env ${i + 1}`,
-        settingsPatch: {
-          linkedEnvironmentsEnabled: true,
-          ...input.teamServerSettingsPatch,
-        },
-      });
-      stack.defer(() => startedExtra.stop());
-      const extraEnvId = await runPromise(environmentId(startedExtra.origin));
-      const extraStateApi = makeState(extraHome);
-      extraRemoteEnvironments.push({
-        origin: startedExtra.origin,
-        home: extraHome,
-        pairingToken: startedExtra.pairingToken,
-        environmentId: extraEnvId,
-        project: (title, files = {}, options) =>
-          createProjectWithOrigin({
-            stateApi: extraStateApi,
-            serverHome: extraHome,
-            serverOrigin: startedExtra.origin,
-            devAuthToken: extraDevAuthToken,
-            title,
-            files,
-            ...(options ? { options } : {}),
-          }),
+      extraAllocations.push({
+        index: i,
+        port: await reserveUniquePort(),
+        home: `${runDir}/remote-env-${i + 1}`,
+        devAuthToken: await nextToken(),
       });
     }
 
-    const browser: Browser = await chromium.launch({ headless: true });
-    stack.defer(() => browser.close());
+    const memberAllocations: Array<{
+      readonly spec: TeamMemberSpec;
+      readonly hasLocalServer: boolean;
+      readonly localServerPort: number | undefined;
+      readonly proxyPort: number;
+      readonly origin: string;
+      readonly home: string;
+      readonly devAuthToken: string;
+    }> = [];
+    for (const spec of input.members) {
+      const hasLocalServer = spec.localServer !== false;
+      const localServerPort = hasLocalServer ? await reserveUniquePort() : undefined;
+      const proxyPort = await reserveUniquePort();
+      memberAllocations.push({
+        spec,
+        hasLocalServer,
+        localServerPort,
+        proxyPort,
+        origin: `http://127.0.0.1:${proxyPort}`,
+        home: `${runDir}/member-${spec.pseudo}`,
+        devAuthToken: hasLocalServer ? await nextToken() : "",
+      });
+    }
 
-    const memberHandles: Record<string, TeamMemberHandle> = {};
+    const allMemberOrigins = memberAllocations.map((allocation) => allocation.origin);
 
-    for (const allocation of memberAllocations) {
-      const userHomeOverride = input.isolateMemberHome ? `${allocation.home}/user-home` : undefined;
-      if (userHomeOverride) {
-        await runPromise(
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            yield* fs.makeDirectory(userHomeOverride, { recursive: true });
-          }),
-        );
-      }
-      const localServer = await startT3ServerProcess({
-        home: allocation.home,
-        port: allocation.localServerPort,
-        devUrl: allocation.origin,
-        allowedOrigins: [allocation.origin],
-        devAuthToken: allocation.devAuthToken,
-        environmentLabel: `Local (${allocation.spec.pseudo})`,
-        ...(userHomeOverride ? { userHomeOverride } : {}),
+    const fakeCloses: Array<() => Promise<void>> = [];
+    stack.defer(async () => {
+      await Promise.allSettled(fakeCloses.map((close) => close()));
+    });
+
+    const [fakeTeamLlm, fakeGitHub] = await settleAllOrThrow([
+      llmPort !== undefined
+        ? startFakeTeamLlmServer({
+            port: llmPort,
+            expectedApiKey: "TEAM_SECRET_KEY_M6",
+          }).then((handle) => {
+            fakeCloses.push(() => handle.close());
+            return handle;
+          })
+        : Promise.resolve(undefined),
+      ghPort !== undefined
+        ? startFakeGitHubServer({
+            port: ghPort,
+            rootDir: runDir,
+          }).then((handle) => {
+            fakeCloses.push(() => handle.close());
+            return handle;
+          })
+        : Promise.resolve(undefined),
+    ] as const);
+
+    const serverStops: Array<() => Promise<void>> = [];
+    stack.defer(async () => {
+      await Promise.allSettled(serverStops.map((stop) => stop()));
+    });
+
+    const [startedTeamServer, startedExtras, startedMembers, browser] = await settleAllOrThrow([
+      startT3ServerProcess({
+        home: teamHome,
+        port: teamServerPort,
+        devUrl: allMemberOrigins[0] ?? input.viteUrl,
+        allowedOrigins: allMemberOrigins,
+        devAuthToken: teamDevAuthToken,
+        environmentLabel: "Team Server",
+        ...(input.teamHubOnly === true ? { extraArgs: ["--team-hub-only"] } : {}),
+        ...(fakeGitHub === undefined
+          ? {}
+          : { extraEnv: { T3_TEAM_GITHUB_ALLOWED_API_ORIGINS: fakeGitHub.origin } }),
         ...(input.teamServerSettingsPatch === undefined
           ? {}
           : { settingsPatch: input.teamServerSettingsPatch }),
-      });
-      stack.defer(() => localServer.stop());
-      const localEnvId = await runPromise(environmentId(localServer.origin));
-      const localStateApi = makeState(allocation.home);
-
-      const proxy = await startMemberOriginProxy({
-        proxyPort: allocation.proxyPort,
-        localServerPort: allocation.localServerPort,
-        vitePort,
-      });
-      stack.defer(() => proxy.close());
-
-      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-      stack.defer(() => context.close());
-
-      await context.addInitScript(() => {
-        const key = "t3code:client-settings:v1";
-        const current = JSON.parse(localStorage.getItem(key) ?? "{}");
-        localStorage.setItem(
-          key,
-          JSON.stringify({ ...current, onboardingCompletedAt: "2026-01-01T00:00:00.000Z" }),
-        );
-      });
-      if (allocation.spec.usageMode !== "unconfigured") {
-        await context.addInitScript(() => {
-          const key = "t3code:client-settings:v1";
-          const current = JSON.parse(localStorage.getItem(key) ?? "{}");
-          if (current.usageModeConfiguredAt == null) {
-            localStorage.setItem(
-              key,
-              JSON.stringify({
-                ...current,
-                personalWorkspaceEnabled: true,
-                usageModeConfiguredAt: "2026-01-01T00:00:00.000Z",
+      }).then((started) => {
+        serverStops.push(started.stop);
+        return started;
+      }),
+      settleArrayOrThrow(
+        extraAllocations.map((allocation) =>
+          startT3ServerProcess({
+            home: allocation.home,
+            port: allocation.port,
+            devUrl: allMemberOrigins[0] ?? input.viteUrl,
+            allowedOrigins: allMemberOrigins,
+            devAuthToken: allocation.devAuthToken,
+            environmentLabel: `Remote Env ${allocation.index + 1}`,
+            settingsPatch: {
+              linkedEnvironmentsEnabled: true,
+              ...input.teamServerSettingsPatch,
+            },
+          }).then((started) => {
+            serverStops.push(started.stop);
+            return { allocation, started };
+          }),
+        ),
+      ),
+      settleArrayOrThrow(
+        memberAllocations.map(async (allocation) => {
+          if (!allocation.hasLocalServer) {
+            return { allocation, localServer: undefined };
+          }
+          const userHomeOverride = input.isolateMemberHome
+            ? `${allocation.home}/user-home`
+            : undefined;
+          if (userHomeOverride) {
+            await runPromise(
+              Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                yield* fs.makeDirectory(userHomeOverride, { recursive: true });
               }),
             );
           }
-        });
-      }
-
-      await context.addInitScript(() => {
-        const recorded: Array<{
-          readonly title: string;
-          readonly body: string;
-          readonly tag: string;
-        }> = [];
-        Object.defineProperty(globalThis, "__t3RecordedNotifications", {
-          value: recorded,
-          configurable: true,
-        });
-        Object.defineProperty(globalThis, "__t3WindowFocusedOverride", {
-          value: null,
-          configurable: true,
-          writable: true,
-        });
-        const originalHasFocus = Document.prototype.hasFocus;
-        Document.prototype.hasFocus = function hasFocus() {
-          const override = (
-            globalThis as unknown as { readonly __t3WindowFocusedOverride?: boolean | null }
-          ).__t3WindowFocusedOverride;
-          if (typeof override === "boolean") return override;
-          return originalHasFocus.call(this);
-        };
-        class MockNotification extends EventTarget {
-          static permission = "granted";
-          static requestPermission = async () => "granted";
-          readonly title: string;
-          readonly body: string;
-          readonly tag: string;
-          constructor(title: string, options?: { readonly body?: string; readonly tag?: string }) {
-            super();
-            this.title = title;
-            this.body = options?.body ?? "";
-            this.tag = options?.tag ?? "";
-            recorded.push({ title: this.title, body: this.body, tag: this.tag });
-          }
-          close() {}
-        }
-        Object.defineProperty(globalThis, "Notification", {
-          value: MockNotification,
-          configurable: true,
-          writable: true,
-        });
-      });
-
-      const cookies = await runPromise(
-        signInOrigin({
-          baseUrl: allocation.origin,
-          credential: allocation.devAuthToken,
-        }),
-      );
-      await context.addCookies(cookies);
-      const page = await context.newPage();
-
-      memberHandles[allocation.spec.pseudo] = {
-        pseudo: allocation.spec.pseudo,
-        role: allocation.spec.role,
-        origin: allocation.origin,
-        localServerOrigin: localServer.origin,
-        localEnvironmentId: localEnvId,
-        home: allocation.home,
-        context,
-        page,
-        open: async (targetPath = "/") => {
-          if (page.url().startsWith(`${allocation.origin}/`)) {
-            // Routine app navigation must preserve connection-scoped GitHub shares; goto tests a disconnect instead.
-            await page.evaluate((path) => {
-              window.history.pushState(window.history.state, "", path);
-              window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
-            }, targetPath);
-          } else {
-            await page.goto(`${allocation.origin}${targetPath}`, { waitUntil: "domcontentloaded" });
-          }
-        },
-        project: (title, files = {}, options) =>
-          createProjectWithOrigin({
-            stateApi: localStateApi,
-            serverHome: allocation.home,
-            serverOrigin: localServer.origin,
+          const localServer = await startT3ServerProcess({
+            home: allocation.home,
+            port: allocation.localServerPort!,
+            devUrl: allocation.origin,
+            allowedOrigins: [allocation.origin],
             devAuthToken: allocation.devAuthToken,
-            title,
-            files,
-            ...(options ? { options } : {}),
-          }),
-        notifications: async () =>
-          page.evaluate(() => {
-            const globalRecord = globalThis as unknown as {
-              readonly __t3RecordedNotifications?: ReadonlyArray<RecordedBrowserNotification>;
-            };
-            return [...(globalRecord.__t3RecordedNotifications ?? [])];
-          }),
-        clearNotifications: async () => {
-          await page.evaluate(() => {
-            const globalRecord = globalThis as unknown as {
-              readonly __t3RecordedNotifications?: Array<RecordedBrowserNotification>;
-            };
-            if (globalRecord.__t3RecordedNotifications) {
-              globalRecord.__t3RecordedNotifications.length = 0;
+            environmentLabel: `Local (${allocation.spec.pseudo})`,
+            ...(userHomeOverride ? { userHomeOverride } : {}),
+            ...(input.teamServerSettingsPatch === undefined
+              ? {}
+              : { settingsPatch: input.teamServerSettingsPatch }),
+          });
+          serverStops.push(localServer.stop);
+          return { allocation, localServer };
+        }),
+      ),
+      acquireSharedBrowser(),
+    ] as const);
+
+    const proxyCloses: Array<() => Promise<void>> = [];
+    stack.defer(async () => {
+      await Promise.allSettled(proxyCloses.map((close) => close()));
+    });
+
+    const contextCloses: Array<() => Promise<void>> = [];
+    stack.defer(async () => {
+      await Promise.allSettled(contextCloses.map((close) => close()));
+    });
+
+    const [teamEnvId, extraRemoteEnvironments, memberEntries] = await settleAllOrThrow([
+      runPromise(environmentId(startedTeamServer.origin)),
+      settleArrayOrThrow(
+        startedExtras.map(async ({ allocation, started }): Promise<TeamServerHandle> => {
+          const extraEnvId = await runPromise(environmentId(started.origin));
+          return {
+            origin: started.origin,
+            home: allocation.home,
+            pairingToken: started.pairingToken,
+            devAuthToken: allocation.devAuthToken,
+            environmentId: extraEnvId,
+            project: (title, files = {}, options) =>
+              createProjectWithOrigin({
+                serverHome: allocation.home,
+                serverOrigin: started.origin,
+                devAuthToken: allocation.devAuthToken,
+                title,
+                files,
+                ...(options ? { options } : {}),
+              }),
+          };
+        }),
+      ),
+      settleArrayOrThrow(
+        startedMembers.map(
+          async ({ allocation, localServer }): Promise<readonly [string, TeamMemberHandle]> => {
+            const [localEnvId, proxy, context] = await settleAllOrThrow([
+              localServer ? runPromise(environmentId(localServer.origin)) : Promise.resolve(""),
+              startMemberOriginProxy({
+                ...(localServer ? {} : { preserveHost: true }),
+                proxyPort: allocation.proxyPort,
+                localServerPort: localServer ? allocation.localServerPort! : teamServerPort,
+                vitePort,
+              }).then((handle) => {
+                proxyCloses.push(handle.close);
+                return handle;
+              }),
+              browser.newContext({ viewport: { width: 1280, height: 800 } }).then((ctx) => {
+                contextCloses.push(() => ctx.close());
+                return ctx;
+              }),
+            ] as const);
+            void proxy;
+
+            await installMemberBrowserInitScripts(context, allocation.spec.usageMode);
+            if (localServer) {
+              const cookies = await runPromise(
+                signInOrigin({
+                  baseUrl: allocation.origin,
+                  credential: allocation.devAuthToken,
+                }),
+              );
+              await context.addCookies(cookies);
             }
-          });
-        },
-        setWindowFocused: async (focused: boolean) => {
-          if (focused) {
-            await page.bringToFront();
-          }
-          await page.evaluate((nextFocused) => {
-            (
-              globalThis as unknown as { __t3WindowFocusedOverride: boolean | null }
-            ).__t3WindowFocusedOverride = nextFocused;
-          }, focused);
-        },
-        pairWithRemoteServer: async ({ host, pairingToken }) => {
-          await page.goto(`${allocation.origin}/settings/connections`, {
-            waitUntil: "domcontentloaded",
-          });
-          await page.getByRole("button", { name: "Add environment" }).first().click();
-          const dialog = page.getByRole("dialog", { name: "Add Environment" });
-          await dialog.getByLabel("Host").fill(host);
-          await dialog.getByLabel("Pairing code").fill(pairingToken);
-          await dialog.getByRole("button", { name: "Add environment" }).click();
-          await dialog.waitFor({ state: "detached", timeout: 20_000 });
-        },
-      };
-    }
+            const page = await context.newPage();
+
+            const handle: TeamMemberHandle = {
+              pseudo: allocation.spec.pseudo,
+              role: allocation.spec.role,
+              origin: allocation.origin,
+              localServerOrigin: localServer?.origin ?? "",
+              localEnvironmentId: localEnvId,
+              devAuthToken: allocation.devAuthToken,
+              home: allocation.home,
+              context,
+              page,
+              open: async (targetPath = "/") => {
+                if (page.url().startsWith(`${allocation.origin}/`)) {
+                  // Routine app navigation must preserve connection-scoped GitHub shares; goto tests a disconnect instead.
+                  await page.evaluate((path) => {
+                    window.history.pushState(window.history.state, "", path);
+                    window.dispatchEvent(
+                      new PopStateEvent("popstate", { state: window.history.state }),
+                    );
+                  }, targetPath);
+                } else {
+                  await page.goto(`${allocation.origin}${targetPath}`, {
+                    waitUntil: "domcontentloaded",
+                  });
+                }
+              },
+              project: (title, files = {}, options) => {
+                if (!localServer) {
+                  throw new Error(
+                    `Member "${allocation.spec.pseudo}" was created with localServer: false`,
+                  );
+                }
+                return createProjectWithOrigin({
+                  serverHome: allocation.home,
+                  serverOrigin: localServer.origin,
+                  devAuthToken: allocation.devAuthToken,
+                  title,
+                  files,
+                  ...(options ? { options } : {}),
+                });
+              },
+              notifications: async () =>
+                page.evaluate(() => {
+                  const globalRecord = globalThis as unknown as {
+                    readonly __t3RecordedNotifications?: ReadonlyArray<RecordedBrowserNotification>;
+                  };
+                  return [...(globalRecord.__t3RecordedNotifications ?? [])];
+                }),
+              clearNotifications: async () => {
+                await page.evaluate(() => {
+                  const globalRecord = globalThis as unknown as {
+                    readonly __t3RecordedNotifications?: Array<RecordedBrowserNotification>;
+                  };
+                  if (globalRecord.__t3RecordedNotifications) {
+                    globalRecord.__t3RecordedNotifications.length = 0;
+                  }
+                });
+              },
+              setWindowFocused: async (focused: boolean) => {
+                if (focused) {
+                  await page.bringToFront();
+                }
+                await page.evaluate((nextFocused) => {
+                  (
+                    globalThis as unknown as { __t3WindowFocusedOverride: boolean | null }
+                  ).__t3WindowFocusedOverride = nextFocused;
+                }, focused);
+              },
+              pairWithRemoteServer: async ({ host, pairingToken }) => {
+                if (!localServer) {
+                  throw new Error(
+                    `Member "${allocation.spec.pseudo}" was created with localServer: false`,
+                  );
+                }
+                await page.goto(`${allocation.origin}/settings/connections`, {
+                  waitUntil: "domcontentloaded",
+                });
+                await page.getByRole("button", { name: "Add environment" }).first().click();
+                const dialog = page.getByRole("dialog", { name: "Add Environment" });
+                await dialog.getByLabel("Host").fill(host);
+                await dialog.getByLabel("Pairing code").fill(pairingToken);
+                await dialog.getByRole("button", { name: "Add environment" }).click();
+                await dialog.waitFor({ state: "detached", timeout: 20_000 });
+              },
+            };
+            return [allocation.spec.pseudo, handle] as const;
+          },
+        ),
+      ),
+    ] as const);
+
+    const memberHandles: Record<string, TeamMemberHandle> = Object.fromEntries(memberEntries);
 
     return {
       teamServer: {
         origin: startedTeamServer.origin,
         home: teamHome,
         pairingToken: startedTeamServer.pairingToken,
+        devAuthToken: teamDevAuthToken,
         environmentId: teamEnvId,
         project: (title, files = {}, options) =>
           createProjectWithOrigin({
-            stateApi: teamStateApi,
             serverHome: teamHome,
             serverOrigin: startedTeamServer.origin,
-            devAuthToken: `${teamRawToken}${teamRawToken}`,
+            devAuthToken: teamDevAuthToken,
             title,
             files,
             ...(options ? { options } : {}),

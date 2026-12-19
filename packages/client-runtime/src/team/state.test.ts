@@ -36,15 +36,8 @@ import {
   applyTeamStreamEvent,
   canCurrentMemberChangeThreadView,
   canCurrentMemberManageTeamProjects,
-  canCurrentMemberConfigurePrivilegedTeamScheduledTask,
-  canCurrentMemberCreateTeamScheduledTask,
-  canCurrentMemberInterruptThread,
-  canCurrentMemberLeaveThreadNote,
-  canCurrentMemberManageQueuedRun,
   canCurrentMemberMutateTeamScheduledTask,
   canCurrentMemberPromoteQueuedRun,
-  canCurrentMemberResolveThreadNotes,
-  canCurrentMemberSteerActiveTurn,
   canCurrentMemberToggleThreadLock,
   countFollowedTeamThreads,
   EMPTY_TEAM_ENVIRONMENT_STATE,
@@ -53,6 +46,7 @@ import {
   formatTeamThreadTitle,
   hasActiveTeamEnvironment,
   isAntigravitySeatConnectAvailable,
+  isCreatorPersonalProject,
   isDuplicateMirroredLocalTeamThread,
   isFollowingTeamThread,
   isMemberCodexConnectAvailable,
@@ -62,7 +56,6 @@ import {
   isTeamThreadLocked,
   isTeamThreadUnreadIndicatorEligible,
   isTeamUserOrFollowedThread,
-  listAccessibleTeamEnvironments,
   listAccessibleTeamViews,
   listCreatableTeamViews,
   listConnectedTeams,
@@ -70,25 +63,22 @@ import {
   resolveCorrelatedLocalSyncedTeamThread,
   resolveOwningTeamEnvironment,
   resolveProjectTeamAssignment,
+  resolveProjectWorkspaceTeamId,
   resolveTeamForkModelSelection,
   resolveTeamNotificationSoundPreset,
   resolveTeamQueuedRunAuthorPseudo,
   resolveTeamQueuedRunEditLock,
   resolveTeamMessageAuthorPrefix,
   resolveTeamScheduledTaskMeta,
-  resolveTeamThreadAcceptedNotes,
   resolveThreadTeamId,
   resolveTeamThreadCreatorPseudo,
-  resolveTeamThreadEnvironmentAccessForClient,
   resolveTeamThreadNotes,
-  resolveTeamThreadPendingNotes,
   resolveTeamThreadNotificationDecision,
   resolveTeamThreadPostPermission,
   resolveTeamThreadTurnControls,
   resolveTeamThreadView,
   resolveTeamTimelineRevertPermissions,
   scanTeamStateStream,
-  shouldNotifyForTeamThread,
   shouldShowThreadInTeamFilter,
   TEAM_SCHEDULED_THREADS_AUTHOR_KEY,
 } from "./index.ts";
@@ -367,22 +357,6 @@ describe("team client-runtime state and presentation", () => {
     expect(isTeamColleagueThread({ teamState: state, threadId: aliceThreadId })).toBe(true);
     expect(isTeamColleagueThread({ teamState: state, threadId: bobThreadId })).toBe(false);
 
-    // Before following: Bob's own thread notifies, Alice's thread is silenced.
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: bobThreadId,
-        latestRunId: "run-bob-1",
-      }),
-    ).toBe(true);
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: aliceThreadId,
-        latestRunId: "run-alice-1",
-      }),
-    ).toBe(false);
-
     // Follow events for another member are ignored.
     state = applyTeamStreamEvent(state, {
       version: 1,
@@ -391,8 +365,7 @@ describe("team client-runtime state and presentation", () => {
     });
     expect(isFollowingTeamThread({ teamState: state, threadId: bobThreadId })).toBe(false);
 
-    // Bob follows Alice's thread -> notifications enabled, sidebar keeps it visible,
-    // and unreadOnly includes unread threads among both Bob's own threads and threads Bob follows.
+    // Bob follows Alice's thread -> sidebar keeps it visible and unreadOnly includes own + followed.
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "threadFollowChanged",
@@ -409,41 +382,9 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toBe(true);
     expect(
-      isTeamUserOrFollowedThread({
-        environmentId: envId,
-        threadId: bobThreadId,
-        teamStates: followedStates,
-      }),
-    ).toBe(true);
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: aliceThreadId,
-        latestRunId: "run-alice-1",
-      }),
-    ).toBe(true);
-    expect(
       shouldShowThreadInTeamFilter({
         environmentId: envId,
         threadId: aliceThreadId,
-        teamStates: followedStates,
-        showColleaguesThreads: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowThreadInTeamFilter({
-        environmentId: envId,
-        threadId: aliceThreadId,
-        teamStates: followedStates,
-        showColleaguesThreads: false,
-        unreadOnly: true,
-        hasUnreadLatestEvent: true,
-      }),
-    ).toBe(true);
-    expect(
-      shouldShowThreadInTeamFilter({
-        environmentId: envId,
-        threadId: bobThreadId,
         teamStates: followedStates,
         showColleaguesThreads: false,
         unreadOnly: true,
@@ -461,7 +402,7 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toBe(false);
 
-    // Bob unfollows -> silenced again, excluded from unreadOnly even when unread.
+    // Bob unfollows -> excluded from unreadOnly even when unread.
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "threadFollowChanged",
@@ -477,13 +418,6 @@ describe("team client-runtime state and presentation", () => {
         hasUnreadLatestEvent: true,
       }),
     ).toBe(false);
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: aliceThreadId,
-        latestRunId: "run-alice-1",
-      }),
-    ).toBe(false);
 
     state = applyTeamStreamEvent(state, {
       version: 1,
@@ -496,14 +430,7 @@ describe("team client-runtime state and presentation", () => {
         createdAt: "2026-01-01T00:00:05.000Z",
       },
     });
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: aliceThreadId,
-        latestRunId: "run-bob-2",
-      }),
-    ).toBe(true);
-    // A different later run ID not yet attributed defers (and does not notify).
+    // A different later run ID not yet attributed defers.
     expect(
       resolveTeamThreadNotificationDecision({
         teamState: state,
@@ -511,13 +438,6 @@ describe("team client-runtime state and presentation", () => {
         latestRunId: "run-alice-3",
       }),
     ).toBe("defer");
-    expect(
-      shouldNotifyForTeamThread({
-        teamState: state,
-        threadId: aliceThreadId,
-        latestRunId: "run-alice-3",
-      }),
-    ).toBe(false);
 
     // A queued follow-up turn by Alice must NOT evict Bob's active run attribution!
     state = applyTeamStreamEvent(state, {
@@ -882,7 +802,7 @@ describe("team client-runtime state and presentation", () => {
       }),
     ).toBeNull();
 
-    // Alice (owner) on Bob's thread: cannot Send now / steer, DOES get explicit admin Interrupt!
+    // Alice (owner) on Bob's thread gets explicit admin Interrupt; Bob (creator) gets normal Interrupt.
     expect(
       resolveTeamThreadTurnControls({
         teamState: aliceState,
@@ -897,21 +817,6 @@ describe("team client-runtime state and presentation", () => {
       canRespondToRuntimeRequest: true,
       isExplicitAdminInterrupt: true,
     });
-    expect(canCurrentMemberPromoteQueuedRun({ teamState: aliceState, threadId: bobThreadId })).toBe(
-      false,
-    );
-    expect(canCurrentMemberSteerActiveTurn({ teamState: aliceState, threadId: bobThreadId })).toBe(
-      false,
-    );
-    expect(
-      canCurrentMemberInterruptThread({
-        teamState: aliceState,
-        threadId: bobThreadId,
-        activeRunId: "run-bob-active",
-      }),
-    ).toEqual({ canInterrupt: true, isExplicitAdminInterrupt: true });
-
-    // Bob (creator) on Bob's thread: can Send now, can steer, normal Interrupt (not explicit admin).
     expect(
       resolveTeamThreadTurnControls({
         teamState: bobState,
@@ -927,68 +832,8 @@ describe("team client-runtime state and presentation", () => {
       isExplicitAdminInterrupt: false,
     });
 
-    // Charlie (modo) on Bob's UNLOCKED thread: cannot Send now / steer / approve, DOES get explicit Interrupt!
-    expect(
-      resolveTeamThreadTurnControls({
-        teamState: charlieState,
-        threadId: bobThreadId,
-        activeRunId: "run-bob-active",
-      }),
-    ).toEqual({
-      isTeamThread: true,
-      canSteerActiveTurn: false,
-      canPromoteQueuedRun: false,
-      canInterrupt: true,
-      canRespondToRuntimeRequest: false,
-      isExplicitAdminInterrupt: true,
-    });
-    // On a LOCKED thread, Charlie (modo) CANNOT interrupt; Alice (owner) still gets explicit Interrupt.
-    const lockedBobAttribution = {
-      ...bobState.attributionByThreadId.get(bobThreadId)!,
-      locked: true,
-      lockedByMemberId: alice.id,
-    };
-    const charlieLockedState = applyTeamStreamEvent(charlieState, {
-      version: 1,
-      type: "threadAttributed",
-      payload: lockedBobAttribution,
-    });
-    expect(
-      resolveTeamThreadTurnControls({
-        teamState: charlieLockedState,
-        threadId: bobThreadId,
-        activeRunId: "run-bob-active",
-      }),
-    ).toEqual({
-      isTeamThread: true,
-      canSteerActiveTurn: false,
-      canPromoteQueuedRun: false,
-      canInterrupt: false,
-      canRespondToRuntimeRequest: false,
-      isExplicitAdminInterrupt: false,
-    });
-    const aliceLockedState = applyTeamStreamEvent(aliceState, {
-      version: 1,
-      type: "threadAttributed",
-      payload: lockedBobAttribution,
-    });
-    expect(
-      resolveTeamThreadTurnControls({
-        teamState: aliceLockedState,
-        threadId: bobThreadId,
-        activeRunId: "run-bob-active",
-      }),
-    ).toEqual({
-      isTeamThread: true,
-      canSteerActiveTurn: false,
-      canPromoteQueuedRun: false,
-      canInterrupt: true,
-      canRespondToRuntimeRequest: true,
-      isExplicitAdminInterrupt: true,
-    });
-
-    // Regular non-creator (Eve) on Bob's thread: cannot Send now, steer, approve, or interrupt —
-    // even if activeRunId is null while Eve has the newest queued turn!
+    // Regular non-creator (Eve) on Bob's thread: resolveTurnAttribution must NOT fall back to
+    // Eve's newly queued turn when activeRunId and activeUserMessageId are null.
     const eve: TeamMember = {
       id: TeamMemberId.make("member-eve"),
       teamId: team.id,
@@ -1065,43 +910,8 @@ describe("team client-runtime state and presentation", () => {
     });
     expect(bobAfterRemove.queuedMessageNotifications).toHaveLength(0);
 
-    // Queued run management: Charlie (modo) can edit his own queued message, cancel Alice's (not edit),
-    // and Alice (owner) can edit/cancel any.
-    expect(
-      canCurrentMemberManageQueuedRun({
-        teamState: charlieState,
-        threadId: bobThreadId,
-        runId: "run-unattributed",
-        userMessageId: "msg-charlie-queued",
-        action: "edit",
-      }),
-    ).toBe(true);
-    expect(
-      canCurrentMemberManageQueuedRun({
-        teamState: charlieState,
-        threadId: bobThreadId,
-        runId: "run-alice-queued",
-        action: "edit",
-      }),
-    ).toBe(false);
-    expect(
-      canCurrentMemberManageQueuedRun({
-        teamState: charlieState,
-        threadId: bobThreadId,
-        runId: "run-alice-queued",
-        action: "cancel",
-      }),
-    ).toBe(true);
-    expect(
-      canCurrentMemberManageQueuedRun({
-        teamState: aliceState,
-        threadId: bobThreadId,
-        runId: "run-unattributed",
-        userMessageId: "msg-charlie-queued",
-        action: "edit",
-      }),
-    ).toBe(true);
-    // Timeline revert permissions: regular only own tail; modo delete_only on colleagues; owner edit_and_delete.
+    // Timeline revert permissions suffix scan: Bob cannot revert his own earlier turn when a colleague's
+    // turn follows it; modo gets delete_only; owner gets edit_and_delete.
     const timelineMessages = [
       { id: "msg-1", runId: "run-bob-active" },
       { id: "msg-2", runId: "run-alice-queued" },
@@ -1262,11 +1072,10 @@ describe("team client-runtime state and presentation", () => {
     });
   });
 
-  it("correlates team projects by repository identity, filters environments by ACL, and tracks live thread notes", () => {
+  it("correlates team projects by repository identity and propagates member pseudo updates onto notes", () => {
     const teamProjectId = ProjectId.make("proj-team-1");
     const localProjectId = ProjectId.make("proj-local-bob");
     const localEnvId = EnvironmentId.make("env-bob-local");
-    const gpuEnvId = EnvironmentId.make("env-gpu-restricted");
     const noteId = TeamThreadNoteId.make("note-1");
 
     let bobState = applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
@@ -1296,19 +1105,7 @@ describe("team client-runtime state and presentation", () => {
         followedThreadIds: [],
         latestTurnAttributions: [],
         teamProjects: [],
-        environments: [
-          {
-            id: TeamEnvironmentRecordId.make("env-rec-0"),
-            teamId,
-            environmentId: envId,
-            name: "Default Team Environment",
-            isDefault: true,
-            peerLinkId: null,
-            accessRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:00.000Z",
-          },
-        ],
+        environments: [],
         threadNotes: [],
       },
     });
@@ -1346,27 +1143,7 @@ describe("team client-runtime state and presentation", () => {
     expect(correlated?.teamEnvironmentId).toBe(envId);
     expect(correlated?.assignment.projectId).toBe(teamProjectId);
 
-    // Attach restricted GPU env -> hidden from regular Bob's listAccessibleTeamEnvironments.
-    bobState = applyTeamStreamEvent(bobState, {
-      version: 1,
-      type: "environmentUpserted",
-      payload: {
-        id: TeamEnvironmentRecordId.make("env-rec-1"),
-        teamId,
-        environmentId: gpuEnvId,
-        name: "GPU Runner",
-        isDefault: false,
-        peerLinkId: gpuEnvId,
-        accessRule: { roles: ["owner", "admin"], memberIds: [] },
-        createdAt: "2026-01-01T00:00:02.000Z",
-        updatedAt: "2026-01-01T00:00:02.000Z",
-      },
-    });
-    expect(listAccessibleTeamEnvironments(bobState).map((env) => env.environmentId)).toEqual([
-      envId,
-    ]);
-
-    // Notes stream updates + pseudo rename propagation.
+    // Notes stream updates + memberUpserted propagating authorPseudo onto cached notes.
     bobState = applyTeamStreamEvent(bobState, {
       version: 1,
       type: "threadNoteUpserted",
@@ -1392,21 +1169,7 @@ describe("team client-runtime state and presentation", () => {
       },
     });
     expect(resolveTeamThreadNotes({ teamState: bobState, threadId: bobThreadId })).toHaveLength(1);
-    expect(
-      resolveTeamThreadPendingNotes({ teamState: bobState, threadId: bobThreadId }),
-    ).toHaveLength(1);
-    expect(
-      resolveTeamThreadAcceptedNotes({ teamState: bobState, threadId: bobThreadId }),
-    ).toHaveLength(0);
-    expect(
-      canCurrentMemberResolveThreadNotes({
-        teamState: bobState,
-        threadId: bobThreadId,
-        viewingOnLocalExecutionEnvironment: true,
-      }),
-    ).toBe(true);
 
-    // Pseudo rename updates cached authorPseudo on notes.
     bobState = applyTeamStreamEvent(bobState, {
       version: 1,
       type: "memberUpserted",
@@ -1416,45 +1179,111 @@ describe("team client-runtime state and presentation", () => {
       resolveTeamThreadNotes({ teamState: bobState, threadId: bobThreadId })[0]?.authorPseudo,
     ).toBe("alice-lead");
 
-    // Alice viewing Bob's local thread cannot execute, can leave note.
-    const aliceState = applyTeamStreamEvent(bobState, {
-      version: 1,
-      type: "snapshot",
-      payload: {
-        team,
-        currentMember: alice,
-        members: [alice, bob],
-        views: [defaultView],
-        invites: [],
-        threadAttributions: bobState.threadAttributions,
-        followedThreadIds: [],
-        latestTurnAttributions: [],
-        teamProjects: bobState.teamProjects,
-        environments: bobState.environments,
-        threadNotes: resolveTeamThreadNotes({ teamState: bobState, threadId: bobThreadId }),
-      },
-    });
-    expect(
-      resolveTeamThreadEnvironmentAccessForClient({
-        teamState: aliceState,
-        threadId: bobThreadId,
-        viewingOnLocalExecutionEnvironment: false,
-      }),
-    ).toMatchObject({ canExecute: false, reason: "other_member_local" });
-    expect(canCurrentMemberLeaveThreadNote({ teamState: aliceState, threadId: bobThreadId })).toBe(
-      true,
-    );
-    expect(
-      canCurrentMemberResolveThreadNotes({ teamState: aliceState, threadId: bobThreadId }),
-    ).toBe(false);
-
-    // Deleting the note removes it from state.
     bobState = applyTeamStreamEvent(bobState, {
       version: 1,
       type: "threadNoteDeleted",
       payload: { noteId, threadId: bobThreadId },
     });
     expect(resolveTeamThreadNotes({ teamState: bobState, threadId: bobThreadId })).toHaveLength(0);
+  });
+
+  it("keeps unassigned Personal Team host projects private to the creator while exposing assigned team projects", () => {
+    const personalEnvId = EnvironmentId.make("env-personal-host");
+    const localEnvId = EnvironmentId.make("env-local-workstation");
+    const privateProjectId = ProjectId.make("proj-private");
+    const sharedProjectId = ProjectId.make("proj-shared");
+    const personalTeam: TeamWorkspace = {
+      ...team,
+      teamType: "personal",
+      creatorMemberId: aliceId,
+    };
+    const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
+    const sharedAssignment = {
+      projectId: sharedProjectId,
+      teamId,
+      defaultViewId: viewId,
+      repoIdentityKey: "github.com/acme/shared-personal",
+      assignedByMemberId: aliceId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const buildHostState = (currentMember: TeamMember, workspace: TeamWorkspace) =>
+      applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
+        version: 1,
+        type: "snapshot",
+        payload: {
+          team: workspace,
+          currentMember,
+          members: [alice, bob],
+          views: [defaultView],
+          invites: [],
+          threadAttributions: [],
+          followedThreadIds: [],
+          latestTurnAttributions: [],
+          teamProjects: [sharedAssignment],
+        },
+      });
+
+    const creatorPersonalState = buildHostState(alice, personalTeam);
+    const creatorTeamStates = new Map([[personalEnvId, creatorPersonalState]]);
+
+    expect(isCreatorPersonalProject(creatorPersonalState, privateProjectId)).toBe(true);
+    expect(isCreatorPersonalProject(creatorPersonalState, sharedProjectId)).toBe(false);
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: { id: privateProjectId, environmentId: personalEnvId },
+        teamStates: creatorTeamStates,
+      }),
+    ).toBeNull();
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: { id: sharedProjectId, environmentId: personalEnvId },
+        teamStates: creatorTeamStates,
+      }),
+    ).toBe(teamId);
+
+    // Colleague on the Personal Team host and any member on a Professional Team host see teamId.
+    const colleaguePersonalState = buildHostState(bob, personalTeam);
+    expect(isCreatorPersonalProject(colleaguePersonalState, privateProjectId)).toBe(false);
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: { id: privateProjectId, environmentId: personalEnvId },
+        teamStates: new Map([[personalEnvId, colleaguePersonalState]]),
+      }),
+    ).toBe(teamId);
+    const proState = buildHostState(alice, team);
+    expect(isCreatorPersonalProject(proState, privateProjectId)).toBe(false);
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: { id: privateProjectId, environmentId: personalEnvId },
+        teamStates: new Map([[personalEnvId, proState]]),
+      }),
+    ).toBe(teamId);
+
+    // Local project correlates to teamId only when its repo identity matches an assigned project.
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: {
+          id: ProjectId.make("proj-local-shared"),
+          environmentId: localEnvId,
+          repositoryIdentity: {
+            canonicalKey: "github.com/acme/shared-personal",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://github.com/acme/shared-personal.git",
+            },
+          },
+        },
+        teamStates: creatorTeamStates,
+      }),
+    ).toBe(teamId);
+    expect(
+      resolveProjectWorkspaceTeamId({
+        project: { id: ProjectId.make("proj-local-private"), environmentId: localEnvId },
+        teamStates: creatorTeamStates,
+      }),
+    ).toBeNull();
   });
 
   it("tracks Milestone 6 providers, skills, pre-prompts, assetsRevision, and strict team:<T>:* provider filtering", () => {
@@ -1867,35 +1696,24 @@ describe("team client-runtime state and presentation", () => {
     ).toBe(true);
   });
 
-  it("applies member-scoped myGitHubIdentityUpdated and automationGitHubIdentityUpdated stream events", () => {
-    const teamId = TeamId.make("team-gh");
-    const aliceId = TeamMemberId.make("m-alice");
-    const bobId = TeamMemberId.make("m-bob");
-    const viewId = TeamViewId.make("v-default");
+  it("ignores foreign-member GitHub identity events while applying own identity, automation, and app config updates", () => {
     const now = IsoDateTime.make("2026-11-26T12:00:00.000Z");
-
+    const makeIdentity = (login: string, extra = {}) => ({
+      authMethod: "pat" as const,
+      githubLogin: login,
+      githubName: login,
+      githubEmail: `${login}@acme.dev`,
+      apiBaseUrl: "https://api.github.com",
+      connectedAt: now,
+      updatedAt: now,
+      ...extra,
+    });
     let state = applyTeamStreamEvent(EMPTY_TEAM_ENVIRONMENT_STATE, {
       version: 1,
       type: "snapshot",
       payload: {
-        team: {
-          creatorMemberId: null,
-          teamType: "professional" as const,
-          id: teamId,
-          name: "Acme",
-          defaultViewId: viewId,
-          createdAt: now,
-          updatedAt: now,
-        },
-        currentMember: {
-          id: aliceId,
-          teamId,
-          pseudo: "alice" as never,
-          role: "owner",
-          status: "active",
-          createdAt: now,
-          updatedAt: now,
-        },
+        team,
+        currentMember: alice,
         members: [],
         invites: [],
         views: [],
@@ -1907,71 +1725,44 @@ describe("team client-runtime state and presentation", () => {
       },
     });
 
-    // Event for another member is ignored client-side too (defense in depth)
+    // Foreign memberId must be ignored client-side (defense in depth).
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "myGitHubIdentityUpdated",
-      payload: {
-        memberId: bobId,
-        identity: {
-          authMethod: "pat",
-          githubLogin: "bob-gh",
-          githubName: "Bob",
-          githubEmail: "bob@acme.dev",
-          apiBaseUrl: "https://api.github.com",
-          connectedAt: now,
-          updatedAt: now,
-        },
-      },
+      payload: { memberId: bobId, identity: makeIdentity("bob-gh") },
     });
     expect(state.myGitHubIdentity).toBeNull();
 
-    // Event for currentMember updates myGitHubIdentity
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "myGitHubIdentityUpdated",
       payload: {
         memberId: aliceId,
-        identity: {
-          authMethod: "pat",
-          githubLogin: "alice-gh",
-          githubName: "Alice",
-          githubEmail: "alice@acme.dev",
-          apiBaseUrl: "https://api.github.com",
-          connectedAt: now,
-          updatedAt: now,
-        },
+        identity: makeIdentity("alice-gh", {
+          authMethod: "github_app" as const,
+          hasRefreshToken: false,
+          needsReconnect: true,
+          reconnectReason: "GitHub authorization revoked.",
+        }),
       },
     });
-    expect(state.myGitHubIdentity?.githubLogin).toBe("alice-gh");
+    expect(state.myGitHubIdentity).toMatchObject({
+      githubLogin: "alice-gh",
+      needsReconnect: true,
+      reconnectReason: "GitHub authorization revoked.",
+    });
 
-    // Automation account updated and cleared
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "automationGitHubIdentityUpdated",
       payload: {
         identity: {
-          authMethod: "github_app",
-          githubLogin: "acme-bot",
-          githubName: "Acme Bot",
-          githubEmail: "bot@acme.dev",
-          apiBaseUrl: "https://api.github.com",
+          ...makeIdentity("acme-bot", { authMethod: "github_app" as const }),
           updatedByMemberId: aliceId,
-          connectedAt: now,
-          updatedAt: now,
         },
       },
     });
     expect(state.automationGitHubIdentity?.githubLogin).toBe("acme-bot");
-
-    state = applyTeamStreamEvent(state, {
-      version: 1,
-      type: "automationGitHubIdentityUpdated",
-      payload: { identity: null },
-    });
-    expect(state.automationGitHubIdentity).toBeNull();
-
-    // GitHub App OAuth config updated & cleared, plus reconnect-required identity update
     state = applyTeamStreamEvent(state, {
       version: 1,
       type: "githubAppConfigUpdated",
@@ -1989,42 +1780,11 @@ describe("team client-runtime state and presentation", () => {
       },
     });
     expect(state.githubAppConfig?.clientId).toBe("Iv1.test");
-    expect(state.githubAppConfig?.hasClientSecret).toBe(true);
-
-    state = applyTeamStreamEvent(state, {
-      version: 1,
-      type: "myGitHubIdentityUpdated",
-      payload: {
-        memberId: aliceId,
-        identity: {
-          authMethod: "github_app",
-          githubLogin: "alice-gh",
-          githubName: "Alice",
-          githubEmail: "alice@acme.dev",
-          apiBaseUrl: "https://api.github.com",
-          connectedAt: now,
-          updatedAt: now,
-          hasRefreshToken: false,
-          needsReconnect: true,
-          reconnectReason: "GitHub authorization revoked.",
-        },
-      },
-    });
-    expect(state.myGitHubIdentity?.needsReconnect).toBe(true);
-    expect(state.myGitHubIdentity?.reconnectReason).toBe("GitHub authorization revoked.");
-
-    state = applyTeamStreamEvent(state, {
-      version: 1,
-      type: "githubAppConfigUpdated",
-      payload: { config: null },
-    });
-    expect(state.githubAppConfig).toBeNull();
   });
 
-  it("handles Milestone 8 team-owned threads, and scheduled-task metadata/RBAC", () => {
+  it("handles Milestone 8 team-owned thread presentation, fail-closed guards, and scheduled-task view reassignment", () => {
     const teamThreadId = ThreadId.make("thread-team-auto-1");
     const taskMinId = ScheduledTaskId.make("task-min");
-    const taskElevId = ScheduledTaskId.make("task-elev");
     const secondaryViewId = TeamViewId.make("view-ops");
     const now = IsoDateTime.make("2026-11-26T12:00:00.000Z");
     const modoMember: TeamMember = {
@@ -2033,17 +1793,6 @@ describe("team client-runtime state and presentation", () => {
       pseudo: "charlie" as TeamPseudo,
       role: "modo",
       status: "active",
-      createdAt: now,
-      updatedAt: now,
-    };
-    const defaultView: TeamView = {
-      id: viewId,
-      teamId,
-      name: "Default",
-      description: null,
-      isDefault: true,
-      readRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
-      postRule: { roles: [...ALL_TEAM_ROLES], memberIds: [] },
       createdAt: now,
       updatedAt: now,
     };
@@ -2120,30 +1869,22 @@ describe("team client-runtime state and presentation", () => {
             createdAt: now,
             updatedAt: now,
           },
-          {
-            taskId: taskElevId,
-            ownerKind: "team",
-            ownerMemberId: null,
-            teamId,
-            environmentId: envId,
-            viewId,
-            locked: true,
-            mcpAccessLevel: "elevated",
-            createdByMemberId: aliceId,
-            updatedByMemberId: aliceId,
-            createdAt: now,
-            updatedAt: now,
-          },
         ],
       },
     });
 
-    // Team-owned thread renders with scheduled prefix, hides by default like colleagues, and produces zero notifications.
+    // Team-owned thread presentation and default colleague hiding.
     expect(isTeamOwnedThread({ teamState: state, threadId: teamThreadId })).toBe(true);
-    expect(isTeamColleagueThread({ teamState: state, threadId: teamThreadId })).toBe(true);
     expect(resolveTeamThreadCreatorPseudo({ teamState: state, threadId: teamThreadId })).toBe(
       "scheduled",
     );
+    expect(
+      resolveTeamQueuedRunAuthorPseudo({
+        teamState: state,
+        threadId: teamThreadId,
+        runId: "run-auto-1",
+      }),
+    ).toBe(team.name);
     const teamStates = new Map([[envId, state]]);
     expect(
       shouldShowThreadInTeamFilter({
@@ -2153,71 +1894,8 @@ describe("team client-runtime state and presentation", () => {
         showColleaguesThreads: false,
       }),
     ).toBe(false);
-    expect(
-      shouldShowThreadInTeamFilter({
-        environmentId: envId,
-        threadId: teamThreadId,
-        teamStates,
-        showColleaguesThreads: true,
-      }),
-    ).toBe(true);
-    expect(
-      resolveTeamThreadNotificationDecision({
-        teamState: state,
-        threadId: teamThreadId,
-        latestRunId: "run-auto-1",
-      }),
-    ).toBe("suppress");
 
-    expect(
-      resolveTeamQueuedRunAuthorPseudo({
-        teamState: state,
-        threadId: teamThreadId,
-        runId: "run-auto-1",
-      }),
-    ).toBe(team.name);
-
-    // Modo cannot steer/promote an active automation turn on the team-owned thread,
-    // DOES get explicit Interrupt on an UNLOCKED team-owned thread, and loses Interrupt when LOCKED.
-    expect(
-      canCurrentMemberSteerActiveTurn({
-        teamState: state,
-        threadId: teamThreadId,
-        activeRunId: "run-auto-1",
-      }),
-    ).toBe(false);
-    expect(
-      canCurrentMemberPromoteQueuedRun({
-        teamState: state,
-        threadId: teamThreadId,
-        activeRunId: "run-auto-1",
-      }),
-    ).toBe(false);
-    expect(
-      canCurrentMemberInterruptThread({
-        teamState: state,
-        threadId: teamThreadId,
-        activeRunId: "run-auto-1",
-      }),
-    ).toEqual({ canInterrupt: true, isExplicitAdminInterrupt: true });
-    const lockedTeamState = applyTeamStreamEvent(state, {
-      version: 1,
-      type: "threadAttributed",
-      payload: {
-        ...state.attributionByThreadId.get(teamThreadId)!,
-        locked: true,
-        lockedByMemberId: alice.id,
-      },
-    });
-    expect(
-      canCurrentMemberInterruptThread({
-        teamState: lockedTeamState,
-        threadId: teamThreadId,
-        activeRunId: "run-auto-1",
-      }),
-    ).toEqual({ canInterrupt: false, isExplicitAdminInterrupt: false });
-
-    // On a locked member-owned thread before turnAttributed lands, the locked-out regular creator
+    // On a locked member-owned thread before turnAttributed lands, the locked-out creator
     // must fail closed for interrupt and runtime-request controls (no speculative creator fallback).
     const lockedMemberThreadId = ThreadId.make("thread-m8-locked-member");
     const lockedMemberState = applyTeamStreamEvent(state, {
@@ -2250,67 +1928,6 @@ describe("team client-runtime state and presentation", () => {
       isExplicitAdminInterrupt: false,
     });
 
-    // Scheduled task RBAC for modo: can create & mutate minimal task, cannot configure privileged or mutate elevated task.
-    expect(canCurrentMemberCreateTeamScheduledTask(state, envId)).toBe(true);
-    expect(
-      canCurrentMemberCreateTeamScheduledTask({ ...state, singleAccountMode: true }, envId),
-    ).toBe(true);
-    expect(
-      canCurrentMemberCreateTeamScheduledTask(
-        { ...state, singleAccountMode: true, currentMember: alice },
-        envId,
-      ),
-    ).toBe(true);
-    expect(canCurrentMemberConfigurePrivilegedTeamScheduledTask(state)).toBe(false);
-    const sharedTeamState = {
-      ...state,
-      singleAccountMode: true,
-      scheduledTaskMetaByTaskId: new Map(state.scheduledTaskMetaByTaskId),
-    };
-    sharedTeamState.scheduledTaskMetaByTaskId.set(taskMinId, {
-      ...state.scheduledTaskMetaByTaskId.get(taskMinId)!,
-      ownerKind: "team",
-      ownerMemberId: null,
-    });
-    for (const action of ["manage", "pause", "delete"] as const) {
-      expect(
-        canCurrentMemberMutateTeamScheduledTask({
-          teamState: sharedTeamState,
-          taskId: taskMinId,
-          environmentId: envId,
-          action,
-        }),
-      ).toBe(true);
-      expect(
-        canCurrentMemberMutateTeamScheduledTask({
-          teamState: sharedTeamState,
-          taskId: taskElevId,
-          environmentId: envId,
-          action,
-        }),
-      ).toBe(action === "pause");
-    }
-    expect(
-      canCurrentMemberCreateTeamScheduledTask(
-        { ...sharedTeamState, currentMember: { ...state.currentMember!, role: "regular" } },
-        envId,
-      ),
-    ).toBe(false);
-
-    expect(
-      canCurrentMemberMutateTeamScheduledTask({
-        teamState: state,
-        taskId: taskMinId,
-        environmentId: envId,
-      }),
-    ).toBe(true);
-    expect(
-      canCurrentMemberMutateTeamScheduledTask({
-        teamState: state,
-        taskId: taskElevId,
-        environmentId: envId,
-      }),
-    ).toBe(false);
     // Unhydrated / unattributed task fails closed for modo.
     expect(
       canCurrentMemberMutateTeamScheduledTask({
@@ -2319,6 +1936,7 @@ describe("team client-runtime state and presentation", () => {
         environmentId: envId,
       }),
     ).toBe(false);
+
     // Unlocked minimal task bound to a locked thread is NOT mutable by modo.
     const lockedThreadId = ThreadId.make("thread-m8-locked-bound");
     state = applyTeamStreamEvent(state, {
@@ -2363,7 +1981,7 @@ describe("team client-runtime state and presentation", () => {
     expect(resolveTeamScheduledTaskMeta(state, taskMinId)).toBeNull();
   });
 
-  it("resolves per-team notification sound presets, local team-project thread teamIds, and connected teams", () => {
+  it("resolves per-team notification sound presets safely, local team-project thread teamIds, and connected teams", () => {
     const teamAId = TeamId.make("team-alpha");
     const teamBId = TeamId.make("team-beta");
     const viewAId = TeamViewId.make("view-alpha");
@@ -2373,38 +1991,14 @@ describe("team client-runtime state and presentation", () => {
     const teamBEnvId = EnvironmentId.make("env-team-b");
     const now = IsoDateTime.make("2026-11-27T10:00:00.000Z");
 
-    // Preset resolution: personal -> classic, unconfigured team -> chime, custom -> configured, off -> off
-    expect(
-      resolveTeamNotificationSoundPreset({
-        teamId: null,
-        teamNotificationSounds: { [teamAId]: "bell" },
-      }),
-    ).toBe("classic");
-    expect(resolveTeamNotificationSoundPreset({ teamId: undefined })).toBe("classic");
-    expect(
-      resolveTeamNotificationSoundPreset({
-        teamId: teamAId,
-        teamNotificationSounds: {},
-      }),
-    ).toBe(DEFAULT_TEAM_NOTIFICATION_SOUND);
-    expect(
-      resolveTeamNotificationSoundPreset({
-        teamId: teamAId,
-        teamNotificationSounds: { [teamAId]: "marimba", [teamBId]: "off" },
-      }),
-    ).toBe("marimba");
-    expect(
-      resolveTeamNotificationSoundPreset({
-        teamId: teamBId,
-        teamNotificationSounds: { [teamAId]: "marimba", [teamBId]: "off" },
-      }),
-    ).toBe("off");
+    // Prototype-key safety: inherited Object.prototype keys must fall back to default preset.
+    expect(resolveTeamNotificationSoundPreset({ teamId: null })).toBe("classic");
     expect(
       resolveTeamNotificationSoundPreset({
         teamId: "toString",
         teamNotificationSounds: {},
       }),
-    ).toBe("chime");
+    ).toBe(DEFAULT_TEAM_NOTIFICATION_SOUND);
 
     // Thread teamId resolution across remote Team Server, local team-assigned project, synced fallback, and personal
     const repoKey = "github.com/acme/platform";

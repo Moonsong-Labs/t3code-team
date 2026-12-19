@@ -15,6 +15,7 @@ import {
   hasClassicPatRepoScope,
   mergeInferredGitHubRepositories,
   resolveGitHubWebBaseUrl,
+  summarizeInferredGitHubRepositoryHosts,
 } from "./teamGitHubTokenHelp.logic";
 
 describe("teamGitHubTokenHelp.logic", () => {
@@ -206,5 +207,56 @@ describe("teamGitHubTokenHelp.logic", () => {
     expect(buildGitHubClassicTokenUrl("https://github.com", "T3 Code Team")).toBe(
       "https://github.com/settings/tokens/new?scopes=repo%2Cread%3Aorg%2Cuser%3Aemail&description=T3+Code+Team",
     );
+  });
+
+  it("distinguishes multi-host repositories from multi-org repositories on the same host", () => {
+    const multiHostGroups = groupInferredGitHubRepositoriesByOwner([
+      {
+        host: "github.com",
+        owner: "acme",
+        name: "public-sdk",
+        fullName: "acme/public-sdk",
+        webUrl: "https://github.com/acme/public-sdk",
+        projectTitles: ["Public SDK"],
+      },
+      {
+        host: "ghe.acme.corp",
+        owner: "acme",
+        name: "internal-api",
+        fullName: "acme/internal-api",
+        webUrl: "https://ghe.acme.corp/acme/internal-api",
+        projectTitles: ["Internal API"],
+      },
+    ]);
+    const multiHostSummary = summarizeInferredGitHubRepositoryHosts(multiHostGroups);
+    expect(multiHostSummary.hasMultipleHosts).toBe(true);
+    expect(multiHostSummary.hasMultipleOwnersOnSameHost).toBe(false);
+    expect(multiHostSummary.distinctHosts).toEqual(["ghe.acme.corp", "github.com"]);
+
+    const multiOrgGroups = groupInferredGitHubRepositoriesByOwner([
+      {
+        host: "github.com",
+        owner: "Moonsong-Labs",
+        name: "t3code-team",
+        fullName: "Moonsong-Labs/t3code-team",
+        webUrl: "https://github.com/Moonsong-Labs/t3code-team",
+        projectTitles: ["T3 Code"],
+      },
+      {
+        host: "github.com",
+        owner: "Partner-Org",
+        name: "sdk",
+        fullName: "Partner-Org/sdk",
+        webUrl: "https://github.com/Partner-Org/sdk",
+        projectTitles: ["SDK"],
+      },
+    ]);
+    const multiOrgSummary = summarizeInferredGitHubRepositoryHosts(multiOrgGroups);
+    expect(multiOrgSummary.hasMultipleHosts).toBe(false);
+    expect(multiOrgSummary.hasMultipleOwnersOnSameHost).toBe(true);
+    expect(multiOrgSummary.multiOwnerGroups.map((group) => group.owner)).toEqual([
+      "Moonsong-Labs",
+      "Partner-Org",
+    ]);
   });
 });

@@ -39,6 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { assertLocalAgentMcpExecutionAllowed } from "./hubOnly.ts";
 import * as TeamMcpAccess from "./mcpAccess.ts";
+import { assertTeamGitHubForwardingAllowed, pinTeamGitHubTool } from "./mcpGitHubAccess.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
 
@@ -1506,6 +1507,55 @@ describe("Team MCP containment (Plane 1) and hub-only isolation (Plane 2)", () =
         expect(elevReadable.has(scopedThreadId)).toBe(true);
         yield* withThreadCaller(elevCaller!, TeamMcpAccess.assertCanAccessProject(otherProjectId));
         yield* withThreadCaller(elevCaller!, TeamMcpAccess.assertCanUseScratchProject());
+      }).pipe(Effect.provide(makeTeamLayer())),
+  );
+
+  it.effect(
+    "blocks detached GitHub tools and peer-link forwarding in team contexts with zero host gh fallback",
+    () =>
+      Effect.gen(function* () {
+        const team = yield* TeamService.TeamService;
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({ subject: "owner-gh-guard" });
+        yield* team.initializeTeam({
+          sessionId: owner.sessionId,
+          payload: { teamType: "professional", name: "GH Guard", ownerPseudo: "alice" },
+        });
+        const callerScope: McpInvocationContext.McpThreadInvocationScope = {
+          environmentId: EnvironmentId.make("env-test"),
+          capabilities: new Set(["pull-requests"]),
+          issuedAt: 1_700_000_000_000,
+          requestNamespace: "test-gh-guard",
+          client: undefined,
+          thread: {
+            threadId: ThreadId.make("t-gh-guard"),
+            providerSessionId: "sess-gh-guard",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        };
+
+        let hostFallbackCalls = 0;
+        const inner = Effect.sync(() => {
+          hostFallbackCalls++;
+          return "ran-host-gh";
+        });
+
+        for (const detached of ["watch_pull_request", "write_pull_request_guides"] as const) {
+          const denied = yield* Effect.flip(
+            withThreadCaller(callerScope, pinTeamGitHubTool(detached, inner)),
+          );
+          expect(denied).toMatchObject({ code: "capability_denied" });
+        }
+        expect(hostFallbackCalls).toBe(0);
+
+        for (const forwarded of ["pull_request_read", "watch_pull_request"] as const) {
+          const denied = yield* Effect.flip(
+            withThreadCaller(callerScope, assertTeamGitHubForwardingAllowed(forwarded)),
+          );
+          expect(denied).toMatchObject({ code: "capability_denied" });
+        }
+        // Non-GitHub tool forwarding remains allowed.
+        yield* withThreadCaller(callerScope, assertTeamGitHubForwardingAllowed("t3_thread_read"));
       }).pipe(Effect.provide(makeTeamLayer())),
   );
 });

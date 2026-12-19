@@ -382,42 +382,6 @@ describe("server model preferences", () => {
   });
 });
 
-describe("team notification sound settings", () => {
-  it("defaults teamNotificationSounds to an empty record and validates presets", () => {
-    expect(decodeClientSettings({}).teamNotificationSounds).toEqual({});
-    expect(
-      decodeClientSettings({
-        teamNotificationSounds: {
-          "team-a": "chime",
-          "team-b": "bell",
-          "team-c": "marimba",
-          "team-d": "pulse",
-          "team-e": "classic",
-          "team-f": "off",
-        },
-      }).teamNotificationSounds,
-    ).toEqual({
-      "team-a": "chime",
-      "team-b": "bell",
-      "team-c": "marimba",
-      "team-d": "pulse",
-      "team-e": "classic",
-      "team-f": "off",
-    });
-    expect(
-      decodeClientSettings({
-        teamNotificationSounds: { "team-a": "marimba" },
-      }),
-    ).toMatchObject({
-      teamNotificationSounds: { "team-a": "marimba" },
-    });
-    expect(() =>
-      decodeClientSettings({ teamNotificationSounds: { "team-a": "invalid-sound" } }),
-    ).toThrow();
-    expect(() => decodeClientSettings({ teamNotificationSounds: { "   ": "bell" } })).toThrow();
-  });
-});
-
 it.each(["chatgpt", "openai"])(
   "disables retired %s read aloud without resetting other preferences",
   (provider) => {

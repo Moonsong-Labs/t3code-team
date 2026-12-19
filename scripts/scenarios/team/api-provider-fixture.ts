@@ -149,6 +149,8 @@ export async function configureTeamApiProbe(input: {
   readonly script: string;
   readonly model?: string;
   readonly bearerToken?: string;
+  readonly setDefaultModel?: boolean;
+  readonly skipReload?: boolean;
 }) {
   const { topology, owner, source } = input;
   let token = input.bearerToken;
@@ -185,7 +187,12 @@ export async function configureTeamApiProbe(input: {
   const llm = topology.fakeTeamLlm;
   if (!llm) throw new Error("API fixture requires a test API endpoint");
   installTeamApiProbe(
-    [topology.teamServer.home, ...Object.values(topology.members).map((member) => member.home)],
+    [
+      topology.teamServer.home,
+      ...Object.values(topology.members)
+        .filter((member) => member.localServerOrigin !== "")
+        .map((member) => member.home),
+    ],
     source,
     input.script,
   );
@@ -208,15 +215,19 @@ export async function configureTeamApiProbe(input: {
       if (shell.kind !== "snapshot") throw new Error("Missing fixture shell");
       for (const project of shell.snapshot.projects)
         yield* client["team.assignProject"]({ projectId: project.id });
-      yield* client["server.updateSettings"]({
-        patch: { defaultModelSelection: { instanceId, model: input.model ?? "default" } },
-      });
+      if (input.setDefaultModel !== false) {
+        yield* client["server.updateSettings"]({
+          patch: { defaultModelSelection: { instanceId, model: input.model ?? "default" } },
+        });
+      }
       return instanceId;
     }).pipe(Effect.scoped),
   );
-  await owner.page.reload({ waitUntil: "domcontentloaded" });
-  await owner.open("/");
-  await selectTeamWorkspace(owner.page);
-  await owner.open("/settings/teams");
+  if (input.skipReload !== true) {
+    await owner.page.reload({ waitUntil: "domcontentloaded" });
+    await owner.open("/");
+    await selectTeamWorkspace(owner.page);
+    await owner.open("/settings/teams");
+  }
   return configuredInstanceId;
 }

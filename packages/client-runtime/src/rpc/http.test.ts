@@ -1,12 +1,19 @@
 import { describe, expect, it } from "@effect/vitest";
+import { TEAM_CLIENT_CAPABILITY_HEADER, TEAM_CLIENT_CAPABILITY_VALUE } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "./http.ts";
+import {
+  makeEnvironmentHttpApiClient,
+  makeEnvironmentHttpApiGroupClient,
+  makeEnvironmentHttpApiUrlBuilder,
+  TeamsClientCapability,
+} from "./http.ts";
 
-const recordingClient = (requested: Array<string>) =>
+const recordingClient = (requested: Array<string>, headers?: Array<Record<string, string>>) =>
   HttpClient.make((request, url) => {
     requested.push(url.toString());
+    headers?.push({ ...request.headers });
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })));
   });
 
@@ -38,5 +45,47 @@ describe("environment HTTP API clients", () => {
         "https://b.test/.well-known/t3/environment",
       );
     }),
+  );
+
+  it.effect(
+    "sends X-T3-Teams-Client when TeamsClientCapability is enabled and separates plain vs teams group cache keys",
+    () =>
+      Effect.gen(function* () {
+        const urls: Array<string> = [];
+        const capturedHeaders: Array<Record<string, string>> = [];
+        const httpClient = recordingClient(urls, capturedHeaders);
+        const headerKey = TEAM_CLIENT_CAPABILITY_HEADER.toLowerCase();
+
+        const plainGroup = yield* metadataClient(httpClient, "https://team.test/");
+        const teamsGroup = yield* metadataClient(httpClient, "https://team.test/").pipe(
+          Effect.provideService(TeamsClientCapability, true),
+        );
+        expect(teamsGroup).not.toBe(plainGroup);
+        expect(
+          yield* metadataClient(httpClient, "https://team.test/").pipe(
+            Effect.provideService(TeamsClientCapability, true),
+          ),
+        ).toBe(teamsGroup);
+
+        yield* Effect.ignore(plainGroup.descriptor());
+        yield* Effect.ignore(teamsGroup.descriptor());
+
+        const plainApi = yield* makeEnvironmentHttpApiClient("https://team.test/").pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        );
+        const teamsApi = yield* makeEnvironmentHttpApiClient("https://team.test/").pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(TeamsClientCapability, true),
+        );
+        yield* Effect.ignore(plainApi.metadata.descriptor());
+        yield* Effect.ignore(teamsApi.metadata.descriptor());
+
+        expect(capturedHeaders.map((h) => h[headerKey] ?? null)).toEqual([
+          null,
+          TEAM_CLIENT_CAPABILITY_VALUE,
+          null,
+          TEAM_CLIENT_CAPABILITY_VALUE,
+        ]);
+      }),
   );
 });

@@ -1,20 +1,26 @@
 import * as TeamProviderManager from "./TeamProviderManager.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- Local mock GitHub API for remote lease HTTP route tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Local mock GitHub API and binding digest helpers for HTTP route tests.
+import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSessionId,
   EnvironmentId,
   makeTeamProviderInstanceId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ScheduledTaskId,
   TeamGitHubRemoteLeaseIssueResponse,
   TeamEnvironmentRecordId,
+  TeamId,
+  TeamMemberId,
   ThreadId,
+  type ScheduledTask,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -37,6 +43,9 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as TeamAssetsRepository from "./TeamAssetsRepository.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
 import * as TeamGitHubHttp from "./githubBrokerHttp.ts";
+import * as RunnerBinding from "./RunnerBinding.ts";
+import * as RunnerScheduledTaskHttp from "./runnerScheduledTaskHttp.ts";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
 import * as TeamRepository from "./TeamRepository.ts";
 import * as TeamService from "./TeamService.ts";
@@ -122,7 +131,11 @@ function swapAllowedGitHubOriginsEnv(value: string | undefined): string | undefi
 }
 
 function makeHttpTestLayer() {
-  const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
+  const platform = Layer.mergeAll(
+    NodeServices.layer,
+    PlatformNodeCrypto.layer,
+    FetchHttpClient.layer,
+  );
   const base = ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-team-gh-http-test-",
     teamHubOnly: true,
@@ -1266,7 +1279,11 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
   it.effect(
     "P1-3: enforces absolute maxExpiresAtMs expiration on renewRemoteTurnLease and resolveRemoteTurnLease via TestClock",
     () => {
-      const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
+      const platform = Layer.mergeAll(
+        NodeServices.layer,
+        PlatformNodeCrypto.layer,
+        FetchHttpClient.layer,
+      );
       const base = ServerConfig.layerTest(process.cwd(), {
         prefix: "t3-team-gh-http-clock-test-",
         teamHubOnly: true,
@@ -1413,5 +1430,402 @@ describe("TeamGitHubHttp (/api/team/github-lease/*)", () => {
         ).toBe(false);
       }).pipe(Effect.scoped, Effect.provide(fullLayer));
     },
+  );
+
+  it.effect(
+    "enforces Origin CSRF, peerLink full-access, environment match, and active-session takeover protection on /api/team/runner/binding",
+    () =>
+      Effect.gen(function* () {
+        const envAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const serverEnv = yield* ServerEnvironment.ServerEnvironment;
+        const hereEnvId = yield* serverEnv.getEnvironmentId;
+
+        let activeCaller: {
+          readonly sessionId: AuthSessionId;
+          readonly peerLink: boolean;
+          readonly access: "read-only" | "full-access";
+        } | null = null;
+        const peerA = yield* sessions.issue({ subject: "peer-a" });
+        const peerB = yield* sessions.issue({ subject: "peer-b" });
+
+        const clock = yield* Clock.Clock;
+        const authSessionsRepo = yield* AuthSessions.AuthSessionRepository;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const team = yield* TeamService.TeamService;
+        const repo = yield* TeamRepository.TeamRepository;
+        const broker = yield* TeamGitHubBroker.TeamGitHubBroker;
+        const routerLayer = TeamGitHubHttp.runnerLayer.pipe(
+          Layer.provide(Layer.mock(PeerLinks)({})),
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(Clock.Clock, clock),
+              Layer.succeed(ServerEnvironment.ServerEnvironment, serverEnv),
+              Layer.succeed(ServerSecretStore.ServerSecretStore, secrets),
+              Layer.succeed(AuthSessions.AuthSessionRepository, authSessionsRepo),
+              Layer.succeed(TeamService.TeamService, team),
+              Layer.succeed(TeamRepository.TeamRepository, repo),
+              Layer.succeed(TeamGitHubBroker.TeamGitHubBroker, broker),
+              Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+                ...envAuth,
+                authenticateMcpClient: () =>
+                  activeCaller === null
+                    ? Effect.fail(new EnvironmentAuth.ServerAuthInvalidCredentialError({}))
+                    : Effect.succeed({
+                        sessionId: activeCaller.sessionId,
+                        label: "Peer",
+                        access: activeCaller.access,
+                        peerLink: activeCaller.peerLink,
+                      }),
+              }),
+            ),
+          ),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(routerLayer, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+        const bindingBody = {
+          environmentId: hereEnvId,
+          teamId: TeamId.make("hub-team"),
+          binding: {
+            environmentId: hereEnvId,
+            teamId: TeamId.make("hub-team"),
+            runnerSecret: "S".repeat(43),
+            teamServerUrl: "https://hub.example.com",
+          },
+        };
+        const postBinding = (body: unknown, extraHeaders?: Record<string, string>) =>
+          Effect.promise(() =>
+            handler(
+              new Request("http://runner.local/api/team/runner/binding", {
+                method: "POST",
+                headers: { "content-type": "application/json", ...extraHeaders },
+                body: JSON.stringify(body),
+              }),
+            ),
+          );
+
+        // Browser Origin CSRF rejected even for valid peerLink full-access caller.
+        activeCaller = { sessionId: peerA.sessionId, peerLink: true, access: "full-access" };
+        expect((yield* postBinding(bindingBody, { origin: "https://evil.example" })).status).toBe(
+          403,
+        );
+
+        // Non-peerLink and read-only peerLink callers rejected.
+        activeCaller = { sessionId: peerA.sessionId, peerLink: false, access: "full-access" };
+        expect((yield* postBinding(bindingBody)).status).toBe(403);
+        activeCaller = { sessionId: peerA.sessionId, peerLink: true, access: "read-only" };
+        expect((yield* postBinding(bindingBody)).status).toBe(403);
+
+        // Mismatched environmentId rejected.
+        activeCaller = { sessionId: peerA.sessionId, peerLink: true, access: "full-access" };
+        expect(
+          (yield* postBinding({ ...bindingBody, environmentId: EnvironmentId.make("other-env") }))
+            .status,
+        ).toBe(403);
+
+        // Valid binding by peerA succeeds (204).
+        expect((yield* postBinding(bindingBody)).status).toBe(204);
+
+        // Second peer session cannot hijack while peerA's session is active (previousActive === true).
+        activeCaller = { sessionId: peerB.sessionId, peerLink: true, access: "full-access" };
+        expect((yield* postBinding(bindingBody)).status).toBe(403);
+
+        // Once peerA's session is revoked, peerB can rebind cleanly.
+        yield* sessions.revoke(peerA.sessionId);
+        expect((yield* postBinding(bindingBody)).status).toBe(204);
+      }).pipe(Effect.scoped, Effect.provide(makeHttpTestLayer())),
+  );
+
+  it.effect(
+    "enforces CSRF, peerLink/session binding, SHA-256 checkBinding, cross-team task isolation, and provider-team match on /api/team/runner/scheduled-tasks",
+    () =>
+      Effect.gen(function* () {
+        const envAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const repo = yield* TeamRepository.TeamRepository;
+
+        const teamA = TeamId.make("team-a");
+        const teamB = TeamId.make("team-b");
+        const envId = EnvironmentId.make("runner-env");
+        const runnerSecret = "R".repeat(43);
+        const runnerHash = NodeCrypto.createHash("sha256").update(runnerSecret).digest("hex");
+        const peerSessionId = AuthSessionId.make("peer-session-a");
+
+        expect(
+          yield* RunnerBinding.writeRunnerBinding(
+            secrets,
+            {
+              environmentId: envId,
+              teamId: teamA,
+              binding: {
+                environmentId: envId,
+                teamId: teamA,
+                runnerSecret,
+                teamServerUrl: "https://hub.example.com",
+              },
+            },
+            peerSessionId,
+          ),
+        ).toBe(true);
+
+        const taskAId = ScheduledTaskId.make("task-a");
+        const taskBId = ScheduledTaskId.make("task-b");
+        expect(yield* repo.registerRunnerTask(taskAId, teamA)).toBe(true);
+        expect(yield* repo.registerRunnerTask(taskBId, teamB)).toBe(true);
+        expect(yield* repo.getRunnerTaskTeam(taskAId)).toBe(teamA);
+
+        const makeTask = (id: ScheduledTaskId): ScheduledTask => ({
+          id,
+          title: `Task ${id}`,
+          prompt: "Run checks",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60 * 60 * 1000 },
+          projectId: ProjectId.make("proj-1"),
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: {
+            instanceId: makeTeamProviderInstanceId(teamA, ProviderInstanceId.make("api")),
+            model: "gpt-5",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          threadMode: "new_thread",
+          threadId: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+          nextRunAt: null,
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        });
+
+        let activeCaller: {
+          readonly sessionId: AuthSessionId;
+          readonly peerLink: boolean;
+          readonly access: "read-only" | "full-access";
+        } = { sessionId: peerSessionId, peerLink: true, access: "full-access" };
+
+        const savedTasks = new Map<ScheduledTaskId, ScheduledTask>([
+          [taskAId, makeTask(taskAId)],
+          [taskBId, makeTask(taskBId)],
+        ]);
+        const routerLayer = RunnerScheduledTaskHttp.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(TeamRepository.TeamRepository, repo),
+              Layer.succeed(ServerSecretStore.ServerSecretStore, secrets),
+              Layer.mock(TeamProviderManager.TeamProviderManager)({
+                notifyTeamServerAssetsOrProvidersChanged: () => Effect.void,
+                getVirtualProviderConfigs: Effect.succeed({
+                  [makeTeamProviderInstanceId(teamA, ProviderInstanceId.make("api"))]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    displayName: "Team API",
+                  },
+                }),
+              }),
+              Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+                ...envAuth,
+                authenticateMcpClient: () =>
+                  Effect.succeed({
+                    sessionId: activeCaller.sessionId,
+                    label: "Peer",
+                    access: activeCaller.access,
+                    peerLink: activeCaller.peerLink,
+                  }),
+              }),
+              Layer.mock(ScheduledTaskService)({
+                list: () =>
+                  Effect.succeed({
+                    tasks: Array.from(savedTasks.values()),
+                  }),
+                upsert: (input) =>
+                  Effect.sync(() => {
+                    const id = input.id ?? ScheduledTaskId.make("generated");
+                    const task = { ...makeTask(id), title: input.title };
+                    savedTasks.set(id, task);
+                    return { task };
+                  }),
+              }),
+            ),
+          ),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(routerLayer, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+        const postTask = (body: unknown, extraHeaders?: Record<string, string>) =>
+          Effect.promise(() =>
+            handler(
+              new Request("http://runner.local/api/team/runner/scheduled-tasks", {
+                method: "POST",
+                headers: { "content-type": "application/json", ...extraHeaders },
+                body: JSON.stringify(body),
+              }),
+            ),
+          );
+
+        // Origin CSRF, non-peerLink, read-only, and mismatched peerSessionId are all 403.
+        expect(
+          (yield* postTask(
+            { teamId: teamA, environmentId: envId, command: { _tag: "checkBinding", runnerHash } },
+            { origin: "https://evil.example" },
+          )).status,
+        ).toBe(403);
+        activeCaller = { sessionId: peerSessionId, peerLink: false, access: "full-access" };
+        expect(
+          (yield* postTask({
+            teamId: teamA,
+            environmentId: envId,
+            command: { _tag: "checkBinding", runnerHash },
+          })).status,
+        ).toBe(403);
+        activeCaller = { sessionId: peerSessionId, peerLink: true, access: "read-only" };
+        expect(
+          (yield* postTask({
+            teamId: teamA,
+            environmentId: envId,
+            command: { _tag: "checkBinding", runnerHash },
+          })).status,
+        ).toBe(403);
+        activeCaller = {
+          sessionId: AuthSessionId.make("wrong-peer"),
+          peerLink: true,
+          access: "full-access",
+        };
+        expect(
+          (yield* postTask({
+            teamId: teamA,
+            environmentId: envId,
+            command: { _tag: "checkBinding", runnerHash },
+          })).status,
+        ).toBe(403);
+
+        // Restore valid peer caller: bad SHA-256 hash rejected, matching hash succeeds.
+        activeCaller = { sessionId: peerSessionId, peerLink: true, access: "full-access" };
+        expect(
+          (yield* postTask({
+            teamId: teamA,
+            environmentId: envId,
+            command: { _tag: "checkBinding", runnerHash: "0".repeat(64) },
+          })).status,
+        ).toBe(403);
+        expect(
+          (yield* postTask({
+            teamId: teamA,
+            environmentId: envId,
+            command: { _tag: "checkBinding", runnerHash },
+          })).status,
+        ).toBe(200);
+
+        // Cross-team task isolation: list filters out teamB's task, and mutating teamB's task fails.
+        const listRes = yield* postTask({
+          teamId: teamA,
+          environmentId: envId,
+          command: { _tag: "list", ids: [taskAId, taskBId] },
+        });
+        expect(listRes.status).toBe(200);
+        expect(yield* Effect.promise(() => listRes.json())).toMatchObject({
+          tasks: [{ id: taskAId }],
+        });
+
+        const crossTeamRes = yield* postTask({
+          teamId: teamA,
+          environmentId: envId,
+          command: { _tag: "runNow", id: taskBId },
+        });
+        expect(crossTeamRes.status).toBe(400);
+        expect(yield* Effect.promise(() => crossTeamRes.json())).toMatchObject({
+          message: expect.stringContaining("does not belong to this team"),
+        });
+
+        // Upsert with mismatched provider teamId or instanceId fails closed; valid upsert succeeds.
+        const newTaskId = ScheduledTaskId.make("task-new");
+        const baseUpsertInput = {
+          title: "Daily audit",
+          prompt: "Audit repo",
+          enabled: true,
+          schedule: { type: "interval" as const, everyMs: 60 * 60 * 1000 },
+          projectId: ProjectId.make("proj-1"),
+          workspaceStrategy: { type: "root" as const },
+          modelSelection: {
+            instanceId: makeTeamProviderInstanceId(teamA, ProviderInstanceId.make("api")),
+            model: "gpt-5",
+          },
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          threadMode: "new_thread" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        };
+        const makeProviderBundle = (ownerTeamId: TeamId, providerInstanceId: string) => ({
+          provider: {
+            id: "prov-1",
+            teamId: ownerTeamId,
+            providerInstanceId: ProviderInstanceId.make(providerInstanceId),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Team API",
+            deliveryStrategy: "proxy" as const,
+            upstreamBaseUrl: "https://api.openai.com/v1",
+            apiKeyHeader: null,
+            apiKeyPrefix: null,
+            config: {},
+            hasSecret: true,
+            enabled: true,
+            updatedByMemberId: TeamMemberId.make("owner-1"),
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+          teamName: "Team A",
+          skills: [],
+          preprompts: [],
+          assetsRevision: 0,
+        });
+
+        const wrongProviderTeam = yield* postTask({
+          teamId: teamA,
+          environmentId: envId,
+          command: {
+            _tag: "upsert",
+            id: newTaskId,
+            input: baseUpsertInput,
+            provider: makeProviderBundle(teamB, "api"),
+          },
+        });
+        expect(wrongProviderTeam.status).toBe(400);
+        expect(yield* Effect.promise(() => wrongProviderTeam.json())).toMatchObject({
+          message: expect.stringContaining("provider does not match"),
+        });
+
+        const wrongInstance = yield* postTask({
+          teamId: teamA,
+          environmentId: envId,
+          command: {
+            _tag: "upsert",
+            id: newTaskId,
+            input: baseUpsertInput,
+            provider: makeProviderBundle(teamA, "other-api"),
+          },
+        });
+        expect(wrongInstance.status).toBe(400);
+
+        const validUpsert = yield* postTask({
+          teamId: teamA,
+          environmentId: envId,
+          command: {
+            _tag: "upsert",
+            id: newTaskId,
+            input: baseUpsertInput,
+            provider: makeProviderBundle(teamA, "api"),
+          },
+        });
+        expect(validUpsert.status).toBe(200);
+        expect(yield* Effect.promise(() => validUpsert.json())).toMatchObject({
+          task: { id: newTaskId, title: "Daily audit" },
+        });
+      }).pipe(Effect.scoped, Effect.provide(makeHttpTestLayer())),
   );
 });

@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
+import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -873,6 +874,33 @@ it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
           "after upgrading to 2.x, the next session must not open through the 1.x adapter",
         );
         assert.include(serverStarts, "start", "the OpenCode 2 adapter starts its server");
+      }),
+  );
+
+  it.effect(
+    "refuses to open a session on the shared OpenCode daemon when ProcessSandbox is enabled",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* create({}, noHttp);
+        serverStarts.length = 0;
+        const error = yield* instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("thread-sandboxed"),
+            providerSessionId: ProviderSessionId.make("session-sandboxed"),
+            modelSelection: { instanceId: instance.instanceId, model: "opencode/big-pickle" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          })
+          .pipe(
+            Effect.provideService(ProcessSandbox, {
+              enabled: true,
+              wrap: ({ command, args }) => Effect.succeed({ command, args }),
+            }),
+            Effect.scoped,
+            Effect.flip,
+          );
+        assert.equal(error._tag, "ProviderAdapterOpenSessionError");
+        assert.include(String(error.cause), "--team-bwrap-sandbox");
+        assert.deepStrictEqual(serverStarts, []);
       }),
   );
 });

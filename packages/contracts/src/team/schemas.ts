@@ -475,34 +475,6 @@ export type TeamTurnAuthorKind = typeof TeamTurnAuthorKind.Type;
 export const TeamScheduledTaskMcpAccessLevel = Schema.Literals(["minimal", "elevated"]);
 export type TeamScheduledTaskMcpAccessLevel = typeof TeamScheduledTaskMcpAccessLevel.Type;
 
-export const TeamScheduledTaskScope = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("personal"),
-    teamId: Schema.Null,
-    environmentId: EnvironmentId,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("team"),
-    teamId: TeamId,
-    environmentId: EnvironmentId,
-  }),
-]);
-export type TeamScheduledTaskScope = typeof TeamScheduledTaskScope.Type;
-
-/**
- * Resolves internal `(teamScope, environmentId)` scoping for scheduled tasks.
- * Non-team environments map to a virtual `"personal"` scope in code (hidden in UI).
- */
-export function resolveScheduledTaskScope(
-  teamId: TeamId | null | undefined,
-  environmentId: EnvironmentId,
-): TeamScheduledTaskScope {
-  if (teamId != null) {
-    return { kind: "team", teamId, environmentId };
-  }
-  return { kind: "personal", teamId: null, environmentId };
-}
-
 export const TeamScheduledTaskMeta = Schema.Struct({
   taskId: ScheduledTaskId,
   teamId: TeamId,

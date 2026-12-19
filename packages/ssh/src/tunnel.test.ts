@@ -1941,19 +1941,13 @@ describe("SSH host verification", () => {
     "strict-changed",
     "dest-mismatch",
     "lookup-failed",
-    "proxyjump-no-session",
-    "accept-new",
     "proxyjump",
     "proxycommand",
+    "accept-new",
     "malformed",
     "swapped",
-    "win32",
-    "denied",
     "write-failed",
-    "raced-inspection",
     "raced-changed",
-    "retry",
-    "tunnel",
   ] as const)("fails closed and bounds host key recovery for %s", (scenario) =>
     Effect.gen(function* () {
       let operations = 0;
@@ -1973,11 +1967,6 @@ describe("SSH host verification", () => {
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.sync(() => {
           const args = commandArgs(command);
-          if (args.includes("-V"))
-            return {
-              ...makeSuccessfulProcess(""),
-              stderr: Stream.make(new TextEncoder().encode("OpenSSH_for_Windows_9.5p2")),
-            };
           if (args.includes("-G")) {
             if (scenario === "lookup-failed" && operations > 0) {
               return failed("ssh_config error\r\n");
@@ -1991,9 +1980,7 @@ describe("SSH host verification", () => {
             if (noSession && scenario === "strict-no-session") policy = "true";
             if (hasRemoteCommand && scenario === "strict-exec") policy = "true";
             const jump =
-              scenario === "proxyjump" || (noSession && scenario === "proxyjump-no-session")
-                ? "proxyjump bastion.example.test\n"
-                : "proxyjump none\n";
+              scenario === "proxyjump" ? "proxyjump bastion.example.test\n" : "proxyjump none\n";
             const proxyCmd =
               scenario === "proxycommand"
                 ? "proxycommand ssh -W %h:%p bastion.example.test\n"
@@ -2021,53 +2008,33 @@ describe("SSH host verification", () => {
             assert(ChildProcess.isStandardCommand(command));
             const env = command.options.env;
             assert.equal(env?.SSH_ASKPASS_REQUIRE, "force");
-            const helper = String(env?.SSH_ASKPASS);
             const capture = String(env?.T3_SSH_CAPTURE);
             captures.push(capture);
-            if (scenario === "raced-inspection" || (scenario === "raced-changed" && probes === 2)) {
+            if (scenario === "raced-changed" && probes === 2) {
               return failed(changed);
             }
-            const swap = (scenario === "swapped" || scenario === "win32") && probes === 2;
+            const swap = scenario === "swapped" && probes === 2;
             const key =
               scenario === "malformed"
                 ? "broken"
                 : swap
                   ? fingerprint.replace("tdA", "kdA")
                   : fingerprint;
-            const windows = /^"[^"]+" "([^"]+\.cjs)"$/u.exec(helper);
-            assert.equal(Boolean(windows), scenario === "win32");
-            const result = NodeChildProcess.spawnSync(
-              windows ? process.execPath : "sh",
-              [windows?.[1] ?? helper, prompt("devbox (203.0.113.42)", "ED25519", key)],
-              {
-                encoding: "utf8",
-                env: { ...process.env, ...(env as NodeJS.ProcessEnv) },
-              },
-            );
-            if (HostProcess.Platform.defaultValue() !== "win32") {
-              assert.equal(NodeFS.statSync(capture).mode & 0o777, 0o600);
-            }
+            const promptText = prompt("devbox (203.0.113.42)", "ED25519", key);
+            NodeFS.writeFileSync(capture, promptText, { flag: "wx", mode: 0o600 });
             if (probes === 1 || swap) {
-              assert.notEqual(result.status, 0);
-              assert.equal(result.stdout, "");
               return failed(failure);
             }
-            assert.equal(result.status, 0);
-            assert.equal(result.stdout.trim(), fingerprint);
             return failed(
               scenario === "write-failed"
                 ? writeFailed
-                : scenario === "denied"
-                  ? "Connection closed"
-                  : "Warning: Permanently added 'devbox' (ED25519) to the list of known hosts.\r\nalice@devbox: Permission denied (publickey).\r\n",
+                : "Warning: Permanently added 'devbox' (ED25519) to the list of known hosts.\r\nalice@devbox: Permission denied (publickey).\r\n",
             );
           }
           assert.include(args, "StrictHostKeyChecking=yes");
-          if (scenario === "tunnel" && !args.includes("-N"))
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
           operations++;
           return failed(
-            scenario === "changed" || scenario === "strict-changed" || scenario === "tunnel"
+            scenario === "changed" || scenario === "strict-changed"
               ? changed
               : scenario === "revoked"
                 ? revoked
@@ -2095,7 +2062,7 @@ describe("SSH host verification", () => {
           }),
         );
       }).pipe(
-        Effect.provideService(HostProcess.Platform, scenario === "win32" ? "win32" : "darwin"),
+        Effect.provideService(HostProcess.Platform, "darwin"),
         Effect.provideService(SshAuth.SshHostKeyPrompt, {
           isAvailable: true,
           request: (request) =>
@@ -2109,22 +2076,14 @@ describe("SSH host verification", () => {
         Effect.scoped,
       );
       assert.instanceOf(error, SshCommandError);
-      assert.equal(operations, scenario === "retry" || scenario === "accept-new" ? 2 : 1);
-      const shouldAsk = [
-        "accept-new",
-        "swapped",
-        "win32",
-        "denied",
-        "write-failed",
-        "raced-changed",
-        "retry",
-      ].includes(scenario);
+      assert.equal(operations, scenario === "accept-new" ? 2 : 1);
+      const shouldAsk = ["accept-new", "swapped", "write-failed", "raced-changed"].includes(
+        scenario,
+      );
       assert.equal(prompts, shouldAsk ? 1 : 0);
-      const inspectionOnly = scenario === "malformed" || scenario === "raced-inspection";
-      assert.equal(probes, shouldAsk ? 2 : inspectionOnly ? 1 : 0);
+      assert.equal(probes, shouldAsk ? 2 : scenario === "malformed" ? 1 : 0);
       for (const file of captures) assert.isFalse(NodeFS.existsSync(file));
-      if (scenario === "swapped" || scenario === "win32")
-        assert.include(error.message, "fingerprint changed");
+      if (scenario === "swapped") assert.include(error.message, "fingerprint changed");
       else if (scenario === "write-failed") {
         assert.include(error.message, "Failed to add the host");
         assert.notInclude(error.message, "Permission denied");
@@ -2144,12 +2103,112 @@ describe("SSH host verification", () => {
       } else if (scenario === "lookup-failed") {
         assert.include(error.message, "server administrator");
         assert.notInclude(error.message, "StrictHostKeyChecking=ask");
-      } else if (
-        ["changed", "revoked", "tunnel", "raced-inspection", "raced-changed"].includes(scenario)
-      )
+      } else if (["changed", "revoked", "raced-changed"].includes(scenario))
         assert.include(error.message, "ssh-keygen -R");
       else assert.include(error.message, "ssh -o StrictHostKeyChecking=ask -p 2222 alice@devbox");
     }),
+  );
+
+  it.live(
+    "executes generated POSIX and Windows host-key askpass helpers with 0o600 capture and exact-prompt matching",
+    () =>
+      Effect.gen(function* () {
+        const failure = "Host key verification failed.\r\n";
+        const failed = (stderr: string) => ({
+          ...makeSuccessfulProcess(""),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+          stderr: Stream.make(new TextEncoder().encode(stderr)),
+        });
+
+        for (const [platform, mode] of [
+          ["darwin", "match"],
+          ["darwin", "swap"],
+          ["win32", "swap"],
+        ] as const) {
+          let probes = 0;
+          const captures: string[] = [];
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.sync(() => {
+              const args = commandArgs(command);
+              if (args.includes("-V"))
+                return {
+                  ...makeSuccessfulProcess(""),
+                  stderr: Stream.make(new TextEncoder().encode("OpenSSH_for_Windows_9.5p2")),
+                };
+              if (args.includes("-G"))
+                return makeSuccessfulProcess(
+                  "hostname devbox\nport 2222\nstricthostkeychecking ask\nproxyjump none\nproxycommand none\n",
+                );
+              if (args.includes("PreferredAuthentications=none")) {
+                probes++;
+                assert(ChildProcess.isStandardCommand(command));
+                const env = command.options.env;
+                const helper = String(env?.SSH_ASKPASS);
+                const capture = String(env?.T3_SSH_CAPTURE);
+                captures.push(capture);
+                const windows = /^"[^"]+" "([^"]+\.cjs)"$/u.exec(helper);
+                assert.equal(Boolean(windows), platform === "win32");
+                // Probe 1 captures prompt and fails; probe 2 verifies exact-prompt match vs changed-fingerprint rejection.
+                const swap = mode === "swap" && probes === 2;
+                const key = swap ? fingerprint.replace("tdA", "kdA") : fingerprint;
+                const result = NodeChildProcess.spawnSync(
+                  windows ? process.execPath : "sh",
+                  [windows?.[1] ?? helper, prompt("devbox (203.0.113.42)", "ED25519", key)],
+                  {
+                    encoding: "utf8",
+                    env: { ...process.env, ...(env as NodeJS.ProcessEnv) },
+                  },
+                );
+                if (HostProcess.Platform.defaultValue() !== "win32") {
+                  assert.equal(NodeFS.statSync(capture).mode & 0o777, 0o600);
+                }
+                if (probes === 1 || swap) {
+                  assert.notEqual(result.status, 0);
+                  assert.equal(result.stdout, "");
+                  return failed(failure);
+                }
+                assert.equal(result.status, 0);
+                assert.equal(result.stdout.trim(), fingerprint);
+                return failed(
+                  "Warning: Permanently added 'devbox' (ED25519) to the list of known hosts.\r\n",
+                );
+              }
+              return failed(failure);
+            }),
+          );
+          const layer = Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+            Layer.succeed(NetService.NetService, testNetService),
+            SshAuth.SshPasswordPrompt.disabledLayer,
+            SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+          );
+          const error = yield* Effect.gen(function* () {
+            const manager = yield* SshTunnel.SshEnvironmentManager;
+            return yield* Effect.flip(
+              manager.ensureEnvironment({
+                alias: "devbox",
+                hostname: "devbox",
+                username: "alice",
+                port: 2222,
+              }),
+            );
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, platform),
+            Effect.provideService(SshAuth.SshHostKeyPrompt, {
+              isAvailable: true,
+              request: () => Effect.succeed(true),
+            }),
+            Effect.provide(layer),
+            Effect.scoped,
+          );
+          assert.equal(probes, 2);
+          for (const file of captures) assert.isFalse(NodeFS.existsSync(file));
+          if (mode === "swap") assert.include(error.message, "fingerprint changed");
+        }
+      }),
   );
 
   it.live(

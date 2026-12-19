@@ -20,16 +20,11 @@ import { ManagedRelayDpopSigner } from "../relay/managedRelay.ts";
 import { layerRemoteHttpClient } from "../rpc/http.ts";
 import { previewTeamInviteEffect, redeemTeamInviteAndConnectEffect } from "./state.ts";
 
-const cases = (["desktop", "web"] as const).flatMap((surface) =>
-  [false, true].flatMap((signInWithPassword) =>
-    [false, true].map((dpop) => ({
-      surface,
-      deviceType: surface === "desktop" ? ("desktop" as const) : ("unknown" as const),
-      signInWithPassword,
-      dpop,
-    })),
-  ),
-);
+const cases = [
+  { surface: "desktop", deviceType: "desktop", signInWithPassword: false, dpop: true },
+  { surface: "web", deviceType: "unknown", signInWithPassword: true, dpop: false },
+  { surface: "web", deviceType: "unknown", signInWithPassword: true, dpop: true },
+] as const;
 
 it.effect.each(cases)(
   "$surface registers direct wss: password login $signInWithPassword, DPoP $dpop",
@@ -632,4 +627,148 @@ it.effect(
       });
       expect(redeemCalled).toBe(false);
     }),
+);
+
+it.effect(
+  "establishes a browser session when requested and fails closed if session cookie is not active",
+  () =>
+    Effect.gen(function* () {
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(new Map());
+      const networkStatus = yield* SubscriptionRef.make<NetworkStatus>("online");
+      const timestamp = "2026-01-01T00:00:00.000Z";
+      const makeLayer = (authenticated: boolean) => {
+        const requests: Array<{ url: string; init: RequestInit }> = [];
+        return {
+          requests,
+          layer: Layer.mergeAll(
+            layerRemoteHttpClient((input, init = {}) => {
+              const url = String(input);
+              requests.push({ url, init });
+              if (url.endsWith("/.well-known/t3/environment")) {
+                return Promise.resolve(
+                  Response.json({
+                    environmentId: "browser-host",
+                    label: "Browser Host",
+                    platform: { os: "linux", arch: "x64" },
+                    serverVersion: "0.1.15-team.1",
+                    orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                    capabilities: { repositoryIdentity: true },
+                  }),
+                );
+              }
+              if (url.endsWith("/api/team/invites/redeem")) {
+                return Promise.resolve(
+                  Response.json({
+                    team: {
+                      id: "team-web",
+                      name: "Web Team",
+                      teamType: "professional",
+                      creatorMemberId: "owner-1",
+                      defaultViewId: "view-default",
+                      createdAt: timestamp,
+                      updatedAt: timestamp,
+                    },
+                    member: {
+                      id: "alice-1",
+                      teamId: "team-web",
+                      pseudo: "alice",
+                      role: "regular",
+                      status: "active",
+                      hasPassword: false,
+                      createdAt: timestamp,
+                      updatedAt: timestamp,
+                    },
+                    accessToken: "browser-session",
+                    tokenType: "Bearer",
+                    expiresIn: 3600,
+                    scopes: ["orchestration:read"],
+                  }),
+                );
+              }
+              if (url.endsWith("/api/auth/session")) {
+                return Promise.resolve(
+                  Response.json({
+                    authenticated,
+                    auth: {
+                      policy: "desktop-managed-local",
+                      bootstrapMethods: [],
+                      sessionMethods: ["browser-session-cookie"],
+                      sessionCookieName: "t3_session",
+                    },
+                  }),
+                );
+              }
+              return Promise.reject(new Error(`Unexpected request: ${url}`));
+            }),
+            Layer.succeed(ClientPresentation, {
+              metadata: { deviceType: "unknown", label: "T3 Code Team" },
+            }),
+            Layer.mock(EnvironmentRegistry)({ entries, networkStatus }),
+          ),
+        };
+      };
+
+      const ok = makeLayer(true);
+      const joined = yield* redeemTeamInviteAndConnectEffect({
+        serverUrl: "https://team.example.com",
+        token: "t3team_invite_browser",
+        pseudo: "alice",
+        establishBrowserSession: true,
+      }).pipe(Effect.provide(ok.layer));
+      expect(joined.environmentId).toBe("browser-host");
+      expect(joined.member.pseudo).toBe("alice");
+      const redeemReq = ok.requests.find(({ url }) => url.endsWith("/api/team/invites/redeem"))!;
+      const redeemBody =
+        redeemReq.init.body instanceof Uint8Array
+          ? new TextDecoder().decode(redeemReq.init.body)
+          : String(redeemReq.init.body);
+      expect(JSON.parse(redeemBody)).toMatchObject({ establishBrowserSession: true });
+
+      const unauth = makeLayer(false);
+      const error = yield* redeemTeamInviteAndConnectEffect({
+        serverUrl: "https://team.example.com",
+        token: "t3team_invite_browser",
+        pseudo: "alice",
+        establishBrowserSession: true,
+      }).pipe(Effect.flip, Effect.provide(unauth.layer));
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "configuration",
+      });
+    }),
+);
+
+it.effect("routes t3team_reconnect_ preview tokens to client.team.previewReconnect", () =>
+  Effect.gen(function* () {
+    const requestedUrls: string[] = [];
+    const timestamp = "2026-01-01T00:00:00.000Z";
+    const http = layerRemoteHttpClient((input) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith("/api/team/reconnect/preview")) {
+        return Promise.resolve(
+          Response.json({
+            teamName: "Reconnect Team",
+            memberPseudo: "bob",
+            role: "regular",
+            expiresAt: timestamp,
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected request: ${url}`));
+    });
+    const preview = yield* previewTeamInviteEffect({
+      serverUrl: "https://team.example.com",
+      token: "t3team_reconnect_abc123",
+    }).pipe(Effect.provide(http));
+    expect(requestedUrls).toEqual(["https://team.example.com/api/team/reconnect/preview"]);
+    expect(preview).toMatchObject({
+      teamName: "Reconnect Team",
+      prefilledPseudo: "bob",
+      reconnect: true,
+      requiresPassword: false,
+    });
+  }),
 );

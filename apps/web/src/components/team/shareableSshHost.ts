@@ -89,7 +89,7 @@ export function resetShareableSshHostOverrides(): void {
 }
 
 /** Formats the resolved user@hostname[:port] (omitting default port 22) for sharing across machines. */
-function formatResolvedShareableSshTarget(target: DesktopSshEnvironmentTarget): string {
+export function formatResolvedShareableSshTarget(target: DesktopSshEnvironmentTarget): string {
   const hostname = target.hostname.trim();
   const host = hostname.includes(":") ? `[${hostname}]` : hostname;
   const authority = target.username ? `${target.username}@${host}` : host;
@@ -166,4 +166,29 @@ export function resolveEffectiveShareableSshHost(input: {
   const trimmedOverride = input.override?.trim() ?? "";
   if (trimmedOverride.length > 0) return trimmedOverride;
   return input.sshTarget !== null ? formatTeamJoinSshTarget(input.sshTarget) : null;
+}
+
+export function buildMemberSignInLinks(input: {
+  readonly sshHost: string | null;
+  readonly httpUrl: string | null;
+  readonly baseUrl: string | null;
+  readonly token: string;
+}): { readonly desktopValue: string; readonly webValue: string | null } {
+  const web = input.httpUrl
+    ? new URL("/team/join", input.httpUrl)
+    : input.sshHost
+      ? new URL("/team/join", input.baseUrl ?? "http://localhost:3773")
+      : null;
+  const desktop = new URL("t3code-team://team/join");
+  if (input.sshHost) {
+    desktop.searchParams.set("ssh", input.sshHost);
+  } else if (input.httpUrl) {
+    desktop.searchParams.set("server", input.httpUrl);
+  }
+  if (web) web.hash = new URLSearchParams({ reconnect: input.token }).toString();
+  desktop.searchParams.set("reconnect", input.token);
+  return {
+    desktopValue: desktop.toString(),
+    webValue: web?.toString() ?? null,
+  };
 }

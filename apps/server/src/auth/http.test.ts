@@ -2,12 +2,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthStandardClientScopes,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
   EnvironmentHttpApi,
+  TeamOperationError,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,8 +33,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as SessionStore from "./SessionStore.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
+import * as TeamService from "../team/TeamService.ts";
 
 const DEV_TOKEN = "reusable-dev-auth-token-that-is-long-enough";
 class AuthTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
@@ -311,4 +319,158 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect(
+  "layerAuthenticatedAuth blocks Personal Team colleagues on non-collaboration routes and rolls back pairing links when team member binding fails",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+        const config = Layer.fresh(layerConfig).pipe(Layer.provideMerge(platform));
+        const persistence = Layer.fresh(SqlitePersistence.layerMemory).pipe(Layer.provide(config));
+        const secrets = Layer.fresh(ServerSecretStore.layer).pipe(Layer.provide(config));
+        const authSessions = Layer.fresh(AuthSessions.layer).pipe(Layer.provide(persistence));
+        const serverEnv = Layer.fresh(ServerEnvironment.layer).pipe(
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(secrets),
+          Layer.provide(config),
+        );
+        const sessionsLayer = Layer.fresh(SessionStore.layer).pipe(
+          Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
+          Layer.provide(config),
+        );
+        const envAuthLayer = Layer.fresh(EnvironmentAuth.layer).pipe(
+          Layer.provideMerge(sessionsLayer),
+          Layer.provideMerge(secrets),
+          Layer.provide(ManagedPolicy.layerTest()),
+          Layer.provide(config),
+        );
+        const teamRepoLayer = Layer.fresh(TeamRepository.layer).pipe(Layer.provide(persistence));
+        const teamServiceLayer = Layer.fresh(TeamService.layer).pipe(
+          Layer.provideMerge(teamRepoLayer),
+          Layer.provideMerge(sessionsLayer),
+          Layer.provide(config),
+        );
+        const built = yield* Layer.build(
+          Layer.mergeAll(
+            envAuthLayer,
+            sessionsLayer,
+            teamServiceLayer,
+            teamRepoLayer,
+            secrets,
+            serverEnv,
+            config,
+            platform,
+            Layer.succeed(Clock.Clock, clock),
+          ),
+        );
+        const team = Context.get(built, TeamService.TeamService);
+        const sessions = Context.get(built, SessionStore.SessionStore);
+        const serverAuth = Context.get(built, EnvironmentAuth.EnvironmentAuth);
+
+        const creator = yield* sessions.issue({
+          subject: "personal-http-creator",
+          scopes: [...AuthStandardClientScopes],
+        });
+        yield* team.initializeTeam({
+          sessionId: creator.sessionId,
+          payload: { teamType: "personal", name: "Personal Auth", ownerPseudo: "creator" },
+        });
+        const invite = yield* team.createInvite({
+          sessionId: creator.sessionId,
+          payload: { role: "regular", password: "personal-auth-password" },
+        });
+        const colleagueJoined = yield* team.redeemInvite({
+          token: invite.token,
+          password: "personal-auth-password",
+          pseudo: "colleague",
+          client: { deviceType: "desktop" },
+        });
+
+        let failBind = false;
+        const wrappedTeam: TeamService.TeamService["Service"] = {
+          ...team,
+          bindPairingLinkToSessionMember: (input) =>
+            failBind
+              ? Effect.fail(
+                  new TeamOperationError({
+                    code: "internal",
+                    message: "Simulated pairing bind failure",
+                  }),
+                )
+              : team.bindPairingLinkToSessionMember(input),
+        };
+
+        const routes = HttpApiBuilder.layer(AuthTestApi).pipe(
+          Layer.provide(AuthHttp.layer),
+          Layer.provide(AuthHttp.layerAuthenticatedAuth),
+          Layer.provide(Layer.succeed(TeamService.TeamService, wrappedTeam)),
+          Layer.provideMerge(Layer.succeedContext(built)),
+          Layer.provideMerge(
+            HttpPlatform.layer.pipe(
+              Layer.provideMerge(platform),
+              Layer.provideMerge(Etag.layerWeak),
+            ),
+          ),
+        );
+        const web = HttpRouter.toWebHandler(routes, { disableLogger: true });
+        yield* Effect.addFinalizer(() => Effect.promise(web.dispose));
+
+        // 1. Personal Team colleague receives 403 operation_forbidden on non-collaboration HTTP routes.
+        const colleaguePairing = yield* Effect.promise(() =>
+          web.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: ["orchestration:read"] },
+              { authorization: `Bearer ${colleagueJoined.accessToken}` },
+            ),
+          ),
+        );
+        expect(colleaguePairing.status).toBe(403);
+        expect(yield* Effect.promise(() => colleaguePairing.json())).toMatchObject({
+          code: "operation_forbidden",
+        });
+
+        const colleagueRevokeOthers = yield* Effect.promise(() =>
+          web.handler(
+            postJson(
+              "/api/auth/clients/revoke-others",
+              {},
+              { authorization: `Bearer ${colleagueJoined.accessToken}` },
+            ),
+          ),
+        );
+        expect(colleagueRevokeOthers.status).toBe(403);
+
+        // 2. Creator succeeds normally on /api/auth/pairing-token.
+        const creatorPairingOk = yield* Effect.promise(() =>
+          web.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: ["orchestration:read"] },
+              { authorization: `Bearer ${creator.token}` },
+            ),
+          ),
+        );
+        expect(creatorPairingOk.status).toBe(200);
+        const activeLinksBefore = (yield* serverAuth.listPairingLinks()).length;
+        expect(activeLinksBefore).toBe(1);
+
+        // 3. When bindPairingLinkToSessionMember fails, the newly minted pairing link is rolled back (revoked).
+        failBind = true;
+        const failedPairing = yield* Effect.promise(() =>
+          web.handler(
+            postJson(
+              "/api/auth/pairing-token",
+              { scopes: ["orchestration:read"] },
+              { authorization: `Bearer ${creator.token}` },
+            ),
+          ),
+        );
+        expect(failedPairing.status).toBe(500);
+        expect((yield* serverAuth.listPairingLinks()).length).toBe(activeLinksBefore);
+      }),
+    ),
 );

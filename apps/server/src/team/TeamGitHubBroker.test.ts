@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Spawns git/gh helper scripts and runs a local fake GitHub API for broker verification.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -51,6 +52,7 @@ import * as BwrapSandbox from "./bwrapSandbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as TeamGitHubBroker from "./TeamGitHubBroker.ts";
+import { findHostGhBinary, isGhCliInstalled } from "./ghCliAvailability.ts";
 import { RUN_CJS_SUBCOMMAND } from "../cli/runCjs.ts";
 import * as TeamGitHubHttp from "./githubBrokerHttp.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";
@@ -3205,5 +3207,54 @@ describe("TeamGitHubBroker", () => {
           expect(askpassPass.stdout.trim()).toBe("PAT_ALICE");
         }).pipe(Effect.provide(seaBrokerStack));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("finds executable gh on PATH while honoring excludeDirs", () =>
+    Effect.gen(function* () {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gh-avail-"));
+      try {
+        const wrapperDir = NodePath.join(root, "wrapper");
+        const binDir = NodePath.join(root, "bin");
+        NodeFS.mkdirSync(wrapperDir);
+        NodeFS.mkdirSync(binDir);
+        const wrapperGh = NodePath.join(wrapperDir, "gh");
+        const realGh = NodePath.join(binDir, "gh");
+        NodeFS.writeFileSync(wrapperGh, "#!/bin/sh\n", { mode: 0o755 });
+        NodeFS.writeFileSync(realGh, "#!/bin/sh\n", { mode: 0o755 });
+
+        expect(
+          findHostGhBinary({
+            platform: "linux",
+            pathEnv: `${wrapperDir}${NodePath.delimiter}${binDir}`,
+            excludeDirs: [wrapperDir],
+          }),
+        ).toBe(realGh);
+        expect(
+          yield* isGhCliInstalled([wrapperDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, { PATH: wrapperDir }),
+          ),
+        ).toBe(false);
+        expect(
+          yield* isGhCliInstalled([wrapperDir]).pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: `${wrapperDir}${NodePath.delimiter}${binDir}`,
+            }),
+          ),
+        ).toBe(true);
+        expect(
+          yield* isGhCliInstalled().pipe(
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {
+              PATH: wrapperDir,
+              T3_TEAM_GH_BROKER_ENDPOINT: NodePath.join(wrapperDir, "s"),
+            }),
+          ),
+        ).toBe(false);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    }),
   );
 });

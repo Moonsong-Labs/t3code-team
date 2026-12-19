@@ -98,7 +98,7 @@ const makeTestLayer = () => {
 };
 
 describe("TeamProviderProxyHttp", () => {
-  it.live("Personal asset sync never returns legacy executable assets", () =>
+  it.effect("Personal asset sync never returns legacy executable assets", () =>
     Effect.gen(function* () {
       const team = yield* TeamService.TeamService;
       const sessions = yield* SessionStore.SessionStore;
@@ -165,6 +165,16 @@ describe("TeamProviderProxyHttp", () => {
           deletedSkillIds: [],
           deletedPrepromptIds: [],
         });
+        const proxyResponse = yield* Effect.promise(() =>
+          handler(
+            new Request("http://team.local/api/team/provider-proxy/company-openai/v1/chat", {
+              method: "POST",
+              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              body: JSON.stringify({ prompt: "hello" }),
+            }),
+          ),
+        );
+        expect(proxyResponse.status).toBe(403);
       } finally {
         yield* Effect.promise(dispose);
       }
@@ -203,18 +213,6 @@ describe("TeamProviderProxyHttp", () => {
             if (req.url === "/v1/responses") {
               res.writeHead(401, { "content-type": "application/json" });
               res.end(JSON.stringify({ error: req.headers.authorization }));
-              return;
-            }
-            if (req.url === "/oauth/token") {
-              res.writeHead(200, { "content-type": "application/json" });
-              res.end(
-                JSON.stringify({
-                  access_token: "leased-short-lived-access",
-                  refresh_token: "company-master-refresh-never-leaked",
-                  token_type: "Bearer",
-                  expires_in: 3600,
-                }),
-              );
               return;
             }
             if (req.headers.authorization !== "Bearer COMPANY_SECRET_API_KEY") {

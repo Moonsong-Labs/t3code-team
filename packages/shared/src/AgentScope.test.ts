@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
 
-import { AGENT_OOM_SCORE_ADJ, agentScopeCommand, agentScopeLauncherScript } from "./AgentScope.ts";
+import {
+  AGENT_OOM_SCORE_ADJ,
+  agentScopeCommand,
+  agentScopeLauncherScript,
+  sanitizeHostEnvForSandboxLaunch,
+} from "./AgentScope.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeCommand", () => {
@@ -43,5 +48,36 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("agentScopeComm
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("sanitizeHostEnvForSandboxLaunch", () => {
+  it("strips dynamic-linker, shell-startup, and interpreter injection variables while keeping safe ones", () => {
+    expect(sanitizeHostEnvForSandboxLaunch(undefined)).toEqual({});
+    expect(
+      sanitizeHostEnvForSandboxLaunch({
+        PATH: "/usr/bin:/bin",
+        HOME: "/home/alice",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+        T3_SAFE_VAR: "ok",
+        UNSET_VAR: undefined,
+        LD_PRELOAD: "/tmp/evil.so",
+        ld_preload: "/tmp/evil-lower.so",
+        LD_LIBRARY_PATH: "/tmp/libs",
+        "BASH_FUNC_exploit%%": "() { evil; }",
+        "bash_func_lower%%": "() { evil; }",
+        NODE_OPTIONS: "--require=/tmp/hook.js",
+        BASH_ENV: "/tmp/startup.sh",
+        ENV: "/tmp/sh-env.sh",
+        IFS: ":",
+        PYTHONPATH: "/tmp/py",
+        ZDOTDIR: "/tmp/zsh",
+      }),
+    ).toEqual({
+      PATH: "/usr/bin:/bin",
+      HOME: "/home/alice",
+      XDG_RUNTIME_DIR: "/run/user/1000",
+      T3_SAFE_VAR: "ok",
+    });
   });
 });

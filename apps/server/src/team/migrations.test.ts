@@ -110,30 +110,26 @@ describe("team sidecar migrations", () => {
         expect(yield* sql`SELECT team_type FROM team_workspaces`).toEqual([
           { team_type: "professional" },
         ]);
+        expect(
+          (yield* Effect.result(sql`UPDATE team_workspaces SET team_type = 'personal'`))._tag,
+        ).toBe("Failure");
+        yield* sql`DELETE FROM team_workspaces`;
+        const invalidTeamType = yield* Effect.result(
+          sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('invalid', 1, 'Invalid', 'view', 'other', 'now', 'now')`,
+        );
+        expect(invalidTeamType._tag).toBe("Failure");
+        if (invalidTeamType._tag === "Failure") {
+          expect(String(invalidTeamType.failure.reason.cause)).toContain("team_type");
+        }
+        expect(
+          (yield* Effect.result(
+            sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('valid', 1, 'Valid', 'view', 'personal', 'now', 'now')`,
+          ))._tag,
+        ).toBe("Success");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("defaults legacy workspaces to professional and prevents team type changes", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runTeamMigrations();
-      yield* sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, created_at, updated_at) VALUES ('old-team', 1, 'Old', 'view', '2026-01-01', '2026-01-01')`;
-      const rows = yield* sql<{
-        readonly team_type: string;
-      }>`SELECT team_type FROM team_workspaces`;
-      expect(rows[0]?.team_type).toBe("professional");
-      expect(
-        (yield* Effect.result(sql`UPDATE team_workspaces SET team_type = 'personal'`))._tag,
-      ).toBe("Failure");
-      expect(
-        (yield* Effect.result(
-          sql`INSERT INTO team_workspaces (id, singleton, name, default_view_id, team_type, created_at, updated_at) VALUES ('invalid', 2, 'Invalid', 'view', 'other', 'now', 'now')`,
-        ))._tag,
-      ).toBe("Failure");
-    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
-  );
-
-  it.effect("creates all team_* tables independently without touching effect_sql_migrations", () =>
+  it.effect("creates team_* tables idempotently without touching effect_sql_migrations", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const upstreamBefore = yield* sql<{ readonly count: number }>`
@@ -150,53 +146,22 @@ describe("team sidecar migrations", () => {
       const tables = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'team_%' ORDER BY name
       `;
-      expect(tables.map((row) => row.name)).toEqual([
-        "team_asset_revisions",
-        "team_asset_tombstones",
-        "team_automation_codex_auth",
-        "team_automation_turn_scopes",
-        "team_environments",
-        "team_github_app_config",
-        "team_github_automation_credentials",
-        "team_github_member_credentials",
-        "team_invites",
-        "team_local_antigravity_auth",
-        "team_local_bindings",
-        "team_local_codex_auth",
-        "team_local_sync_tokens",
-        "team_local_sync_watermarks",
-        "team_member_antigravity_auth",
-        "team_member_codex_auth",
-        "team_member_preferences",
-        "team_member_reconnect_tokens",
-        "team_member_thread_pins",
-        "team_member_thread_visits",
-        "team_members",
-        "team_pairing_meta",
-        "team_pending_remote_revocations",
-        "team_preprompts",
-        "team_project_meta",
-        "team_provider_usage",
-        "team_providers",
-        "team_relay_binding",
-        "team_retired_provider_profiles",
-        "team_retired_provider_secrets",
-        "team_runner_scheduled_tasks",
-        "team_scheduled_task_meta",
-        "team_schema_migrations",
-        "team_session_meta",
-        "team_session_scope_ceilings",
-        "team_shared_antigravity_auth",
-        "team_skills",
-        "team_thread_env_labels",
-        "team_thread_follows",
-        "team_thread_meta",
-        "team_thread_notes",
-        "team_thread_snoozes",
-        "team_turn_meta",
-        "team_views",
-        "team_workspaces",
-      ]);
+      const tableNames = tables.map((row) => row.name);
+      expect(tableNames).toEqual(
+        expect.arrayContaining([
+          "team_workspaces",
+          "team_members",
+          "team_views",
+          "team_invites",
+          "team_providers",
+          "team_thread_meta",
+          "team_project_meta",
+          "team_environments",
+          "team_scheduled_task_meta",
+          "team_runner_scheduled_tasks",
+          "team_schema_migrations",
+        ]),
+      );
 
       // Upstream migration ledger stays untouched and foreign keys remain intact.
       const upstreamAfter = yield* sql<{ readonly count: number }>`

@@ -3,12 +3,15 @@ import {
   AuthSessionId,
   EventId,
   MessageId,
-  OrchestrationV2ThreadProjection,
+  NodeId,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
-  ProviderInstanceId,
   ProjectId,
+  ProviderInstanceId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -23,23 +26,23 @@ import {
   sharedTurnItem,
 } from "./sharedText.ts";
 import {
-  threadShellFromProjection,
   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  threadShellFromProjection,
 } from "../orchestration-v2/ProjectionStore.ts";
+import {
+  shellStreamItemFromEnrichmentRefresh,
+  shellStreamItemsFromInitialSnapshot,
+} from "../orchestration-v2/ShellStream.ts";
 import {
   adaptShellStreamItemForUpstreamCompat,
   adaptThreadProjectionForUpstreamCompat,
   adaptThreadStreamItemForUpstreamCompat,
 } from "./upstreamMobileCompat.ts";
 
-import {
-  shellStreamItemFromEnrichmentRefresh,
-  shellStreamItemsFromInitialSnapshot,
-} from "../orchestration-v2/ShellStream.ts";
-
 const encodeProjection = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadProjection));
 const decodeShellSnapshot = Schema.decodeUnknownSync(OrchestrationV2ShellSnapshot);
 const encodeShellFrame = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+const decodeMessage = Schema.decodeSync(OrchestrationV2ConversationMessage);
 const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
 const threadId = ThreadId.make("shared-thread");
 const base = {
@@ -149,151 +152,46 @@ describe("Personal Team shared text", () => {
       payload: tool,
     };
     expect(sharedEvent(event)).toBeNull();
-  });
 
-  it.effect.each([false, true])(
-    "redacts complete initial and enrichment shell frames (upstream: %s)",
-    (upstreamCompat) =>
-      Effect.gen(function* () {
-        const privateRoot = "/PRIVATE_PROJECT_ROOT";
-        const originalSnapshot = decodeShellSnapshot({
-          schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
-          snapshotSequence: 1,
-          projects: [
-            {
-              id: "project",
-              title: "Shared project",
-              workspaceRoot: privateRoot,
-              defaultModelSelection: { instanceId: "PRIVATE_PROVIDER", model: "PRIVATE_MODEL" },
-              scripts: [
-                {
-                  id: "script",
-                  name: "Private script",
-                  command: "echo PRIVATE_SCRIPT_SECRET",
-                  icon: "play",
-                  runOnWorktreeCreate: false,
-                },
-              ],
-              repositoryIdentity: {
-                canonicalKey: "github.com/org/repo",
-                locator: {
-                  source: "git-remote",
-                  remoteName: "origin",
-                  remoteUrl: "https://PRIVATE_REMOTE_CREDENTIAL@github.com/org/repo.git",
-                },
-              },
-              createdAt: "2026-12-01T00:00:00Z",
-              updatedAt: "2026-12-01T00:00:00Z",
-            },
-          ],
-          threads: [threadShellFromProjection(projection)],
-          archivedThreads: [],
-        });
-        const shared = originalSnapshot.projects[0]!;
-        const snapshot = {
-          ...originalSnapshot,
-          projects: [
-            shared,
-            {
-              ...shared,
-              id: ProjectId.make("PRIVATE_VIEW_PROJECT"),
-              title: "PRIVATE_VIEW_TITLE",
-              repositoryIdentity: {
-                ...shared.repositoryIdentity!,
-                canonicalKey: "PRIVATE_VIEW_REPOSITORY",
-              },
-            },
-            {
-              ...shared,
-              id: ProjectId.make("PRIVATE_UNASSIGNED_PROJECT"),
-              title: "PRIVATE_UNASSIGNED_TITLE",
-              repositoryIdentity: {
-                ...shared.repositoryIdentity!,
-                canonicalKey: "PRIVATE_UNASSIGNED_REPOSITORY",
-              },
-            },
-          ],
-        };
-        const frames = [
-          ...shellStreamItemsFromInitialSnapshot({
-            snapshot,
-            resolvedRepositoryIdentityRoots: [privateRoot],
-          }),
-          shellStreamItemFromEnrichmentRefresh({
-            snapshot,
-            changes: [{ workspaceRoot: privateRoot }],
-          }),
-        ];
-        const sessionId = AuthSessionId.make("reader");
-        for (const configured of [true, false]) {
-          const lookup = {
-            isTeamConfigured: () => Effect.succeed(configured),
-            isPersonalTeamColleague: () => Effect.succeed(true),
-            isThreadTextOnly: () => Effect.succeed(true),
-            canShowThreadInShell: () => Effect.succeed(true),
-            filterVisibleShellThreadIds: () => Effect.succeed(new Set([threadId])),
-            filterReadableProjectIds: () => Effect.succeed(new Set([ProjectId.make("project")])),
-            getThreadTitlePrefixContextMap: () => Effect.succeed(new Map()),
-          };
-          for (const frame of frames) {
-            const safe = yield* adaptShellStreamItemForUpstreamCompat(
-              lookup,
-              sessionId,
-              frame,
-              upstreamCompat,
-            );
-            expect(safe).not.toBeNull();
-            expect(JSON.stringify(encodeShellFrame(safe!))).not.toContain("PRIVATE_");
-            if (safe?.kind === "snapshot") {
-              expect(safe.snapshot.projects[0]?.workspaceRoot).toBe("/");
-              if (
-                frame.kind === "snapshot" &&
-                frame.resolvedRepositoryIdentityRoots === undefined
-              ) {
-                expect(safe.resolvedRepositoryIdentityRoots).toBeUndefined();
-              } else {
-                expect(safe.resolvedRepositoryIdentityRoots).toEqual([]);
-              }
-            }
-          }
-          for (const project of snapshot.projects) {
-            for (const frame of [
-              { kind: "project.updated" as const, sequence: 2, project },
-              { kind: "project.removed" as const, sequence: 3, projectId: project.id },
-            ]) {
-              const safe = yield* adaptShellStreamItemForUpstreamCompat(
-                lookup,
-                sessionId,
-                frame,
-                upstreamCompat,
-              );
-              if (project.id === shared.id) expect(safe).not.toBeNull();
-              else expect(safe).toBeNull();
-            }
-          }
-          const { filterReadableProjectIds: _omit, ...withoutProjectLookup } = lookup;
-          const noLookup = yield* adaptShellStreamItemForUpstreamCompat(
-            withoutProjectLookup,
-            sessionId,
-            frames[0]!,
-            upstreamCompat,
-          );
-          if (noLookup?.kind === "snapshot") expect(noLookup.snapshot.projects).toEqual([]);
-          const ownerFrame = yield* adaptShellStreamItemForUpstreamCompat(
-            {
-              ...lookup,
-              isTeamConfigured: () => Effect.succeed(true),
-              isPersonalTeamColleague: () => Effect.succeed(false),
-              isThreadTextOnly: () => Effect.succeed(false),
-            },
-            sessionId,
-            frames.at(-1)!,
-            upstreamCompat,
-          );
-          expect(JSON.stringify(encodeShellFrame(ownerFrame!))).toContain(privateRoot);
-        }
+    const conversationMessage = decodeMessage({
+      id: MessageId.make("m-private"),
+      threadId,
+      role: "assistant",
+      text: "SHARED_MESSAGE_TEXT",
+      createdBy: "agent",
+      creationSource: "web",
+      runId: RunId.make("PRIVATE_RUN"),
+      nodeId: NodeId.make("PRIVATE_NODE"),
+      attachments: [
+        {
+          type: "image",
+          id: "PRIVATE_ATTACHMENT_ID",
+          name: "PRIVATE_ATTACHMENT.png",
+          mimeType: "image/png",
+          sizeBytes: 128,
+        },
+      ],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const safeMessage = sharedMessage(conversationMessage);
+    expect(safeMessage).not.toBeNull();
+    expect(safeMessage?.runId).toBeNull();
+    expect(safeMessage?.nodeId).toBeNull();
+    expect(safeMessage?.attachments).toEqual([]);
+    expect(JSON.stringify(safeMessage)).toContain("SHARED_MESSAGE_TEXT");
+    expect(JSON.stringify(safeMessage)).not.toContain("PRIVATE_");
+    expect(
+      sharedMessage({
+        ...conversationMessage,
+        id: MessageId.make("m-workflow"),
+        role: "user",
+        workflowScript: true,
+        text: "PRIVATE_WORKFLOW_SCRIPT",
       }),
-  );
+    ).toBeNull();
+  });
 
   it.effect(
     "applies the same policy to initial snapshots, replayed and live events while preserving creator access",
@@ -358,25 +256,141 @@ describe("Personal Team shared text", () => {
       }),
   );
 
-  it("sharedMessage strips private execution fields and drops workflow script messages", () => {
-    const safe = sharedMessage({
-      ...projection.messages[0]!,
-      id: MessageId.make("m-private"),
-      role: "assistant",
-      text: "SHARED_MESSAGE_TEXT",
-      workflowScript: undefined,
-    });
-    expect(safe).not.toBeNull();
-    expect(JSON.stringify(safe)).toContain("SHARED_MESSAGE_TEXT");
-    expect(JSON.stringify(safe)).not.toContain("PRIVATE_");
-    expect(
-      sharedMessage({
-        ...projection.messages[0]!,
-        id: MessageId.make("m-workflow"),
-        role: "user",
-        workflowScript: true,
-        text: "PRIVATE_WORKFLOW_SCRIPT",
+  it.effect.each([false, true])(
+    "redacts initial, enrichment, and live project shell frames for Personal Team colleagues (upstream: %s)",
+    (upstreamCompat) =>
+      Effect.gen(function* () {
+        const privateRoot = "/PRIVATE_PROJECT_ROOT";
+        const baseSnapshot = decodeShellSnapshot({
+          schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+          snapshotSequence: 1,
+          projects: [
+            {
+              id: "project",
+              title: "Shared project",
+              workspaceRoot: privateRoot,
+              defaultModelSelection: { instanceId: "PRIVATE_PROVIDER", model: "PRIVATE_MODEL" },
+              scripts: [
+                {
+                  id: "script",
+                  name: "Private script",
+                  command: "echo PRIVATE_SCRIPT_SECRET",
+                  icon: "play",
+                  runOnWorktreeCreate: false,
+                },
+              ],
+              repositoryIdentity: {
+                canonicalKey: "github.com/org/repo",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "https://PRIVATE_REMOTE_CREDENTIAL@github.com/org/repo.git",
+                },
+              },
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+          threads: [threadShellFromProjection(projection)],
+          archivedThreads: [],
+        });
+        const shared = baseSnapshot.projects[0]!;
+        const hiddenProject = {
+          ...shared,
+          id: ProjectId.make("PRIVATE_VIEW_PROJECT"),
+          title: "PRIVATE_VIEW_TITLE",
+          repositoryIdentity: {
+            ...shared.repositoryIdentity!,
+            canonicalKey: "PRIVATE_VIEW_REPOSITORY",
+          },
+        };
+        const snapshot = { ...baseSnapshot, projects: [shared, hiddenProject] };
+        const frames = [
+          ...shellStreamItemsFromInitialSnapshot({
+            snapshot,
+            resolvedRepositoryIdentityRoots: [privateRoot],
+          }),
+          shellStreamItemFromEnrichmentRefresh({
+            snapshot,
+            changes: [{ workspaceRoot: privateRoot }],
+          }),
+        ];
+        const sessionId = AuthSessionId.make("reader");
+        const lookup = {
+          isTeamConfigured: () => Effect.succeed(true),
+          isPersonalTeamColleague: () => Effect.succeed(true),
+          isThreadTextOnly: () => Effect.succeed(true),
+          canShowThreadInShell: () => Effect.succeed(true),
+          filterVisibleShellThreadIds: () => Effect.succeed(new Set([threadId])),
+          filterReadableProjectIds: () => Effect.succeed(new Set([ProjectId.make("project")])),
+          getThreadTitlePrefixContextMap: () => Effect.succeed(new Map()),
+        };
+
+        for (const frame of frames) {
+          const safe = yield* adaptShellStreamItemForUpstreamCompat(
+            lookup,
+            sessionId,
+            frame,
+            upstreamCompat,
+          );
+          expect(safe).not.toBeNull();
+          expect(JSON.stringify(encodeShellFrame(safe!))).not.toContain("PRIVATE_");
+          if (safe?.kind === "snapshot") {
+            expect(safe.snapshot.projects.map((p) => p.id)).toEqual([shared.id]);
+            expect(safe.snapshot.projects[0]?.workspaceRoot).toBe("/");
+            expect(safe.snapshot.projects[0]?.defaultModelSelection).toBeNull();
+            expect(safe.snapshot.projects[0]?.scripts).toEqual([]);
+            if (frame.kind === "snapshot" && frame.resolvedRepositoryIdentityRoots === undefined) {
+              expect(safe.resolvedRepositoryIdentityRoots).toBeUndefined();
+            } else {
+              expect(safe.resolvedRepositoryIdentityRoots).toEqual([]);
+            }
+          }
+        }
+
+        // Allowed project emits redacted updates/removals; unreadable projects are dropped from live stream.
+        for (const project of snapshot.projects) {
+          for (const frame of [
+            { kind: "project.updated" as const, sequence: 2, project },
+            { kind: "project.removed" as const, sequence: 3, projectId: project.id },
+          ]) {
+            const safe = yield* adaptShellStreamItemForUpstreamCompat(
+              lookup,
+              sessionId,
+              frame,
+              upstreamCompat,
+            );
+            if (project.id === shared.id) {
+              expect(safe).not.toBeNull();
+              expect(JSON.stringify(encodeShellFrame(safe!))).not.toContain("PRIVATE_");
+            } else {
+              expect(safe).toBeNull();
+            }
+          }
+        }
+
+        // Fail closed when project permission lookup is omitted.
+        const { filterReadableProjectIds: _omit, ...withoutProjectLookup } = lookup;
+        const noLookup = yield* adaptShellStreamItemForUpstreamCompat(
+          withoutProjectLookup,
+          sessionId,
+          frames[0]!,
+          upstreamCompat,
+        );
+        expect(noLookup?.kind === "snapshot" ? noLookup.snapshot.projects : null).toEqual([]);
+
+        // Creator retains unredacted workspace root on enrichment frames.
+        const ownerFrame = yield* adaptShellStreamItemForUpstreamCompat(
+          {
+            ...lookup,
+            isPersonalTeamColleague: () => Effect.succeed(false),
+            isThreadTextOnly: () => Effect.succeed(false),
+          },
+          sessionId,
+          frames.at(-1)!,
+          upstreamCompat,
+        );
+        expect(JSON.stringify(encodeShellFrame(ownerFrame!))).toContain(privateRoot);
       }),
-    ).toBeNull();
-  });
+  );
 });

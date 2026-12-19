@@ -345,7 +345,7 @@ function isAllowedOwnStateProfileDir(candidate: string, ownStateDir: string): bo
 const USERNS_ERROR_PATTERN =
   /operation not permitted|permission denied|eperm|eacces|user namespace|unprivileged_userns|apparmor|no permissions to creating new namespace|setting up uid map|uid map/i;
 
-export function classifyBwrapProbeFailure(stderr: string): "userns_unavailable" | "probe_failed" {
+function classifyBwrapProbeFailure(stderr: string): "userns_unavailable" | "probe_failed" {
   return USERNS_ERROR_PATTERN.test(stderr) ? "userns_unavailable" : "probe_failed";
 }
 

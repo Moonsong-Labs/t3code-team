@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -28,6 +29,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubHttpClient from "./GitHubHttpClient.ts";
 import * as GitHubGraphQlClient from "./gitHubGraphQlClient.ts";
@@ -601,6 +603,43 @@ describe("GitHubRest", () => {
       expect(requests).toHaveLength(0);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect(
+    "GitHubAppAccess.credentialFor rejects pinned host mismatch without falling back to the GitHub App token",
+    () => {
+      const { layer, requests, credentialReads } = harness(() => json({}));
+      let appTokenReads = 0;
+      const activeAppSignIn = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
+        enabled: true,
+        token: () =>
+          Effect.sync(() => {
+            appTokenReads++;
+            return Option.some("app-installation-token");
+          }),
+        invalidate: () => Effect.void,
+      });
+      const accessLayer = GitHubAppAccess.layer.pipe(
+        Layer.provide(layer),
+        Layer.provide(activeAppSignIn),
+      );
+      return Effect.gen(function* () {
+        const access = yield* GitHubAppAccess.GitHubAppAccess;
+        const error = yield* Effect.flip(
+          access.credentialFor("git.acme.internal", "acme/repo"),
+        ).pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host: "github.com",
+            token: Redacted.make("pinned-member-token"),
+            credentialFingerprint: "github.com:pinned",
+          }),
+        );
+        expect(error._tag).toBe("GitHubApiAuthenticationError");
+        expect(appTokenReads).toBe(0);
+        expect(credentialReads()).toBe(0);
+        expect(requests).toHaveLength(0);
+      }).pipe(Effect.provide(accessLayer));
+    },
+  );
 });
 
 describe("GitHubCredentials", () => {

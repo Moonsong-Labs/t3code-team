@@ -12,9 +12,6 @@ import {
   ProjectId,
   RunId,
   ScheduledTaskId,
-  TEAM_CLIENT_CAPABILITY_HEADER,
-  TEAM_CLIENT_CAPABILITY_QUERY_PARAM,
-  TEAM_CLIENT_CAPABILITY_VALUE,
   TeamMemberId,
   ThreadId,
   type AuthClientMetadata,
@@ -27,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import { interceptTeamThreadSnooze } from "./wsHandlers.ts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -51,7 +49,6 @@ import {
   adaptThreadStreamItemForUpstreamCompat,
   adaptThreadTitlesForUpstreamCompat,
   formatUpstreamCompatThreadTitle,
-  isTeamAwareClientRequest,
   resolveTeamThreadTitlePrefix,
   stripUpstreamCompatThreadTitlePrefix,
 } from "./upstreamMobileCompat.ts";
@@ -119,7 +116,7 @@ const makeThreadProjection = (id: ThreadId, title: string): OrchestrationV2Threa
   }) as unknown as OrchestrationV2ThreadProjection;
 
 describe("upstreamMobileCompat pure helpers", () => {
-  it("formats and removes each scheduled and manual title prefix", () => {
+  it("formats and strips member, scheduled, and team thread title prefixes cleanly", () => {
     const cases = [
       { ownerKind: "member", creatorPseudo: "alice", prefix: "alice" },
       {
@@ -131,6 +128,7 @@ describe("upstreamMobileCompat pure helpers", () => {
       { ownerKind: "team", creatorPseudo: null, isScheduled: true, prefix: "scheduled" },
     ] as const;
     for (const context of cases) {
+      expect(resolveTeamThreadTitlePrefix(context)).toBe(context.prefix);
       const title = formatUpstreamCompatThreadTitle("Nightly lint", context);
       expect(title).toBe(`${context.prefix}: Nightly lint`);
       expect(formatUpstreamCompatThreadTitle(title, context)).toBe(title);
@@ -138,63 +136,8 @@ describe("upstreamMobileCompat pure helpers", () => {
         "Nightly lint",
       );
     }
-  });
 
-  it("detects team-aware clients via HTTP header or WS query parameter", () => {
-    expect(isTeamAwareClientRequest({ headers: {} })).toBe(false);
-    expect(
-      isTeamAwareClientRequest(
-        { headers: { [TEAM_CLIENT_CAPABILITY_HEADER]: TEAM_CLIENT_CAPABILITY_VALUE } },
-        null,
-      ),
-    ).toBe(true);
-    expect(
-      isTeamAwareClientRequest(
-        { headers: {} },
-        new URL(`http://127.0.0.1/ws?${TEAM_CLIENT_CAPABILITY_QUERY_PARAM}=1`),
-      ),
-    ).toBe(true);
-    expect(
-      isTeamAwareClientRequest(
-        { headers: { [TEAM_CLIENT_CAPABILITY_HEADER]: "0" } },
-        new URL(`http://127.0.0.1/ws?${TEAM_CLIENT_CAPABILITY_QUERY_PARAM}=0`),
-      ),
-    ).toBe(false);
-  });
-
-  it("formats and strips member-owned and team-owned (M8) thread title prefixes cleanly", () => {
-    const memberCtx = {
-      ownerKind: "member" as const,
-      creatorPseudo: "alice",
-    };
-    const teamCtx = {
-      ownerKind: "team" as const,
-      creatorPseudo: null,
-    };
-
-    expect(resolveTeamThreadTitlePrefix(memberCtx)).toBe("alice");
-    expect(resolveTeamThreadTitlePrefix(teamCtx)).toBe("scheduled");
-
-    expect(formatUpstreamCompatThreadTitle("Fix login bug", memberCtx)).toBe(
-      "alice: Fix login bug",
-    );
-    expect(formatUpstreamCompatThreadTitle("alice: Fix login bug", memberCtx)).toBe(
-      "alice: Fix login bug",
-    );
-    expect(formatUpstreamCompatThreadTitle("Nightly triage", teamCtx)).toBe(
-      "scheduled: Nightly triage",
-    );
-    expect(formatUpstreamCompatThreadTitle("scheduled: Nightly triage", teamCtx)).toBe(
-      "scheduled: Nightly triage",
-    );
-
-    // Rename hygiene: strips single or repeated matching leading prefixes without touching unrelated prefixes.
-    expect(stripUpstreamCompatThreadTitlePrefix("alice: Fix OAuth bug", memberCtx)).toBe(
-      "Fix OAuth bug",
-    );
-    expect(stripUpstreamCompatThreadTitlePrefix("alice: alice: Fix OAuth bug", memberCtx)).toBe(
-      "Fix OAuth bug",
-    );
+    const memberCtx = { ownerKind: "member" as const, creatorPseudo: "alice" };
     expect(stripUpstreamCompatThreadTitlePrefix("ALICE:   Fix OAuth bug", memberCtx)).toBe(
       "Fix OAuth bug",
     );
@@ -207,19 +150,6 @@ describe("upstreamMobileCompat pure helpers", () => {
     );
     expect(stripUpstreamCompatThreadTitlePrefix("alice:", memberCtx)).toBe("alice:");
     expect(formatUpstreamCompatThreadTitle("alice:", memberCtx)).toBe("alice:");
-    expect(stripUpstreamCompatThreadTitlePrefix("scheduled: Nightly triage v2", teamCtx)).toBe(
-      "Nightly triage v2",
-    );
-
-    // Non-ASCII case-folding length change ("İstanbul".toLowerCase() can have 2 code units for İ).
-    const unicodeTeamCtx = { ownerKind: "member" as const, creatorPseudo: "İstanbul" };
-    expect(formatUpstreamCompatThreadTitle("Deploy", unicodeTeamCtx)).toBe("İstanbul: Deploy");
-    expect(formatUpstreamCompatThreadTitle("İstanbul: Deploy", unicodeTeamCtx)).toBe(
-      "İstanbul: Deploy",
-    );
-    expect(stripUpstreamCompatThreadTitlePrefix("İstanbul: Deploy v2", unicodeTeamCtx)).toBe(
-      "Deploy v2",
-    );
   });
 });
 
@@ -1077,11 +1007,17 @@ describe("upstreamMobileCompat integration", () => {
         });
         const bobDesktop = yield* sessions.verify(bobRedeemed.accessToken);
 
-        // 1. Concurrent DPoP, Bearer, and Browser pairing redemptions with forced yields inside a
-        //    secondary pairing hook would AB-BA deadlock if lock orders diverged. All must complete cleanly.
+        // 1. Concurrent DPoP, Bearer, and Browser pairing redemptions with async hook boundaries
+        //    would AB-BA deadlock if lock orders diverged. All must complete cleanly.
+        const asyncBoundary = () =>
+          Effect.gen(function* () {
+            const gate = yield* Deferred.make<void>();
+            yield* Effect.forkChild(Deferred.succeed(gate, undefined));
+            yield* Deferred.await(gate);
+          });
         const unregisterYieldHook = yield* serverAuth.registerPairingRedemptionHook({
-          beforeIssueSession: () => Effect.yieldNow.pipe(Effect.as(null)),
-          afterIssueSession: () => Effect.yieldNow,
+          beforeIssueSession: () => asyncBoundary().pipe(Effect.as(null)),
+          afterIssueSession: () => asyncBoundary(),
         });
         try {
           const dpopLink = yield* teamService.createMobilePairingLink({

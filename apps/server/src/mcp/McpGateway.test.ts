@@ -26,7 +26,12 @@ import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import * as TeamRepository from "../team/TeamRepository.ts";
+import * as TeamService from "../team/TeamService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
@@ -806,4 +811,138 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
   }).pipe(Effect.scoped),
+);
+
+it.live(
+  "teamStillAllowed blocks MCP gateway relay immediately on thread lock, view narrowing, and member suspension",
+  () =>
+    Effect.gen(function* () {
+      const { route, services, servers } = yield* setup;
+      const platform = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+      const config = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3-mcp-gateway-team-test-",
+      }).pipe(Layer.provideMerge(platform));
+      const persistence = SqlitePersistence.layerMemory.pipe(Layer.provide(config));
+      const secrets = ServerSecretStore.layer.pipe(Layer.provide(config));
+      const authSessions = AuthSessions.layer.pipe(Layer.provide(persistence));
+      const serverEnv = ServerEnvironment.layer.pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(secrets),
+        Layer.provide(config),
+      );
+      const sessionStoreLayer = SessionStore.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(persistence, secrets, authSessions, serverEnv)),
+        Layer.provide(config),
+      );
+      const teamRepoLayer = TeamRepository.layer.pipe(Layer.provide(persistence));
+      const teamServiceLayer = TeamService.layer.pipe(
+        Layer.provideMerge(teamRepoLayer),
+        Layer.provideMerge(sessionStoreLayer),
+        Layer.provide(config),
+      );
+      const teamBuilt = yield* Layer.build(
+        Layer.mergeAll(teamServiceLayer, teamRepoLayer, sessionStoreLayer, secrets, config),
+      );
+      const team = Context.get(teamBuilt, TeamService.TeamService);
+      const sessionStore = Context.get(teamBuilt, SessionStore.SessionStore);
+
+      const alice = yield* sessionStore.issue({ subject: "gateway-alice" });
+      const init = yield* team.initializeTeam({
+        sessionId: alice.sessionId,
+        payload: { teamType: "professional", name: "Gateway Team", ownerPseudo: "alice" },
+      });
+      const bobInvite = yield* team.createInvite({
+        sessionId: alice.sessionId,
+        payload: { role: "regular", prefilledPseudo: "bob" },
+      });
+      const bobJoined = yield* team.redeemInvite({
+        token: bobInvite.token,
+        pseudo: "bob",
+        client: { deviceType: "desktop" },
+      });
+      const staffOnly = yield* team.createView({
+        sessionId: alice.sessionId,
+        payload: {
+          name: "Staff Only",
+          readRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
+          postRule: { roles: ["owner", "admin", "modo"], memberIds: [] },
+        },
+      });
+      yield* team.recordThreadCreated({ sessionId: alice.sessionId, threadId: threadA });
+      const defaultEnvId = (yield* team.getState(alice.sessionId)).environments![0]!.environmentId;
+
+      const bobBearer = "session-team-bob";
+      sessions.set(bobBearer, {
+        environmentId: defaultEnvId,
+        requestNamespace: "credential-a",
+        thread: {
+          threadId: threadA,
+          providerSessionId: "credential-a",
+          providerInstanceId: claude,
+          actingMemberId: bobJoined.member.id,
+        },
+        client: undefined,
+        capabilities: new Set(),
+        issuedAt: 0,
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => sessions.delete(bobBearer)));
+
+      yield* route();
+      const layerServices = Layer.succeedContext(services);
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        McpGatewayHttp.layer.pipe(
+          Layer.provide(layerServices),
+          Layer.provide(Layer.succeedContext(teamBuilt)),
+          Layer.provide(registry),
+          Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
+          Layer.provide(
+            ServerSettings.ServerSettingsService.layerTest({
+              mcpGatewayEnabled: true,
+              mcpServers: Object.fromEntries(
+                servers.map((server) => [
+                  server.name,
+                  { enabled: true, transport: server.transport },
+                ]),
+              ),
+            }),
+          ),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+      // Active member on unlocked visible thread succeeds.
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 200);
+
+      // Locking the thread immediately revokes relay write access (404).
+      yield* team.setThreadLocked({
+        sessionId: alice.sessionId,
+        payload: { threadId: threadA, locked: true },
+      });
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 404);
+      yield* team.setThreadLocked({
+        sessionId: alice.sessionId,
+        payload: { threadId: threadA, locked: false },
+      });
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 200);
+
+      // Narrowing the thread's View immediately revokes relay access (404).
+      yield* team.setThreadView({
+        sessionId: alice.sessionId,
+        payload: { threadId: threadA, viewId: staffOnly.id },
+      });
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 404);
+      yield* team.setThreadView({
+        sessionId: alice.sessionId,
+        payload: { threadId: threadA, viewId: init.team.defaultViewId },
+      });
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 200);
+
+      // Suspending Bob immediately revokes relay access (404).
+      yield* team.updateMemberStatus({
+        sessionId: alice.sessionId,
+        payload: { memberId: bobJoined.member.id, status: "suspended" },
+      });
+      assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: bobBearer })).status, 404);
+    }).pipe(Effect.scoped),
 );
