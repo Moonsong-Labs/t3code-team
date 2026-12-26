@@ -1077,7 +1077,7 @@ setInterval(() => {}, 1_000);
         yield* writeFakeRuntime(
           fs,
           path,
-          path.join(root, "runtime", "versions", version),
+          path.join(root, "runtime", "team-versions", version),
           childSource,
         );
       }
@@ -1867,7 +1867,7 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
         yield* writeFakeRuntime(
           fs,
           path,
-          path.join(root, "runtime", "versions", version),
+          path.join(root, "runtime", "team-versions", version),
           childSource,
         );
       }
@@ -2129,7 +2129,7 @@ process.exit(context.update?.status === "pending" ? 1 : 0);
         yield* writeFakeRuntime(
           fs,
           path,
-          path.join(root, "runtime", "versions", version),
+          path.join(root, "runtime", "team-versions", version),
           `
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 if (context.update?.status === "pending") process.exit(1);
