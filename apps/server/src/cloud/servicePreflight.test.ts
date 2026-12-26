@@ -90,6 +90,12 @@ it.each([
     { launcherVersion: "0.0.46-nightly.20261014.3093" },
   ],
   [
+    "the Team v0.1.17 launcher with safe rollback",
+    "ready",
+    4,
+    { runningLauncherVersion: "0.1.17" },
+  ],
+  [
     "the first launcher that allows 30 minutes",
     "ready",
     3,
@@ -121,6 +127,15 @@ it.each([
 });
 
 it.each([
+  [
+    "an unverified Team nightly with a safe Team release installed",
+    {
+      runningLauncherVersion: "0.1.1-nightly.20261219.1",
+      nextLauncherVersion: "0.1.17",
+      restartCommand: "t3 service restart --base-dir /home/me/.t3",
+    },
+    "Run `t3 service restart --base-dir /home/me/.t3`",
+  ],
   [
     "an old launcher whose installed service already starts a safe one",
     {

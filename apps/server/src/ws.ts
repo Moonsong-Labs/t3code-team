@@ -429,6 +429,7 @@ import {
   recordTeamThreadLaunch,
   withTeamShellAccessUpdates,
 } from "./team/wsHandlers.ts";
+import { withUpstreamProviderIds } from "./team/upstreamProviderIds.ts";
 import { makeTeamExecutionProtection } from "./team/teamExecutionProtection.ts";
 import { TeamRepository } from "./team/TeamRepository.ts";
 import {
@@ -7384,8 +7385,15 @@ export const makeWsRoute = <E, R>(
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
         const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+        const registry = yield* Effect.serviceOption(
+          ProviderInstanceRegistry.ProviderInstanceRegistry,
+        );
+        const wire =
+          connection.upstreamCompat && Option.isSome(registry)
+            ? withUpstreamProviderIds(protocol, registry.value.listInstances)
+            : protocol;
         yield* startRpcServer(connection).pipe(
-          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
+          Effect.provideService(RpcServer.Protocol, withOutputWindow(wire, { ackWindow })),
           Effect.forkScoped,
         );
         return httpEffect;

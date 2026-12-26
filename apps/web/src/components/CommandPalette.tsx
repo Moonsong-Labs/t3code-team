@@ -318,7 +318,10 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { projectHasReadyProvider } from "@t3tools/client-runtime/state/new-thread-project";
-import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
+import {
+  buildSidebarProjectPickerEntries,
+  type SidebarProjectGroupMember,
+} from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
@@ -858,18 +861,19 @@ function OpenCommandPaletteDialog(props: {
       connection.phase === "connected" ? [environmentId] : [],
     ),
   );
+  const hasReadyProvider = ({ environmentId, id }: SidebarProjectGroupMember) => {
+    const providers = providersByEnvironment.get(environmentId);
+    return projectHasReadyProvider(
+      connectedEnvironmentIds.has(environmentId) &&
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      providers && { ...serverConfigs.get(environmentId), providers },
+      id,
+    );
+  };
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickerGroups,
     preferredProjectRef: contextualProjectRef,
-    hasReadyProvider: ({ environmentId, id }) => {
-      const providers = providersByEnvironment.get(environmentId);
-      return projectHasReadyProvider(
-        connectedEnvironmentIds.has(environmentId) &&
-          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
-        providers && { ...serverConfigs.get(environmentId), providers },
-        id,
-      );
-    },
+    hasReadyProvider,
   });
   const hubOnlyEnvironmentIds = new Set(
     environments
@@ -915,6 +919,7 @@ function OpenCommandPaletteDialog(props: {
             return { ...group, memberProjects: [] };
           }),
           preferredProjectRef: contextualProjectRef,
+          hasReadyProvider,
         });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,

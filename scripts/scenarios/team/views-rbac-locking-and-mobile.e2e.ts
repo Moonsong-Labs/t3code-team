@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -185,10 +185,12 @@ async function fetchShellSnapshotHttp(input: {
   readonly origin: string;
   readonly accessToken: string;
   readonly teamAware: boolean;
-}): Promise<OrchestrationV2ShellSnapshot> {
+}): Promise<OrchestrationV2ShellHttpSnapshot> {
   return await runPromise(
     Effect.gen(function* () {
-      let req = HttpClientRequest.get(`${input.origin}/api/orchestration/shell`).pipe(
+      let req = HttpClientRequest.get(
+        `${input.origin}/api/orchestration/shell?compactShell=1&compactIds=1`,
+      ).pipe(
         HttpClientRequest.bearerToken(input.accessToken),
         HttpClientRequest.setHeader(
           ORCHESTRATION_PROTOCOL_HEADER,
@@ -204,7 +206,7 @@ async function fetchShellSnapshotHttp(input: {
       }
       const response = yield* HttpClient.execute(req);
       expect(response.status).toBe(200);
-      return yield* HttpClientResponse.schemaBodyJson(OrchestrationV2ShellSnapshot)(response);
+      return yield* HttpClientResponse.schemaBodyJson(OrchestrationV2ShellHttpSnapshot)(response);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 }
@@ -701,6 +703,8 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
     "bob: Bob announcement proposal",
   ]);
 
+  const mobileProvider = bobMobileHttpInitial.threads[0]!.modelSelection.instanceId;
+  expect(mobileProvider).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
   await runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -709,9 +713,15 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           bobMobileToken,
         );
 
+        const config = yield* mobileClient[WS_METHODS.serverGetConfig]({});
+        expect(config.providers.map((provider) => provider.instanceId)).toContain(mobileProvider);
+
         const liveShellThreads = new Map<string, string>();
         const liveSnoozes = new Map<string, string>();
-        const shellFiber = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+        const shellFiber = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
+          compactShell: true,
+          compactIds: true,
+        }).pipe(
           Stream.runForEach((item: OrchestrationV2ShellStreamItem) =>
             Effect.sync(() => {
               if (item.kind === "snapshot") {
@@ -745,7 +755,7 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           projectId: ProjectId.make(teamProjectId),
           title: "Bob mobile task",
           modelSelection: {
-            instanceId: apiInstanceId,
+            instanceId: mobileProvider,
             model: "default",
           },
           runtimeMode: "full-access",
@@ -767,6 +777,7 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           ORCHESTRATION_V2_WS_METHODS.getThreadProjection
         ]({ threadId: bobMobileThreadId });
         expect(mobileProjection.thread.title).toBe("bob: Bob mobile task");
+        expect(mobileProjection.thread.modelSelection.instanceId).toBe(mobileProvider);
 
         const mobileTitles = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({
           threadIds: [bobMobileThreadId, aliceAnnouncementThread.id, aliceSecretThread.id],
@@ -795,6 +806,10 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
             teamAware: true,
           }),
         );
+        expect(
+          forkedBeforeRename.threads.find((t) => t.id === bobMobileThreadId)?.modelSelection
+            .instanceId,
+        ).toBe(apiInstanceId);
         expect(forkedBeforeRename.threads.find((t) => t.id === bobMobileThreadId)?.title).toBe(
           "Bob mobile task",
         );
@@ -992,10 +1007,9 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
             projectId: ProjectId.make(teamProjectId),
             threadMode: "new_thread",
             workspaceStrategy: { type: "root" },
-            modelSelection: { instanceId: apiInstanceId, model: "default" },
+            modelSelection: { instanceId: mobileProvider, model: "default" },
             runtimeMode: "full-access",
             interactionMode: "default",
-            teamMeta: { ownerKind: "member" },
           }),
         );
         expect(memberScheduleExit._tag).toBe("Failure");

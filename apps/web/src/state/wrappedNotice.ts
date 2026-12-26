@@ -4,12 +4,14 @@ import * as Schema from "effect/Schema";
 
 import { environmentCatalog } from "../connection/catalog";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { serverEnvironment } from "./server";
 import { environmentThreadShells, olderSettledThreads } from "./threads";
 
 const OPENED_KEY = "t3code:wrapped-2026-opened";
 
 const hasWrappedYearAtom = createHasWrappedYearAtom({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
+  configValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   olderSettledAtom: olderSettledThreads.olderSettledAtom,
 });

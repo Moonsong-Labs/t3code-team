@@ -27,6 +27,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { CredentialScope } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -2081,6 +2082,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(inline.nextCursor).not.toBeNull();
 
         const harness = yield* makeHarness(options);
+        const member = yield* harness
+          .call("pull_request_read", { include: ["diff"] })
+          .pipe(Effect.provideService(CredentialScope, "team:member"));
+        expect(member.diff?.patch).toBe(large);
+        expect(member.diff?.patchFile).toBeUndefined();
         const first = (yield* harness.call("pull_request_read", { include: ["diff"] })).diff!;
         expect(first).toMatchObject({
           files: "1\t1\told.sql => new.sql\n900\t0\tgen.ts\n7\t5\thuge.json (not in the patch)",

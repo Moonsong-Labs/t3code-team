@@ -26,6 +26,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { TeamMemberId } from "@t3tools/contracts/team";
+import { restoreProviderIds, upstreamProviderIds } from "./upstreamProviderIds.ts";
 import { interceptTeamThreadSnooze } from "./wsHandlers.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -120,6 +121,30 @@ const makeThreadProjection = (id: ThreadId, title: string): OrchestrationV2Threa
   }) as unknown as OrchestrationV2ThreadProjection;
 
 describe("upstreamMobileCompat pure helpers", () => {
+  it("round-trips mobile provider slugs against the current registry without changing message text", () => {
+    const first = "team:alpha:codex";
+    const second = "team:beta:codex";
+    const original = {
+      modelSelection: { instanceId: first },
+      providerInstanceHistory: [first, second, "local"],
+      providerInstances: { [second]: { enabled: true } },
+      messages: [{ text: first }],
+      tool: { type: "dynamic_tool", input: { provider: first }, output: { ids: [second] } },
+    };
+    const mobile = upstreamProviderIds(original);
+    const slug = mobile.modelSelection.instanceId;
+    expect(slug).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
+    expect(mobile.providerInstanceHistory[0]).toBe(slug);
+    expect(mobile.providerInstanceHistory[1]).not.toBe(slug);
+    expect(mobile.messages).toBe(original.messages);
+    expect(mobile.tool).toBe(original.tool);
+    expect(original.modelSelection.instanceId).toBe(first);
+    expect(restoreProviderIds(mobile, [])).toBe(mobile);
+    expect(restoreProviderIds(mobile, [{ instanceId: first }, { instanceId: second }])).toEqual(
+      original,
+    );
+  });
+
   it("formats and strips member, scheduled, and team thread title prefixes cleanly", () => {
     const cases = [
       { ownerKind: "member", creatorPseudo: "alice", prefix: "alice" },

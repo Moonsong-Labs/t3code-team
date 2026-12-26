@@ -1,4 +1,5 @@
 import { sharedMessage, sharedProject, sharedTurnItem } from "../team/sharedText.ts";
+import { upstreamProviderIds } from "../team/upstreamProviderIds.ts";
 import { loadMemberSnoozeOverlay } from "../team/threadSnooze.ts";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -221,7 +222,7 @@ export const layer = HttpApiBuilder.group(
       const isTeam =
         Option.isSome(teamServiceOption) && (yield* teamServiceOption.value.isTeamConfigured());
       const resumeFrom = query.resumeFrom === undefined ? Number.NaN : Number(query.resumeFrom);
-      return yield* loadShellUnlessResumable({
+      const result = yield* loadShellUnlessResumable({
         events: applicationEvents,
         eventLogId: query.eventLogId,
         resumeFrom:
@@ -234,6 +235,7 @@ export const layer = HttpApiBuilder.group(
           compactIds: query.compactIds === "1",
         }),
       });
+      return upstreamCompat ? upstreamProviderIds(result) : result;
     });
 
     const loadThreadSnapshot = Effect.fn("http.orchestration.loadThreadSnapshot")(function* (
@@ -346,7 +348,7 @@ export const layer = HttpApiBuilder.group(
             : snapshot.projection;
           const body = yield* encodeThreadSnapshotBody({
             snapshotSequence: snapshot.snapshotSequence,
-            projection,
+            projection: upstreamCompat ? upstreamProviderIds(projection) : projection,
           }).pipe(
             // The same defect, and the same empty 500, as a failed response encoding.
             Effect.catch((cause) =>
@@ -455,7 +457,7 @@ export const layer = HttpApiBuilder.group(
               )
             : rawSnapshot.projection;
           const bounded = buildBoundedThreadProjection({
-            projection,
+            projection: upstreamCompat ? upstreamProviderIds(projection) : projection,
             snapshotSequence: rawSnapshot.snapshotSequence,
             pruneOffWindowMessages,
             detachedPrompt: rawSnapshot.detachedPrompt,
@@ -511,6 +513,10 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const upstreamCompat = !isTeamAwareClientRequest(
+            args.request,
+            Option.getOrNull(requestUrl(args.request)),
+          );
           const conversationOnly = args.query.view === "conversation";
           const deferTurns =
             !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
@@ -570,6 +576,7 @@ export const layer = HttpApiBuilder.group(
                       ...(sanitizedMessages === undefined ? {} : { messages: sanitizedMessages }),
                     };
                   }
+                  if (upstreamCompat) page = upstreamProviderIds(page);
                   const compacted =
                     args.query.compactItemBodies === "1" ? compactHistoryPageForWire(page) : page;
                   const deduped =

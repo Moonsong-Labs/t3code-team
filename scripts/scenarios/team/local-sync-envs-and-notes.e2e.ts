@@ -24,7 +24,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
-import { rpcClientForToken, runPromise } from "../t3.ts";
+import { runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";
 import { selectTeamWorkspace, openTeamInviteForm, selectTeamSettingsTab } from "./ui-helpers.ts";
 
@@ -132,7 +132,7 @@ const rpcClientForBearer = Effect.fn("scenario.rpcClientForBearer")(function* (
     RpcClient.layerProtocolSocket().pipe(
       Layer.provide(
         Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
+          `${origin.replace(/^http/, "ws")}/ws?t3TeamsClient=1&orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
         ),
       ),
       Layer.provide(RpcSerialization.layerJson),
@@ -576,7 +576,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
       async () =>
         await runPromise(
           Effect.gen(function* () {
-            const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
+            const client = yield* rpcClientForBearer(bob.localServerOrigin, bob.devAuthToken);
             const config = yield* client["server.getConfig"]({});
             const found = config.providers.find(
               (provider) => provider.instanceId === teamReplayVirtualId,
@@ -836,7 +836,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   //     thread stays deterministically active waiting on tool approval while Clara leaves a mid-turn note.
   await runPromise(
     Effect.gen(function* () {
-      const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
+      const client = yield* rpcClientForBearer(bob.localServerOrigin, bob.devAuthToken);
       yield* client["server.updateSettings"]({
         patch: {
           defaultModelSelection: {
@@ -949,7 +949,7 @@ test("enforces Milestone 5 team projects, local-to-team sync, absolute local bou
   const bobNormalLocalMsgId = MessageId.make("msg-bob-local-normal-toctou");
   await runPromise(
     Effect.gen(function* () {
-      const client = yield* rpcClientForToken(bob.localServerOrigin, bob.devAuthToken);
+      const client = yield* rpcClientForBearer(bob.localServerOrigin, bob.devAuthToken);
       yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
         type: "message.dispatch",
         commandId: CommandId.make("cmd-bob-local-normal-toctou"),
