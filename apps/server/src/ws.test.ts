@@ -105,7 +105,11 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import { withUpstreamProviderSettings } from "./team/upstreamProviderIds.ts";
+import {
+  restoreProviderIds,
+  upstreamConfigForDigest,
+  withUpstreamProviderSettings,
+} from "./team/upstreamProviderIds.ts";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
@@ -4701,6 +4705,23 @@ it.effect(
         keybindings: mergeWithDefaultKeybindings(coldBootstrap.config.keybindings),
       };
       yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
+
+      // A reconnect may only send snapshotUnchanged, leaving no outbound settings to learn from.
+      const aliases = new Map<string, string>();
+      const projectId = ProjectId.make("cached-project");
+      const removed = ProviderInstanceId.make("team:alpha:removed");
+      const projectSettingsOverrides = {
+        [projectId]: { providerInstances: { [removed]: { enabled: false } } },
+      };
+      const cached = upstreamConfigForDigest(
+        { ...heldConfig, settings: { ...heldConfig.settings, projectSettingsOverrides } },
+        aliases,
+      );
+      assert.notDeepEqual(cached.settings.projectSettingsOverrides, projectSettingsOverrides);
+      assert.deepEqual(
+        restoreProviderIds(cached.settings.projectSettingsOverrides, [], aliases),
+        projectSettingsOverrides,
+      );
 
       const digest = serverConfigSnapshotDigest(heldConfig);
       yield* subscribe(unchangedId, digest);

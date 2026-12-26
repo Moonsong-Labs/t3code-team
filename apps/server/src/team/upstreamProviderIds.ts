@@ -26,7 +26,6 @@ const providerFields = new Set([
   "providerInstanceHistory",
   "fromProviderInstanceIds",
   "virtualInstanceIds",
-  "ids",
 ]);
 const providerMaps = new Set(["providerInstances", "providerModelPreferences", "textGenerators"]);
 
@@ -35,13 +34,19 @@ const providerMaps = new Set(["providerInstances", "providerModelPreferences", "
 const alias = (id: string) => `t3team_${NodeCrypto.hash("sha256", id, "base64url")}`;
 
 function mapIds<T>(value: T, convert: (id: string) => string, method?: string): T {
-  function visit(item: unknown, key: string, depth: number): unknown {
+  function visit(
+    item: unknown,
+    key: string,
+    depth: number,
+    ref?: (index: number) => number,
+  ): unknown {
+    if (typeof item === "number" && ref && providerFields.has(key)) return ref(item);
     if (typeof item === "string") return providerFields.has(key) ? convert(item) : item;
     if (item === null || typeof item !== "object" || depth > 64) return item;
     if (Array.isArray(item)) {
       let copy: unknown[] | undefined;
       for (let i = 0; i < item.length; i++) {
-        const next = visit(item[i], key, depth + 1);
+        const next = visit(item[i], key, depth + 1, ref);
         if (next !== item[i]) (copy ??= item.slice())[i] = next;
       }
       return copy ?? item;
@@ -50,17 +55,36 @@ function mapIds<T>(value: T, convert: (id: string) => string, method?: string): 
     if (proto !== Object.prototype && proto !== null) return item;
     const record = item as Record<string, unknown>;
     let copy: Record<string, unknown> | undefined;
+    // Compact snapshots intern provider IDs alongside model names, paths and other IDs.
+    // Give translated references their own slot even if they share the original string.
+    const ids = record.ids;
+    let translated: unknown[] | undefined;
+    if (Array.isArray(ids)) {
+      const indexes = new Map<number, number>();
+      ref = (index) => {
+        const original = ids[index];
+        if (typeof original !== "string") return index;
+        const known = indexes.get(index);
+        if (known !== undefined) return known;
+        const next = convert(original);
+        if (next === original) return index;
+        const position = (translated ??= ids.slice()).push(next) - 1;
+        indexes.set(index, position);
+        return position;
+      };
+    }
     for (const field of Object.keys(record)) {
       if (record.type === "dynamic_tool" && (field === "input" || field === "output")) continue;
       const nextKey = providerMaps.has(key) ? convert(field) : field;
       const isGeneratorId =
         depth === 0 && field === "id" && method === WS_METHODS.serverListTextGeneratorModels;
-      const next = visit(record[field], isGeneratorId ? "instanceId" : field, depth + 1);
+      const next = visit(record[field], isGeneratorId ? "instanceId" : field, depth + 1, ref);
       if (next === record[field] && nextKey === field) continue;
       copy ??= { ...record };
       if (nextKey !== field) delete copy[field];
       copy[nextKey] = next;
     }
+    if (translated && copy) copy.ids = translated;
     return copy ?? item;
   }
   return visit(value, "", 0) as T;
@@ -115,8 +139,8 @@ export function restoreProviderIds<T>(
 export function withUpstreamProviderIds(
   protocol: RpcServer.Protocol["Service"],
   listInstances: Effect.Effect<Instances>,
+  sent: Map<string, string>,
 ): RpcServer.Protocol["Service"] {
-  const sent = new Map<string, string>();
   return {
     ...protocol,
     run: (write) =>
@@ -181,7 +205,10 @@ export const withUpstreamProviderSettings = (initial: ServerSettings) =>
   );
 
 // The upstream decoder drops extensions before hashing its reconnect baseline.
-export function upstreamConfigForDigest(config: ServerConfig): ServerConfig {
+export function upstreamConfigForDigest(
+  config: ServerConfig,
+  sent: Map<string, string>,
+): ServerConfig {
   const { teamPastedSecretPolicy: _policy, ...rest } = config;
   const { team: _authTeam, ...auth } = config.auth;
   const { teamConfigured: _team, capabilities, ...environment } = config.environment;
@@ -192,19 +219,22 @@ export function upstreamConfigForDigest(config: ServerConfig): ServerConfig {
     linkSubjectScopedClientPairing: _pairing,
     ...shared
   } = capabilities;
-  return upstreamProviderIds({
-    ...rest,
-    auth,
-    keybindings: config.keybindings.filter(
-      (binding) => binding.command !== "team.toggleColleagues",
-    ),
-    environment: { ...environment, capabilities: shared },
-    providers: config.providers.map(({ checking: _checking, ...provider }) => provider),
-    settings: {
-      ...config.settings,
-      codexMcpToolApprovals: config.settings.codexMcpToolApprovals.map(
-        ({ teamMemberId: _member, ...approval }) => approval,
+  return upstreamProviderIds(
+    {
+      ...rest,
+      auth,
+      keybindings: config.keybindings.filter(
+        (binding) => binding.command !== "team.toggleColleagues",
       ),
+      environment: { ...environment, capabilities: shared },
+      providers: config.providers.map(({ checking: _checking, ...provider }) => provider),
+      settings: {
+        ...config.settings,
+        codexMcpToolApprovals: config.settings.codexMcpToolApprovals.map(
+          ({ teamMemberId: _member, ...approval }) => approval,
+        ),
+      },
     },
-  });
+    sent,
+  );
 }

@@ -2494,7 +2494,7 @@ export const runGitStackedActionStream = (
   );
 
 export const layerServerConfigWsRpc = (options: {
-  readonly upstreamCompat?: boolean;
+  readonly upstreamProviderAliases?: Map<string, string> | undefined;
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly settingsClient: ServerSettings.SettingsClient;
   /** A direct connection can upload files above the usual limit. */
@@ -2570,7 +2570,7 @@ export const layerServerConfigWsRpc = (options: {
         visibleProviders?: ReadonlyArray<ServerProvider>,
       ) {
         let redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
-        if (options.upstreamCompat) {
+        if (options.upstreamProviderAliases) {
           const providers =
             visibleProviders ??
             ((yield* canSeeHostProviders) ? yield* providerRegistry.getProviders : []);
@@ -2870,7 +2870,7 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
-            if (patch.providerInstances && options.upstreamCompat) {
+            if (patch.providerInstances && options.upstreamProviderAliases) {
               nextPatch.providerInstances = Object.fromEntries(
                 Object.entries(patch.providerInstances).filter(
                   ([id]) => !isTeamProviderInstanceId(id),
@@ -3248,7 +3248,7 @@ export const layerServerConfigWsRpc = (options: {
               };
               const updates = withLateConfigDiscovery(
                 initialConfig,
-                options.upstreamCompat
+                options.upstreamProviderAliases
                   ? liveUpdates.pipe(withUpstreamProviderSettings(initialConfig.settings))
                   : liveUpdates,
                 {
@@ -3267,7 +3267,9 @@ export const layerServerConfigWsRpc = (options: {
                 input.knownConfigDigest !== undefined &&
                 input.knownConfigDigest ===
                   serverConfigSnapshotDigest(
-                    options.upstreamCompat ? upstreamConfigForDigest(initialConfig) : initialConfig,
+                    options.upstreamProviderAliases
+                      ? upstreamConfigForDigest(initialConfig, options.upstreamProviderAliases)
+                      : initialConfig,
                   );
               const initialEvent: ServerConfigStreamEvent = knownConfigMatched
                 ? serverConfigSnapshotUnchangedEvent(initialConfig)
@@ -4249,14 +4251,15 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
-  upstreamCompat = false,
+  upstreamProviderAliases: Map<string, string> | undefined,
   awaitSocketDisconnect?: Effect.Effect<void>,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
-) =>
-  Layer.mergeAll(
+) => {
+  const upstreamCompat = upstreamProviderAliases !== undefined;
+  return Layer.mergeAll(
     layerServerConfigWsRpc({
-      upstreamCompat,
+      upstreamProviderAliases,
       currentSession,
       settingsClient,
       directFileAttachments,
@@ -7312,6 +7315,7 @@ const layerWsRpc = (
       }),
     ),
   );
+};
 
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {
@@ -7321,6 +7325,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 
 export interface WsConnectionContext {
   readonly upstreamCompat: boolean;
+  readonly upstreamProviderAliases: Map<string, string> | undefined;
   readonly awaitSocketDisconnect: Effect.Effect<void>;
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
@@ -7406,8 +7411,10 @@ export const makeWsRoute = <E, R>(
           surface: clientAnalyticsProps.surface,
         }),
       );
+      const upstreamCompat = !isTeamAwareClientRequest(request, url.value);
       const connection: WsConnectionContext = {
-        upstreamCompat: !isTeamAwareClientRequest(request, url.value),
+        upstreamCompat,
+        upstreamProviderAliases: upstreamCompat ? new Map() : undefined,
         awaitSocketDisconnect: Deferred.await(socketClosed),
         session,
         clientAnalyticsProps,
@@ -7426,8 +7433,12 @@ export const makeWsRoute = <E, R>(
           ProviderInstanceRegistry.ProviderInstanceRegistry,
         );
         const wire =
-          connection.upstreamCompat && Option.isSome(registry)
-            ? withUpstreamProviderIds(protocol, registry.value.listInstances)
+          connection.upstreamProviderAliases && Option.isSome(registry)
+            ? withUpstreamProviderIds(
+                protocol,
+                registry.value.listInstances,
+                connection.upstreamProviderAliases,
+              )
             : protocol;
         yield* startRpcServer(connection).pipe(
           Effect.provideService(RpcServer.Protocol, withOutputWindow(wire, { ackWindow })),
@@ -7512,7 +7523,7 @@ export const layer = Layer.unwrap(
                   serverBrowser,
                   reportProfiles,
                   connection.settingsClient,
-                  connection.upstreamCompat,
+                  connection.upstreamProviderAliases,
                   connection.awaitSocketDisconnect,
                   connection.directFileAttachments,
                 ),

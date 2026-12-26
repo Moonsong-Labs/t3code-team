@@ -151,6 +151,20 @@ describe("upstreamMobileCompat pure helpers", () => {
     );
   });
 
+  it("keeps a shared model name intact when translating compact provider references", () => {
+    const id = "team:alpha:codex";
+    const snapshot = {
+      ids: [id],
+      threads: [{ modelSelection: { instanceId: 0, model: 0 }, providerInstanceHistory: [0] }],
+    };
+    const wire = upstreamProviderIds(snapshot);
+    const selection = wire.threads[0]!.modelSelection;
+    expect(wire.ids[selection.model]).toBe(id);
+    expect(wire.ids[selection.instanceId]).toBe(upstreamProviderIds({ instanceId: id }).instanceId);
+    expect(wire.threads[0]!.providerInstanceHistory).toEqual([selection.instanceId]);
+    expect(snapshot.ids).toEqual([id]);
+  });
+
   it("formats and strips member, scheduled, and team thread title prefixes cleanly", () => {
     const cases = [
       { ownerKind: "member", creatorPseudo: "alice", prefix: "alice" },
