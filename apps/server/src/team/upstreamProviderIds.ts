@@ -1,7 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous, deterministic aliases must match across HTTP snapshots and WebSocket sessions.
 import * as NodeCrypto from "node:crypto";
+import type {
+  ServerConfig,
+  ServerConfigStreamEvent,
+  ServerProvider,
+} from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isTeamProviderInstanceId } from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import type * as RpcServer from "effect/rpc/RpcServer";
 
 const providerFields = new Set([
@@ -102,4 +109,78 @@ export function withUpstreamProviderIds(
     send: (clientId, response, transferables) =>
       protocol.send(clientId, upstreamProviderIds(response), transferables),
   };
+}
+
+// Upstream pickers disable custom instances missing from settings. Only advertise the
+// driver and enablement of a virtual instance, never its credentials or launch config.
+export function upstreamProviderSettings(
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider>,
+): ServerSettings {
+  const virtual = providers.filter(({ instanceId }) => isTeamProviderInstanceId(instanceId));
+  const existing = Object.keys(settings.providerInstances).filter(isTeamProviderInstanceId);
+  if (
+    existing.length === virtual.length &&
+    virtual.every(({ instanceId, driver, enabled }) => {
+      const current = settings.providerInstances[instanceId];
+      return (
+        current?.driver === driver &&
+        current.enabled === enabled &&
+        Object.keys(current).length === 2
+      );
+    })
+  )
+    return settings;
+  const providerInstances = Object.fromEntries(
+    Object.entries(settings.providerInstances).filter(([id]) => !isTeamProviderInstanceId(id)),
+  );
+  for (const { instanceId, driver, enabled } of virtual) {
+    providerInstances[instanceId] = { driver, enabled };
+  }
+  return { ...settings, providerInstances };
+}
+
+// The registry may change without a corresponding settings write.
+export const withUpstreamProviderSettings = (initial: ServerSettings) =>
+  Stream.mapAccum(
+    () => initial,
+    (
+      settings,
+      event: ServerConfigStreamEvent,
+    ): readonly [ServerSettings, ReadonlyArray<ServerConfigStreamEvent>] => {
+      if (event.type === "settingsUpdated") return [event.payload.settings, [event]];
+      if (event.type !== "providerStatuses") return [settings, [event]];
+      const next = upstreamProviderSettings(settings, event.payload.providers);
+      if (next === settings) return [settings, [event]];
+      return [next, [{ version: 1, type: "settingsUpdated", payload: { settings: next } }, event]];
+    },
+  );
+
+// The upstream decoder drops extensions before hashing its reconnect baseline.
+export function upstreamConfigForDigest(config: ServerConfig): ServerConfig {
+  const { teamPastedSecretPolicy: _policy, ...rest } = config;
+  const { team: _authTeam, ...auth } = config.auth;
+  const { teamConfigured: _team, capabilities, ...environment } = config.environment;
+  const {
+    teamRuntimeIsolation: _runtime,
+    teamHubOnly: _hub,
+    teamBwrapSandbox: _sandbox,
+    linkSubjectScopedClientPairing: _pairing,
+    ...shared
+  } = capabilities;
+  return upstreamProviderIds({
+    ...rest,
+    auth,
+    keybindings: config.keybindings.filter(
+      (binding) => binding.command !== "team.toggleColleagues",
+    ),
+    environment: { ...environment, capabilities: shared },
+    providers: config.providers.map(({ checking: _checking, ...provider }) => provider),
+    settings: {
+      ...config.settings,
+      codexMcpToolApprovals: config.settings.codexMcpToolApprovals.map(
+        ({ teamMemberId: _member, ...approval }) => approval,
+      ),
+    },
+  });
 }

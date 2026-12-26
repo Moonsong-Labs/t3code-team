@@ -105,6 +105,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
+import { withUpstreamProviderSettings } from "./team/upstreamProviderIds.ts";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
@@ -4604,6 +4605,31 @@ it.effect(
         interruptors: [],
       });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect("upstream pickers track Team providers added and removed while connected", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("team:alpha:codex");
+    const provider = makeTestServerProvider({ instanceId });
+    const statuses = (providers: ReadonlyArray<ServerProvider>): ServerConfigStreamEvent => ({
+      version: 1,
+      type: "providerStatuses",
+      payload: { providers },
+    });
+    const events = yield* Stream.make(
+      statuses([provider]),
+      statuses([provider]),
+      statuses([]),
+    ).pipe(withUpstreamProviderSettings(DEFAULT_SERVER_SETTINGS), Stream.runCollect);
+    assert.deepEqual(
+      events.flatMap((event) =>
+        event.type === "settingsUpdated"
+          ? [event.payload.settings.providerInstances[instanceId]]
+          : [],
+      ),
+      [{ driver: provider.driver, enabled: true }, undefined],
+    );
+  }),
 );
 
 it.effect(

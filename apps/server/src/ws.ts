@@ -135,6 +135,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   requiredScopesForServerSettingsPatch,
 } from "@t3tools/contracts/settings";
+import { isTeamProviderInstanceId } from "@t3tools/contracts/team";
 import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
 import { WorkflowRequestError } from "@t3tools/contracts/workflow";
@@ -429,7 +430,12 @@ import {
   recordTeamThreadLaunch,
   withTeamShellAccessUpdates,
 } from "./team/wsHandlers.ts";
-import { withUpstreamProviderIds } from "./team/upstreamProviderIds.ts";
+import {
+  upstreamConfigForDigest,
+  upstreamProviderSettings,
+  withUpstreamProviderSettings,
+  withUpstreamProviderIds,
+} from "./team/upstreamProviderIds.ts";
 import { makeTeamExecutionProtection } from "./team/teamExecutionProtection.ts";
 import { TeamRepository } from "./team/TeamRepository.ts";
 import {
@@ -2488,6 +2494,7 @@ export const runGitStackedActionStream = (
   );
 
 export const layerServerConfigWsRpc = (options: {
+  readonly upstreamCompat?: boolean;
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly settingsClient: ServerSettings.SettingsClient;
   /** A direct connection can upload files above the usual limit. */
@@ -2560,8 +2567,15 @@ export const layerServerConfigWsRpc = (options: {
       });
       const settingsForSession = Effect.fn("ws.settingsForSession")(function* (
         settings: ContractServerSettings,
+        visibleProviders?: ReadonlyArray<ServerProvider>,
       ) {
-        const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+        let redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+        if (options.upstreamCompat) {
+          const providers =
+            visibleProviders ??
+            ((yield* canSeeHostProviders) ? yield* providerRegistry.getProviders : []);
+          redacted = upstreamProviderSettings(redacted, providers);
+        }
         if (!redacted.codexMcpToolApprovals.length) return redacted;
         const owner = yield* approvalOwner;
         return {
@@ -2665,7 +2679,7 @@ export const layerServerConfigWsRpc = (options: {
               loadOptions.catalogDigests,
             )
           : commandProviders;
-        const settings = yield* settingsForSession(currentSettings);
+        const settings = yield* settingsForSession(currentSettings, providers);
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2839,6 +2853,16 @@ export const layerServerConfigWsRpc = (options: {
               requiredScopesForServerSettingsPatch(patch).includes(AuthProvidersManageScope)
             ) {
               yield* teamService.assertCanManageServerProviders(currentSessionId);
+              if (
+                providerInstanceMutation &&
+                isTeamProviderInstanceId(providerInstanceMutation.instanceId)
+              ) {
+                return yield* new EnvironmentAuthorizationError({
+                  message: "Manage Team providers in Team settings.",
+                  requiredScope: AuthProvidersManageScope,
+                  requiredPermission: "team:provider:write",
+                });
+              }
             }
             const deviceHosts = patch.deviceHosts
               ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
@@ -2846,6 +2870,13 @@ export const layerServerConfigWsRpc = (options: {
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            if (patch.providerInstances && options.upstreamCompat) {
+              nextPatch.providerInstances = Object.fromEntries(
+                Object.entries(patch.providerInstances).filter(
+                  ([id]) => !isTeamProviderInstanceId(id),
+                ),
+              );
+            }
             if (patch.revokeCodexMcpToolApprovals !== undefined) {
               const owner = yield* approvalOwner;
               nextPatch.revokeCodexMcpToolApprovals = patch.revokeCodexMcpToolApprovals.filter(
@@ -3176,7 +3207,7 @@ export const layerServerConfigWsRpc = (options: {
               );
               const settingsUpdates = Stream.merge(
                 settingsChanges.pipe(
-                  Stream.mapEffect(settingsForSession),
+                  Stream.mapEffect((settings) => settingsForSession(settings)),
                   Stream.tap((settings) => Ref.set(lastSettings, settings)),
                   Stream.map((settings) => ({ settings, extra: {} })),
                 ),
@@ -3217,7 +3248,9 @@ export const layerServerConfigWsRpc = (options: {
               };
               const updates = withLateConfigDiscovery(
                 initialConfig,
-                liveUpdates,
+                options.upstreamCompat
+                  ? liveUpdates.pipe(withUpstreamProviderSettings(initialConfig.settings))
+                  : liveUpdates,
                 {
                   // The snapshot may hold stale editors or targets from an expired cache; deliver its refresh.
                   resolveAvailableEditors: () => externalLauncher.resolveSettledAvailableEditors(),
@@ -3232,7 +3265,10 @@ export const layerServerConfigWsRpc = (options: {
               );
               const knownConfigMatched =
                 input.knownConfigDigest !== undefined &&
-                input.knownConfigDigest === serverConfigSnapshotDigest(initialConfig);
+                input.knownConfigDigest ===
+                  serverConfigSnapshotDigest(
+                    options.upstreamCompat ? upstreamConfigForDigest(initialConfig) : initialConfig,
+                  );
               const initialEvent: ServerConfigStreamEvent = knownConfigMatched
                 ? serverConfigSnapshotUnchangedEvent(initialConfig)
                 : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
@@ -4220,6 +4256,7 @@ const layerWsRpc = (
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
+      upstreamCompat,
       currentSession,
       settingsClient,
       directFileAttachments,

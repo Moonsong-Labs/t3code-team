@@ -23,6 +23,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   TEAM_CLIENT_CAPABILITY_HEADER,
@@ -714,7 +715,20 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
         );
 
         const config = yield* mobileClient[WS_METHODS.serverGetConfig]({});
-        expect(config.providers.map((provider) => provider.instanceId)).toContain(mobileProvider);
+        const discovered = config.providers.find(
+          (provider) => provider.instanceId === mobileProvider,
+        )!;
+        expect(config.settings.providerInstances[mobileProvider]).toEqual({
+          driver: discovered.driver,
+          enabled: true,
+        });
+        expect(
+          resolveReportedProviderEnabled(
+            config.settings,
+            ProjectId.make(teamProjectId),
+            discovered,
+          ),
+        ).toBe(true);
 
         const liveShellThreads = new Map<string, string>();
         const liveSnoozes = new Map<string, string>();

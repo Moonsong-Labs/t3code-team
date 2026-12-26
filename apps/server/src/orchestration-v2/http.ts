@@ -418,9 +418,9 @@ export const layer = HttpApiBuilder.group(
               args.params.threadId,
               transcript.title,
             );
-            return { ...transcript, title };
+            transcript = { ...transcript, title };
           }
-          return transcript;
+          return upstreamCompat ? upstreamProviderIds(transcript) : transcript;
         }),
       )
       .handle(
