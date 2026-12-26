@@ -433,6 +433,7 @@ import {
 import {
   upstreamConfigForDigest,
   upstreamProviderSettings,
+  upstreamSettingsPatch,
   withUpstreamProviderSettings,
   withUpstreamProviderIds,
 } from "./team/upstreamProviderIds.ts";
@@ -2853,30 +2854,27 @@ export const layerServerConfigWsRpc = (options: {
               requiredScopesForServerSettingsPatch(patch).includes(AuthProvidersManageScope)
             ) {
               yield* teamService.assertCanManageServerProviders(currentSessionId);
-              if (
-                providerInstanceMutation &&
-                isTeamProviderInstanceId(providerInstanceMutation.instanceId)
-              ) {
-                return yield* new EnvironmentAuthorizationError({
-                  message: "Manage Team providers in Team settings.",
-                  requiredScope: AuthProvidersManageScope,
-                  requiredPermission: "team:provider:write",
-                });
-              }
+            }
+            const writablePatch = options.upstreamProviderAliases
+              ? upstreamSettingsPatch(patch, providerInstanceMutation?.instanceId)
+              : patch;
+            if (
+              writablePatch === null ||
+              (providerInstanceMutation &&
+                isTeamProviderInstanceId(providerInstanceMutation.instanceId))
+            ) {
+              return yield* new EnvironmentAuthorizationError({
+                message: "Manage Team providers in Team settings.",
+                requiredScope: AuthProvidersManageScope,
+                requiredPermission: "team:provider:write",
+              });
             }
             const deviceHosts = patch.deviceHosts
               ? yield* remoteSshDeviceHosts(patch.deviceHosts).pipe(
                   Effect.provide(deviceHostContext),
                 )
               : undefined;
-            const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
-            if (patch.providerInstances && options.upstreamProviderAliases) {
-              nextPatch.providerInstances = Object.fromEntries(
-                Object.entries(patch.providerInstances).filter(
-                  ([id]) => !isTeamProviderInstanceId(id),
-                ),
-              );
-            }
+            const nextPatch = { ...writablePatch, ...(deviceHosts ? { deviceHosts } : {}) };
             if (patch.revokeCodexMcpToolApprovals !== undefined) {
               const owner = yield* approvalOwner;
               nextPatch.revokeCodexMcpToolApprovals = patch.revokeCodexMcpToolApprovals.filter(

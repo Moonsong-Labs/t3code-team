@@ -6,7 +6,7 @@ import type {
   ServerConfigStreamEvent,
   ServerProvider,
 } from "@t3tools/contracts/server";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { isTeamProviderInstanceId } from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -159,8 +159,29 @@ export function withUpstreamProviderIds(
   };
 }
 
-// Upstream pickers disable custom instances missing from settings. Only advertise the
-// driver and enablement of a virtual instance, never its credentials or launch config.
+// A stale editor can submit an alias that neither the registry nor this socket remembers.
+// Reject the write rather than persisting a mobile-only identifier in shared settings.
+export function upstreamSettingsPatch(
+  patch: ServerSettingsPatch,
+  mutationId?: string,
+): ServerSettingsPatch | null {
+  let unresolved = false;
+  mapIds({ patch, instanceId: mutationId }, (id) => {
+    if (/^t3team_[A-Za-z0-9_-]{43}$/.test(id)) unresolved = true;
+    return id;
+  });
+  if (unresolved) return null;
+  if (!patch.providerInstances) return patch;
+  const entries = Object.entries(patch.providerInstances);
+  const local = entries.filter(([id]) => !isTeamProviderInstanceId(id));
+  if (local.length === entries.length) return patch;
+  // This map is replaced wholesale. Only an explicitly empty map can clear it.
+  if (!local.length) return null;
+  return { ...patch, providerInstances: Object.fromEntries(local) };
+}
+
+// Upstream pickers disable custom instances missing from settings. Expose only public
+// provider metadata, never credentials or launch configuration.
 export function upstreamProviderSettings(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider>,
@@ -169,12 +190,13 @@ export function upstreamProviderSettings(
   const existing = Object.keys(settings.providerInstances).filter(isTeamProviderInstanceId);
   if (
     existing.length === virtual.length &&
-    virtual.every(({ instanceId, driver, enabled }) => {
+    virtual.every(({ instanceId, driver, enabled, displayName }) => {
       const current = settings.providerInstances[instanceId];
       return (
         current?.driver === driver &&
         current.enabled === enabled &&
-        Object.keys(current).length === 2
+        current.displayName === displayName &&
+        Object.keys(current).length === (displayName === undefined ? 2 : 3)
       );
     })
   )
@@ -182,8 +204,12 @@ export function upstreamProviderSettings(
   const providerInstances = Object.fromEntries(
     Object.entries(settings.providerInstances).filter(([id]) => !isTeamProviderInstanceId(id)),
   );
-  for (const { instanceId, driver, enabled } of virtual) {
-    providerInstances[instanceId] = { driver, enabled };
+  for (const { instanceId, driver, enabled, displayName } of virtual) {
+    providerInstances[instanceId] = {
+      driver,
+      enabled,
+      ...(displayName === undefined ? {} : { displayName }),
+    };
   }
   return { ...settings, providerInstances };
 }

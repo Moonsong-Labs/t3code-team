@@ -721,6 +721,7 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
         expect(config.settings.providerInstances[mobileProvider]).toEqual({
           driver: discovered.driver,
           enabled: true,
+          ...(discovered.displayName === undefined ? {} : { displayName: discovered.displayName }),
         });
         expect(
           resolveReportedProviderEnabled(

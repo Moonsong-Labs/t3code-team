@@ -108,6 +108,8 @@ import * as Ws from "./ws.ts";
 import {
   restoreProviderIds,
   upstreamConfigForDigest,
+  upstreamProviderIds,
+  upstreamSettingsPatch,
   withUpstreamProviderSettings,
 } from "./team/upstreamProviderIds.ts";
 import type * as Rpc from "effect/rpc/Rpc";
@@ -4611,10 +4613,25 @@ it.effect(
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 
+it("rejects stale provider aliases and preserves personal settings on Team-only writes", () => {
+  const virtual = ProviderInstanceId.make("team:alpha:codex");
+  const stale = upstreamProviderIds({ instanceId: virtual }).instanceId;
+  const local = ProviderInstanceId.make("local");
+  const entry = { driver: ProviderDriverKind.make("codex"), enabled: true };
+  assert.isNull(upstreamSettingsPatch({}, stale));
+  assert.isNull(upstreamSettingsPatch({ providerInstances: { [stale]: entry } }));
+  assert.isNull(upstreamSettingsPatch({ providerInstances: { [virtual]: entry } }));
+  assert.deepEqual(upstreamSettingsPatch({ providerInstances: {} }), { providerInstances: {} });
+  assert.deepEqual(
+    upstreamSettingsPatch({ providerInstances: { [virtual]: entry, [local]: entry } }),
+    { providerInstances: { [local]: entry } },
+  );
+});
+
 it.effect("upstream pickers track Team providers added and removed while connected", () =>
   Effect.gen(function* () {
     const instanceId = ProviderInstanceId.make("team:alpha:codex");
-    const provider = makeTestServerProvider({ instanceId });
+    const provider = makeTestServerProvider({ instanceId, displayName: "Alpha Codex" });
     const statuses = (providers: ReadonlyArray<ServerProvider>): ServerConfigStreamEvent => ({
       version: 1,
       type: "providerStatuses",
@@ -4631,7 +4648,7 @@ it.effect("upstream pickers track Team providers added and removed while connect
           ? [event.payload.settings.providerInstances[instanceId]]
           : [],
       ),
-      [{ driver: provider.driver, enabled: true }, undefined],
+      [{ driver: provider.driver, enabled: true, displayName: "Alpha Codex" }, undefined],
     );
   }),
 );
