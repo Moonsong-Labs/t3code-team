@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous, deterministic aliases must match across HTTP snapshots and WebSocket sessions.
 import * as NodeCrypto from "node:crypto";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type {
   ServerConfig,
   ServerConfigStreamEvent,
@@ -33,7 +34,7 @@ const providerMaps = new Set(["providerInstances", "providerModelPreferences", "
 // teams' instances of the same provider never collapse onto one another or a local account.
 const alias = (id: string) => `t3team_${NodeCrypto.hash("sha256", id, "base64url")}`;
 
-function mapIds<T>(value: T, convert: (id: string) => string): T {
+function mapIds<T>(value: T, convert: (id: string) => string, method?: string): T {
   function visit(item: unknown, key: string, depth: number): unknown {
     if (typeof item === "string") return providerFields.has(key) ? convert(item) : item;
     if (item === null || typeof item !== "object" || depth > 64) return item;
@@ -52,7 +53,9 @@ function mapIds<T>(value: T, convert: (id: string) => string): T {
     for (const field of Object.keys(record)) {
       if (record.type === "dynamic_tool" && (field === "input" || field === "output")) continue;
       const nextKey = providerMaps.has(key) ? convert(field) : field;
-      const next = visit(record[field], field, depth + 1);
+      const isGeneratorId =
+        depth === 0 && field === "id" && method === WS_METHODS.serverListTextGeneratorModels;
+      const next = visit(record[field], isGeneratorId ? "instanceId" : field, depth + 1);
       if (next === record[field] && nextKey === field) continue;
       copy ??= { ...record };
       if (nextKey !== field) delete copy[field];
@@ -63,7 +66,7 @@ function mapIds<T>(value: T, convert: (id: string) => string): T {
   return visit(value, "", 0) as T;
 }
 
-export function upstreamProviderIds<T>(value: T): T {
+export function upstreamProviderIds<T>(value: T, sent?: Map<string, string>): T {
   const aliases = new Map<string, string>();
   return mapIds(value, (id) => {
     if (!id.startsWith("team:")) return id;
@@ -72,30 +75,48 @@ export function upstreamProviderIds<T>(value: T): T {
     if (!isTeamProviderInstanceId(id)) return id;
     const slug = alias(id);
     aliases.set(id, slug);
+    // A settings edit can arrive after this connection saw a provider leave the registry.
+    if (sent) {
+      sent.delete(slug);
+      sent.set(slug, id);
+      if (sent.size > 256) sent.delete(sent.keys().next().value!);
+    }
     return slug;
   });
 }
 
 type Instances = ReadonlyArray<{ readonly instanceId: string }>;
 
-export function restoreProviderIds<T>(value: T, instances: Instances): T {
+export function restoreProviderIds<T>(
+  value: T,
+  instances: Instances,
+  sent?: ReadonlyMap<string, string>,
+  method?: string,
+): T {
   let originals: Map<string, string> | undefined;
-  return mapIds(value, (id) => {
-    if (!id.startsWith("t3team_")) return id;
-    if (!originals) {
-      originals = new Map();
-      for (const { instanceId } of instances) {
-        if (isTeamProviderInstanceId(instanceId)) originals.set(alias(instanceId), instanceId);
+  return mapIds(
+    value,
+    (id) => {
+      if (!id.startsWith("t3team_")) return id;
+      const known = sent?.get(id);
+      if (known) return known;
+      if (!originals) {
+        originals = new Map();
+        for (const { instanceId } of instances) {
+          if (isTeamProviderInstanceId(instanceId)) originals.set(alias(instanceId), instanceId);
+        }
       }
-    }
-    return originals.get(id) ?? id;
-  });
+      return originals.get(id) ?? id;
+    },
+    method,
+  );
 }
 
 export function withUpstreamProviderIds(
   protocol: RpcServer.Protocol["Service"],
   listInstances: Effect.Effect<Instances>,
 ): RpcServer.Protocol["Service"] {
+  const sent = new Map<string, string>();
   return {
     ...protocol,
     run: (write) =>
@@ -103,11 +124,14 @@ export function withUpstreamProviderIds(
         if (message._tag !== "Request") return write(clientId, message);
         // Provider membership can change during a long-lived mobile connection.
         return Effect.flatMap(listInstances, (instances) =>
-          write(clientId, { ...message, payload: restoreProviderIds(message.payload, instances) }),
+          write(clientId, {
+            ...message,
+            payload: restoreProviderIds(message.payload, instances, sent, message.tag),
+          }),
         );
       }),
     send: (clientId, response, transferables) =>
-      protocol.send(clientId, upstreamProviderIds(response), transferables),
+      protocol.send(clientId, upstreamProviderIds(response, sent), transferables),
   };
 }
 

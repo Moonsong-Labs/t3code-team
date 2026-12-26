@@ -131,7 +131,8 @@ describe("upstreamMobileCompat pure helpers", () => {
       messages: [{ text: first }],
       tool: { type: "dynamic_tool", input: { provider: first }, output: { ids: [second] } },
     };
-    const mobile = upstreamProviderIds(original);
+    const sent = new Map<string, string>();
+    const mobile = upstreamProviderIds(original, sent);
     const slug = mobile.modelSelection.instanceId;
     expect(slug).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
     expect(mobile.providerInstanceHistory[0]).toBe(slug);
@@ -140,6 +141,11 @@ describe("upstreamMobileCompat pure helpers", () => {
     expect(mobile.tool).toBe(original.tool);
     expect(original.modelSelection.instanceId).toBe(first);
     expect(restoreProviderIds(mobile, [])).toBe(mobile);
+    expect(restoreProviderIds(mobile, [], sent)).toEqual(original);
+    expect(restoreProviderIds({ id: slug }, [], sent, "server.listTextGeneratorModels")).toEqual({
+      id: first,
+    });
+    expect(restoreProviderIds({ id: slug }, [], sent, "project.read")).toEqual({ id: slug });
     expect(restoreProviderIds(mobile, [{ instanceId: first }, { instanceId: second }])).toEqual(
       original,
     );
