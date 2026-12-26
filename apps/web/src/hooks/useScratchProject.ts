@@ -1,3 +1,4 @@
+import { isTeamHubOnlyServerConfig } from "@t3tools/client-runtime/team";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -8,9 +9,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { isTeamHubOnlyServerConfig } from "@t3tools/client-runtime/team";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 

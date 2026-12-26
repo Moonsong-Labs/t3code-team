@@ -5,7 +5,7 @@ import {
   type TeamAssetProviderDriver,
   type TeamPrepromptInjectionScope,
   type TeamSkillReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import { parse as parseYamlDocument } from "yaml";
 

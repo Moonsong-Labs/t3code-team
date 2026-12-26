@@ -1,4 +1,6 @@
-import type { EnvironmentId, ScheduledTask, TeamThreadOwnerKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { TeamThreadOwnerKind } from "@t3tools/contracts/team";
 import {
   canCurrentMemberMutateTeamScheduledTask,
   type TeamEnvironmentState,

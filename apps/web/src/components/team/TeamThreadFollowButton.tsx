@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { BellIcon, BellRingIcon } from "lucide-react";
 import { useState } from "react";

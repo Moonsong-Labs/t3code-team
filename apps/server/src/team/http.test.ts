@@ -1,25 +1,31 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
   AuthSessionId,
-  AuthStandardClientScopes,
-  EnvironmentHttpApi,
   MessageId,
   NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts/environment";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
+  type OrchestrationV2ThreadHistoryPage,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   TEAM_CLIENT_CAPABILITY_HEADER,
   TEAM_CLIENT_CAPABILITY_VALUE,
-  ThreadId,
-  type OrchestrationV2ThreadHistoryPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -412,7 +418,7 @@ describe("TeamHttp", () => {
             expect(cookie).toContain("Path=/");
             expect(cookie).not.toContain("Secure");
             const browserResult = (yield* Effect.promise(() => browserRedeem.json())) as {
-              member: { id: import("@t3tools/contracts").TeamMemberId };
+              member: { id: import("@t3tools/contracts/team").TeamMemberId };
             };
             expect(browserResult).not.toHaveProperty("accessToken");
             const browserSession = yield* Effect.suspend(() =>
@@ -621,6 +627,7 @@ describe("TeamHttp", () => {
                 Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
                 Layer.provide(
                   Layer.succeed(OrchestrationEventStore.OrchestrationEventStore, {
+                    eventLogId: "team-http-test",
                     latestApplicationSequence: Effect.succeed(10),
                   } as unknown as OrchestrationEventStore.OrchestrationEventStore["Service"]),
                 ),

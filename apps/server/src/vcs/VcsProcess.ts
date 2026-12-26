@@ -1,3 +1,4 @@
+import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 // oxlint-disable effecttsgo/node-builtin-import -- Checks enclosing .git markers and resolves repo roots safely for sandboxed host Git calls.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -11,21 +12,20 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   type VcsError,
   type VcsProcessErrorContext,
-  VcsProcessExitError,
   type VcsProcessExitFailureKind,
+  VcsProcessExitError,
   VcsProcessMissingExitCodeError,
   VcsProcessOutputLimitError,
   VcsProcessOutputReadError,
   VcsProcessSpawnError,
   VcsProcessStdinWriteError,
   VcsProcessTimeoutError,
-} from "@t3tools/contracts";
-import { ProcessSandbox } from "@t3tools/shared/AgentScope";
+} from "@t3tools/contracts/vcs";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
@@ -201,6 +201,9 @@ const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
+  // A fetch checks the HEAD of every worktree, and up to Git 2.43 it fails at one that is still
+  // being made. Git before 2.41 ignores this setting.
+  ["fetch.hideRefs", "worktrees"],
 ] as const;
 
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
@@ -989,6 +992,16 @@ export const make = Effect.gen(function* () {
       // Failures are read by English patterns; without LANG, macOS Git follows the system language.
       // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
       ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
+      // glab can wait on gitlab.com for updates even on --version. Older releases
+      // only read CHECK_UPDATE, while newer ones prefer GLAB_CHECK_UPDATE.
+      // Its telemetry adds a request to the GitLab host for every command.
+      ...(input.command === "glab"
+        ? {
+            CHECK_UPDATE: "false",
+            GLAB_CHECK_UPDATE: "false",
+            GLAB_SEND_TELEMETRY: "false",
+          }
+        : {}),
       ...input.env,
     };
     const withServerGitConfig: NodeJS.ProcessEnv = {

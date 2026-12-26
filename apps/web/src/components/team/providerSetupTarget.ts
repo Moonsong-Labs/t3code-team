@@ -2,11 +2,9 @@ import type {
   ResolvedProjectTeamAssignment,
   TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import {
-  type EnvironmentId,
-  parseTeamProviderInstanceId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { parseTeamProviderInstanceId } from "@t3tools/contracts/team";
 
 export type ProviderSetupNavigationTarget =
   | {

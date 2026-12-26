@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      typecheck: ${{ steps.detect.outputs.typecheck }}
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
@@ -254,7 +253,7 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Test release scripts
-        run: node --test .github/scripts/check-nightly-release.test.cjs .github/scripts/vercel-deployment-output.test.cjs .github/scripts/test-delta.test.cjs
+        run: node --test .github/scripts/*.test.mjs .github/scripts/*.test.cjs
 
       - name: Test
         env:
@@ -493,10 +492,9 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {build: ["build", "typecheck", "desktop_launch"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.key == "test_teams_e2e" and .value.result == "skipped"
                     and ($gates.teams_e2e_configured != "true" or ($gates.test_server == "false" and $gates.test_web == "false" and $gates.teams_e2e_changed != "true")))
                 or (.value.result == "skipped"
-                    and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
+                    and $gates[.key] == "false"))' > /dev/null

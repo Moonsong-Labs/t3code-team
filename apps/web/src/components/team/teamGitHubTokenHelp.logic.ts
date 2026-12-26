@@ -1,13 +1,12 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   DEFAULT_GITHUB_WEB_BASE_URL,
-  type EnvironmentId,
-  type ProjectId,
-  type RepositoryIdentity,
   type TeamAutomationGitHubIdentity,
   type TeamGitHubIdentity,
   type TeamInferredGitHubRepository,
   type TeamProjectAssignment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 
 export interface TeamGitHubRepositoryOwnerGroup {
   readonly host: string;

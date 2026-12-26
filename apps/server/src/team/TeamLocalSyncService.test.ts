@@ -2,14 +2,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSessionId,
-  DEFAULT_MODEL,
   EnvironmentId,
   NonNegativeInt,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type TeamSyncLocalThreadInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TeamSyncLocalThreadInput } from "@t3tools/contracts/team";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

@@ -2,19 +2,17 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   ALL_TEAM_ROLES,
-  EnvironmentId,
-  ProjectId,
   TeamEnvironmentRecordId,
   TeamId,
   TeamMemberId,
   TeamViewId,
-  ThreadId,
-  type RepositoryIdentity,
-  type ServerConfig,
   type TeamPseudo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

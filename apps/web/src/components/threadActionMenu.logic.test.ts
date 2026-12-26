@@ -1,7 +1,6 @@
-import { TeamViewId } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import { TeamViewId } from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
-
-import type { ContextMenuItem } from "@t3tools/contracts";
 
 import {
   buildSidebarThreadMenuItems,

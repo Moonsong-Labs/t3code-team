@@ -3,7 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import type { UpstreamMigrationStatus, CompleteUpstreamSetupResult } from "@t3tools/contracts";
+import type { UpstreamMigrationStatus, CompleteUpstreamSetupResult } from "@t3tools/contracts/ipc";
 import type { PreparedMigrationConnections } from "./DesktopUpstreamConnections.ts";
 
 export interface MigrationPaths {

@@ -1,7 +1,7 @@
 import { UpstreamSetupGate } from "./UpstreamSetup";
 import { useDirectTeamWeb, usePrimaryTeamWebPending } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
-import { parseTeamJoinLink } from "@t3tools/contracts";
+import { parseTeamJoinLink } from "@t3tools/contracts/team";
 import { useNavigate } from "@tanstack/react-router";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { useGT, useMessages } from "gt-react";

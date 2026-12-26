@@ -1,5 +1,5 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { V2AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -68,7 +68,7 @@ function chunkUtf8ForCodexAdditionalContext(
 
 export function buildCodexTeamTurnContext(
   teamTurnInstructions: string | undefined,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   if (!teamTurnInstructions || teamTurnInstructions.trim().length === 0) {
     return {};
   }
@@ -86,7 +86,7 @@ export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
   teamTurnInstructions?: string,
-): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+): Record<string, V2AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   const teamTurnContext = buildCodexTeamTurnContext(teamTurnInstructions);

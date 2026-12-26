@@ -1,5 +1,5 @@
 import { TEAM_SCHEDULED_THREADS_AUTHOR_KEY } from "@t3tools/client-runtime/team";
-import type { TeamId, TeamMemberId } from "@t3tools/contracts";
+import type { TeamId, TeamMemberId } from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { CalendarClockIcon, EyeIcon, EyeOffIcon, ListFilterIcon } from "lucide-react";
 

@@ -6,6 +6,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { PositiveInt, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   assignableTeamRoles,
   buildTeamJoinDeepLink,
@@ -14,11 +15,9 @@ import {
   canManageTeamInvites,
   normalizeTeamPseudo,
   parseTeamJoinLink,
-  PositiveInt,
-  type EnvironmentId,
   type TeamInviteCreatedResult,
   type TeamRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { useLocation } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, T, useGT, Var } from "gt-react";
@@ -58,7 +57,7 @@ import {
   useTeamStatesByEnvironment,
 } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatExpiresInLabel } from "~/timestampFormat";
+import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import { formatTeamJoinSshTarget } from "../settings/EnvironmentRow";
 import {
   isPersonalSshAlias,

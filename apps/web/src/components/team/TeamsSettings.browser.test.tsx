@@ -3,26 +3,26 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   ALL_TEAM_ROLES,
-  EnvironmentId,
   makeTeamProviderInstanceId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TeamId,
   TeamInviteId,
   TeamMemberId,
   TeamProviderId,
   TeamViewId,
-  type ProviderInstallState,
-  type ServerProvider,
   type TeamInviteCreatedResult,
   type TeamProvider,
   type TeamPseudo,
   type TeamView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";

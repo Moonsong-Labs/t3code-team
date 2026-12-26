@@ -5,13 +5,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isTeamHubOnlyServerConfig } from "@t3tools/client-runtime/team";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamId,
   TeamMemberCodexAuthStatus,
   TeamMemberCodexLoginMode,
   TeamMemberCodexLoginStatusResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,

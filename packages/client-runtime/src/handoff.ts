@@ -1,18 +1,21 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ModelSwitch,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
+  type ProviderInstanceId,
   isProviderDriverKind,
+  ProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
+import {
   isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   parseTeamProviderInstanceId,
-  PROVIDER_DISPLAY_NAMES,
-  ProviderDriverKind,
-  type ModelSelection,
-  type OrchestrationV2ModelSwitch,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import {
   DEFAULT_VARIANT_CHOICE_ID,
   getModelSelectionStringOptionValue,
@@ -20,7 +23,9 @@ import {
 } from "@t3tools/shared/model";
 
 import { isReasoningSelect } from "./modelTraits.ts";
+import { resolveModelShortName } from "./providerClients.ts";
 import type { ThreadStructure } from "./state/models.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
@@ -160,6 +165,22 @@ export function handoffEndpointFallbackDisplayName(
   return humanizeProviderSlug(sourceId) || sourceId;
 }
 
+export function resolveHandoffEndpointLabel(
+  endpoint: { readonly instanceId: ProviderInstanceId; readonly model?: string | undefined },
+  provider: ServerProvider | undefined,
+) {
+  const driver = provider?.driver ?? handoffEndpointFallbackDriverKind(endpoint.instanceId);
+  const displayName = provider
+    ? resolveProviderInstanceDisplayName(provider)
+    : handoffEndpointFallbackDisplayName(endpoint.instanceId, driver);
+  const slug = normalizeHandoffModel(endpoint.model);
+  const model = provider?.models.find((candidate) => candidate.slug === slug);
+  const label = model
+    ? (resolveModelShortName(model, driver) ?? model.name)
+    : (slug ?? displayName);
+  return { driver, displayName, label };
+}
+
 export function resolveVisibleHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
@@ -209,6 +230,30 @@ export function resolveModelSwitchChange(
       ? { from: fromEffort.label, to: toEffort.label }
       : null;
   return modelChanged || effort ? { modelChanged, effort } : null;
+}
+
+/**
+ * The note under the message that switched models, such as `GPT-5 → Mini` or `Medium → High`,
+ * or null when the switch changed nothing visible.
+ */
+export function resolveModelSwitchLabel(
+  modelSwitch: OrchestrationV2ModelSwitch,
+  providers: ReadonlyArray<ServerProvider>,
+  displayModelName: (model: ServerProviderModel, provider: ServerProvider | undefined) => string = (
+    model,
+    provider,
+  ) => resolveModelShortName(model, provider?.driver) ?? model.name,
+): string | null {
+  const change = resolveModelSwitchChange(modelSwitch, providers);
+  if (change === null) return null;
+  const nameOf = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return model ? displayModelName(model, provider) : selection.model;
+  };
+  const describe = (selection: ModelSelection, effort: string | undefined) =>
+    [change.modelChanged ? nameOf(selection) : null, effort].filter(Boolean).join(" ");
+  return `${describe(modelSwitch.from, change.effort?.from)} → ${describe(modelSwitch.to, change.effort?.to)}`;
 }
 
 /** The composer's reasoning control for the model; stated values only when the catalog lacks it. */

@@ -5,7 +5,7 @@ import {
   type TeamMember,
   type TeamThreadNote,
   type TeamType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 
 export function resolveTeamThreadNoteCardState(input: {
   readonly note: TeamThreadNote;

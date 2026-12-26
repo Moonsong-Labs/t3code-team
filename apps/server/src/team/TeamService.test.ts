@@ -6,7 +6,6 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  ALL_TEAM_ROLES,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
@@ -14,8 +13,12 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthRelayWriteScope,
-  AuthSessionId,
   AuthStandardClientScopes,
+  type AuthClientMetadata,
+  type EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import {
+  AuthSessionId,
   CheckpointId,
   CheckpointScopeId,
   CommandId,
@@ -23,26 +26,28 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import {
+  ALL_TEAM_ROLES,
   TeamMemberId,
   TeamEnvironmentRecordId,
   TeamSkillId,
   TeamPrepromptId,
-  ThreadId,
   effectiveTeamThreadNoteHash,
-  type AuthClientMetadata,
-  type EnvironmentAuthorizationError,
   type TeamOperationError,
-  type ModelSelection,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
-  type ScheduledTask,
   type TeamStateStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -119,7 +124,7 @@ const makeTestLayer = (teamHubOnly = true, mode: "web" | "desktop" = "web") => {
 
 const setLegacyPersonalRole = Effect.fn("test.setLegacyPersonalRole")(function* (
   memberId: TeamMemberId,
-  role: import("@t3tools/contracts").TeamRole,
+  role: import("@t3tools/contracts/team").TeamRole,
 ) {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`UPDATE team_members SET role = ${role} WHERE id = ${memberId}`;
@@ -5783,7 +5788,7 @@ describe("TeamService", () => {
             threadId: bobLocalThreadId,
             continuation: {
               messageId: MessageId.make("msg-continuation-hijack"),
-              text: "Sneaky continuation execution",
+              resumeRunId: RunId.make("run-continuation-hijack"),
             },
           }),
         );

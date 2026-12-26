@@ -1,13 +1,15 @@
 import {
-  ALL_TEAM_ROLES,
-  DEFAULT_TEAM_NOTIFICATION_SOUND,
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ALL_TEAM_ROLES,
+  DEFAULT_TEAM_NOTIFICATION_SOUND,
   TeamEnvironmentRecordId,
   TeamId,
   TeamMemberId,
@@ -18,7 +20,6 @@ import {
   TeamSkillSlug,
   TeamThreadNoteId,
   TeamViewId,
-  ThreadId,
   makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
@@ -26,7 +27,7 @@ import {
   type TeamStateStreamEvent,
   type TeamView,
   type TeamWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";

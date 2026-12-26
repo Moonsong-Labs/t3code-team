@@ -1,10 +1,13 @@
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import {
-  EnvironmentHttpApi,
   TEAM_WS_METHODS,
-  type DesktopSshEnvironmentTarget,
-  type EnvironmentId,
-  type ProjectId,
-  type ScheduledTaskId,
   type TeamAutomationCodexAuthStatus,
   type TeamAutomationGitHubIdentity,
   type TeamEnvironment,
@@ -33,8 +36,7 @@ import {
   type TeamView,
   type TeamViewId,
   type TeamWorkspace,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -42,7 +44,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   BearerConnectionCredential,

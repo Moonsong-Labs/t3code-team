@@ -12,7 +12,6 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 import * as NodeCrypto from "node:crypto";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
 import {
-  ALL_TEAM_ROLES,
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
@@ -21,6 +20,33 @@ import {
   AuthProvidersManageScope,
   AuthRelayWriteScope,
   AuthStandardClientScopes,
+  EnvironmentAuthorizationError,
+  type AuthClientMetadata,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
+  EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+  type AuthSessionId,
+  ProjectId,
+  type ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationMessageContext,
+  TeamMessageAttribution,
+} from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  resolveScheduledTaskEffectiveThreadId,
+  type ScheduledTask,
+  type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
+import {
+  ALL_TEAM_ROLES,
   canAssignTeamRole,
   canChangeTeamMemberRole,
   canChangeThreadTeamView,
@@ -55,8 +81,6 @@ import {
   canToggleTeamThreadLock,
   effectiveTeamThreadNoteHash,
   effectiveUpstreamClientThreadVisibility,
-  EnvironmentAuthorizationError,
-  EnvironmentId,
   formatAcceptedTeamNoteForPrompt,
   isTeamOwnedThreadAttribution,
   isTeamAntigravitySeatInstanceId,
@@ -70,7 +94,6 @@ import {
   resolveTeamCodexSeatMode,
   isValidTeamPseudo,
   normalizeTeamPseudo,
-  resolveScheduledTaskEffectiveThreadId,
   resolveTeamQueuedMessageNotificationRecipients,
   resolveTeamThreadEnvironmentAccess,
   resolveTeamThreadPostBlockReason,
@@ -78,8 +101,6 @@ import {
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_OAUTH_SCOPES,
   DEFAULT_GITHUB_WEB_BASE_URL,
-  NonNegativeInt,
-  PositiveInt,
   TEAM_ROLE_RANK,
   TeamEnvironmentRecordId,
   TeamId,
@@ -91,22 +112,9 @@ import {
   TeamSkillId,
   TeamThreadNoteId,
   TeamViewId,
-  ThreadId,
-  TrimmedNonEmptyString,
   defaultTeamProviderDeliveryStrategy,
-  type AuthClientMetadata,
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2Command,
-  ProjectId,
-  type ProviderInstanceId,
-  type ScheduledTask,
-  type ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
   type TeamAcceptedNoteRef,
   type TeamAccessRule,
-  type TeamMessageAttribution,
   type TeamAssignProjectInput,
   type TeamAttachEnvironmentInput,
   type TeamAntigravityLoginStatusResult,
@@ -234,7 +242,7 @@ import {
   type TeamUpsertSkillInput,
   type TeamView,
   type TeamWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -249,7 +257,8 @@ import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import {
   PENDING_ATTACHMENT_THREAD_SEGMENT,

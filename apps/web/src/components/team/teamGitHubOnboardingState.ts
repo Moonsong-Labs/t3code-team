@@ -1,5 +1,5 @@
-import { Atom } from "effect/reactivity";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 function storedOnboarding() {

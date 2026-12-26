@@ -2,20 +2,19 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
   ALL_TEAM_ROLES,
-  EnvironmentId,
-  ScheduledTaskId,
   TeamEnvironmentRecordId,
   TeamId,
   TeamMemberId,
   TeamViewId,
-  type ScheduledTask,
   type TeamEnvironment,
   type TeamPseudo,
   type TeamScheduledTaskMeta,
   type TeamView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import { scheduledTaskEnvironment, taskRunsOnEnvironment } from "./scheduledTaskEnvironment";

@@ -11,7 +11,8 @@ import {
   resolveOwningTeamEnvironment,
   resolveProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
-import { type EnvironmentId, type TeamViewId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamViewId } from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { UsersIcon } from "lucide-react";
 import { useState } from "react";

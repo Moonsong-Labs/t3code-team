@@ -4,7 +4,8 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT, useMessages } from "gt-react";
 import { DownloadIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -71,8 +72,9 @@ export function TeamProviderRuntimeInstallControl({
           : null;
 
   const failedMessage =
-    (installation?.phase === "failed" ? (installation.message ?? null) : null) ??
-    installQuery.error;
+    installation?.phase === "failed"
+      ? (installation.message ?? installQuery.error)
+      : installQuery.error;
 
   const reportFailure = (title: string, failure: unknown) => {
     const description =

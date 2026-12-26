@@ -33,20 +33,20 @@ import {
   type TeamThreadPostPermission,
   type TeamThreadTurnControls,
 } from "@t3tools/client-runtime/team";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import {
   canManageTeamProjects,
-  type EnvironmentId,
-  type ProjectId,
-  type RepositoryIdentity,
   type TeamEnvironment,
   isTeamAdminRole,
   type TeamThreadEnvironmentAccess,
   type TeamThreadNote,
   type TeamView,
   type TeamViewId,
-  type ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/team";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";

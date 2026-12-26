@@ -3,10 +3,10 @@ import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 
 export const personalTeamMemberScopes: ReadonlySet<AuthEnvironmentScope> = new Set([
   AuthAccessReadScope,

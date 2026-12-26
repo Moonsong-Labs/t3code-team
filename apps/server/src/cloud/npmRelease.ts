@@ -2,7 +2,7 @@ import {
   ServerNpmReleaseError,
   ServerNpmReleaseInput,
   type ServerNpmRelease,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_REPOSITORY,
@@ -17,7 +17,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as Exit from "effect/Exit";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 const RELEASE_INDEX_MAX_PAGES = 10;
 const RELEASE_LOOKUP_TIMEOUT = Duration.seconds(15);
@@ -122,15 +125,17 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     return toServerRelease(spec, decoded.body);
   });
 
-  const cache = yield* Cache.make({
-    capacity: 32,
-    timeToLive: Duration.minutes(1),
-    lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+  const cache = yield* Cache.makeWith(
+    Effect.fn("NpmRelease.lookup")(function* (spec: string) {
       if (spec === "latest") return yield* lookupTrack("stable");
       if (spec === "nightly") return yield* lookupTrack("nightly");
       return yield* lookupExact(spec);
     }),
-  });
+    {
+      capacity: 32,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(1) : Duration.zero),
+    },
+  );
 
   return NpmRelease.of({
     get: Effect.fn("NpmRelease.get")(function* (input) {

@@ -3,23 +3,23 @@ import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { Project } from "@t3tools/contracts/project";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
-  AuthSessionId,
   DEFAULT_GITHUB_API_BASE_URL,
-  ProjectId,
-  SourceControlProviderKind,
   TeamId,
   TeamMemberId,
   TeamViewId,
-  type Project,
-  type RepositoryIdentity,
   type TeamPseudo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as ServerConfig from "../config.ts";

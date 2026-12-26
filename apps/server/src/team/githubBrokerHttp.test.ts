@@ -8,18 +8,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthSessionId,
   EnvironmentId,
-  makeTeamProviderInstanceId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import {
+  makeTeamProviderInstanceId,
   TeamGitHubRemoteLeaseIssueResponse,
   TeamEnvironmentRecordId,
   TeamId,
   TeamMemberId,
-  ThreadId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -27,7 +28,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpRouter } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

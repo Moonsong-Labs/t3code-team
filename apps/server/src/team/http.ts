@@ -1,12 +1,12 @@
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import {
-  EnvironmentHttpApi,
   TeamHttpRateLimitedError,
   TeamHttpBadRequestError,
   TeamHttpConflictError,
   TeamHttpInternalError,
   TeamHttpNotFoundError,
   type TeamOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Option from "effect/Option";
 import * as DateTime from "effect/DateTime";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -14,7 +14,8 @@ import { appendSessionCookie } from "../auth/http.ts";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpEffect from "effect/http/HttpEffect";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { checkRequestDpopProof } from "../auth/dpop.ts";
 import { annotateEnvironmentRequest } from "../auth/http.ts";

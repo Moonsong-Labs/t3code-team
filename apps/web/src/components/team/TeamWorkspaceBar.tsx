@@ -1,8 +1,8 @@
 import { useDirectTeamWeb } from "./useDirectTeamWeb";
-import { TeamId } from "@t3tools/contracts";
+import { TeamId } from "@t3tools/contracts/team";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

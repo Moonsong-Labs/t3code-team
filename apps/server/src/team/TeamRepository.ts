@@ -1,22 +1,24 @@
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  type AuthSessionId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   ALL_TEAM_ROLES,
   DEFAULT_UPSTREAM_CLIENT_THREAD_VISIBILITY,
   canChangeTeamMemberRole,
   canManageTeamMembers,
   canModifyTeamMember,
-  EnvironmentId,
-  ProjectId,
-  ScheduledTaskId,
   TeamEnvironmentRecordId,
   TeamId,
   TeamInviteId,
   TeamMemberId,
   TeamThreadNoteId,
   TeamViewId,
-  ThreadId,
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  type ProviderInstanceId,
   type TeamAcceptedNoteRef,
   type TeamAccessRule,
   type TeamEnvironment,
@@ -41,7 +43,7 @@ import {
   type TeamView,
   type TeamWorkspace,
   WorkspaceIcon,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

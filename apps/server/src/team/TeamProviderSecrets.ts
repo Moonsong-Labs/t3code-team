@@ -1,4 +1,4 @@
-import { TeamOperationError } from "@t3tools/contracts";
+import { TeamOperationError } from "@t3tools/contracts/team";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import * as Effect from "effect/Effect";

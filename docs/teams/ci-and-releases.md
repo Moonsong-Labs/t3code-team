@@ -8,9 +8,9 @@ This document explains how CI and releases work on the T3 Code Teams fork while 
 
 To avoid recurring merge conflicts in upstream's large workflow files (`.github/workflows/ci.yml` and `.github/workflows/release.yml`), we leave upstream workflows untouched and maintain two dedicated fork workflows:
 
-- **[`.github/workflows/teams-ci.yml`](../../.github/workflows/teams-ci.yml)** — Fork CI on standard GitHub-hosted runners (`ubuntu-24.04`), running lint, typecheck, desktop/CLI build, unit/web/server tests, Rust checks, release smoke tests, and (once configured in Milestone 1) the multi-member `test_teams_e2e` suite.
-- **[`.github/workflows/teams-release.yml`](../../.github/workflows/teams-release.yml)** — Fork release pipeline mirroring upstream's exact release graph:
-  1. `resolve_commit` & `preflight` (reuses upstream's `.github/scripts/check-nightly-release.cjs` and `scripts/resolve-nightly-release.ts`).
+- **[`.github/workflows/teams-ci.yml`](../../.github/workflows/teams-ci.yml)** — Fork CI on standard GitHub-hosted runners (`ubuntu-24.04`), running lint, typecheck, desktop/CLI build, unit/web/server tests, Rust checks, release smoke tests, and the multi-member `test_teams_e2e` suite.
+- **[`.github/workflows/teams-release.yml`](../../.github/workflows/teams-release.yml)** — Fork release pipeline for Team builds.
+  1. `resolve_commit` selects the source commit and version with `.github/scripts/check-nightly-release.cjs` and `.github/scripts/release-version.cjs`. Then `preflight` reads the upstream base with `scripts/resolve-team-release-metadata.ts`.
   2. `quality`, `test`, `test_web`, `test_server` (skippable on `preview` dispatch with `skip_tests=true`).
   3. `build_bundle` (builds server/web/Electron JS bundle once, reading public relay config from repo `vars.*` or falling back to `.env.example`).
   4. **Direct reuse of upstream's [`.github/workflows/release-desktop.yml`](../../.github/workflows/release-desktop.yml)** for all 6 platform targets (`macOS arm64`, `macOS x64`, `Linux x64`, `Linux arm64`, `Windows x64`, `Windows arm64`) on standard GitHub-hosted runners (`macos-15`, `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`) with `relay_client_tracing: false`.

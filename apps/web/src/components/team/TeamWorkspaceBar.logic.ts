@@ -4,13 +4,9 @@ import {
   resolveThreadTeamId,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import type {
-  EnvironmentId,
-  ProjectId,
-  RepositoryIdentity,
-  TeamId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { TeamId } from "@t3tools/contracts/team";
 
 export interface SidebarWorkspaceProject {
   readonly environmentId: EnvironmentId;

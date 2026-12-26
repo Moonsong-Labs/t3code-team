@@ -3,8 +3,9 @@ import {
   resolveCorrelatedLocalSyncedTeamThread,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readTeamThreadLocation, teamEnvironment } from "~/state/team";

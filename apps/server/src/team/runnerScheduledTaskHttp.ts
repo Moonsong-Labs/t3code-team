@@ -1,10 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Compare the binding digest without sending the credential.
 import * as NodeCrypto from "node:crypto";
-import { makeTeamProviderInstanceId, ScheduledTaskError } from "@t3tools/contracts";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import { makeTeamProviderInstanceId } from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";

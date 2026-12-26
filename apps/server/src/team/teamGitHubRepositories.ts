@@ -1,10 +1,10 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { Project } from "@t3tools/contracts/project";
 import {
   DEFAULT_GITHUB_API_BASE_URL,
-  type Project,
-  type RepositoryIdentity,
   type TeamInferredGitHubRepository,
   type TeamProjectAssignment,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 
 import type * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";

@@ -1,9 +1,7 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  settingsSecretLiteral,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Digest from "effect/crypto/Digest";
@@ -413,41 +411,33 @@ export const OpenCodeDriver: ProviderDriver<
     const openCode2Client = yield* OpenCode2Client.makeLazy.pipe(
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
-    const openCode2Server = yield* OpenCode2Server.make({
-      binaryPath: effectiveConfig.binaryPath,
-      serverUrl: effectiveConfig.serverUrl,
-      serverPassword: effectiveConfig.serverPassword,
-      directory: host.paths.cwd,
-      environment: processEnv,
-      // Read at spawn, including after idle expiry. A shared server keeps its
-      // setting until it exits so a toggle cannot interrupt another thread.
-      disableBackgroundCompaction: Effect.gen(function* () {
-        const runtime = yield* runtimeProbe.lastSuccess;
-        if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
-          return false;
-        }
-        return !(yield* host.settings.get).backgroundCompactionEnabled;
-      }).pipe(Effect.orElseSucceed(() => true)),
-    }).pipe(
-      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-      Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
-    );
+    const makeOpenCode2Server = (environment: NodeJS.ProcessEnv) =>
+      OpenCode2Server.make({
+        binaryPath: effectiveConfig.binaryPath,
+        serverUrl: effectiveConfig.serverUrl,
+        serverPassword: effectiveConfig.serverPassword,
+        directory: host.paths.cwd,
+        environment,
+        // Read at spawn, including after idle expiry. A shared server keeps its
+        // setting until it exits so a toggle cannot interrupt another thread.
+        disableBackgroundCompaction: Effect.gen(function* () {
+          const runtime = yield* runtimeProbe.lastSuccess;
+          if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
+            return false;
+          }
+          return !(yield* host.settings.get).backgroundCompactionEnabled;
+        }).pipe(Effect.orElseSucceed(() => true)),
+      }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+        Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
+        Effect.provideService(SecureRandom.SecureRandom, secureRandom),
+      );
+    const openCode2Server = yield* makeOpenCode2Server(processEnv);
     const makeSessionOpenCode2Server = effectiveConfig.serverUrl?.trim()
       ? undefined
       : (sessionEnvironmentOverride: Readonly<Record<string, string>>) =>
-          OpenCode2Server.make({
-            binaryPath: effectiveConfig.binaryPath,
-            serverUrl: effectiveConfig.serverUrl,
-            serverPassword: effectiveConfig.serverPassword,
-            directory: host.paths.cwd,
-            environment: applyProviderSessionEnvironmentOverride(
-              processEnv,
-              sessionEnvironmentOverride,
-            ),
-          }).pipe(
-            Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-            Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
-            Effect.provideService(SecureRandom.SecureRandom, secureRandom),
+          makeOpenCode2Server(
+            applyProviderSessionEnvironmentOverride(processEnv, sessionEnvironmentOverride),
           );
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
@@ -1033,6 +1023,7 @@ export const OpenCodeDriver: ProviderDriver<
                 }),
               ),
             ),
+      listsWorkspaceModels: true,
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
       // On Windows a running server locks the executable the installer must replace.

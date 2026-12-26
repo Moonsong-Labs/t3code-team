@@ -4,14 +4,14 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   effectiveUpstreamClientThreadVisibility,
-  type EnvironmentId,
   type TeamCreateMobilePairingLinkResult,
   type TeamMember,
   type TeamMobilePairingLinkSummary,
   type TeamUpstreamClientThreadVisibility,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon, QrCodeIcon, SmartphoneIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type FormEvent } from "react";
@@ -21,8 +21,12 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { m } from "~/i18n/messages";
 import { teamEnvironment } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatExpiresInLabel } from "~/timestampFormat";
-import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "../settings/pairingUrls";
+import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import {
+  resolveDirectPairingUrl,
+  resolveHostedPairingUrl,
+} from "@t3tools/client-runtime/environment-access";
+import { configuredHostedAppUrl } from "~/hostedPairing";
 import { SettingsRow, SettingsSection } from "../settings/settingsLayout";
 import { confirmTeamDestructiveAction } from "./confirmTeamDestructiveAction";
 import { Badge } from "../ui/badge";
@@ -38,7 +42,8 @@ function resolveMobilePairingUrl(serverBaseUrl: string, credential: string): str
   const trimmed = serverBaseUrl.trim();
   if (!trimmed || !URL.canParse(trimmed)) return null;
   return (
-    resolveHostedPairingUrl(trimmed, credential) ?? resolveDesktopPairingUrl(trimmed, credential)
+    resolveHostedPairingUrl(trimmed, credential, configuredHostedAppUrl()) ??
+    resolveDirectPairingUrl(trimmed, credential)
   );
 }
 

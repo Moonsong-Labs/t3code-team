@@ -1,11 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Server-side PKCE S256 hashing and random state generation.
 import * as NodeCrypto from "node:crypto";
 
+import { IsoDateTime, PositiveInt, type AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import {
-  IsoDateTime,
-  PositiveInt,
   TeamOperationError,
-  type AuthSessionId,
   type TeamGitHubAuthMethod,
   type TeamGitHubIdentity,
   type TeamGitHubOAuthMode,
@@ -14,14 +12,16 @@ import {
   type TeamPollGitHubDeviceFlowResult,
   type TeamStartGitHubDeviceFlowResult,
   type TeamStartGitHubOAuthResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";

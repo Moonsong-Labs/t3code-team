@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { TEAM_CLIENT_CAPABILITY_HEADER, TEAM_CLIENT_CAPABILITY_VALUE } from "@t3tools/contracts";
+import {
+  TEAM_CLIENT_CAPABILITY_HEADER,
+  TEAM_CLIENT_CAPABILITY_VALUE,
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   makeEnvironmentHttpApiClient,

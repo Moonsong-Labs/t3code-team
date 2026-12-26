@@ -3,19 +3,20 @@ import {
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
 import {
-  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   NonNegativeInt,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
   TeamId,
   TeamMemberId,
   TeamProviderId,
   TeamThreadNoteId,
   TeamViewId,
-  ThreadId,
   type TeamMember,
   type TeamNotificationSoundPreset,
   type TeamPseudo,
@@ -23,10 +24,11 @@ import {
   type TeamSyncLocalBindingResult,
   type TeamSyncLocalThreadInput,
   type TeamThreadNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";

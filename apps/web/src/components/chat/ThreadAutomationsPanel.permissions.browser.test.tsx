@@ -1,14 +1,7 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  ScheduledTaskId,
-  TeamId,
-  TeamMemberId,
-  TeamViewId,
-  type TeamPseudo,
-  type ScheduledTask,
-} from "@t3tools/contracts";
 import { EMPTY_TEAM_ENVIRONMENT_STATE } from "@t3tools/client-runtime/team";
+import { EnvironmentId, ThreadId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { TeamId, TeamMemberId, TeamViewId, type TeamPseudo } from "@t3tools/contracts/team";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

@@ -5,21 +5,19 @@ import {
   resolveProjectTeamAssignment,
   resolveTeamNotificationSoundPreset,
 } from "@t3tools/client-runtime/team";
+import { NonNegativeInt, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  NonNegativeInt,
   resolveTeamCodexSeatMode,
   TeamMemberId,
-  type EnvironmentId,
   type TeamId,
   type TeamSyncLocalBindingInput,
   type TeamSyncLocalThreadInput,
   type TeamThreadNoteId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { useRouter } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-react";
 import { StickyNoteIcon } from "lucide-react";
 import { useEffect, useRef } from "react";

@@ -1,12 +1,12 @@
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   canManageTeamAutomationGitHub,
   canManageTeamProviders,
-  type EnvironmentId,
-  type ServerConfig,
   type TeamMember,
   type TeamType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { msg } from "gt-react";
 
 export const teamKeyTurnRequired = msg(

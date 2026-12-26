@@ -1,3 +1,14 @@
+import type {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { repositoryCanonicalKeysOf, type RepositoryIdentity } from "@t3tools/contracts/environment";
+import { DEFAULT_MODEL_BY_PROVIDER } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import {
   canChangeThreadTeamView,
   canManageTeamProjects,
@@ -15,7 +26,6 @@ import {
   canMemberRollbackTeamThreadTurn,
   canMemberSteerActiveTeamTurn,
   canToggleTeamThreadLock,
-  DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEAM_NOTIFICATION_SOUND,
   isTeamAdminRole,
   isTeamOwnedThreadAttribution,
@@ -25,19 +35,10 @@ import {
   isTeamProviderInstanceId,
   isTeamProviderInstanceIdForTeam,
   parseTeamProviderInstanceId,
-  repositoryCanonicalKeysOf,
   resolveTeamCodexSeatMode,
   resolveTeamThreadEnvironmentAccess,
   resolveTeamThreadPostBlockReason,
   shouldNotifyTeamMemberForThread,
-  type EnvironmentId,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderInstanceId,
-  type RepositoryIdentity,
-  type ScheduledTaskId,
-  type ServerConfig,
-  type ServerProvider,
   type TeamEnvironment,
   type TeamId,
   type TeamMemberId,
@@ -56,8 +57,7 @@ import {
   type TeamTurnAuthorKind,
   type TeamView,
   type TeamWorkspace,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { createModelSelection } from "@t3tools/shared/model";
 import type { TeamEnvironmentState } from "./state.ts";
 

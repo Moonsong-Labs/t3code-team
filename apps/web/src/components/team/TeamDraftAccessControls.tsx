@@ -3,7 +3,8 @@ import {
   listCreatableTeamViews,
   resolveTeamDefaultView,
 } from "@t3tools/client-runtime/team";
-import type { EnvironmentId, TeamViewId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamViewId } from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { LayersIcon, LockIcon, UnlockIcon } from "lucide-react";
 

@@ -8,8 +8,9 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import { EnvironmentId, TeamId, TeamViewId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { TeamId, TeamViewId } from "@t3tools/contracts/team";
 import * as Option from "effect/Option";
 import { useEffect } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";

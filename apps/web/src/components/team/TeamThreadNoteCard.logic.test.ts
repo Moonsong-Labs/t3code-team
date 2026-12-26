@@ -1,11 +1,11 @@
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   TeamId,
   TeamMemberId,
   TeamThreadNoteId,
-  ThreadId,
   type TeamPseudo,
   type TeamThreadNote,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

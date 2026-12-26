@@ -4,11 +4,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   canManageTeamPreprompts,
   canManageTeamSkills,
-  ProviderDriverKind,
-  type EnvironmentId,
   type TeamAssetProviderDriver,
   type TeamMember,
   type TeamMemberId,
@@ -19,7 +19,7 @@ import {
   type TeamSkill,
   type TeamSkillId,
   type TeamSkillReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { BookOpenIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState, type FormEvent } from "react";

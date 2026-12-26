@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { SecretProviderId } from "@t3tools/contracts";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -193,6 +193,9 @@ describe("mergeProviderInstanceEnvironment", () => {
       Effect.gen(function* () {
         const pollutedBase: NodeJS.ProcessEnv = {
           GH_TOKEN: "host-gh",
+          COPILOT_GITHUB_TOKEN: "host-copilot",
+          T3_TEAM_GH_BROKER_TOKEN: "old-broker",
+          T3_TEAM_GH_BROKER_ENDPOINT: "/old/broker",
           GITHUB_TOKEN: "host-github",
           GH_ENTERPRISE_TOKEN: "host-ghe",
           GITHUB_ENTERPRISE_TOKEN: "host-github-ghe",
@@ -220,6 +223,9 @@ describe("mergeProviderInstanceEnvironment", () => {
           GIT_TERMINAL_PROMPT: "0",
         });
         expect(failClosed.GH_TOKEN).toBeUndefined();
+        expect(failClosed.COPILOT_GITHUB_TOKEN).toBeUndefined();
+        expect(failClosed.T3_TEAM_GH_BROKER_TOKEN).toBeUndefined();
+        expect(failClosed.T3_TEAM_GH_BROKER_ENDPOINT).toBeUndefined();
         expect(failClosed.GITHUB_TOKEN).toBeUndefined();
         expect(failClosed.GH_ENTERPRISE_TOKEN).toBeUndefined();
         expect(failClosed.GITHUB_ENTERPRISE_TOKEN).toBeUndefined();
@@ -254,6 +260,7 @@ describe("mergeProviderInstanceEnvironment", () => {
         expect(merged.GH_HOST).toBeUndefined();
         expect(merged.GIT_AUTHOR_NAME).toBe("Alice");
         expect(merged.GIT_AUTHOR_EMAIL).toBe("alice@acme.dev");
+        expect(merged.GIT_COMMITTER_EMAIL).toBeUndefined();
 
         // ACP flavor second-stage merge (options.environment + processEnvironment: NodeJS.ProcessEnv)
         // must also strip ambient GitHub credentials captured at driver creation time.

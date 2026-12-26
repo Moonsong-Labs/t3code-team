@@ -1,9 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
@@ -239,6 +240,7 @@ export const make = Effect.gen(function* () {
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
       gitLabIssueSummaries: true,
+      reviewFileGroups: true,
       issueTrackerAccounts: true,
       sideChats: true,
       vcsBranchStatus: true,
@@ -249,15 +251,19 @@ export const make = Effect.gen(function* () {
       threadAutoSettlement: true,
       storageCleanup: true,
       storageCleanupRun: true,
+      deleteOldToolCalls: true,
       databaseStorage: true,
       otlpEndpointCheck: true,
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
+      projectMcpServerEdits: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
       worktreesDirectory: true,
-      ...(hostPlatform === "darwin" ? { fastWorktreeCheckout: true } : {}),
+      fastWorktreeCheckout: true,
+      // A Mac clones its cached checkout instead, which is about as fast.
+      ...(hostPlatform === "darwin" ? {} : { createWorktreeAhead: true }),
       threadAutoSettlementScope: true,
       threadRestartContinuation: true,
       projectSettingsOverrides: true,
@@ -294,6 +300,7 @@ export const make = Effect.gen(function* () {
       projectOrganization: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
+      base64FileTransfer: true,
       windowsDrivePaths,
       triage: true,
       oneTimeSchedules: true,
@@ -304,6 +311,7 @@ export const make = Effect.gen(function* () {
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,
       voicePcm16: true,
+      voiceM4a: (yield* findVoiceDecoder) ? "decode" : "passthrough",
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
@@ -334,6 +342,8 @@ export const make = Effect.gen(function* () {
       agentFeedback: true,
       ...(serverConfig.teamHubOnly === true ? { teamHubOnly: true } : {}),
       teamBwrapSandbox: serverConfig.teamBwrapSandbox === true,
+      cloudMintKeyManifests: true,
+      telemetryTiers: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };
@@ -344,13 +354,13 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const isTeamProtected = yield* makeTeamExecutionProtection();
   const readRuntimeFields = Effect.all({
-    scheduledTaskSendMode: isTeamProtected().pipe(Effect.map((protectedTask) => !protectedTask)),
+    teamProtected: isTeamProtected(),
     agentActivityPublishing: readAgentActivityPublishingActive(secrets),
     alwaysOn: readAlwaysOn(secrets),
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
   let lastRuntimeFields: RuntimeFields = {
-    scheduledTaskSendMode: false,
+    teamProtected: true,
     agentActivityPublishing: false,
     alwaysOn: undefined,
   };
@@ -398,7 +408,7 @@ export const make = Effect.gen(function* () {
     getDescriptor: Effect.gen(function* () {
       const [
         { label: machineLabel, machine },
-        { agentActivityPublishing, alwaysOn, scheduledTaskSendMode },
+        { agentActivityPublishing, alwaysOn, teamProtected },
         name,
       ] = yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
         concurrency: "unbounded",
@@ -415,7 +425,8 @@ export const make = Effect.gen(function* () {
         capabilities: {
           ...baseDescriptor.capabilities,
           agentActivityPublishing,
-          scheduledTaskSendMode,
+          scheduledTaskSendMode: !teamProtected,
+          wrappedHistory: !teamProtected,
         },
       };
     }),

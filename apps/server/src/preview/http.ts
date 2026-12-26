@@ -1,4 +1,5 @@
-import { AuthPreviewOperateScope, EnvironmentHttpApi } from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
@@ -20,7 +21,7 @@ export const layer = HttpApiBuilder.group(
     return handlers.handle(
       "open",
       Effect.fn("environment.preview.open")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
+        yield* annotateEnvironmentRequest(args.endpoint.identifier);
         const session = yield* requireEnvironmentScope(AuthPreviewOperateScope);
         if (!(yield* canOperateThreadPreview(session.sessionId, args.payload.threadId))) {
           return yield* failEnvironmentOperationForbidden("team_thread_access_denied");

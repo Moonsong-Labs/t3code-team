@@ -1,4 +1,5 @@
-import { EnvironmentId, RunId, TeamViewId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { TeamViewId } from "@t3tools/contracts/team";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { m } from "~/i18n/messages";

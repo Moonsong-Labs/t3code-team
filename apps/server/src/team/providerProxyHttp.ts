@@ -2,13 +2,9 @@ import { readTeamProviderSecret } from "./TeamProviderSecrets.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing for local sync token lookup.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  NonNegativeInt,
-  ProviderInstanceId,
-  type TeamAssetsDeltaResponse,
-  type TeamMember,
-  type TeamWorkspace,
-} from "@t3tools/contracts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TeamAssetsDeltaResponse, TeamMember, TeamWorkspace } from "@t3tools/contracts/team";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -16,14 +12,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

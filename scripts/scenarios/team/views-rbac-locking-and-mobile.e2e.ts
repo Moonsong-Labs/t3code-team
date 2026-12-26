@@ -3,23 +3,32 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts/environment";
+import {
   ORCHESTRATION_V2_WS_METHODS,
-  OrchestrationV2ShellSnapshot,
-  ProjectId,
-  ProviderInstanceId,
-  TEAM_CLIENT_CAPABILITY_HEADER,
-  TEAM_CLIENT_CAPABILITY_VALUE,
-  ThreadId,
-  WsRpcGroup,
+  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import {
+  TEAM_CLIENT_CAPABILITY_HEADER,
+  TEAM_CLIENT_CAPABILITY_VALUE,
+} from "@t3tools/contracts/team";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
@@ -31,7 +40,10 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { runPromise } from "../t3.ts";
@@ -174,10 +186,12 @@ async function fetchShellSnapshotHttp(input: {
   readonly origin: string;
   readonly accessToken: string;
   readonly teamAware: boolean;
-}): Promise<OrchestrationV2ShellSnapshot> {
+}): Promise<OrchestrationV2ShellHttpSnapshot> {
   return await runPromise(
     Effect.gen(function* () {
-      let req = HttpClientRequest.get(`${input.origin}/api/orchestration/shell`).pipe(
+      let req = HttpClientRequest.get(
+        `${input.origin}/api/orchestration/shell?compactShell=1&compactIds=1`,
+      ).pipe(
         HttpClientRequest.bearerToken(input.accessToken),
         HttpClientRequest.setHeader(
           ORCHESTRATION_PROTOCOL_HEADER,
@@ -193,7 +207,7 @@ async function fetchShellSnapshotHttp(input: {
       }
       const response = yield* HttpClient.execute(req);
       expect(response.status).toBe(200);
-      return yield* HttpClientResponse.schemaBodyJson(OrchestrationV2ShellSnapshot)(response);
+      return yield* HttpClientResponse.schemaBodyJson(OrchestrationV2ShellHttpSnapshot)(response);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 }
@@ -690,6 +704,8 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
     "bob: Bob announcement proposal",
   ]);
 
+  const mobileProvider = bobMobileHttpInitial.threads[0]!.modelSelection.instanceId;
+  expect(mobileProvider).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
   await runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -698,9 +714,29 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           bobMobileToken,
         );
 
+        const config = yield* mobileClient[WS_METHODS.serverGetConfig]({});
+        const discovered = config.providers.find(
+          (provider) => provider.instanceId === mobileProvider,
+        )!;
+        expect(config.settings.providerInstances[mobileProvider]).toEqual({
+          driver: discovered.driver,
+          enabled: true,
+          ...(discovered.displayName === undefined ? {} : { displayName: discovered.displayName }),
+        });
+        expect(
+          resolveReportedProviderEnabled(
+            config.settings,
+            ProjectId.make(teamProjectId),
+            discovered,
+          ),
+        ).toBe(true);
+
         const liveShellThreads = new Map<string, string>();
         const liveSnoozes = new Map<string, string>();
-        const shellFiber = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+        const shellFiber = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({
+          compactShell: true,
+          compactIds: true,
+        }).pipe(
           Stream.runForEach((item: OrchestrationV2ShellStreamItem) =>
             Effect.sync(() => {
               if (item.kind === "snapshot") {
@@ -734,7 +770,7 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           projectId: ProjectId.make(teamProjectId),
           title: "Bob mobile task",
           modelSelection: {
-            instanceId: apiInstanceId,
+            instanceId: mobileProvider,
             model: "default",
           },
           runtimeMode: "full-access",
@@ -756,6 +792,7 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           ORCHESTRATION_V2_WS_METHODS.getThreadProjection
         ]({ threadId: bobMobileThreadId });
         expect(mobileProjection.thread.title).toBe("bob: Bob mobile task");
+        expect(mobileProjection.thread.modelSelection.instanceId).toBe(mobileProvider);
 
         const mobileTitles = yield* mobileClient[ORCHESTRATION_V2_WS_METHODS.getThreadTitles]({
           threadIds: [bobMobileThreadId, aliceAnnouncementThread.id, aliceSecretThread.id],
@@ -784,6 +821,10 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
             teamAware: true,
           }),
         );
+        expect(
+          forkedBeforeRename.threads.find((t) => t.id === bobMobileThreadId)?.modelSelection
+            .instanceId,
+        ).toBe(apiInstanceId);
         expect(forkedBeforeRename.threads.find((t) => t.id === bobMobileThreadId)?.title).toBe(
           "Bob mobile task",
         );
@@ -911,6 +952,10 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           }),
         );
         expect(secretReadExit._tag).toBe("Failure");
+        const wrappedError = yield* Effect.flip(
+          mobileClient[WS_METHODS.serverGetWrappedHistory]({}),
+        );
+        expect(wrappedError._tag).toBe("EnvironmentAuthorizationError");
 
         const lockedPostError = yield* Effect.flip(
           mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
@@ -977,10 +1022,9 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
             projectId: ProjectId.make(teamProjectId),
             threadMode: "new_thread",
             workspaceStrategy: { type: "root" },
-            modelSelection: { instanceId: apiInstanceId, model: "default" },
+            modelSelection: { instanceId: mobileProvider, model: "default" },
             runtimeMode: "full-access",
             interactionMode: "default",
-            teamMeta: { ownerKind: "member" },
           }),
         );
         expect(memberScheduleExit._tag).toBe("Failure");

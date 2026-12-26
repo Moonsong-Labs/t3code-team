@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -330,27 +330,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
     }),
   );
 
-  it.effect("stops advertising scheduled steering when a team is configured", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped();
-      yield* Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const environment = yield* ServerEnvironment.ServerEnvironment;
-        expect((yield* environment.getDescriptor).capabilities.scheduledTaskSendMode).toBe(true);
-        yield* sql`INSERT INTO team_workspaces (id, name, default_view_id, created_at, updated_at)
+  it.effect(
+    "stops advertising scheduled steering and machine-wide history when a team is configured",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped();
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          expect((yield* environment.getDescriptor).capabilities).toMatchObject({
+            scheduledTaskSendMode: true,
+            wrappedHistory: true,
+          });
+          yield* sql`INSERT INTO team_workspaces (id, name, default_view_id, created_at, updated_at)
           VALUES ('test', 'Team', 'default', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`;
-        expect((yield* environment.getDescriptor).capabilities.scheduledTaskSendMode).toBe(false);
-      }).pipe(
-        Effect.provide(
-          layerServerEnvironment(baseDir).pipe(
-            Layer.provideMerge(
-              TeamRepository.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+          expect((yield* environment.getDescriptor).capabilities).toMatchObject({
+            scheduledTaskSendMode: false,
+            wrappedHistory: false,
+          });
+        }).pipe(
+          Effect.provide(
+            layerServerEnvironment(baseDir).pipe(
+              Layer.provideMerge(
+                TeamRepository.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)),
+              ),
             ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
   );
 
   it.effect("reports agent activity publishing from the current secret state", () =>
