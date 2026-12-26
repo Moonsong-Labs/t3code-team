@@ -5,7 +5,11 @@ import {
   PositiveInt,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  isProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import type * as SchemaAST from "effect/SchemaAST";
@@ -34,15 +38,17 @@ const readUtc: Read = (value) => {
   return Number.isNaN(epochMillis) ? undefined : DateTime.makeUnsafe(epochMillis);
 };
 
-// Rows of a thread mostly repeat one driver, so only a change of driver needs the schema's check.
-let lastDriver: unknown;
-const readDriver: Read = (value) => {
-  if (value !== lastDriver) {
-    if (!isProviderDriverKind(value)) return undefined;
-    lastDriver = value;
-  }
-  return value;
-};
+// A Team instance ID can contain colons, so it must not share the driver's validation cache.
+function readRepeatedId(isValid: (value: unknown) => boolean): Read {
+  let last: unknown;
+  return (value) => {
+    if (value !== last) {
+      if (!isValid(value)) return undefined;
+      last = value;
+    }
+    return value;
+  };
+}
 
 // Starts with the leaves whose check or transformation the AST alone does not describe.
 const readers = new Map<SchemaAST.AST, Read | undefined>([
@@ -50,7 +56,8 @@ const readers = new Map<SchemaAST.AST, Read | undefined>([
   [TrimmedNonEmptyString.ast, readTrimmed],
   [NonBlankString.ast, readTrimmed],
   [GitRefName.ast, readTrimmed],
-  [ProviderDriverKind.ast, readDriver],
+  [ProviderDriverKind.ast, readRepeatedId(isProviderDriverKind)],
+  [ProviderInstanceId.ast, readRepeatedId(Schema.is(ProviderInstanceId))],
   [
     Schema.NonEmptyString.ast,
     (value) => (typeof value === "string" && value !== "" ? value : undefined),

@@ -226,12 +226,18 @@ describe("stored shell cache decoding", () => {
   it.effect("reads common cached rows without running the row schema for each one", () =>
     Effect.gen(function* () {
       const parsed = JSON.parse(JSON.stringify(encodedShell(64)));
+      for (const row of parsed.snapshot.threads.slice(32)) {
+        row.providerInstanceId = "team:alpha:codex";
+        row.modelSelection.instanceId = row.providerInstanceId;
+        row.providerInstanceHistory = [row.providerInstanceId];
+      }
       const trim = vi.spyOn(String.prototype, "trim");
       const { stored, trims } = yield* decodeStoredShellRows(parsed).pipe(
         Effect.map((stored) => ({ stored, trims: trim.mock.calls.length })),
         Effect.ensuring(Effect.sync(() => trim.mockRestore())),
       );
       expect(stored.snapshot.threads).toHaveLength(64);
+      expect(stored.snapshot.threads[32]?.providerInstanceId).toBe("team:alpha:codex");
       expect(trims, "schema id normalizations across 64 rows").toBeLessThan(64);
     }),
   );
@@ -285,6 +291,7 @@ describe("stored shell cache decoding", () => {
         { group: { id: "bad id", name: "x" } },
         { modelSelection: { provider: "codex", model: "  gpt  ", options: null } },
         { modelSelection: JSON.stringify(row.modelSelection) },
+        { providerInstanceId: "team:alpha:" },
         { providerInstanceHistory: ["codex", "  "] },
         { pendingBackgroundTasks: [{ kind: "nope" }] },
         { pullRequests: [link] },
