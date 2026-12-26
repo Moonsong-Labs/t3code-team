@@ -3,35 +3,34 @@ import * as NodeHttp from "node:http";
 import { seedAssignedPersonalThread } from "./personalTeam.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthStandardClientScopes, type AuthClientMetadata } from "@t3tools/contracts/auth";
 import {
-  ALL_TEAM_ROLES,
-  AuthStandardClientScopes,
   CommandId,
-  DeviceHostId,
-  DeviceId,
   EnvironmentId,
   NodeId,
-  PreviewTabId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ScheduledTaskId,
-  TeamEnvironmentRecordId,
   ThreadId,
-  WS_METHODS,
+} from "@t3tools/contracts/baseSchemas";
+import { DeviceHostId, DeviceId, type DeviceServiceState } from "@t3tools/contracts/device";
+import type {
+  OrchestrationV2SearchThreadsResult,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { PreviewTabId, type PreviewEvent } from "@t3tools/contracts/preview";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import {
+  ALL_TEAM_ROLES,
+  TeamEnvironmentRecordId,
   makeTeamProviderInstanceId,
-  type AuthClientMetadata,
-  type DeviceServiceState,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadStreamItem,
-  type PreviewEvent,
-  type ScheduledTask,
-  type TerminalMetadataStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";

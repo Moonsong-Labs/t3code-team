@@ -11,9 +11,9 @@ import {
   IsoDateTime,
   ScheduledTaskId,
   ProviderSessionId,
-  TeamEnvironmentRecordId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { TeamEnvironmentRecordId } from "@t3tools/contracts/team";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -22,7 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient, HttpRouter } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

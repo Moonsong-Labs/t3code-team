@@ -8,19 +8,19 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
-  EnvironmentId,
-  makeTeamProviderInstanceId,
-  ORCHESTRATION_V2_WS_METHODS,
-  parseTeamJoinLink,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { makeTeamProviderInstanceId, parseTeamJoinLink } from "@t3tools/contracts/team";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { rpcClientForToken, runPromise } from "../t3.ts";
 import { startTeamTopology, type TeamMemberHandle } from "./topology.ts";

@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
 
-import { parseTeamJoinLink } from "@t3tools/contracts";
+import { parseTeamJoinLink } from "@t3tools/contracts/team";
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -265,6 +265,16 @@ export const make = Effect.gen(function* () {
   yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
     if (handleOpenUrl(url)) event.preventDefault();
   });
+  // open-file can too, and a remote managed policy can hold configure back for seconds.
+  const pendingOpenFiles: Array<string> = [];
+  let handleOpenFile = (file: string): void => {
+    pendingOpenFiles.push(file);
+  };
+  yield* electronApp.on("open-file", (event: { preventDefault: () => void }, file: string) => {
+    if (!DesktopWebLinks.isWebPageFile(file)) return;
+    event.preventDefault();
+    handleOpenFile(file);
+  });
 
   const tokenDirectory = path.resolve(environment.stateDir, "clerk");
   const deferredStorage = createDeferredClerkStorage(tokenDirectory);
@@ -441,11 +451,10 @@ export const make = Effect.gen(function* () {
         openWebLink(url) ||
         openAppLink(url);
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
-      yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
-        if (!DesktopWebLinks.isWebPageFile(path)) return;
-        event.preventDefault();
-        void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
-      });
+      handleOpenFile = (file) => {
+        void runPromise(webLinks.receive(NodeURL.pathToFileURL(file).href));
+      };
+      for (const file of pendingOpenFiles.splice(0)) handleOpenFile(file);
       const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
       let relaunchAfterQuit = false;
       handleSecondInstance = (argv, additionalData) => {

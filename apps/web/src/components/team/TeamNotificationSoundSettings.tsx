@@ -9,7 +9,7 @@ import {
   type TeamId,
   type TeamNotificationSoundPreset,
   type TeamWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlayIcon } from "lucide-react";
 

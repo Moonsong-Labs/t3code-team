@@ -2,9 +2,9 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   EnvironmentAuthorizationError,
-  OrchestratorMcpFailure,
-  TerminalCwdStatError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { TerminalCwdStatError } from "@t3tools/contracts/terminal";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

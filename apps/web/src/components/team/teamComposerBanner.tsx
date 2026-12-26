@@ -2,7 +2,7 @@ import {
   canCurrentMemberExecuteOnTeamHost,
   type TeamThreadPostPermission,
 } from "@t3tools/client-runtime/team";
-import type { TeamThreadEnvironmentAccess, TeamThreadNote } from "@t3tools/contracts";
+import type { TeamThreadEnvironmentAccess, TeamThreadNote } from "@t3tools/contracts/team";
 import { msg } from "gt-react";
 import {
   AlertCircleIcon,
@@ -251,7 +251,7 @@ export function teamPendingNotesComposerBannerItem(input: {
 
 export function teamMissingGitHubComposerBannerItem(
   context: {
-    readonly teamEnvironmentId: import("@t3tools/contracts").EnvironmentId | null;
+    readonly teamEnvironmentId: import("@t3tools/contracts/baseSchemas").EnvironmentId | null;
     readonly teamState: import("@t3tools/client-runtime/team").TeamEnvironmentState;
     readonly autoSharePending?: boolean;
   },

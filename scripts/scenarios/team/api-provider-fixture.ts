@@ -1,13 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Installs a scenario-only Pi executable in isolated test homes.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  makeTeamProviderInstanceId,
-  parseTeamJoinLink,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { makeTeamProviderInstanceId, parseTeamJoinLink } from "@t3tools/contracts/team";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -5,13 +5,9 @@ import {
   listAccessibleTeamEnvironments,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import type {
-  EnvironmentId,
-  ProjectId,
-  RepositoryIdentity,
-  ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";

@@ -1,6 +1,6 @@
 import { connectionRoutes } from "@t3tools/client-runtime/connection";
 import type { TeamEnvironmentState } from "@t3tools/client-runtime/team";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";

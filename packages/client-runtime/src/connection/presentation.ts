@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -32,6 +32,7 @@ export interface EnvironmentConnectionPresentation {
   readonly awaitingApproval?: true;
   /** Set when a remote host requires a Team invite or sign-in link to authenticate. */
   readonly teamSignInRequired?: true;
+  readonly signInMissing?: true;
 }
 
 /**
@@ -51,11 +52,12 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?.failureCause === "sign_in_missing" ? { signInMissing: true } : {}),
   };
 }
 

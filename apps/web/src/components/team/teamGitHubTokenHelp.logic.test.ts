@@ -1,11 +1,6 @@
-import {
-  classifyGitHubPatKind,
-  EnvironmentId,
-  ProjectId,
-  SourceControlProviderKind,
-  TeamId,
-  TeamMemberId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { classifyGitHubPatKind, TeamId, TeamMemberId } from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

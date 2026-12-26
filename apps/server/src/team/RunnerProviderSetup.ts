@@ -1,4 +1,5 @@
-import { makeTeamProviderInstanceId, ScheduledTaskError } from "@t3tools/contracts";
+import { ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import { makeTeamProviderInstanceId } from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

@@ -6,22 +6,26 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthStandardClientScopes,
+  type AuthClientMetadata,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   MessageId,
   ProjectId,
   RunId,
   ScheduledTaskId,
-  TeamMemberId,
   ThreadId,
-  type AuthClientMetadata,
-  type OrchestrationV2Command,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { TeamMemberId } from "@t3tools/contracts/team";
 import { interceptTeamThreadSnooze } from "./wsHandlers.ts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

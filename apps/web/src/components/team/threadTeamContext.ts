@@ -12,13 +12,9 @@ import {
   TEAM_THREAD_ENV_ACCESS_ALLOWED,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import type {
-  EnvironmentId,
-  ProjectId,
-  RepositoryIdentity,
-  ThreadId,
-  TeamThreadNote,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { TeamThreadNote } from "@t3tools/contracts/team";
 import type { ResolvedThreadTeamContext } from "~/state/team";
 
 const EMPTY_NOTES: ReadonlyArray<TeamThreadNote> = [];

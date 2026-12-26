@@ -1,5 +1,8 @@
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import type { TeamPrepromptInjectionScope, TeamProviderDeliveryStrategy } from "@t3tools/contracts";
+import type {
+  TeamPrepromptInjectionScope,
+  TeamProviderDeliveryStrategy,
+} from "@t3tools/contracts/team";
 import type { useGT } from "gt-react";
 
 export interface TeamDriverOption {

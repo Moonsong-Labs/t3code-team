@@ -1,4 +1,4 @@
-import type { TeamNotificationSoundPreset } from "@t3tools/contracts/settings";
+import type { TeamNotificationSoundPreset } from "@t3tools/contracts/team";
 
 export type NotificationSoundKind = "completion" | "input";
 

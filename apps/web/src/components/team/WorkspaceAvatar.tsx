@@ -1,4 +1,4 @@
-import { sanitizeWorkspaceImage, type WorkspaceIcon } from "@t3tools/contracts";
+import { sanitizeWorkspaceImage, type WorkspaceIcon } from "@t3tools/contracts/team";
 import { ProjectIconGlyph } from "../ProjectFavicon";
 import { ProjectMonogram } from "../ProjectMonogram";
 

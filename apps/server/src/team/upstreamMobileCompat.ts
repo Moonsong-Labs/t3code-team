@@ -1,4 +1,18 @@
 import { sharedEvent, sharedProjection, sharedProject, sharedShell } from "./sharedText.ts";
+import type { AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2SearchThreadsResult,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadLinkMetadata,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   TEAM_CLIENT_CAPABILITY_HEADER,
   TEAM_CLIENT_CAPABILITY_QUERY_PARAM,
@@ -6,21 +20,8 @@ import {
   TEAM_SCHEDULED_THREAD_PREFIX,
   TeamId,
   TeamMemberId,
-  type AuthEnvironmentScope,
-  type AuthSessionId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2ThreadStreamItem,
   type TeamUpstreamClientThreadVisibility,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { TeamService } from "./TeamService.ts";

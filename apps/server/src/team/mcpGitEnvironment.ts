@@ -1,8 +1,9 @@
-import { GitCommandError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { ChildProcess, type ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { gitConfigEnv } from "../vcs/VcsProcess.ts";
 
 export const McpGitEnvironment = Context.Reference<NodeJS.ProcessEnv | null>(

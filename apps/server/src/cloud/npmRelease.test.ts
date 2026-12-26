@@ -1,11 +1,12 @@
 import { expect, it } from "@effect/vitest";
-import { ServerNpmReleaseError } from "@t3tools/contracts";
+import { ServerNpmReleaseError } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { formatForkReleaseUpstreamLine } from "@t3tools/shared/forkVersion";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
 

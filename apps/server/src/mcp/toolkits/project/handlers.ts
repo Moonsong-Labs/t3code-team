@@ -1,24 +1,25 @@
 import {
   CommandId,
-  type EnvironmentId,
   GitRefName,
-  linkOriginIsFenced,
   MessageId,
-  type ModelSelection,
   ThreadId,
-  OrchestratorMcpFailure,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
-  type TaskFolderError,
-  type Project as ProjectRecord,
+  type EnvironmentId,
   type RunId,
-  type ServerProvider,
-  T3_PROJECT_FILE_NAME,
-  isTeamProviderInstanceId,
-  isTeamProviderInstanceIdForTeam,
-  repositoryCanonicalKeysOf,
-} from "@t3tools/contracts";
-import type { Tool } from "effect/ai";
+} from "@t3tools/contracts/baseSchemas";
+import { repositoryCanonicalKeysOf } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project as ProjectRecord } from "@t3tools/contracts/project";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import { isTeamProviderInstanceId, isTeamProviderInstanceIdForTeam } from "@t3tools/contracts/team";
+import type { TaskFolderError } from "@t3tools/contracts/workspaceFolders";
+import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -73,7 +74,7 @@ import {
   unavailable,
 } from "../../threadAccess.ts";
 import { ThreadToolkit } from "../thread/tools.ts";
-import { ProjectToolkit } from "./tools.ts";
+import { type ProjectListRow, ProjectToolkit } from "./tools.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -239,10 +240,31 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
+/** Clients outside a thread keep the full row: the CLI and linked environments can run an older version. */
+const agentProjectRow = ({
+  id,
+  title,
+  workspaceRoot,
+  repositoryIdentity,
+  trackedFolders,
+  pinnedAt,
+  archivedAt,
+}: ProjectListRow): ProjectListRow => ({
+  id,
+  title,
+  workspaceRoot,
+  ...(repositoryIdentity == null
+    ? {}
+    : { repositoryIdentity: { canonicalKey: repositoryIdentity.canonicalKey } }),
+  ...(trackedFolders === undefined || trackedFolders.length === 0 ? {} : { trackedFolders }),
+  ...(pinnedAt == null ? {} : { pinnedAt }),
+  ...(archivedAt == null ? {} : { archivedAt }),
+});
+
 const NOTICE_WAIT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * For `notifyOnCompletion`: queues one message to the caller once the launch's first run and the
+ * For `notifyOnCompletion`: sends one message to the caller once the launch's first run and the
  * work it delegated end. Best effort and detached from the tool call: a restart, a lost link or
  * any error drops it. Stable ids make a launch retry's second notice a replay.
  */
@@ -308,7 +330,13 @@ const notifyWhenLaunchEnds = Effect.fn("mcp.notifyWhenLaunchEnds")(
       messageId: MessageId.make(`message:launch-notice:${key}`),
       text: `The thread you launched, ${launched.link ?? launched.threadId}, ended: ${status}. Read it with t3_thread_read threadId ${launched.threadId}${where}.`,
       notification: {
-        source: { kind: "system" },
+        source: { kind: "system", launchedThreadId: launched.threadId },
+        threads: [
+          {
+            threadId: launched.threadId,
+            ...(environmentId === undefined ? {} : { environmentId }),
+          },
+        ],
         outcome:
           status === "completed" || status === "failed"
             ? status
@@ -495,12 +523,22 @@ const launchesThread = McpToolAccess.startsThreads(
       } else {
         workspaceStrategy = input.workspaceStrategy;
       }
+      const projectSettings =
+        replaying || project === undefined
+          ? undefined
+          : yield* ServerSettings.ServerSettingsService.pipe(
+              Effect.flatMap((settings) => settings.getSettings),
+              Effect.mapError(unavailable),
+              Effect.map(
+                (settings) => resolveProjectSettings(settings, projectId, project).settings,
+              ),
+            );
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
         const { instanceId, model } = requestedSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        // The thread runs in this folder, whose own provider config can add models.
+        // The thread runs in this folder, whose own provider config can add models and options.
         const cwd =
           workspaceStrategy?.type === "existing_worktree"
             ? workspaceStrategy.worktreePath
@@ -530,6 +568,15 @@ const launchesThread = McpToolAccess.startsThreads(
           if (optionCatalogModel === undefined) {
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
           }
+          // A task delegated over a link takes this environment's saved options, as a local one does.
+          const savedOptions =
+            requestedSelection.options === undefined &&
+            linkOrigin !== undefined &&
+            input.delegatedFrom !== undefined &&
+            projectSettings !== undefined
+              ? OrchestrationMcp.savedModelOptions(projectSettings, provider, model)
+              : undefined;
+          if (savedOptions !== undefined) return { ...requestedSelection, options: savedOptions };
           const options = yield* OrchestrationMcp.validateModelOptions(
             provider,
             model,
@@ -545,7 +592,7 @@ const launchesThread = McpToolAccess.startsThreads(
           ? checked
           : checked.pipe(
               Effect.catchIf(
-                (error) => error.code === "model_unavailable",
+                (error) => error.code === "model_unavailable" || error.code === "invalid_request",
                 () =>
                   Project.ProjectService.pipe(
                     Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
@@ -557,16 +604,6 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             );
       }
-      const projectSettings =
-        replaying || project === undefined
-          ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
       // An outside caller that names no workspace follows the new-threads-in-a-worktree
       // default, as the composer does.
       const requestedStrategy =
@@ -821,6 +858,7 @@ const launchesThread = McpToolAccess.startsThreads(
             );
         }
       }
+      const launchedFrom = McpInvocationContext.callerThread(scope);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -856,6 +894,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
         ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(launchedFrom === undefined ? {} : { launchedFrom }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}
@@ -1275,55 +1314,64 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             }),
           })
           .pipe(
-            Effect.mapError((error) =>
-              error._tag === "OrchestratorMcpFailure"
-                ? error
-                : new OrchestratorMcpFailure({
-                    code:
-                      error._tag === "ThreadImportProjectMismatchError" ||
-                      error._tag === "ThreadImportOtherLinkError"
-                        ? "invalid_request"
-                        : "orchestration_error",
-                    message: error.message,
-                  }),
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({
+                  // Only workspace preparation runs after the locked lookup found no imported thread.
+                  code:
+                    error._tag === "OrchestratorMcpFailure"
+                      ? "thread_not_found"
+                      : "orchestration_error",
+                  message: error.message,
+                }),
             ),
           );
       }),
     // A moved thread carries the link that moved it, like a launch.
     "stamped",
   ),
-  t3_project_list: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const projects = yield* access;
-      const scopedProjectId = yield* TeamMcpAccess.getMinimalAutomationProjectId();
-      if (Option.isSome(scopedProjectId)) {
-        const cursor = input.cursor ?? 0;
-        if (cursor > 0) {
-          return { projects: [], nextCursor: null };
+  t3_project_list: McpToolAccess.afterForwarding(
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const projects = yield* access;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const scopedProjectId = yield* TeamMcpAccess.getMinimalAutomationProjectId();
+        if (Option.isSome(scopedProjectId)) {
+          const cursor = input.cursor ?? 0;
+          if (cursor > 0) {
+            return { projects: [], nextCursor: null };
+          }
+          const scoped = yield* projects
+            .getById(scopedProjectId.value)
+            .pipe(Effect.mapError(unavailable));
+          const format =
+            scope.thread === undefined ? yield* withSavedProjectSettings : agentProjectRow;
+          return {
+            projects: Option.isSome(scoped) ? [format(scoped.value)] : [],
+            nextCursor: null,
+          };
         }
-        const scoped = yield* projects
-          .getById(scopedProjectId.value)
+        // Identities are resolved: linked environments find this side's project by repository.
+        const page = yield* projects
+          .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
           .pipe(Effect.mapError(unavailable));
-        const format = yield* withSavedProjectSettings;
+        const readable = yield* TeamMcpAccess.filterReadableProjectIds(
+          page.projects.map((project) => project.id),
+        );
         return {
-          projects: Option.isSome(scoped) ? [format(scoped.value)] : [],
-          nextCursor: null,
+          ...page,
+          projects: page.projects
+            .filter((project) => readable.has(project.id))
+            .map(scope.thread === undefined ? yield* withSavedProjectSettings : agentProjectRow),
         };
-      }
-      // Identities are resolved: linked environments find this side's project by repository.
-      const page = yield* projects
-        .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
-        .pipe(Effect.mapError(unavailable));
-      const readable = yield* TeamMcpAccess.filterReadableProjectIds(
-        page.projects.map((project) => project.id),
-      );
-      return {
-        ...page,
-        projects: page.projects
-          .filter((project) => readable.has(project.id))
-          .map(yield* withSavedProjectSettings),
-      };
-    }),
+      }),
+    ),
+    (_input, _environmentId, listed) =>
+      Effect.map(McpInvocationContext.McpInvocationContext, (scope) =>
+        scope.thread === undefined
+          ? listed
+          : { ...listed, projects: listed.projects.map(agentProjectRow) },
+      ),
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

@@ -1,15 +1,142 @@
-import { sharedProject } from "./team/sharedText.ts";
-import {
-  AgentToolsListError,
-  DEFAULT_SERVER_SETTINGS,
-  GitCommandError,
-  IssueTrackerKind,
-  IssueUnavailableError,
-  OrchestrationDispatchCommandError,
-  repositoryCanonicalKeysOf,
-} from "@t3tools/contracts";
 import { assertPersonalTeamRemoteAccessAllowed } from "./team/hubOnly.ts";
 import { loadMemberSnoozeOverlay } from "./team/threadSnooze.ts";
+import * as Deferred from "effect/Deferred";
+import { sharedProject } from "./team/sharedText.ts";
+import {
+  AcpRegistryOperationError,
+  type AcpRegistryDisableProviderInput,
+  type AcpRegistryListProvidersInput,
+  type AcpRegistrySetProviderInput,
+} from "@t3tools/contracts/acpRegistry";
+import { AgentToolsListError } from "@t3tools/contracts/agentTools";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import {
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspaceContextResolutionError,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts/assets";
+import {
+  authScopeResponse,
+  AuthAccessStreamError,
+  AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+  EnvironmentAuthorizationError,
+  type AuthAccessStreamEvent,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts/auth";
+import {
+  CommandId,
+  AuthSessionId,
+  ClientConnectionMethod,
+  ClientDeviceType,
+  ClientOs,
+  ClientSurface,
+  ClientWebDeployment,
+  RpcClientId,
+  ThreadId,
+  MessageId,
+  ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  ChatAttachmentId,
+  PersistChatAttachmentsError,
+} from "@t3tools/contracts/chatAttachment";
+import {
+  OrchestrationGetFullThreadDiffError,
+  OrchestrationGetTurnDiffError,
+} from "@t3tools/contracts/checkpointDiff";
+import type { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import {
+  type ExecutionEnvironmentCapabilities,
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
+  SETTINGS_SECRET_REFERENCES_CAPABILITY,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  repositoryCanonicalKeysOf,
+} from "@t3tools/contracts/environment";
+import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import {
+  GitCommandError,
+  type GitActionProgressEvent,
+  type GitManagerServiceError,
+  type GitRunStackedActionInput,
+  type GitRunStackedActionResult,
+} from "@t3tools/contracts/git";
+import { IssueTrackerKind, IssueUnavailableError } from "@t3tools/contracts/issue";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import {
+  type OrchestrationV2Command,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadStreamItem,
+  OrchestrationV2SearchThreadError,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
+  OrchestrationV2GetShellSnapshotError,
+  OrchestrationV2GetThreadProjectionError,
+  OrchestrationV2ThreadLaunchError,
+} from "@t3tools/contracts/orchestrationV2";
+import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
+import {
+  type ProjectEntriesFailure,
+  type ProjectFileFailure,
+  type ProjectFileOperation,
+  type ProjectMutation,
+  ProjectListEntriesError,
+  ProjectReadFileError,
+  ProjectSearchContentsError,
+  ProjectSearchEntriesError,
+  ProjectWriteFileError,
+  ProjectMutationError,
+} from "@t3tools/contracts/project";
+import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import {
+  RelayClientInstallFailedError,
+  type RelayClientInstallProgressEvent,
+} from "@t3tools/contracts/relayClient";
+import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import { type SecretStorePastedInput, SecretRequestError } from "@t3tools/contracts/secretRequest";
+import {
+  type CompactServerConfig,
+  type ServerConfig as ClientServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
+  type ServerTelemetryStatus,
+  type ServerLifecycleStreamEvent,
+  type ServerProvider,
+  compactProviderModelCapabilities,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  serverProviderCheckStamps,
+  serverProviderDeltas,
+  usageLimitSourceCheckStamps,
+} from "@t3tools/contracts/server";
+import {
+  CLIENT_LABS_SETTING_KEYS,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  type ServerSettings as ContractServerSettings,
+  DEFAULT_SERVER_SETTINGS,
+  requiredScopesForServerSettingsPatch,
+} from "@t3tools/contracts/settings";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
+import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
+import { WorkflowRequestError } from "@t3tools/contracts/workflow";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -36,6 +163,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -48,121 +176,13 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
-import {
-  AcpRegistryOperationError,
-  CommandId,
-  type SecretStorePastedInput,
-  SecretRequestError,
-  authScopeResponse,
-  AuthAccessStreamError,
-  type AuthAccessStreamEvent,
-  AuthOrchestrationOperateScope,
-  AuthTerminalOperateScope,
-  AuthProvidersManageScope,
-  requiredScopesForServerSettingsPatch,
-  AuthSettingsWriteScope,
-  type AuthEnvironmentScope,
-  ProviderDriverKind,
-  ProjectId,
-  type ProviderInstanceId,
-  type RpcScopeAuthorization,
-  type ScheduledTaskListResult,
-  WorkflowRequestError,
-  AuthSessionId,
-  ClientConnectionMethod,
-  ClientDeviceType,
-  ClientOs,
-  ClientSurface,
-  ClientWebDeployment,
-  type DiscoveredLocalServerList,
-  type EditorId,
-  type ExecutionEnvironmentCapabilities,
-  type FileManagerRevealKind,
-  type OrchestrationV2Command,
-  type GitActionProgressEvent,
-  type GitManagerServiceError,
-  MessageId,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-  type AcpRegistryDisableProviderInput,
-  type AcpRegistryListProvidersInput,
-  type AcpRegistrySetProviderInput,
-  OrchestrationGetFullThreadDiffError,
-  OrchestrationSearchThreadsError,
-  OrchestrationV2SearchThreadError,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
-  OrchestrationGetTurnDiffError,
-  ORCHESTRATION_V2_WS_METHODS,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  CLIENT_CAPABILITIES_QUERY_PARAM,
-  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
-  SETTINGS_SECRET_REFERENCES_CAPABILITY,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-  OrchestrationV2DispatchCommandError,
-  OrchestrationV2GetShellSnapshotError,
-  OrchestrationV2GetThreadProjectionError,
-  OrchestrationV2ThreadLaunchError,
-  type OrchestrationProjectShell,
-  type OrchestrationV2GetArchivedShellSnapshotInput,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadStreamItem,
-  type ApplicationStoredEvent,
-  type ProjectEntriesFailure,
-  type ProjectFileFailure,
-  type ProjectFileOperation,
-  type ProjectMutation,
-  ProjectListEntriesError,
-  ProjectReadFileError,
-  ProjectSearchContentsError,
-  ProjectSearchEntriesError,
-  ProjectWriteFileError,
-  ProjectMutationError,
-  ProviderUploadFeedbackError,
-  ProviderSetupError,
-  RelayClientInstallFailedError,
-  type RelayClientInstallProgressEvent,
-  type CompactServerConfig,
-  type ResolvedKeybindingsConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  type ServerConfig as ClientServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerDirectEndpoint,
-  type ServerLifecycleStreamEvent,
-  type ServerProvider,
-  type ServerSettings as ContractServerSettings,
-  compactProviderModelCapabilities,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
-  serverProviderCheckStamps,
-  serverProviderDeltas,
-  type UsageLimitSourceSnapshot,
-  usageLimitSourceCheckStamps,
-  type FilesystemBrowseFailure,
-  FilesystemBrowseError,
-  AssetWorkspaceContextNotFoundError,
-  AssetWorkspaceContextResolutionError,
-  SOURCE_CONTROL_MEDIA_ASSET,
-  ChatAttachmentId,
-  PersistChatAttachmentsError,
-  RpcClientId,
-  EnvironmentAuthorizationError,
-  ThreadId,
-  type TerminalMetadataStreamEvent,
-  type PullRequestRef,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
-import {
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse,
-} from "effect/http";
-import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
@@ -248,7 +268,11 @@ import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodi
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import {
+  dispatchErrorCode,
+  userFacingDatabaseErrorMessage,
+  userFacingDispatchErrorMessage,
+} from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -329,6 +353,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as WrappedService from "./wrapped/WrappedService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -606,7 +631,12 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, ...telemetryStatus } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              observability: { ...current.observability, ...telemetryStatus },
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -858,9 +888,10 @@ const withCompactServerConfigStream = (options: {
   readonly keybindingsOverridesOnly: boolean;
   readonly modelCapabilityProfiles: boolean;
   readonly sparseSettings: boolean;
+  readonly initialSettings?: ContractServerSettings;
 }) =>
   Stream.mapAccum(
-    (): ContractServerSettings | undefined => undefined,
+    (): ContractServerSettings | undefined => options.initialSettings,
     (
       lastSentSettings,
       event: ServerConfigStreamEvent,
@@ -958,7 +989,7 @@ const withCompactServerConfigStream = (options: {
           ];
         }
         case "settingsUpdated": {
-          const nextSettings = event.payload.settings;
+          const { settings: nextSettings, ...telemetryStatus } = event.payload;
           if (!options.sparseSettings || lastSentSettings === undefined) {
             return [nextSettings, [event]];
           }
@@ -968,7 +999,10 @@ const withCompactServerConfigStream = (options: {
               {
                 version: 1,
                 type: "settingsPatched",
-                payload: diffServerSettingsWire(lastSentSettings, nextSettings),
+                payload: {
+                  ...diffServerSettingsWire(lastSentSettings, nextSettings),
+                  ...telemetryStatus,
+                },
               },
             ],
           ];
@@ -1249,6 +1283,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
 function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
+    | WorkspaceFileSystem.WorkspaceFileChangedError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -1279,6 +1314,8 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspaceFileChangedError":
+      return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -1308,6 +1345,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverSetTelemetryTier,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
@@ -1317,6 +1355,7 @@ export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_
 const SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS = [
   WS_METHODS.serverProbe,
   WS_METHODS.serverReportClientActivity,
+  WS_METHODS.serverReportClientError,
   WS_METHODS.subscribeServerLifecycle,
   WS_METHODS.serverGetResourceTelemetryHistory,
   WS_METHODS.serverRetryResourceTelemetry,
@@ -1457,6 +1496,7 @@ function toAuthAccessStreamEvent(
 }
 
 const isClientSurface = Schema.is(ClientSurface);
+const isClientLabsSettingKey = Schema.is(Schema.Literals(CLIENT_LABS_SETTING_KEYS));
 const isClientConnectionMethod = Schema.is(ClientConnectionMethod);
 const isClientDeviceType = Schema.is(ClientDeviceType);
 const isClientOs = Schema.is(ClientOs);
@@ -1501,6 +1541,10 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
   const webDeployment = url.value.searchParams.get("clientWebDeployment");
   const browser = url.value.searchParams.get("clientBrowser")?.trim() ?? "";
   const connectionMethod = url.value.searchParams.get("connectionMethod");
+  // Sent by a client at Full only. Names from the closed list, never a value.
+  const clientLabs = (url.value.searchParams.get("clientLabs") ?? "")
+    .split(",")
+    .filter(isClientLabsSettingKey);
   const rawOsMajorVersion = url.value.searchParams.get("clientOsMajorVersion") ?? "";
   const osMajorVersion = Number(rawOsMajorVersion);
   const deviceModel = url.value.searchParams.get("clientDeviceModel")?.trim() ?? "";
@@ -1529,6 +1573,7 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasOsMajorVersion ? { osMajorVersion, clientOsMajorVersion: osMajorVersion } : {}),
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
+    ...(clientLabs.length > 0 ? { clientLabs } : {}),
   };
 }
 
@@ -1586,6 +1631,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     input: {
       readonly threadId: ThreadId;
       readonly afterSequence?: number;
+      readonly eventLogId?: string;
       readonly requestCompletionMarker?: boolean;
       readonly acceptBoundedSnapshot?: boolean;
       readonly acceptDeferredWork?: boolean;
@@ -1636,18 +1682,19 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
     });
-    yield* threadManagement.ensureLegacyTranscript(input.threadId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new OrchestrationV2GetThreadProjectionError({
-            threadId: input.threadId,
-            message: `Failed to hydrate migrated thread ${input.threadId}`,
-            cause,
-          }),
-      ),
-    );
+    const threadError = (message: string) => (cause: unknown) =>
+      new OrchestrationV2GetThreadProjectionError({
+        threadId: input.threadId,
+        message: userFacingDatabaseErrorMessage(cause) ?? message,
+        cause,
+      });
+    yield* threadManagement
+      .ensureLegacyTranscript(input.threadId)
+      .pipe(Effect.mapError(threadError(`Failed to hydrate migrated thread ${input.threadId}`)));
 
-    const eventStreamFrom = (afterSequence: number) => {
+    const eventStreamFrom = (
+      afterSequence: number,
+    ): Stream.Stream<OrchestrationV2ThreadStreamItem, OrchestrationV2GetThreadProjectionError> => {
       const base = threadManagement
         .streamStoredEventsFrom({
           threadId: input.threadId,
@@ -1657,12 +1704,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           Stream.map(threadStreamEventItem),
           coalesceThreadLiveStream,
           Stream.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed while streaming orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
+            threadError(`Failed while streaming orchestration V2 thread ${input.threadId}`),
           ),
         );
       return teamSession
@@ -1720,15 +1762,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           Stream.runCollect,
           Effect.map((items) => Array.from(items)),
           Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed while replaying orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
+            threadError(`Failed while replaying orchestration V2 thread ${input.threadId}`),
           ),
         );
 
+    const { eventLogId } = applicationEvents;
     // The marker shares the initial chunk, so RPC sends it without waiting for an Ack.
     const initialThenLive = (
       items: ReadonlyArray<OrchestrationV2ThreadStreamItem>,
@@ -1736,7 +1774,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     ) =>
       rpcInitialItems(
         input.requestCompletionMarker === true
-          ? [...items, { kind: "synchronized" as const }]
+          ? [
+              ...items,
+              {
+                kind: "synchronized" as const,
+                ...(input.eventLogId === eventLogId ? {} : { eventLogId }),
+              },
+            ]
           : items,
       ).pipe(Stream.concat(eventStreamFrom(liveAfterSequence)), withLiveDedupe);
 
@@ -1758,14 +1802,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             })
           : threadManagement.getThreadSnapshot(input.threadId)
       ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
-              threadId: input.threadId,
-              message: `Failed to load orchestration V2 thread ${input.threadId}`,
-              cause,
-            }),
-        ),
+        Effect.mapError(threadError(`Failed to load orchestration V2 thread ${input.threadId}`)),
       );
       if (preloadAdapter)
         yield* preloadAdapter(snapshot.projection.thread.modelSelection.instanceId);
@@ -1803,24 +1840,24 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
 
     // Subscribe before reading persisted events to retain concurrent publishes; clients dedupe overlap by sequence.
     if (input.afterSequence !== undefined) {
-      const highWater = yield* applicationEvents.latestAgentSequence(input.threadId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
-              threadId: input.threadId,
-              message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
-              cause,
-            }),
-        ),
-      );
+      if (
+        !applicationEvents.holdsCursor({
+          sequence: input.afterSequence,
+          eventLogId: input.eventLogId,
+        })
+      ) {
+        return yield* snapshotThenLive();
+      }
+      const highWater = yield* applicationEvents
+        .latestAgentSequence(input.threadId)
+        .pipe(
+          Effect.mapError(
+            threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
+          ),
+        );
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetThreadProjectionError({
-              threadId: input.threadId,
-              message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
-              cause,
-            }),
+          threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
         ),
       );
       // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
@@ -1839,12 +1876,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         })
         .pipe(
           Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed to measure orchestration V2 thread ${input.threadId} replay`,
-                cause,
-              }),
+            threadError(`Failed to measure orchestration V2 thread ${input.threadId} replay`),
           ),
         );
       // Bound stored and projected payload bytes separately; neither bounds process memory.
@@ -1855,16 +1887,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         return yield* snapshotThenLive();
       }
       if (stats.hasCreateEvent) {
-        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
-          ),
-        );
+        const shell = yield* threadManagement
+          .getThreadShell(input.threadId)
+          .pipe(
+            Effect.mapError(
+              threadError(`Failed to locate recreated orchestration V2 thread ${input.threadId}`),
+            ),
+          );
         // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
         if (shell !== null) return yield* snapshotThenLive();
       }
@@ -1875,12 +1904,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         input.afterSequence <
           (yield* applicationEvents.prunedThroughSequence.pipe(
             Effect.mapError(
-              (cause) =>
-                new OrchestrationV2GetThreadProjectionError({
-                  threadId: input.threadId,
-                  message: `Failed to prepare orchestration V2 thread ${input.threadId} replay`,
-                  cause,
-                }),
+              threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
             ),
           ))
       ) {
@@ -1934,6 +1958,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   function* (
     input: {
       readonly afterSequence?: number;
+      readonly eventLogId?: string;
       readonly httpSnapshotFallback?: true;
       readonly knownProjectIdentities?: string;
       readonly requestCompletionMarker?: boolean;
@@ -2024,6 +2049,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
       const rawSnapshot = {
         ...forSubscriber.snapshot,
+        eventLogId: applicationEvents.eventLogId,
         projects: enriched.projects,
       } as OrchestrationV2ShellSnapshot;
       const snapshot = teamSession
@@ -2174,6 +2200,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         ? Stream.make({
             kind: "synchronized" as const,
             ...(throughSequence === undefined ? {} : { throughSequence }),
+            ...(input.eventLogId === applicationEvents.eventLogId
+              ? {}
+              : { eventLogId: applicationEvents.eventLogId }),
           })
         : Stream.empty;
     const initialSnapshotItems = (loaded: {
@@ -2247,6 +2276,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         applicationEvents,
         input.afterSequence,
         yield* applicationEvents.latestApplicationSequence,
+        input.eventLogId,
       );
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.shell_resume": resume.kind,
@@ -2419,6 +2449,11 @@ export const refreshGitStatus = (
     .refreshStatus(cwd)
     .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
+const captureBeforeCheckout = (operation: string, cwd: string) =>
+  Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+    Effect.map((services) => assertCheckoutIdle(operation, cwd).pipe(Effect.provide(services))),
+  );
+
 export const runGitStackedActionStream = (
   input: GitRunStackedActionInput,
   deps: {
@@ -2452,7 +2487,7 @@ export const runGitStackedActionStream = (
 export const layerServerConfigWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly settingsClient: ServerSettings.SettingsClient;
-  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  /** A direct connection can upload files above the usual limit. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
 }) =>
   ServerConfigWsRpcGroup.toLayer(
@@ -2476,6 +2511,16 @@ export const layerServerConfigWsRpc = (options: {
       const config = yield* ServerConfig.ServerConfig;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      // Relay tracing has additional OTel switches that the client cannot read.
+      const telemetryObservability = (telemetry: ServerTelemetryStatus) => ({
+        telemetry,
+        relayTracingAllowed: RelayTracing.allowedFor(
+          hostEnvironment,
+          serverSettings.managedPolicy,
+          telemetry.configuredTier,
+        ),
+      });
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -2685,10 +2730,7 @@ export const layerServerConfigWsRpc = (options: {
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
-            relayTracingAllowed: RelayTracing.allowedFor(
-              hostEnvironment,
-              serverSettings.managedPolicy,
-            ),
+            ...telemetryObservability(yield* analytics.status),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2712,7 +2754,7 @@ export const layerServerConfigWsRpc = (options: {
               : { pastedSecretFiles: true, teamPastedSecretPolicy: "turn" as const }
             : (yield* isBoundTeamRunner(runnerStore))
               ? { pastedSecretFiles: false, teamPastedSecretPolicy: "blocked" as const }
-              : { pastedSecretFiles: true }),
+              : { pastedSecretFiles: true, pastedSecretReferences: true }),
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },
@@ -2735,6 +2777,17 @@ export const layerServerConfigWsRpc = (options: {
           }),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.flatMap(serverSettings.getSettings, settingsForSession),
+        [WS_METHODS.serverSetTelemetryTier]: Effect.fnUntraced(function* (input) {
+          yield* teamService.assertCanAccessLocalEnvironment(currentSessionId);
+          if (yield* teamService.isTeamConfigured()) {
+            yield* teamService.assertActorIsAdmin(
+              { kind: "session", sessionId: currentSessionId },
+              "Only owner and admin members can change Team telemetry settings.",
+              "team:settings:write",
+            );
+          }
+          return yield* analytics.setTier(input);
+        }),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -2770,8 +2823,7 @@ export const layerServerConfigWsRpc = (options: {
               (patch.threadGroupsEnabled !== undefined ||
                 patch.backgroundCompactionEnabled !== undefined ||
                 patch.disabledAgentMcpServers !== undefined ||
-                patch.setAgentMcpServerOff !== undefined ||
-                patch.mcpGatewayEnabled !== undefined)
+                patch.setAgentMcpServerOff !== undefined)
             ) {
               yield* teamService.assertActorIsAdmin(
                 { kind: "session", sessionId: currentSessionId },
@@ -3097,12 +3149,43 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
-              const settingsUpdates = settingsChanges.pipe(
-                Stream.mapEffect(settingsForSession),
-                Stream.map((settings) => ({
+              // A telemetry status change rides on a settings push, so every client version
+              // reads it. The stream starts with the current status, compared with the snapshot
+              // above: a change between the two, such as a shell that answered, is not lost.
+              const snapshotObservability =
+                serverConfig.observability.telemetry &&
+                telemetryObservability(serverConfig.observability.telemetry);
+              // Seeded from the snapshot this subscription sent first, so it always has a value.
+              const lastSettings = yield* Ref.make(serverConfig.settings);
+              const telemetryUpdates = analytics.statusChanges.pipe(
+                Stream.map(telemetryObservability),
+                Stream.dropWhile((extra) => Equal.equals(extra, snapshotObservability)),
+                // A status change still reaches the client when the settings read fails: it goes
+                // out with the last settings this subscription saw.
+                Stream.mapEffect((extra) =>
+                  serverSettings.getSettings.pipe(
+                    Effect.flatMap(settingsForSession),
+                    Effect.tap((settings) => Ref.set(lastSettings, settings)),
+                    Effect.catch(() => Ref.get(lastSettings)),
+                    Effect.map((settings) => ({ settings, extra })),
+                  ),
+                ),
+              );
+              const settingsUpdates = Stream.merge(
+                settingsChanges.pipe(
+                  Stream.mapEffect(settingsForSession),
+                  Stream.tap((settings) => Ref.set(lastSettings, settings)),
+                  Stream.map((settings) => ({ settings, extra: {} })),
+                ),
+                telemetryUpdates,
+              ).pipe(
+                Stream.map(({ settings, extra }) => ({
                   version: 1 as const,
                   type: "settingsUpdated" as const,
-                  payload: { settings },
+                  payload: {
+                    settings,
+                    ...extra,
+                  },
                 })),
               );
 
@@ -3144,10 +3227,14 @@ export const layerServerConfigWsRpc = (options: {
                 managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );
+              const knownConfigMatched =
+                input.knownConfigDigest !== undefined &&
+                input.knownConfigDigest === serverConfigSnapshotDigest(initialConfig);
+              const initialEvent: ServerConfigStreamEvent = knownConfigMatched
+                ? serverConfigSnapshotUnchangedEvent(initialConfig)
+                : { version: 1 as const, type: "snapshot" as const, config: initialConfig };
               const events = Stream.concat(
-                rpcInitialItems([
-                  { version: 1 as const, type: "snapshot" as const, config: initialConfig },
-                ]),
+                rpcInitialItems([initialEvent]),
                 input.providerStatusDeltas === true || input.checkStampDeltas === true
                   ? updates.pipe(
                       withConfigDeltas(initialConfig.providers, {
@@ -3163,6 +3250,7 @@ export const layerServerConfigWsRpc = (options: {
                       keybindingsOverridesOnly,
                       modelCapabilityProfiles,
                       sparseSettings,
+                      ...(knownConfigMatched ? { initialSettings: initialConfig.settings } : {}),
                     }),
                   )
                 : events;
@@ -3175,6 +3263,7 @@ export const layerServerConfigWsRpc = (options: {
 export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const analytics = yield* AnalyticsService.AnalyticsService;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
@@ -3192,6 +3281,7 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
         ),
       );
       return ServerLifecycleAndTelemetryWsRpcGroup.of({
+        [WS_METHODS.serverReportClientError]: (input) => analytics.recordError(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
@@ -3927,11 +4017,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                 Effect.mapError((cause) => {
                   if (cause._tag === "EnvironmentAuthorizationError") return cause;
                   const detail = userFacingDispatchErrorMessage(cause);
+                  const code = dispatchErrorCode(detail);
                   return new OrchestrationV2DispatchCommandError({
                     commandId: normalizedCommand.commandId,
                     commandType: normalizedCommand.type,
                     message: detail ?? "Failed to dispatch orchestration V2 command",
                     ...(detail === undefined ? {} : { detail }),
+                    ...(code === undefined ? {} : { code }),
                     cause,
                   });
                 }),
@@ -4120,7 +4212,7 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   upstreamCompat = false,
   awaitSocketDisconnect?: Effect.Effect<void>,
-  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
 ) =>
   Layer.mergeAll(
@@ -4200,6 +4292,7 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         const usage = yield* UsageService.UsageService;
+        const wrapped = yield* WrappedService.WrappedService;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
@@ -5340,7 +5433,12 @@ const layerWsRpc = (
           ) {
             if (yield* teamService.isTeamConfigured()) {
               const member = yield* teamService.resolveMemberIdForSession(currentSessionId);
-              if (Option.isNone(member) || Option.isNone(teamPastes) || config.teamHubOnly === true)
+              if (
+                "reference" in input ||
+                Option.isNone(member) ||
+                Option.isNone(teamPastes) ||
+                config.teamHubOnly === true
+              )
                 return yield* new SecretRequestError({ reason: "store_failed" });
               yield* teamService.assertActorCanExecuteLocally({
                 kind: "session",
@@ -6070,6 +6168,7 @@ const layerWsRpc = (
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+          [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) =>
@@ -6875,10 +6974,16 @@ const layerWsRpc = (
             teamService.assertCanAccessLocalEnvironment(currentSessionId).pipe(
               Effect.andThen(
                 input.mode === "local"
-                  ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
-                  : Effect.void,
+                  ? captureBeforeCheckout(
+                      "GitWorkflowService.preparePullRequestThread",
+                      input.cwd,
+                    ).pipe(
+                      Effect.flatMap((beforeCheckout) =>
+                        gitWorkflow.preparePullRequestThread(input, { beforeCheckout }),
+                      ),
+                    )
+                  : gitWorkflow.preparePullRequestThread(input),
               ),
-              Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
               Effect.tap(() => refreshStatusForCwd(input.cwd)),
             ),
           [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
@@ -6886,7 +6991,10 @@ const layerWsRpc = (
             // A project that tracks repositories gets a task folder, as its new worktree threads do.
             teamService.assertCanAccessLocalEnvironment(currentSessionId).pipe(
               Effect.andThen(
-                taskFolders.createForProjectFolder(input, { projectCommands }).pipe(
+                (input.ahead
+                  ? Effect.succeed(null)
+                  : taskFolders.createForProjectFolder(input, { projectCommands })
+                ).pipe(
                   Effect.mapError(
                     (cause) =>
                       new GitCommandError({
@@ -6941,10 +7049,13 @@ const layerWsRpc = (
             teamService.assertCanAccessLocalEnvironment(currentSessionId).pipe(
               Effect.andThen(
                 input.switchRef
-                  ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
-                  : Effect.void,
+                  ? captureBeforeCheckout("GitWorkflowService.createRef", input.cwd).pipe(
+                      Effect.flatMap((beforeCheckout) =>
+                        gitWorkflow.createRef(input, { beforeCheckout }),
+                      ),
+                    )
+                  : gitWorkflow.createRef(input),
               ),
-              Effect.andThen(gitWorkflow.createRef(input)),
               Effect.tap(() =>
                 input.switchRef
                   ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
@@ -6953,8 +7064,13 @@ const layerWsRpc = (
             ),
           [WS_METHODS.vcsSwitchRef]: (input) =>
             teamService.assertCanAccessLocalEnvironment(currentSessionId).pipe(
-              Effect.andThen(assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd)),
-              Effect.andThen(gitWorkflow.switchRef(input)),
+              Effect.andThen(
+                captureBeforeCheckout("GitWorkflowService.switchRef", input.cwd).pipe(
+                  Effect.flatMap((beforeCheckout) =>
+                    gitWorkflow.switchRef(input, { beforeCheckout }),
+                  ),
+                ),
+              ),
               Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
             ),
           [WS_METHODS.vcsInit]: (input) =>
@@ -7208,7 +7324,7 @@ export const makeWsRoute = <E, R>(
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
       }
       const clientAnalyticsProps = readClientAnalyticsProps(request);
-      yield* analytics.recordOwners(readClientOwners(request), "client");
+      yield* analytics.watchOwners(readClientOwners(request), "client");
       const ackWindow = parseSocketAckWindow(
         url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
       );
@@ -7218,7 +7334,7 @@ export const makeWsRoute = <E, R>(
         RpcAuthorization.layer(
           session.scopes,
           (method, payload) => {
-            // Anonymous product signal: the feature and its enum variant,
+            // Usage event with the feature and its enum variant,
             // credited to the connecting client's surface only.
             const usage = featureUsage(method, payload);
             return usage === undefined

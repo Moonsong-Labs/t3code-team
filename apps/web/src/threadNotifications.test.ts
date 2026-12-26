@@ -2,14 +2,14 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   TeamId,
   TeamMemberId,
   TeamViewId,
-  ThreadId,
   type TeamMember,
   type TeamPseudo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const SOUND_SECONDS = 0.6;
@@ -403,7 +403,7 @@ describe("team notification gating helpers", () => {
   });
 
   it("formats queued-message notifications and builds stable short tags", async () => {
-    const { EnvironmentId } = await import("@t3tools/contracts");
+    const { EnvironmentId } = await import("@t3tools/contracts/baseSchemas");
     const { formatTeamQueuedMessageNotification, teamQueuedMessageNotificationTag } =
       await import("./threadNotifications");
 

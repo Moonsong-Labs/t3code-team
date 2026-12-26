@@ -1,5 +1,5 @@
 import { SettingsRow } from "../settings/settingsLayout";
-import type { UpstreamMigrationStatus } from "@t3tools/contracts";
+import type { UpstreamMigrationStatus } from "@t3tools/contracts/ipc";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 import { Button } from "../ui/button";

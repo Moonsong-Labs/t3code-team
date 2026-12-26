@@ -1,23 +1,22 @@
+import { EnvironmentId, IsoDateTime, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  IsoDateTime,
-  RunId,
   TeamId,
   TeamMemberId,
-  ThreadId,
   TeamGitHubRemoteLeaseIssueResponse,
   TeamGitHubRemoteLeaseRevokeRequest,
   TeamRunnerScheduledTurnPrepareRequest,
   TeamScheduledTaskMcpAccessLevel,
   TeamThreadSnoozeState,
   TeamViewId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Clock from "effect/Clock";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as PeerLinks from "../peer/PeerLinks.ts";
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { RunnerProviderBundle } from "./RunnerProviderCatalog.ts";

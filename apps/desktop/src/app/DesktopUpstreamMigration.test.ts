@@ -427,7 +427,7 @@ describe("completeUpstreamSetup IPC orchestration", () => {
         }),
       } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
       Layer.succeed(DesktopLifecycle, {
-        register: Effect.void,
+        register: () => Effect.void,
         relaunch: (reason: string) =>
           Effect.sync(() => {
             input.events.push(`relaunch:${reason}`);

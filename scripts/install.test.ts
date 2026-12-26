@@ -12,12 +12,16 @@ import { describe, expect, it } from "vite-plus/test";
 const launcherScript = (executable: string) =>
   `#!/bin/sh\nexec '${executable.replaceAll("'", "'\\''")}' "$@"\n`;
 
+const platform = HostProcess.Platform.defaultValue();
+const arch = HostProcess.Architecture.defaultValue();
+const supportsShellInstaller = platform === "linux" || (platform === "darwin" && arch === "arm64");
+
 const nightlies = Array.from({ length: 100 }, (_, index) => ({
   tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
 }));
 
 // regression: #22490
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer channel lookup", () => {
+describe.skipIf(!supportsShellInstaller)("installer channel lookup", () => {
   it.each([
     // regression: #32897
     ["stable", "1.2.3", 1],
@@ -44,11 +48,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
     try {
       // An existing completed install isolates release resolution from archive downloads.
       await NodeFSP.mkdir(target, { recursive: true });
-      await NodeFSP.writeFile(NodePath.join(target, "t3"), "", { mode: 0o755 });
       await NodeFSP.writeFile(
         NodePath.join(target, ".t3code-team-install-complete"),
         `${version}\n`,
       );
+      await NodeFSP.writeFile(NodePath.join(target, "t3"), "#!/bin/sh\n", { mode: 0o755 });
       await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
       const address = server.address();
       if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
@@ -100,12 +104,9 @@ async function installOver(input: {
 }) {
   const target = NodePath.join(input.home, "runtime", "team-versions", "1.2.3");
   await NodeFSP.mkdir(target, { recursive: true });
-  await NodeFSP.writeFile(
-    NodePath.join(target, input.script === "install.sh" ? "t3" : "t3.exe"),
-    "",
-    { mode: 0o755 },
-  );
   await NodeFSP.writeFile(NodePath.join(target, ".t3code-team-install-complete"), "1.2.3\n");
+  const binary = input.script === "install.sh" ? "t3" : "t3.exe";
+  await NodeFSP.writeFile(NodePath.join(target, binary), "", { mode: 0o755 });
   const installer = NodePath.resolve(import.meta.dirname, input.script);
   const [command, args] =
     input.script === "install.sh"
@@ -127,9 +128,11 @@ async function installOver(input: {
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 command", () => {
+describe.skipIf(!supportsShellInstaller)("install.sh t3 command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
-    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-"));
+    const root = await NodeFSP.realpath(
+      await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-link-")),
+    );
     try {
       const home = NodePath.join(root, "home");
       const binDir = NodePath.join(root, "bin");
@@ -192,7 +195,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         script: "install.sh",
         home,
         binDir,
-        env: { HOME: root, SHELL: undefined, PATH: "/usr/bin:/bin" },
+        env: { HOME: root, SHELL: platform === "darwin" ? "" : undefined, PATH: "/usr/bin:/bin" },
       });
       expect(noShell.code, noShell.output).toBe(0);
       expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
@@ -325,15 +328,22 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
   });
 });
 
-describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer checksum", () => {
+describe.skipIf(!supportsShellInstaller)("installer archive", () => {
   it.each([
     ...["home\\data", "home\ndata"].flatMap((homeName) =>
-      [true, false].map((validChecksum) => ({ homeName, validChecksum, team: true })),
+      [true, false].map((validChecksum) => ({
+        homeName,
+        validChecksum,
+        team: true,
+        cache: "empty",
+      })),
     ),
-    { homeName: "upstream", validChecksum: true, team: false },
+    { homeName: "home", validChecksum: true, team: true, cache: "missing binary" },
+    { homeName: "home", validChecksum: true, team: true, cache: "non-executable binary" },
+    { homeName: "upstream", validChecksum: true, team: false, cache: "empty" },
   ])(
-    "verifies home $homeName with valid checksum $validChecksum",
-    async ({ homeName, validChecksum, team }) => {
+    "installs with $cache in $homeName and valid checksum $validChecksum",
+    async ({ homeName, validChecksum, cache, team }) => {
       const availableTools = ["sha256sum", "shasum"].filter(
         (tool) =>
           NodeChildProcess.spawnSync("sh", ["-c", 'command -v "$1"', "sh", tool]).status === 0,
@@ -343,7 +353,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-checksum-"));
         const home = NodePath.join(root, homeName);
         const version = "1.2.3";
-        const stem = `t3-${version}-linux-${HostProcess.Architecture.defaultValue()}`;
+        const stem = `t3-${version}-${platform}-${arch}`;
         const archiveName = `${stem}.tar.gz`;
         const server = NodeHttp.createServer();
         try {
@@ -355,6 +365,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             "tar",
             "gzip",
             "cut",
+            "cat",
             "curl",
             "grep",
             "mkdir",
@@ -379,6 +390,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
             `#!/bin/sh\nif ${team} && [ "$*" = "__ssh-helper team-version" ]; then echo "t3code-team v1.2.3"; else echo "t3 v1.2.3"; fi\n`,
             { mode: 0o755 },
           );
+          if (cache !== "empty") {
+            const cached = NodePath.join(home, "runtime", "team-versions", version);
+            await NodeFSP.mkdir(cached, { recursive: true });
+            await NodeFSP.writeFile(
+              NodePath.join(cached, ".t3code-team-install-complete"),
+              `${version}\n`,
+            );
+            if (cache === "non-executable binary")
+              await NodeFSP.writeFile(NodePath.join(cached, "t3"), "#!/bin/sh\n", {
+                mode: 0o644,
+              });
+          }
           const archivePath = NodePath.join(root, archiveName);
           NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
           const archive = await NodeFSP.readFile(archivePath);

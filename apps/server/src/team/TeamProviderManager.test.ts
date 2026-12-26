@@ -1,12 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { IsoDateTime, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  IsoDateTime,
   TeamViewId,
-  NonNegativeInt,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TEAM_SERVER_SESSION_TOKEN_PENDING,
   TeamId,
   TeamMemberId,
@@ -18,7 +15,7 @@ import {
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
   type TeamProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -28,7 +25,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import { materializeTeamProfileAssets } from "./TeamProfileMaterializer.ts";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";

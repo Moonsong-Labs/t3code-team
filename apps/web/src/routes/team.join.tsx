@@ -1,5 +1,5 @@
 import { isElectron } from "~/env";
-import { parseTeamJoinLink } from "@t3tools/contracts";
+import { parseTeamJoinLink } from "@t3tools/contracts/team";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect } from "react";

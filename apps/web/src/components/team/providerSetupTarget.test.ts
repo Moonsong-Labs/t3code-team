@@ -2,12 +2,9 @@ import type {
   ResolvedProjectTeamAssignment,
   TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
-import {
-  EnvironmentId,
-  makeTeamProviderInstanceId,
-  ProviderInstanceId,
-  TeamId,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { makeTeamProviderInstanceId, TeamId } from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveProviderSetupNavigationTarget } from "./providerSetupTarget";

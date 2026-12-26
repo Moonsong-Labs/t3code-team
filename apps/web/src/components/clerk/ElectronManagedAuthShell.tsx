@@ -3,10 +3,12 @@ import { ClerkProvider } from "@clerk/electron/react";
 import { useAuth, useClerk } from "@clerk/react";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { createPortal } from "react-dom";
+import { clerkUIScriptUrl } from "@clerk/react/internal";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";
 import { resolveClerkSignInProps } from "./authRedirect";
 import { clerkAppearance } from "./clerkAppearance";
+import { preloadClerkScript } from "./preloadClerkScript";
 import { useClerkLoadFailed } from "./clerkLoadFailure";
 import type {
   DeferredClerkAuthSnapshot,
@@ -101,6 +103,7 @@ export default function ElectronManagedAuthShell({
   avatarHost = null,
   children,
 }: ElectronManagedAuthShellProps) {
+  preloadClerkScript(clerkUIScriptUrl({ publishableKey }));
   return (
     <ClerkProvider appearance={clerkAppearance} publishableKey={publishableKey} passkeys={passkeys}>
       <ManagedRelayAuthProvider>

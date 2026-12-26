@@ -1,9 +1,9 @@
-import type {
-  DesktopSshHostKeyPromptRequest,
-  DesktopSshPasswordPromptRequest,
-  DesktopSshHostKeyPromptResolutionInputSchema,
-} from "@t3tools/contracts";
-import { DesktopSshPasswordPromptResolutionInputSchema } from "@t3tools/contracts";
+import {
+  type DesktopSshHostKeyPromptRequest,
+  type DesktopSshPasswordPromptRequest,
+  type DesktopSshHostKeyPromptResolutionInputSchema,
+  DesktopSshPasswordPromptResolutionInputSchema,
+} from "@t3tools/contracts/ipc";
 import type { SshHostKeyRequest, SshPasswordRequest } from "@t3tools/ssh/auth";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -1,12 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses synchronous UUID generation for deterministic atomic DB migration writes.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  parseTeamProviderInstanceId,
-  TeamPseudo,
-  TeamRole,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { parseTeamProviderInstanceId, TeamPseudo, TeamRole } from "@t3tools/contracts/team";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as DateTime from "effect/DateTime";

@@ -1,30 +1,31 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous SHA-256 hashing for local sync token lookup.
 import * as NodeCrypto from "node:crypto";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProviderSessionId, AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   canMemberAccessTeamEnvironment,
   canMemberInterruptTeamTurn,
   canMemberReadTeamView,
   isTeamAdminRole,
-  ProviderSessionId,
   resolveTeamThreadPostBlockReason,
   TeamGitHubRemoteLeaseIssueRequest,
   TeamGitHubRemoteLeaseResolveRequest,
   TeamGitHubRemoteLeaseRevokeRequest,
   TeamGitHubScheduledLeaseIssueRequest,
   TeamRunnerScheduledTurnPrepareRequest,
-  AuthSessionId,
   type TeamMember,
   type TeamWorkspace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as TeamGitHubRepository from "./TeamGitHubRepository.ts";

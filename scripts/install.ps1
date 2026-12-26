@@ -182,7 +182,8 @@ $versionsDir = Join-Path $t3Home "runtime\team-versions"
 $targetDir = Join-Path $versionsDir $version
 $marker = Join-Path $targetDir ".t3code-team-install-complete"
 
-if ((Test-Path (Join-Path $targetDir "t3.exe")) -and (Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
+if ((Test-Path -LiteralPath (Join-Path $targetDir "t3.exe") -PathType Leaf) -and
+    (Test-Path -LiteralPath $marker -PathType Leaf) -and ((Get-Content -LiteralPath $marker -Raw).Trim() -eq $version)) {
   Step "Version $version is already downloaded."
 } else {
   New-Item -ItemType Directory -Force -Path $versionsDir | Out-Null
@@ -197,7 +198,7 @@ if ((Test-Path (Join-Path $targetDir "t3.exe")) -and (Test-Path $marker) -and ((
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "t3 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t3@$version'"
+        Fail "t3 $version has no release archive for win32-$arch; choose a Team release from https://github.com/$repo/releases"
       }
       throw
     }

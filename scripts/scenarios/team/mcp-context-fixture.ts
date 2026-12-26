@@ -1,4 +1,4 @@
-import { MCP_PEER_LINK_SOFTWARE_ID } from "@t3tools/contracts";
+import { MCP_PEER_LINK_SOFTWARE_ID } from "@t3tools/contracts/auth";
 import { expect } from "e2e";
 import type { TeamMemberHandle } from "./topology.ts";
 

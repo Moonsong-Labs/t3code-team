@@ -2,9 +2,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { IsoDateTime } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  IsoDateTime,
-  ProviderDriverKind,
   TeamMemberId,
   makeTeamMemberCodexInstanceId,
   type TeamAutomationCodexAuthStatus,
@@ -15,7 +15,7 @@ import {
   type TeamMemberCodexLoginStatusResult,
   type TeamPreprompt,
   type TeamSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { withVendorCliInstallPath } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";

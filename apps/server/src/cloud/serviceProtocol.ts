@@ -1,4 +1,4 @@
-import type { ServerSelfUpdateOutcome } from "@t3tools/contracts";
+import type { ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
 
 // Protocol 4 launchers coordinate selection writes and reconcile the unit. A remote update
 // replaces only the child, so an installed protocol-3 launcher stays until a local update or
@@ -133,6 +133,9 @@ export interface ServiceLauncherContext {
   readonly childVersion: string;
   readonly teamRuntimeIsolation?: true;
   readonly update?: ServiceUpdateRecord;
+  /** The launcher restarts its trial deadline on `migrating`. Absent means unknown: the first
+      nightlies that do so, from 0.1.18-nightly.20261219.6465 on, do not say it. */
+  readonly waitsForMigrations?: boolean;
 }
 
 export type ServiceLauncherChildMessage =
@@ -143,6 +146,11 @@ export type ServiceLauncherChildMessage =
     }
   | {
       readonly type: "prepared";
+      readonly updateId: string;
+    }
+  | {
+      /** The trial is still running migrations. Launchers that predate it ignore it. */
+      readonly type: "migrating";
       readonly updateId: string;
     };
 
@@ -358,6 +366,7 @@ export function decodeServiceLauncherContext(value: string): ServiceLauncherCont
     childVersion: parsed.childVersion,
     ...(parsed.teamRuntimeIsolation === true ? { teamRuntimeIsolation: true } : {}),
     ...(update === undefined ? {} : { update }),
+    ...(parsed.waitsForMigrations === true ? { waitsForMigrations: true } : {}),
   };
 }
 
@@ -372,7 +381,8 @@ export function decodeServiceLauncherChildMessage(
   ) {
     return { type: value.type, targetVersion: value.targetVersion, dbPath: value.dbPath };
   }
-  return value.type === "prepared" && typeof value.updateId === "string"
+  return (value.type === "prepared" || value.type === "migrating") &&
+    typeof value.updateId === "string"
     ? { type: value.type, updateId: value.updateId }
     : undefined;
 }

@@ -11,7 +11,10 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
@@ -148,6 +151,8 @@ const isTransientDownloadFailure = (
   if (error._tag === "TimeoutError") return true;
   // Body bytes are read raw, so a DecodeError is a body that failed after the host answered.
   if (error.reason._tag === "DecodeError") return true;
+  // DNS and connection failures carry no response, and often clear within seconds.
+  if (error.reason._tag === "TransportError") return true;
   const status = error.response?.status;
   return status !== undefined && (status >= 500 || status === 429 || status === 408);
 };
@@ -756,7 +761,17 @@ export const servicePathDirectories = Effect.fn("pinnedRuntime.servicePathDirect
         launcherOwnsVersionsDir(path, legacy, directory)
       )
         return versionDir;
-      const real = yield* canonical(directory);
+      // A pruned version (or its whole legacy tree) can be missing under a symlinked home.
+      const real = yield* fs.realPath(directory).pipe(
+        Effect.catch(() => {
+          const parent = path.dirname(directory);
+          const cache = path.basename(parent);
+          if (cache !== "versions" && cache !== "team-versions") return Effect.succeed(directory);
+          return canonical(path.dirname(parent)).pipe(
+            Effect.map((runtime) => path.join(runtime, cache, path.basename(directory))),
+          );
+        }),
+      );
       return launcherOwnsVersionsDir(path, realTeam, real) ||
         launcherOwnsVersionsDir(path, realLegacy, real)
         ? versionDir
@@ -842,8 +857,18 @@ export function isVersionExecutable(
   candidate: string,
 ): boolean {
   const relative = path.relative(versionsDir, path.resolve(candidate));
-  // On another Windows drive, relative() returns the absolute path, like `D:\t3.exe`.
-  return !path.isAbsolute(relative) && /^(?!\.\.)[^\\/]+[\\/]t3(?:\.exe)?$/i.test(relative);
+  // On another Windows drive, relative() returns the absolute path, like `D:\t3.exe`. Split on
+  // the host separator only: on POSIX a backslash is part of a filename.
+  const [version, executable, ...rest] = relative.split(path.sep);
+  return (
+    !path.isAbsolute(relative) &&
+    rest.length === 0 &&
+    !!version &&
+    !version.startsWith("..") &&
+    !version.includes("\\") &&
+    executable !== undefined &&
+    /^t3(?:\.exe)?$/i.test(executable)
+  );
 }
 
 /** The executable a `t3.cmd` shim written by the install script or `t3 update` runs. */

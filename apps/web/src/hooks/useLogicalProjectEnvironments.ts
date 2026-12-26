@@ -1,22 +1,19 @@
 import {
-  availableScratchWorkspaceRoot,
-  canCreateProjectInEnvironment,
-} from "@t3tools/client-runtime/operations/projects";
-import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
   extractProjectRepoIdentityKeys,
   isTeamHubOnlyServerConfig,
   listAccessibleTeamEnvironments,
   resolveProjectTeamAssignment,
 } from "@t3tools/client-runtime/team";
 import {
-  AuthSourceControlWriteScope,
-  canMemberAccessTeamEnvironment,
-  type EnvironmentId,
-  type ProjectId,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+  availableScratchWorkspaceRoot,
+  canCreateProjectInEnvironment,
+} from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { canMemberAccessTeamEnvironment } from "@t3tools/contracts/team";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {

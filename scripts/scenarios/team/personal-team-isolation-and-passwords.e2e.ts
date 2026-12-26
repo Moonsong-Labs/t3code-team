@@ -3,16 +3,13 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
-  CommandId,
-  EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  TeamSkillSlug,
-  ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { TeamSkillSlug } from "@t3tools/contracts/team";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
@@ -21,9 +18,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
 
 import { runPromise } from "../t3.ts";
 import { createMemberContextClient } from "./mcp-context-fixture.ts";
@@ -270,7 +271,7 @@ test("Personal Team isolates private projects, rejects team providers/skills/pro
   expect(signedIn.status()).toBe(200);
   const member = (await signedIn.json()) as {
     accessToken: string;
-    member: { id: import("@t3tools/contracts").TeamMemberId };
+    member: { id: import("@t3tools/contracts/team").TeamMemberId };
   };
 
   // Personal Team rejects team providers, skills, usage, and provider proxy.

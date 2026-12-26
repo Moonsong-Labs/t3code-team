@@ -3,8 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
 
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSessionId,
   classifyGitHubPatKind,
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_WEB_BASE_URL,
@@ -17,7 +17,7 @@ import {
   type TeamGitHubIdentity,
   type TeamGitHubOAuthMode,
   type TeamGitHubPatKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,7 +26,9 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerConfig from "../config.ts";
 import type * as ServerSecretStore from "../auth/ServerSecretStore.ts";

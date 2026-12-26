@@ -6,27 +6,29 @@ import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  canMemberAccessTeamEnvironment,
-  canMemberPostInTeamThread,
   EnvironmentId,
   IsoDateTime,
-  repositoryCanonicalKeysOf,
   RunId,
-  TeamGitHubRemoteLeaseIssueResponse as TeamGitHubRemoteLeaseIssueResponseSchema,
-  TeamId,
-  TeamMemberId,
   ThreadId,
   type AuthSessionId,
   type ScheduledTaskId,
   ProviderSessionId,
+} from "@t3tools/contracts/baseSchemas";
+import { repositoryCanonicalKeysOf } from "@t3tools/contracts/environment";
+import {
+  canMemberAccessTeamEnvironment,
+  canMemberPostInTeamThread,
+  TeamGitHubRemoteLeaseIssueResponse as TeamGitHubRemoteLeaseIssueResponseSchema,
+  TeamId,
+  TeamMemberId,
   type TeamGitHubAuthMethod,
   type TeamGitHubIdentity,
   type TeamGitHubRemoteLeaseIssueResponse,
   type TeamGitHubRemoteLeaseResolveResponse,
   type TeamGitHubTurnAuthorKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import {
   TEAM_GITHUB_BROKER_TOKEN_ENV,
   TEAM_GITHUB_SANITIZE_ENV,
@@ -44,7 +46,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { RUN_CJS_SUBCOMMAND } from "../cli/runCjs.ts";
@@ -1334,7 +1338,7 @@ interface ActiveTurnLease {
 
 interface IssuedRemoteTurnLease {
   readonly runnerScheduledTurn?: {
-    readonly request: import("@t3tools/contracts").TeamRunnerScheduledTurnPrepareRequest;
+    readonly request: import("@t3tools/contracts/team").TeamRunnerScheduledTurnPrepareRequest;
     readonly leaseVersion: string;
     readonly runnerHash: string;
     readonly isRunnerBindingActive: Effect.Effect<boolean>;

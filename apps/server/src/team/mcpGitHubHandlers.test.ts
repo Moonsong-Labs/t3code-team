@@ -2,15 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
-  EnvironmentId,
   EnvironmentAuthorizationError,
   AuthOrchestrationOperateScope,
-  ProviderInstanceId,
-  TeamId,
-  TeamMemberId,
-  TeamViewId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TeamId, TeamMemberId, TeamViewId } from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";

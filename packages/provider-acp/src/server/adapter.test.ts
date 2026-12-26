@@ -9,14 +9,9 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import {
-  EnvironmentId,
-  McpServerName,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { acpMcpContext, acpUnnamedTextEndsInsideCode, makeAcpAdapter } from "./adapter.ts";
 import { AcpProviderCapabilities } from "./capabilities.ts";
@@ -92,8 +87,25 @@ describe("makeAcpAdapter teamProtected workspaceEnvironment suppression", () => 
           const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-team-protected-" });
           const capturedEnvs: Array<NodeJS.ProcessEnv | undefined> = [];
           const instanceId = ProviderInstanceId.make("acp-test");
+          const threadId = ThreadId.make("thread-acp-team");
+          const relayEnvs: Array<NodeJS.ProcessEnv> = [];
+          const sessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* sessions.set({
+            environmentId: EnvironmentId.make("environment"),
+            threadId,
+            providerSessionId: "session-acp-team",
+            providerInstanceId: instanceId,
+            endpoint: "http://127.0.0.1:3773/mcp",
+            authorizationHeader: "Bearer session",
+            browserToolsAvailable: false,
+            relayCommands: (session, host) => {
+              relayEnvs.push(host.environment);
+              return Effect.succeed(session);
+            },
+          });
           const adapter = yield* makeAcpAdapter({
             instanceId,
+            environment: { GH_TOKEN: "ambient" },
             selfInvocation: { command: process.execPath, entrypoint: undefined },
             flavor: {
               driver: ProviderDriverKind.make("fx"),
@@ -113,7 +125,6 @@ describe("makeAcpAdapter teamProtected workspaceEnvironment suppression", () => 
             Effect.provide(
               Layer.mergeAll(
                 IdAllocator.layer,
-                McpProviderSessions.layer,
                 Layer.succeed(ProviderHost.ProviderHost, {
                   paths: { stateDir, cwd: stateDir, attachmentsDir: stateDir, logsDir: stateDir },
                   compatibility: () => Effect.undefined,
@@ -123,7 +134,7 @@ describe("makeAcpAdapter teamProtected workspaceEnvironment suppression", () => 
           );
 
           const baseInput = {
-            threadId: ThreadId.make("thread-acp-team"),
+            threadId,
             providerSessionId: ProviderSessionId.make("session-acp-team"),
             modelSelection: { instanceId, model: "default" },
           };
@@ -168,11 +179,18 @@ describe("makeAcpAdapter teamProtected workspaceEnvironment suppression", () => 
             }),
           );
 
-          expect(capturedEnvs).toHaveLength(3);
-          expect(capturedEnvs[0]?.GH_TOKEN).toBe("host-workspace-gh-token");
-          expect(capturedEnvs[1]?.GH_TOKEN).toBeUndefined();
-          expect(capturedEnvs[2]?.GH_TOKEN).toBeUndefined();
+          for (const environments of [capturedEnvs, relayEnvs]) {
+            expect(environments.map((env) => env?.GH_TOKEN)).toEqual([
+              "host-workspace-gh-token",
+              undefined,
+              undefined,
+            ]);
+          }
         }),
-      ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, McpProviderSessions.layer),
+        ),
+      ),
   );
 });

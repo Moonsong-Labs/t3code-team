@@ -1,4 +1,4 @@
-import type { TeamGitHubPatKind, TeamInferredGitHubRepository } from "@t3tools/contracts";
+import type { TeamGitHubPatKind, TeamInferredGitHubRepository } from "@t3tools/contracts/team";
 import { msg, T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,

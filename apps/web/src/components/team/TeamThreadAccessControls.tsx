@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, TeamViewId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TeamViewId } from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronDownIcon, LayersIcon, LockIcon, UnlockIcon } from "lucide-react";
 import { useState } from "react";

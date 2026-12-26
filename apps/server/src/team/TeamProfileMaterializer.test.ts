@@ -5,11 +5,9 @@ import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { IsoDateTime, NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  IsoDateTime,
-  NonNegativeInt,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TeamId,
   TeamMemberId,
   TeamPrepromptId,
@@ -18,7 +16,7 @@ import {
   makeTeamProviderInstanceId,
   type TeamPreprompt,
   type TeamSkill,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { describe, expect, it } from "@effect/vitest";

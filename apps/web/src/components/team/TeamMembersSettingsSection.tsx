@@ -6,16 +6,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   assignableTeamRoles,
   canManageTeamMembers,
   canModifyTeamMember,
-  type EnvironmentId,
   type TeamMember,
   type TeamMemberId,
   type TeamMemberStatus,
   type TeamRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { useState } from "react";
@@ -37,7 +37,7 @@ export function TeamMembersSettingsSection({
   members,
   team,
 }: {
-  readonly team?: import("@t3tools/contracts").TeamWorkspace;
+  readonly team?: import("@t3tools/contracts/team").TeamWorkspace;
   readonly environmentId: EnvironmentId;
   readonly currentMember: TeamMember | null;
   readonly members: ReadonlyArray<TeamMember>;

@@ -1,7 +1,8 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, TeamMemberId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { TeamMemberId } from "@t3tools/contracts/team";
 import {
   squashAtomCommandFailure,
   isAtomCommandInterrupted,

@@ -6,8 +6,9 @@ import {
   type TeamEnvironmentState,
   type TeamThreadNotificationDecision,
 } from "@t3tools/client-runtime/team";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import type { ClientSettings, TeamNotificationSoundPreset } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { TeamNotificationSoundPreset } from "@t3tools/contracts/team";
 import { msg, type Msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";

@@ -3,23 +3,31 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
   EnvironmentId,
   MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+} from "@t3tools/contracts/environment";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellSnapshot,
-  ProjectId,
-  ProviderInstanceId,
-  TEAM_CLIENT_CAPABILITY_HEADER,
-  TEAM_CLIENT_CAPABILITY_VALUE,
-  ThreadId,
-  WsRpcGroup,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import {
+  TEAM_CLIENT_CAPABILITY_HEADER,
+  TEAM_CLIENT_CAPABILITY_VALUE,
+} from "@t3tools/contracts/team";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import * as DateTime from "effect/DateTime";
@@ -31,7 +39,10 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { TEAM_APP_DIR } from "../../e2e.team.config.ts";
 import { runPromise } from "../t3.ts";

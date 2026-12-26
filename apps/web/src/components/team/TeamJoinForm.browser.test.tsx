@@ -1,5 +1,6 @@
-import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId, TeamId, TeamMemberId, TeamViewId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { TeamId, TeamMemberId, TeamViewId } from "@t3tools/contracts/team";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { TeamJoinForm } from "./TeamJoinForm";

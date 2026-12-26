@@ -2,22 +2,21 @@ import {
   EMPTY_TEAM_ENVIRONMENT_STATE,
   type TeamEnvironmentState,
 } from "@t3tools/client-runtime/team";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ALL_TEAM_ROLES,
-  EnvironmentId,
-  ProjectId,
   TeamEnvironmentRecordId,
   TeamId,
   TeamMemberId,
   TeamThreadNoteId,
   TeamViewId,
-  ThreadId,
   type TeamMember,
   type TeamPseudo,
   type TeamThreadNote,
   type TeamView,
-} from "@t3tools/contracts";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/team";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import { m } from "~/i18n/messages";

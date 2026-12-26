@@ -4,8 +4,8 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
-  type ProjectCloneSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

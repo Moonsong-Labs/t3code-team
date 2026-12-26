@@ -13,11 +13,8 @@ import {
   resolveTeamThreadEnvironmentAccessForClient,
   resolveTeamThreadView,
 } from "@t3tools/client-runtime/team";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import {

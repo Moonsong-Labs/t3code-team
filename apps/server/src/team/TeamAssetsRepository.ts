@@ -2,15 +2,16 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  type AuthSessionId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   TeamId,
   TeamMemberId,
   TeamPrepromptId,
   TeamProviderId,
   TeamSkillId,
   TeamSkillSlug,
-  type AuthSessionId,
   type TeamAssetProviderDriver,
   type TeamLocalProjectMapping,
   type TeamPreprompt,
@@ -21,7 +22,7 @@ import {
   type TeamPseudo,
   type TeamSkill,
   type TeamSkillReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

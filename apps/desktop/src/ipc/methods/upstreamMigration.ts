@@ -4,7 +4,7 @@ import {
   CompleteUpstreamSetupInputSchema,
   CompleteUpstreamSetupResultSchema,
   UpstreamMigrationStatusSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { trimmedString } from "../../app/DesktopConfig.ts";
 import * as IpcChannels from "../channels.ts";
 import * as Effect from "effect/Effect";

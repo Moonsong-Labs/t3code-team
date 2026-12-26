@@ -1,5 +1,5 @@
 import { canCurrentMemberExecuteOnTeamHost } from "@t3tools/client-runtime/team";
-import { resolveTeamCodexSeatMode } from "@t3tools/contracts";
+import { resolveTeamCodexSeatMode } from "@t3tools/contracts/team";
 import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";

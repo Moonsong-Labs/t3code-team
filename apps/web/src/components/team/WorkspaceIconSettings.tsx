@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isTeamAdminRole,
   sanitizeWorkspaceImage,
   WORKSPACE_IMAGE_MAX_BYTES,
-  type EnvironmentId,
   type TeamMember,
   type TeamWorkspace,
   type WorkspaceIcon,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { useGT } from "gt-react";
 import { lazy, Suspense, useRef, useState } from "react";
 import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";

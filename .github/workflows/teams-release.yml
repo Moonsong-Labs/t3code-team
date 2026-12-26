@@ -57,13 +57,23 @@ jobs:
     timeout-minutes: 5
     outputs:
       ref: ${{ steps.resolve.outputs.ref }}
-      nightly_version: ${{ steps.resolve.outputs.nightly_version }}
+      release_channel: ${{ steps.resolve.outputs.release_channel }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      previous_tag: ${{ steps.resolve.outputs.previous_tag }}
+      cli_dist_tag: ${{ steps.resolve.outputs.cli_dist_tag }}
+      is_prerelease: ${{ steps.resolve.outputs.is_prerelease }}
+      make_latest: ${{ steps.resolve.outputs.make_latest }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
       has_changes: ${{ steps.resolve.outputs.has_changes }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            /.github/scripts/
+            /apps/desktop/package.json
+          sparse-checkout-cone-mode: false
 
       - id: resolve
         name: Resolve release commit
@@ -77,10 +87,12 @@ jobs:
             const {
               assertCommitOnDefaultBranch,
               assertReleaseSource,
+              assertNightlyOrder,
               shouldReleaseNightly,
               resolveLatestNightlyCommit,
             } = require('./.github/scripts/check-nightly-release.cjs');
 
+            const { prereleaseVersion, previousReleaseTag, stableVersion } = require('./.github/scripts/release-version.cjs');
             const dispatchChannel = process.env.DISPATCH_CHANNEL || 'preview';
             const dispatchVersion = (process.env.DISPATCH_VERSION || '').trim();
             const releaseChannel = context.eventName === 'schedule'
@@ -92,21 +104,45 @@ jobs:
             await assertReleaseSource({ github, context, releaseChannel });
 
             if (context.eventName === 'schedule') {
-              core.setOutput('has_changes', await shouldReleaseNightly({ github, context, core }));
-              core.setOutput('ref', context.sha);
-            } else if (context.eventName === 'workflow_dispatch' && dispatchChannel === 'stable') {
-              if (dispatchVersion) {
-                core.notice(`Stable release builds ${context.sha} with explicit version ${dispatchVersion}.`);
-                core.setOutput('ref', context.sha);
-              } else {
-                const { tag, sha, version } = await resolveLatestNightlyCommit({ github, context, core });
-                await assertCommitOnDefaultBranch({ github, context, sha });
-                core.notice(`Stable release builds ${sha}, the commit shipped by ${tag}.`);
-                core.setOutput('ref', sha);
-                core.setOutput('nightly_version', version);
+              const due = await shouldReleaseNightly({ github, context, core });
+              core.setOutput('has_changes', due);
+              if (!due) return;
+            }
+
+            let ref = context.sha;
+            let release;
+            if (releaseChannel === 'stable') {
+              let version = context.ref.replace('refs/tags/', '');
+              if (context.eventName === 'workflow_dispatch') {
+                if (dispatchVersion) {
+                  version = dispatchVersion;
+                } else {
+                  const nightly = await resolveLatestNightlyCommit({ github, context, core });
+                  await assertCommitOnDefaultBranch({ github, context, sha: nightly.sha });
+                  core.notice(`Stable release builds ${nightly.sha}, the commit shipped by ${nightly.tag}.`);
+                  ref = nightly.sha;
+                  version = nightly.version;
+                }
               }
+              release = stableVersion(version);
             } else {
-              core.setOutput('ref', context.sha);
+              release = prereleaseVersion({
+                channel: releaseChannel,
+                desktopVersion: require('./apps/desktop/package.json').version,
+                date: new Date(),
+                runNumber: context.runNumber,
+                sha: ref,
+              });
+              if (releaseChannel === 'nightly') await assertNightlyOrder({ github, context, tag: release.tag });
+            }
+
+            const { stdout } = await exec.getExecOutput(
+              'git', ['ls-remote', '--tags', '--refs', 'origin', 'v*', 'nightly-v*'], { silent: true },
+            );
+            const tags = stdout.split('\n').filter(Boolean).map((line) => line.split('refs/tags/')[1]);
+            const previous_tag = previousReleaseTag({ channel: releaseChannel, tag: release.tag, tags });
+            for (const [key, value] of Object.entries({ ...release, ref, previous_tag, short_sha: ref.slice(0, 12) })) {
+              core.setOutput(key, value);
             }
 
   preflight:
@@ -118,18 +154,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      release_channel: ${{ steps.release_meta.outputs.release_channel }}
-      version: ${{ steps.release_meta.outputs.version }}
-      tag: ${{ steps.release_meta.outputs.tag }}
+      release_channel: ${{ needs.resolve_commit.outputs.release_channel }}
+      version: ${{ needs.resolve_commit.outputs.version }}
+      tag: ${{ needs.resolve_commit.outputs.tag }}
       release_name: ${{ steps.release_meta.outputs.name }}
       upstream_version: ${{ steps.release_meta.outputs.upstream_version }}
       upstream_commit: ${{ steps.release_meta.outputs.upstream_commit }}
       upstream_line: ${{ steps.release_meta.outputs.upstream_line }}
-      short_sha: ${{ steps.release_meta.outputs.short_sha }}
-      previous_tag: ${{ steps.previous_tag.outputs.previous_tag }}
-      cli_dist_tag: ${{ steps.release_meta.outputs.cli_dist_tag }}
-      is_prerelease: ${{ steps.release_meta.outputs.is_prerelease }}
-      make_latest: ${{ steps.release_meta.outputs.make_latest }}
+      short_sha: ${{ needs.resolve_commit.outputs.short_sha }}
+      previous_tag: ${{ needs.resolve_commit.outputs.previous_tag }}
+      cli_dist_tag: ${{ needs.resolve_commit.outputs.cli_dist_tag }}
+      is_prerelease: ${{ needs.resolve_commit.outputs.is_prerelease }}
+      make_latest: ${{ needs.resolve_commit.outputs.make_latest }}
       ref: ${{ needs.resolve_commit.outputs.ref }}
       clerk_publishable_key: ${{ steps.public_config.outputs.clerk_publishable_key }}
       clerk_jwt_template: ${{ steps.public_config.outputs.clerk_jwt_template }}
@@ -152,112 +188,14 @@ jobs:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
 
       - id: release_meta
-        name: Resolve release version
-        shell: bash
+        name: Resolve Team release title and upstream base
         env:
-          DISPATCH_CHANNEL: ${{ github.event.inputs.channel }}
-          DISPATCH_VERSION: ${{ github.event.inputs.version }}
-          NIGHTLY_VERSION: ${{ needs.resolve_commit.outputs.nightly_version }}
-          NIGHTLY_DATE: ${{ github.run_started_at }}
-          NIGHTLY_SHA: ${{ needs.resolve_commit.outputs.ref }}
-          NIGHTLY_RUN_NUMBER: ${{ github.run_number }}
+          CHANNEL: ${{ needs.resolve_commit.outputs.release_channel }}
+          VERSION: ${{ needs.resolve_commit.outputs.version }}
+          SHORT_SHA: ${{ needs.resolve_commit.outputs.short_sha }}
         run: |
-          set -euo pipefail
-
-          resolve_prerelease_metadata() {
-            local channel="$1"
-            local resolved_out="$2"
-            local version=""
-            local short_sha=""
-            while IFS='=' read -r k v; do
-              case "$k" in
-                base_version|version|tag|short_sha)
-                  echo "$k=$v" >> "$GITHUB_OUTPUT"
-                  ;;
-              esac
-              if [[ "$k" == "version" ]]; then version="$v"; fi
-              if [[ "$k" == "short_sha" ]]; then short_sha="$v"; fi
-            done <<< "$resolved_out"
-
-            if [[ -z "$version" || -z "$short_sha" ]]; then
-              echo "resolve-nightly-release.ts did not emit version and short_sha for $channel." >&2
-              exit 1
-            fi
-
-            node scripts/resolve-team-release-metadata.ts \
-              --channel "$channel" \
-              --version "$version" \
-              --short-sha "$short_sha" \
-              --github-output
-          }
-
-          if [[ "${GITHUB_EVENT_NAME}" == "schedule" || ( "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "nightly" ) ]]; then
-            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
-
-            nightly_out="$(node scripts/resolve-nightly-release.ts \
-              --date "$nightly_date" \
-              --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA")"
-            resolve_prerelease_metadata nightly "$nightly_out"
-
-            echo "release_channel=nightly" >> "$GITHUB_OUTPUT"
-            echo "cli_dist_tag=nightly" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${DISPATCH_CHANNEL:-preview}" == "preview" ]]; then
-            nightly_date="$(date -u -d "$NIGHTLY_DATE" +%Y%m%d)"
-
-            preview_out="$(node scripts/resolve-nightly-release.ts \
-              --channel preview \
-              --date "$nightly_date" \
-              --run-number "$NIGHTLY_RUN_NUMBER" \
-              --sha "$NIGHTLY_SHA")"
-            resolve_prerelease_metadata preview "$preview_out"
-
-            echo "release_channel=preview" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          else
-            if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-              raw="${DISPATCH_VERSION:-$NIGHTLY_VERSION}"
-              if [[ -z "$raw" ]]; then
-                echo "workflow_dispatch stable releases need a version input or a published nightly." >&2
-                exit 1
-              fi
-            else
-              raw="${GITHUB_REF_NAME}"
-            fi
-
-            version="${raw#v}"
-            if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
-              echo "Invalid release version: $raw" >&2
-              exit 1
-            fi
-
-            echo "release_channel=stable" >> "$GITHUB_OUTPUT"
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-            echo "tag=v$version" >> "$GITHUB_OUTPUT"
-            node scripts/resolve-team-release-metadata.ts \
-              --channel stable \
-              --version "$version" \
-              --github-output
-            echo "cli_dist_tag=latest" >> "$GITHUB_OUTPUT"
-            if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
-              echo "make_latest=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
-              echo "make_latest=false" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
-      - id: previous_tag
-        name: Resolve previous release tag
-        run: |
-          node scripts/resolve-previous-release-tag.ts \
-            --channel "${{ steps.release_meta.outputs.release_channel }}" \
-            --current-tag "${{ steps.release_meta.outputs.tag }}" \
-            --github-output
+          node scripts/resolve-team-release-metadata.ts \
+            --channel "$CHANNEL" --version "$VERSION" --short-sha "$SHORT_SHA" --github-output
 
       # Uses repository variables if you self-host a T3 Connect relay, otherwise falls back
       # to the public identifiers in `.env.example` so no Cloudflare/Clerk secrets are required.
@@ -526,7 +464,6 @@ jobs:
       resource_key: darwin-arm64
       cli_archive: true
       launch_check: true
-      save_pnpm_store: ${{ inputs.targets == 'mac-and-linux' }}
 
   desktop_mac_x64:
     name: Desktop macOS x64
@@ -954,7 +891,7 @@ jobs:
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
+          permission-contents: write
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -983,32 +920,18 @@ jobs:
             echo "email=41898282+github-actions[bot]@users.noreply.github.com" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Setup dependencies
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter=@t3tools/scripts... --filter=@t3tools/oxlint-plugin-t3code...
-
-      - id: update_versions
-        name: Update version strings
+      # No dependency install on the runner holding the push token.
+      - name: Update version strings
         env:
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
-        run: node scripts/update-release-package-versions.ts "$RELEASE_VERSION" --github-output
-
-      - name: Format package.json files
-        if: steps.update_versions.outputs.changed == 'true'
-        run: vp fmt apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json
-
-      - name: Refresh lockfile
-        if: steps.update_versions.outputs.changed == 'true'
-        run: vp install --lockfile-only --ignore-scripts
+        run: node .github/scripts/set-release-version.cjs "$RELEASE_VERSION"
 
       - name: Commit and push version bump
-        if: steps.update_versions.outputs.changed == 'true'
         shell: bash
         env:
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
         run: |
-          if git diff --quiet -- apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json pnpm-lock.yaml; then
+          if git diff --quiet -- apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json; then
             echo "No version changes to commit."
             exit 0
           fi
@@ -1016,7 +939,7 @@ jobs:
           git config user.name "${{ steps.git_identity.outputs.name }}"
           git config user.email "${{ steps.git_identity.outputs.email }}"
 
-          git add apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json pnpm-lock.yaml
+          git add apps/server/package.json apps/desktop/package.json apps/web/package.json packages/contracts/package.json
           git commit --no-verify -m "chore(release): prepare $RELEASE_TAG"
 
           for attempt in 1 2 3 4 5; do

@@ -4,18 +4,18 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ALL_TEAM_ROLES,
   canManageTeamViews,
   isTeamAdminRole,
-  type EnvironmentId,
   type TeamAccessRule,
   type TeamMember,
   type TeamMemberId,
   type TeamRole,
   type TeamView,
   type TeamViewId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT } from "gt-react";
 import { LayersIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState, type FormEvent } from "react";

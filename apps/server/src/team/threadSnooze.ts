@@ -1,11 +1,9 @@
+import type { AuthSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  AuthSessionId,
   OrchestrationV2Command,
   OrchestrationV2ThreadShell,
-  TeamThreadPinState,
-  TeamThreadSnoozeState,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { TeamThreadPinState, TeamThreadSnoozeState } from "@t3tools/contracts/team";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

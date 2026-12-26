@@ -4,8 +4,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   TeamAntigravityAuthMethod,
   TeamAntigravityLoginStatusResult,
   TeamAntigravitySeatMode,
@@ -14,7 +14,7 @@ import type {
   TeamMemberAntigravityAuthStatus,
   TeamMemberId,
   TeamSharedAntigravityAuthStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,

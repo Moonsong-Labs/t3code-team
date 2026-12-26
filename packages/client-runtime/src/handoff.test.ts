@@ -1,14 +1,13 @@
-import {
-  ProviderInstanceId,
-  RunId,
-  type OrchestrationV2ThreadProjection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 import {
   handoffChangesModel,
   handoffEndpointFallbackDriverKind,
   resolveModelSwitchChange,
+  resolveHandoffEndpointLabel,
   resolvePendingHandoff,
   resolveVisibleHandoffEndpoints,
   type HandoffTimelineRun,
@@ -262,6 +261,14 @@ describe("visible context handoff", () => {
     expect(handoffEndpointFallbackDriverKind(teamAntigravitySeat)).toBe("antigravity");
     expect(handoffEndpointFallbackDriverKind(teamMemberCodex)).toBe("codex");
     expect(handoffEndpointFallbackDriverKind(teamCustom)).toBe("company-api");
+    expect(resolveHandoffEndpointLabel({ instanceId: teamMemberCodex }, undefined)).toEqual({
+      driver: "codex",
+      displayName: "Codex",
+      label: "Codex",
+    });
+    expect(resolveHandoffEndpointLabel({ instanceId: teamCustom }, undefined).label).toBe(
+      "Company Api",
+    );
     expect(handoffEndpointFallbackDriverKind("bad:legacy:id" as ProviderInstanceId)).toBe(
       "unknown",
     );

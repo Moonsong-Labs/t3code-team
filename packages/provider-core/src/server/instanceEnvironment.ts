@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -22,6 +22,8 @@ export const TEAM_GITHUB_BROKER_TOKEN_ENV = "T3_TEAM_GH_BROKER_TOKEN";
 const TEAM_GITHUB_STRIPPED_ENV_KEYS = [
   "GH_TOKEN",
   "GITHUB_TOKEN",
+  "COPILOT_GITHUB_TOKEN",
+  "COPILOT_SDK_AUTH_TOKEN",
   "GH_ENTERPRISE_TOKEN",
   "GITHUB_ENTERPRISE_TOKEN",
   "GITHUB_PAT",
@@ -30,8 +32,6 @@ const TEAM_GITHUB_STRIPPED_ENV_KEYS = [
   "GIT_CONFIG_SYSTEM",
   "GIT_CONFIG_PARAMETERS",
   "NETRC",
-] as const;
-const TEAM_GITHUB_AUTHOR_ENV_KEYS = [
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",
   "GIT_COMMITTER_NAME",
@@ -73,13 +73,11 @@ export function stripTeamGitHubAmbientEnv(
     stripEnvKey(env, key, caseInsensitive);
   }
   for (const existing of Object.keys(env)) {
-    if (TEAM_GITHUB_GIT_CONFIG_ENV_RE.test(existing)) {
+    if (
+      TEAM_GITHUB_GIT_CONFIG_ENV_RE.test(existing) ||
+      existing.toUpperCase().startsWith("T3_TEAM_GH_")
+    ) {
       delete env[existing];
-    }
-  }
-  if (!override || typeof override.GIT_AUTHOR_NAME !== "string") {
-    for (const key of TEAM_GITHUB_AUTHOR_ENV_KEYS) {
-      stripEnvKey(env, key, caseInsensitive);
     }
   }
 }
@@ -141,6 +139,7 @@ export const withVendorCliInstallPath = Effect.fnUntraced(function* (
   if (missing.length === 0) return env;
   return { ...env, [key]: [current, ...missing].join(delimiter) };
 });
+
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,

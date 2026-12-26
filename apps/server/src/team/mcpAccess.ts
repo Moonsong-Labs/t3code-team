@@ -1,24 +1,23 @@
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import {
+  AuthSessionId,
+  type EnvironmentId,
+  type ProjectId,
+  type ScheduledTaskId,
+  IsoDateTime,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import {
   canMemberReadTeamView,
   isTeamAntigravitySeatInstanceId,
   isTeamMemberCodexInstanceId,
   resolveTeamCodexSeatMode,
-} from "@t3tools/contracts";
-import {
-  AuthSessionId,
-  OrchestratorMcpFailure,
-  type EnvironmentAuthorizationError,
-  type EnvironmentId,
-  type OrchestrationV2Command,
-  type ProjectId,
-  type ScheduledTask,
-  type ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
   type TeamMemberId,
-  IsoDateTime,
   type TeamViewId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -368,7 +367,7 @@ export const resolveTeamMcpPrincipal = Effect.fn("TeamMcpAccess.resolveTeamMcpPr
 );
 
 const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCallerUseMemberCodex")(
-  function* (teamId: import("@t3tools/contracts").TeamId) {
+  function* (teamId: import("@t3tools/contracts/team").TeamId) {
     const codexOpt = yield* Effect.serviceOption(TeamMemberCodexService.TeamMemberCodexService);
     if (Option.isNone(codexOpt)) return false;
     const teamServiceOpt = yield* Effect.serviceOption(TeamService.TeamService);
@@ -441,7 +440,7 @@ const canTeamMcpCallerUseMemberCodex = Effect.fn("TeamMcpAccess.canTeamMcpCaller
 
 const canTeamMcpCallerUseAntigravitySeat = Effect.fn(
   "TeamMcpAccess.canTeamMcpCallerUseAntigravitySeat",
-)(function* (teamId: import("@t3tools/contracts").TeamId) {
+)(function* (teamId: import("@t3tools/contracts/team").TeamId) {
   const seatOpt = yield* Effect.serviceOption(
     TeamAntigravitySeatService.TeamAntigravitySeatService,
   );
@@ -515,8 +514,12 @@ const canTeamMcpCallerUseAntigravitySeat = Effect.fn(
 
 export const filterTeamProvidersForMcpCaller = Effect.fn(
   "TeamMcpAccess.filterTeamProvidersForMcpCaller",
-)(function* <T extends { readonly instanceId: import("@t3tools/contracts").ProviderInstanceId }>(
-  teamId: import("@t3tools/contracts").TeamId,
+)(function* <
+  T extends {
+    readonly instanceId: import("@t3tools/contracts/providerInstance").ProviderInstanceId;
+  },
+>(
+  teamId: import("@t3tools/contracts/team").TeamId,
   providers: ReadonlyArray<T>,
 ): Effect.fn.Return<ReadonlyArray<T>> {
   let result = providers;

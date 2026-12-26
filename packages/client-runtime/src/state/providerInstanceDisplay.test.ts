@@ -1,11 +1,10 @@
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   makeTeamAntigravitySeatInstanceId,
   makeTeamMemberCodexInstanceId,
   makeTeamProviderInstanceId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   TeamId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";

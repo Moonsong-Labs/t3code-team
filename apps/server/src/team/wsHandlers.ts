@@ -1,26 +1,25 @@
 import { isSnoozeOnlyRecoveryUpdate } from "./threadSnooze.ts";
-import { TeamOperationError } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { AuthEnvironmentScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import {
   NonNegativeInt,
-  TEAM_WS_METHODS,
   ThreadId,
-  type AssetResource,
-  type AuthEnvironmentScope,
   type AuthSessionId,
-  type DeviceServiceState,
-  type EnvironmentAuthorizationError,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2SearchThreadsResult,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationV2ThreadStreamItem,
-  type PreviewEvent,
   type ProjectId,
-  type TeamViewId,
-  type TerminalMetadataStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2SearchThreadsResult,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
+  OrchestrationV2ThreadLinkMetadata,
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import { TeamOperationError, TEAM_WS_METHODS, type TeamViewId } from "@t3tools/contracts/team";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
 import { derive as deriveOrchestrationId } from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

@@ -1,15 +1,17 @@
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import {
-  WS_METHODS,
   CommandId,
-  ScheduledTaskError,
   ThreadId,
   type AuthSessionId,
-  type EnvironmentAuthorizationError,
   type ProjectId,
   type EnvironmentId,
-  type ScheduledTask,
   type ScheduledTaskId,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  ScheduledTaskError,
+  type ScheduledTask,
   type ScheduledTaskUpsertInput,
   type ScheduledTaskSetEnabledInput,
   type ScheduledTaskDeleteInput,
@@ -18,7 +20,7 @@ import {
   type ScheduledTaskListWebhookDeliveriesInput,
   type ScheduledTaskGetWebhookDeliveryInput,
   type ScheduledTaskListResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

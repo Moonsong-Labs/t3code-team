@@ -4,17 +4,17 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   ALL_TEAM_ROLES,
   canManageTeamEnvironments,
   canMemberAccessTeamEnvironment,
-  type EnvironmentId,
   type TeamAccessRule,
   type TeamEnvironment,
   type TeamMember,
   type TeamMemberId,
   type TeamRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { readPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { T, useGT, useMessages } from "gt-react";
 import {

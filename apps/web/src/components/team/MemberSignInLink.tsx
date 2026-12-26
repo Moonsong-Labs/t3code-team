@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canAssignTeamRole, type EnvironmentId, type TeamMember } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { canAssignTeamRole, type TeamMember } from "@t3tools/contracts/team";
 import * as Option from "effect/Option";
 import { msg, T, useGT, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";

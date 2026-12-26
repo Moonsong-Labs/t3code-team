@@ -1,21 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  AuthProvidersManageScope,
   canManageTeamProviders,
   defaultTeamProviderDeliveryStrategy,
   isTeamProxyProviderDriver,
   makeTeamProviderInstanceId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   resolveTeamCodexSeatMode,
-  type EnvironmentId,
-  type ServerProvider,
   type TeamAntigravityAuthMethod,
   type TeamAntigravitySeatMode,
   type TeamAutomationCodexAuthStatus,
@@ -30,7 +29,7 @@ import {
   type TeamProviderDeliveryStrategy,
   type TeamProviderUsageSummary,
   type TeamSharedAntigravityAuthStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT, Var } from "gt-react";
 import {
   CheckCircle2Icon,

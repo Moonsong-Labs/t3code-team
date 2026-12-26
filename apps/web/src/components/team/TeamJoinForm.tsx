@@ -4,13 +4,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { TeamInviteJoinResult } from "@t3tools/client-runtime/team";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import {
   parseTeamJoinLink,
   normalizeTeamPseudo,
-  type DesktopSshEnvironmentTarget,
   type TeamInvitePreviewResult,
   type TeamRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { T, useGT, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
 

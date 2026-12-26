@@ -1,12 +1,12 @@
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentHttpApi,
-  EnvironmentAuthenticatedPrincipal,
-  requiredScopesForProjectMutation,
-} from "@t3tools/contracts";
 import { sharedProject } from "../team/sharedText.ts";
 import * as TeamService from "../team/TeamService.ts";
 import * as Option from "effect/Option";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  EnvironmentHttpApi,
+  EnvironmentAuthenticatedPrincipal,
+} from "@t3tools/contracts/environmentHttp";
+import { requiredScopesForProjectMutation } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 

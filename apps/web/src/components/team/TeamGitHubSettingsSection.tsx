@@ -1,10 +1,11 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   canManageTeamAutomationGitHub,
   canManageTeamGitHubAppConfig,
@@ -12,7 +13,6 @@ import {
   DEFAULT_GITHUB_API_BASE_URL,
   DEFAULT_GITHUB_OAUTH_SCOPES,
   DEFAULT_GITHUB_WEB_BASE_URL,
-  type EnvironmentId,
   type TeamAutomationGitHubIdentity,
   type TeamGitHubAppConfig,
   type TeamGitHubAuthMethod,
@@ -23,7 +23,7 @@ import {
   type TeamMember,
   type TeamMemberId,
   type TeamStartGitHubDeviceFlowResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
 import { msg, T, useGT, Var } from "gt-react";
 import {
   AlertTriangleIcon,

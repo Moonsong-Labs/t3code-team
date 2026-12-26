@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-fetch -- Runs fetch inside the browser, outside the Effect runtime.
-import { parseTeamJoinLink, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { parseTeamJoinLink } from "@t3tools/contracts/team";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 

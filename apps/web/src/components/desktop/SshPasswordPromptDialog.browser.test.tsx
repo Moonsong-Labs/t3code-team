@@ -1,8 +1,8 @@
 import "~/index.css";
 import type {
-  DesktopSshHostKeyPromptRequest,
   DesktopSshPasswordPromptRequest,
-} from "@t3tools/contracts";
+  DesktopSshHostKeyPromptRequest,
+} from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render, stubGlobal } from "../../../test/render";

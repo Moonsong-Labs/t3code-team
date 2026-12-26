@@ -16,12 +16,10 @@ import {
   ProjectId,
   ScheduledTaskId,
   RunId,
-  ProviderInstanceId,
-  TeamMemberId,
-  TeamEnvironmentRecordId,
   ThreadId,
-  TeamId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TeamMemberId, TeamEnvironmentRecordId, TeamId } from "@t3tools/contracts/team";
 import { applyProviderSessionEnvironmentOverride } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Scope from "effect/Scope";
@@ -35,7 +33,8 @@ import { pinTeamGitHubTool, withTeamTurnGitHubCredential } from "./mcpGitHubAcce
 import { McpGitEnvironment } from "./mcpGitEnvironment.ts";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { FetchHttpClient, HttpRouter } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";

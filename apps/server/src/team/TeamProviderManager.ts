@@ -1,12 +1,13 @@
 import { inspectTeamProviderSecret, writeTeamProviderSecret } from "./TeamProviderSecrets.ts";
-import { isTeamProviderInstanceId } from "@t3tools/contracts";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses synchronous CSPRNG for ephemeral in-memory Team Server loopback proxy tokens.
-import * as NodeCrypto from "node:crypto";
-
+import { NonNegativeInt, type ProjectId, ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import {
-  NonNegativeInt,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceConfig,
+  type ProviderInstanceConfigMap,
+} from "@t3tools/contracts/providerInstance";
+import {
+  isTeamProviderInstanceId,
   TEAM_SERVER_SESSION_TOKEN_PENDING,
   TeamAssetsDeltaResponse,
   TeamId,
@@ -19,10 +20,6 @@ import {
   makeTeamProviderInstanceId,
   parseTeamProviderInstanceId,
   resolveTeamCodexSeatMode,
-  type ProjectId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceConfigMap,
-  ProviderSessionId,
   type TeamAntigravityLoginStatusResult,
   type TeamMemberCodexLoginMode,
   type TeamMemberCodexLoginStatusResult,
@@ -32,7 +29,10 @@ import {
   type TeamSkill,
   type TeamSyncLocalBindingInput,
   type TeamSyncLocalBindingResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/team";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Uses synchronous CSPRNG for ephemeral in-memory Team Server loopback proxy tokens.
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
@@ -46,7 +46,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
