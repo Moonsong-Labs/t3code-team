@@ -18,6 +18,7 @@ import {
 import {
   authScopeResponse,
   AuthAccessStreamError,
+  AuthDiagnosticsReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -428,6 +429,7 @@ import {
   recordTeamThreadLaunch,
   withTeamShellAccessUpdates,
 } from "./team/wsHandlers.ts";
+import { makeTeamExecutionProtection } from "./team/teamExecutionProtection.ts";
 import { TeamRepository } from "./team/TeamRepository.ts";
 import {
   subscribeScheduledTasks,
@@ -4368,6 +4370,7 @@ const layerWsRpc = (
           ProjectionStore.ProjectionStoreV2,
         );
         const teamService = yield* TeamService.TeamService;
+        const isTeamProtected = yield* makeTeamExecutionProtection(teamService.isTeamConfigured());
         const teamProviderManagerOption = yield* Effect.serviceOption(
           TeamProviderManager.TeamProviderManager,
         );
@@ -6168,7 +6171,16 @@ const layerWsRpc = (
             processResourceMonitor.readHistory(input),
           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
-          [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
+          [WS_METHODS.serverGetWrappedHistory]: Effect.fnUntraced(function* () {
+            // Wrapped aggregates all threads on the machine, including restricted Team views.
+            if (yield* isTeamProtected()) {
+              return yield* new EnvironmentAuthorizationError({
+                message: "Wrapped history is unavailable on Team servers and runners.",
+                requiredScope: AuthDiagnosticsReadScope,
+              });
+            }
+            return yield* wrapped.read();
+          }),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) =>

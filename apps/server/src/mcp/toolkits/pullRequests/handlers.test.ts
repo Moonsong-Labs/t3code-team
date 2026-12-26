@@ -27,6 +27,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -2060,14 +2061,26 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           "2": { patch: large, truncated: false, nextCursor: "3" },
           "3": { patch: small, truncated: false, nextCursor: null },
         };
-        const harness = yield* makeHarness({
+        const options: HarnessOptions = {
           thread: branchThread,
           pullRequests: {
             detail: () => Effect.succeed(detail),
             activity: () => Effect.succeed(activity),
             diff: (input) => Effect.succeed(pages[input.cursor ?? "first"]!),
           },
-        });
+        };
+        const sandboxed = yield* makeHarness(options).pipe(
+          Effect.provideService(ProcessSandbox, {
+            enabled: true,
+            wrap: () => Effect.die("unexpected spawn"),
+          }),
+        );
+        const inline = (yield* sandboxed.call("pull_request_read", { include: ["diff"] })).diff!;
+        expect(inline.patch).toBe(large);
+        expect(inline.patchFile).toBeUndefined();
+        expect(inline.nextCursor).not.toBeNull();
+
+        const harness = yield* makeHarness(options);
         const first = (yield* harness.call("pull_request_read", { include: ["diff"] })).diff!;
         expect(first).toMatchObject({
           files: "1\t1\told.sql => new.sql\n900\t0\tgen.ts\n7\t5\thuge.json (not in the patch)",

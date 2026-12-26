@@ -23,7 +23,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   TEAM_CLIENT_CAPABILITY_HEADER,
   TEAM_CLIENT_CAPABILITY_VALUE,
@@ -922,6 +922,10 @@ test("enforces Views RBAC, live revocation, thread locking, sidebar filters, per
           }),
         );
         expect(secretReadExit._tag).toBe("Failure");
+        const wrappedError = yield* Effect.flip(
+          mobileClient[WS_METHODS.serverGetWrappedHistory]({}),
+        );
+        expect(wrappedError._tag).toBe("EnvironmentAuthorizationError");
 
         const lockedPostError = yield* Effect.flip(
           mobileClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({

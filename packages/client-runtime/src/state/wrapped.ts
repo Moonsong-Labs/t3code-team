@@ -209,6 +209,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         environmentId: EnvironmentId,
         { connection, entry, serverConfig }: EnvironmentPresentation,
       ): WrappedMachineStatus => {
+        if (serverConfig?.environment.capabilities.wrappedHistory === false) return "denied";
         const { label } = entry.target;
         const isConnected = connection.phase === "connected";
         const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;

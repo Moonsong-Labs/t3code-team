@@ -338,7 +338,6 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
-      wrappedHistory: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
       ...(serverConfig.teamHubOnly === true ? { teamHubOnly: true } : {}),
@@ -355,13 +354,13 @@ export const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const isTeamProtected = yield* makeTeamExecutionProtection();
   const readRuntimeFields = Effect.all({
-    scheduledTaskSendMode: isTeamProtected().pipe(Effect.map((protectedTask) => !protectedTask)),
+    teamProtected: isTeamProtected(),
     agentActivityPublishing: readAgentActivityPublishingActive(secrets),
     alwaysOn: readAlwaysOn(secrets),
   });
   type RuntimeFields = Effect.Success<typeof readRuntimeFields>;
   let lastRuntimeFields: RuntimeFields = {
-    scheduledTaskSendMode: false,
+    teamProtected: true,
     agentActivityPublishing: false,
     alwaysOn: undefined,
   };
@@ -409,7 +408,7 @@ export const make = Effect.gen(function* () {
     getDescriptor: Effect.gen(function* () {
       const [
         { label: machineLabel, machine },
-        { agentActivityPublishing, alwaysOn, scheduledTaskSendMode },
+        { agentActivityPublishing, alwaysOn, teamProtected },
         name,
       ] = yield* Effect.all([Fiber.join(hostMetadataFiber), runtimeFields, environmentName], {
         concurrency: "unbounded",
@@ -426,7 +425,8 @@ export const make = Effect.gen(function* () {
         capabilities: {
           ...baseDescriptor.capabilities,
           agentActivityPublishing,
-          scheduledTaskSendMode,
+          scheduledTaskSendMode: !teamProtected,
+          wrappedHistory: !teamProtected,
         },
       };
     }),

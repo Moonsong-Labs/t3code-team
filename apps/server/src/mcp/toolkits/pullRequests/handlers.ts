@@ -31,6 +31,7 @@ import type {
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { ProcessSandbox } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
@@ -512,7 +513,8 @@ const make = Effect.gen(function* () {
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const { attachmentsDir, teamBwrapSandbox } = yield* ServerConfig.ServerConfig;
+  const sandbox = yield* ProcessSandbox;
 
   const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
@@ -992,7 +994,7 @@ const make = Effect.gen(function* () {
     };
   });
 
-  // Only a thread on this machine gets here (see `locate`), so its agent can open the file.
+  // Sandboxed agents cannot open files under the server’s attachments directory.
   const readDiff = Effect.fn("PullRequestsToolkit.readDiff")(function* (
     ref: PullRequestRef,
     headSha: string | null,
@@ -1004,7 +1006,8 @@ const make = Effect.gen(function* () {
       nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
-    if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
+    if (teamBwrapSandbox || sandbox.enabled || diff.patch.length <= INLINE_PATCH_MAX_CHARS)
+      return inline;
     const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
